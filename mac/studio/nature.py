@@ -1,4 +1,5 @@
 """GPU-evaluated volumes, water and weather driven by the shared world state."""
+from copy import copy
 from functools import lru_cache
 import math
 import weakref
@@ -47,6 +48,8 @@ VOLUMES = {
 
 # Open rows of one continuous GPU liquid and wave law.
 CHANNEL_REACH = 600.
+BED_STEP = 2.75
+GRAIN_CORNERS = np.indices((2,2,2),dtype="f4").reshape(3,8).T
 WATER_BASE = dict(waves=None, chop=.65, gravity=9.81, shore=None, slope=.058, width=None,
                   flow=None, color="#062638", roughness=.035, metallic=0., foam=1., clarity=1.)
 WATERS = {
@@ -183,26 +186,98 @@ def water_level(water, points):
     return water
 
 
-def water_surface(x, y, t, water):
-    """Evaluate wave height and normal on CPU so floating hulls pitch, roll and bob in phase."""
-    hs, chop, z0, grav = water["waves"], water["chop"], water["z"], max(.2, water["gravity"])
+def _smooth(a, b, x):
+    u = min(1., max(0., (x-a)/(b-a)))
+    return u*u*(3.-2.*u)
+
+
+def _bed(x, y, water, bathy, distance):
+    """The same five taps and open edge as natDepth."""
+    fade = _smooth(30., 39., distance) if bathy else 1.
+    sea, slope = 25., np.zeros(2)
+    if fade and water["shore"] is not None:
+        shore = y-water["shore"]-coast(x)
+        grade = water["slope"]*(.82 if shore<0 else 1.)
+        sea = shore*grade
+        slope = grade*np.array([-.081*math.cos(.045*x)-.099*math.cos(.11*x+1.3), 1.])
+    if fade==1.: return sea, slope
+    (ox,oy,_,_), grid = bathy
+    def at(u,v):
+        i,j = math.floor(u), math.floor(v)
+        k = 32*j+i
+        a,b = u-i,v-j
+        return (1-b)*((1-a)*grid[k]+a*grid[k+1])+b*((1-a)*grid[k+32]+a*grid[k+33])
+    u,v = (x-ox)/BED_STEP,(y-oy)/BED_STEP
+    grad = np.array([at(u+.5,v)-at(u-.5,v), at(u,v+.5)-at(u,v-.5)])/BED_STEP
+    return (1-fade)*at(u,v)+fade*sea, (1-fade)*grad+fade*slope
+
+
+def _grain(x, y, z):
+    """coreGrain at a floating hull."""
+    p = np.array([x,y,z],"f4")
+    cell = np.floor(p)
+    f = p-cell
+    f = f*f*(3-2*f)
+    corners = GRAIN_CORNERS
+    h = (cell+corners)*np.float32([.1031,.11369,.13787])%1
+    h += (h*(h[:,[1,2,0]]+19.19)).sum(1,keepdims=True)
+    return float(np.where(corners,f,1-f).prod(1) @ (((h[:,0]+h[:,1])*h[:,2])%1))
+
+
+def water_surface(x, y, t, water, bathy=None, eye=None):
+    """The swells, shore break and river current of natWaterDisplaceEx, before local wakes."""
+    hs, z0, grav = water["waves"], water["z"], max(.2, water["gravity"])
     fx, fy = water["flow"]
     fl = math.hypot(fx, fy)
     ax, ay = (fx / fl, fy / fl) if fl > 1e-4 else (0., -1.)
     rx, ry = -ay, ax
     lscale = max(.45, math.sqrt(max(.25, hs)))
-    z, dzx, dzy = z0, 0., 0.
+    foot = max(.08, math.dist(eye,(x,y,z0))/675.) if eye is not None else .08
+    z, dzx, dzy, lag, shoal = 0., 0., 0., 0., 1.
+    shallow = False
+    if water["chan"]:
+        shoal -= .45*_smooth(.65,1.,abs(y)/water["chan"])
+        u,v = .95*x-.8*t*fx,.95*y-.8*t*fy
+        def grain(a,b): return _grain(u+a,v+b,.35*t)
+        z = (grain(0,0)-.5)*hs*.75/(1+2.5*foot**2)
+        scale = 1.8*hs/(1+3*foot**2)
+        dzx = scale*(grain(.2,0)-grain(-.2,0))
+        dzy = scale*(grain(0,.2)-grain(0,-.2))
+    elif bathy or water["shore"] is not None:
+        depth, grad = _bed(x,y,water,bathy,math.dist(eye[:2],(x,y)) if eye is not None else 0.)
+        shallow = depth<max(4.8*hs,2.4)
+        if shallow:
+            shoal = min(2.35,max(1.,(2.2*hs/max(depth,.14))**.38))*_smooth(0.,.24,depth)
+            lag = .95*math.log1p(max(0.,2.4*hs-max(0.,depth)))*_smooth(-.05,.35,depth)
+            g = math.hypot(*grad)
+            sx,sy = -grad/g if g>1e-4 else (ax,ay)
+            along = y*sx-x*sy
+            if -.22<depth<.45 and hs>.16:
+                ph = t*2.4+_grain(x*1.1,y*1.1,1.)*1.8+.35*math.sin(t*3.9+along*.25)
+                z += (.018+.055*(.5+.5*math.sin(ph)))*_smooth(.16,.46,hs)*(1-_smooth(-.03,.30,depth))*_smooth(-.22,.06,depth)
+            if hs>.20 and g>.02:
+                peel = .55+.28*math.sin(along*.18+.42*t)+.17*math.cos(along*.31-.29*t+1.2)
+                k = math.tau/max(7.5,11.5*hs)
+                ph = k*min(36.,max(0.,depth)/max(g,.07))+math.sqrt(grav*k)*.86*t+.45*math.sin(along*.11+.7)+.25*math.cos(along*.23)
+                c,s = math.cos(ph),math.sin(ph)
+                zone = _smooth(.10,.48,depth)*math.exp(-((depth-1.15*hs)/max(.85*hs,.48))**2)
+                rise = zone*hs*(.92+.45*peel)
+                z += rise*(.85*c+.48*max(0.,c)**2.15)-zone*hs*.28*max(0.,-c)
+                tilt = rise*k*(.95*s+1.55*max(0.,c)**1.35*_smooth(-.25,.75,s))
+                dzx,dzy = sx*tilt,sy*tilt
     for i, ((dx0, dy0), wl0, wt) in enumerate(zip(WAVE_DIRS, WAVE_LEN, WAVE_WT)):
         kx_d, ky_d = dx0 * rx + dy0 * ax, dx0 * ry + dy0 * ay
-        k = 2. * math.pi / (wl0 * lscale)
-        amp = .52 * hs * wt
-        ph = k * (kx_d * x + ky_d * y) - math.sqrt(grav * k) * t + i * 1.71
+        k = math.tau / (wl0 * lscale)
+        amp = .52 * hs * wt * shoal / (1+1.9*(k*foot)**2)
+        ph = k * (kx_d * x + ky_d * y) - math.sqrt(grav * k) * t + i * 1.71 - lag
         z += amp * math.cos(ph)
         s = -amp * k * math.sin(ph)
         dzx += s * kx_d
         dzy += s * ky_d
-    n = np.array([-dzx, -dzy, 1.], float)
-    return z, n / max(1e-6, float(np.linalg.norm(n)))
+    if shallow and depth<.28: z *= _smooth(-.02,.28,depth)
+    elif shallow and depth<.55: z = max(z,-.24*max(depth,0.))
+    n = np.array([-dzx, -dzy, max(1., math.hypot(dzx,dzy)/2.6)], float)
+    return z0+z, n / np.linalg.norm(n)
 
 
 def add_falls(scene, t, falls, turns, places):
@@ -352,8 +427,12 @@ def add_water(scene, t, kind=None, z=0., *, like=None, waves=None, chop=None, gr
 
 def lightning_state(t, strength=1., seed=0):
     """Pure-time multi-stroke lightning flash envelope and sky strike direction."""
+    return _strike(t, strength, seed)[:2]
+
+
+def _strike(t, strength, seed):
     if strength <= 0.:
-        return 0., (0., 1., .32)
+        return 0., (0., 1., .32), 0.
     period = 1.9
     idx = math.floor((t + .22 * (seed % 7)) / period)
     lt = (t + .22 * (seed % 7)) - idx * period
@@ -364,7 +443,7 @@ def lightning_state(t, strength=1., seed=0):
     az = .55 * math.sin(idx * 2.399 + seed * 1.3)
     bx, by, bz = math.sin(az), math.cos(az), .24 + .05 * math.cos(idx * 1.7 + seed)
     bl = math.sqrt(bx * bx + by * by + bz * bz)
-    return flash, (bx / bl, by / bl, bz / bl)
+    return flash, (bx / bl, by / bl, bz / bl), idx * 7.13 + (seed % 65536) * 1.3 + 3.5
 
 
 def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=None, streak=None,
@@ -463,14 +542,14 @@ def _crest(water):
 
 def _sample_bathymetry(scene, z0, cx, cy, water):
     """Build (and cache strictly by exact positions array identity + exact transforms) a 32x32 depth grid."""
-    span = 84.
+    span = 31 * BED_STEP
     ox, oy = cx - .5 * span, cy - .5 * span
     # Its name holds the exact arrays and exact places (zero rounding), so a picture depends on its time alone.
     cands = []
     sig = [float(z0), float(cx), float(cy), water["shore"], float(water["slope"])]
     for obj in scene.objects:
         wd = getattr(obj, "_nature_tag", None)
-        if wd in ("water", "snowcap") or getattr(obj, "unseen", False) or hasattr(obj, "records"):
+        if wd in ("water", "snowcap") or getattr(obj, "unseen", False) or hasattr(obj, "records") or hasattr(obj, "_float_opts"):
             continue
         if _alive(obj.mesh):
             continue
@@ -500,10 +579,8 @@ def _depth_grid(cands, z0, ox, oy, span, water):
         u_sea = (gy - water["shore"]) - coast(gx)
         z_bed = np.where(u_sea >= 0., z0 - water["slope"] * u_sea, z0 - water["slope"] * u_sea * .82)
         depth = (z0 - z_bed).astype("f4")
-        default_d = 18.
     else:
         depth = np.full((32, 32), 25., "f4")
-        default_d = 25.
 
     found_ground = False
     for obj in cands:
@@ -547,11 +624,12 @@ def _depth_grid(cands, z0, ox, oy, span, water):
             in_box = (pts[:, 0] >= ox) & (pts[:, 0] <= ox + span) & (pts[:, 1] >= oy) & (pts[:, 1] <= oy + span)
             sub_p = pts[in_box]
             if len(sub_p):
-                ix = np.clip(np.rint((sub_p[:, 0] - ox) * inv).astype(int), 0, 31)
-                iy = np.clip(np.rint((sub_p[:, 1] - oy) * inv).astype(int), 0, 31)
+                ix = np.clip(np.floor((sub_p[:, 0] - ox) * inv + .5).astype(int), 0, 31)
+                iy = np.clip(np.floor((sub_p[:, 1] - oy) * inv + .5).astype(int), 0, 31)
                 np.minimum.at(depth, (iy, ix), (z0 - sub_p[:, 2]).astype("f4"))
                 found_ground = True
-    return None if (not found_ground and water["shore"] is None) else ((ox, oy, inv, default_d), depth.ravel())
+    if not found_ground and water["shore"] is None: return None
+    return (ox, oy, water["shore"] or 0., water["slope"] if water["shore"] is not None else 0.), depth.ravel()
 
 
 def _add_roof_snow_caps(scene, snow_w):
@@ -689,41 +767,45 @@ def _add_roof_snow_caps(scene, snow_w):
         flat = tris.ravel()
         cap_mesh = Mesh(all_pos[flat], vn[flat].astype("f4"))
         cap_surf = _surface("#e6eef8", roughness=.76)
+        # Even the first fraction of a millimetre is opaque. Let the roof colour show through it.
+        if k_snow<.4:
+            roof = obj.material
+            cover = _smooth(.05,.4,k_snow)
+            cap_surf = _surface((1-cover)*roof.linear_rgb()+cover*cap_surf.linear_rgb(),
+                                roughness=(1-cover)*roof.roughness+cover*.76, metallic=(1-cover)*roof.metallic)
         cap_inst = Instance(cap_mesh, cap_surf, np.asarray(obj.position, float).copy(), T.copy(), True)
         cap_inst._nature_tag = "snowcap"
         added.append(cap_inst)
     scene.objects.extend(added)
 
 
-def floating(scene, t, water, wakes):
-    """Set what floats where the waves have it at a time, with all that hangs on it, and note the wake of each."""
+def _float_bounds(obj):
+    if not hasattr(obj,"records"): return _world_aabb(obj)
+    lo,hi = _mesh_aabb(obj.mesh)
+    rows = obj.records[:,:12].reshape(-1,3,4)
+    mid = rows[:,:,:3] @ ((lo+hi)*.5) + rows[:,:,3]
+    half = np.abs(rows[:,:,:3]) @ ((hi-lo)*.5)
+    return (mid-half).min(0),(mid+half).max(0)
+
+
+def floating(scene, t, water, wakes, bathy=None, eye=None):
+    """Each hull and everything it carries share one waterline and one rigid motion."""
+    from .joins import Frame
     z0, hs = water["z"], water["waves"]
-    floated = {}
+    parties, floated = {}, {}
     for obj in scene.objects:
-        if getattr(obj, "_nature_tag", None) == "water":
-            continue
-        if getattr(obj, "unseen", False) or hasattr(obj, "records"):
-            continue
-        fopts = getattr(obj, "_float_opts", None)
-        if not fopts and getattr(obj.mesh, "rule", None) is not None:
-            continue
-        owner = getattr(obj, "_float_party", None) or getattr(obj, "owner", None)
-        if owner and owner in floated:
-            dpos, rot_m, pivot = floated[owner]
-            obj.position = pivot + rot_m @ (obj.position - pivot) + dpos
-            obj.transform = rot_m @ obj.transform
-            continue
-        if not fopts and len(wakes) >= 8: continue           # there is no room for more wakes, and it does not float
-        lo, hi = _world_aabb(obj)
-        party = getattr(obj, "_float_party", None)
-        if party:                                            # the parts of one thing go up and down as one
-            ends = [_world_aabb(o) for o in scene.objects if getattr(o, "_float_party", None) is party]
-            lo, hi = np.min([a for a, _ in ends], 0), np.max([b for _, b in ends], 0)
-        span = float(max(hi[0] - lo[0], hi[1] - lo[1]))
-        if fopts:
-            sink, vel = fopts
-            px, py = float(obj.position[0]), float(obj.position[1])
-            wz, wn = water_surface(px, py, t, water)
+        if hasattr(obj,"_float_opts") and getattr(obj,"count",1):
+            parties.setdefault(obj._float_party,[]).append(obj)
+    for i,obj in enumerate(scene.objects):
+        if getattr(obj, "_nature_tag", None) == "water" or getattr(obj,"unseen",False) or not getattr(obj,"count",1): continue
+        party = getattr(obj,"_float_party",None)
+        move = floated.get(party or getattr(obj,"owner",None))
+        if not move and party:
+            ends = [_float_bounds(o) for o in parties[party]]
+            lo,hi = np.min([a for a,_ in ends],0),np.max([b for _,b in ends],0)
+            sink,vel = obj._float_opts
+            px,py = ((lo+hi)*.5 if len(ends)>1 or hasattr(obj,"records") else obj.position)[:2]
+            wz,wn = water_surface(px,py,t,water,bathy,eye)
             axis = np.cross([0., 0., 1.], wn)
             al = float(np.linalg.norm(axis))
             if al > 1e-5:
@@ -734,18 +816,29 @@ def floating(scene, t, water, wakes):
             else:
                 R = np.eye(3)
             draft = float(sink) if not isinstance(sink, bool) else .28 * (hi[2] - lo[2])
-            dz = (wz - (lo[2] - obj.position[2]) - draft) - obj.position[2]
-            pivot = obj.position.copy()
-            obj.position = obj.position + np.array([0., 0., dz])
-            obj.transform = R @ obj.transform
-            for key in filter(None, (getattr(obj, "known_as", None), party)):
-                floated[key] = (np.array([0., 0., dz]), R, pivot)
-            if vel is not None and math.hypot(vel[0], vel[1]) > .15 and len(wakes) < 8:
-                wakes.append((px, py, math.atan2(vel[1], vel[0]), -math.hypot(vel[0], vel[1])))
-            elif len(wakes) < 8:
-                wakes.append((px, py, max(.35, .45 * span), .85))
-        elif span < 28. and lo[2] < _crest(water) and hi[2] > z0 - 2.5 * hs - .1 and len(wakes) < 8:
-            wakes.append((.5 * float(lo[0] + hi[0]), .5 * float(lo[1] + hi[1]), max(.25, .46 * span), 1.0))
+            line = np.array([px,py,lo[2]+draft])
+            move = floated[party] = Frame(R,[px,py,wz]-R@line)
+            if len(wakes)<8:
+                speed = math.hypot(*vel[:2]) if vel is not None else 0.
+                # A stationary hull leaves ripples. Treating it as a rock flattens the breaker under it.
+                wakes.append((px,py,math.atan2(vel[1],vel[0]),-speed) if speed>.15 else (px,py,-1e9,.85))
+        if move:
+            if name:=getattr(obj,"known_as",None): floated[name] = move
+            scene.objects[i] = part = copy(obj)
+            if hasattr(obj,"records"):
+                part.records = obj.records.copy()
+                if hasattr(obj,"whole"): part.whole = move.point(obj.whole)
+                if hasattr(obj,"balls"): part.balls = np.column_stack((move.point(obj.balls[:,:3]),obj.balls[:,3]))
+            move.put(part)
+            if hasattr(part,"lights") and getattr(scene,"daylight",0) and getattr(scene,"world",{}).get("years",0)>=0:
+                from .traffic import beams
+                rows = part.records[:,:12].reshape(-1,3,4)
+                beams(scene,part.lights,rows[:,:,3],rows[:,:,:3])
+        elif len(wakes)<8 and not hasattr(obj,"records") and getattr(obj.mesh,"rule",None) is None:
+            lo,hi = _world_aabb(obj)
+            span = max(hi[:2]-lo[:2])
+            if span<28. and lo[2]<_crest(water) and hi[2]>z0-2.5*hs-.1:
+                wakes.append((.5*(lo[0]+hi[0]), .5*(lo[1]+hi[1]), max(.25,.46*span), 1.0))
 
 
 def seen(scene, camera):
@@ -795,18 +888,21 @@ def seen(scene, camera):
     bathy_pack = None
     if water is not None:
         z0 = water["z"]
-        cx, cy = round(float(eye[0]) / 4.) * 4., round(float(eye[1]) / 4.) * 4.
+        # The triangles follow the eye continuously. Only the sampled bed moves by whole cells.
+        cx, cy = (np.floor(eye[:2] / BED_STEP) + .5) * BED_STEP
         chan = water["chan"]
-        for obj in scene.objects:
+        for i,obj in enumerate(scene.objects):
             if getattr(obj, "_nature_tag", None) == "water" and getattr(obj.mesh, "wave_surface", False):
-                obj.records[0, 3] = cx
-                obj.records[0, 7] = 0. if chan else cy
+                scene.objects[i] = obj = copy(obj)
+                obj.records = obj.records.copy()
+                obj.records[0, 3] = eye[0]
+                obj.records[0, 7] = 0. if chan else eye[1]
                 obj.records[0, 11] = z0
                 if chan:
                     obj.records[0, 5] = chan / CHANNEL_REACH
-        floating(scene, t, water, wakes)
         if not chan:
             bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
+        floating(scene, t, water, wakes, bathy_pack, eye)
 
     # Probe real rock ledges under any falling-water volume (found once for all subframes).
     ledge_rows = []
@@ -890,8 +986,9 @@ def seen(scene, camera):
         rows[4] = (wx["fall"], wx["size"], wx["streak"], wx["flutter"])
         rows[5] = (*wx["vel"], wx["glow"])
         rows[6] = (*wx["color"], float(wx["seed"] % 512) + min(.99, wx["puddles"] * .5))
-        flash, bdir = lightning_state(t, wx["lightning"], wx["seed"])
-        rows[7] = (*bdir, flash)
+        flash, bdir, shape = _strike(t, wx["lightning"], wx["seed"])
+        # All strikes face +Y. Two slopes leave a word for the channel shared by every return stroke.
+        rows[7] = (bdir[0]/bdir[1], bdir[2]/bdir[1], shape, flash)
     for i, vr in enumerate(vols):
         rows[8 + n_wakes + 4 * i:8 + n_wakes + 4 * i + 4] = vr
 
@@ -959,10 +1056,12 @@ def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, wa
 
 def stage_float(self, obj, sink=True, velocity=None):
     """Float a placed object or group on GPU water waves so it bobs, pitches, rolls and leaves a wake."""
-    party = object() if isinstance(obj, dict) and len(obj) > 1 else None
-    for one in (obj.values() if isinstance(obj, dict) else obj if isinstance(obj, (list, tuple)) else (obj,)):
-        one._float_party = party
-        one._float_opts = (sink, None if velocity is None else tuple(float(x) for x in velocity))
+    items = obj.values() if isinstance(obj, dict) else obj if isinstance(obj, (list, tuple)) else (obj,)
+    party = object()
+    options = (sink, None if velocity is None else tuple(float(x) for x in velocity))
+    for item in items:
+        for one in (item,*getattr(item,"fittings",())):
+            one._float_party,one._float_opts = party,options
     return obj
 
 

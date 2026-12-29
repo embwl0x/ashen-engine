@@ -855,8 +855,9 @@ class Stage:
         a panel from a bone for the whole shot. Measurements and offset are in cm. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
         if self.check: self.check.moves(do)
-        made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         wind,carry = self.breeze(heading,scale),None
+        if wear is not None and self.sought and self.sought==(name or self.fresh(sculpture)): raise Felt(wind)
+        made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         if self.sample and (on or self.inside):
             name = name or self.fresh(sculpture,made.meshes)
             wind,carry = self._air(name,heading,scale,on)
@@ -865,10 +866,17 @@ class Stage:
             from . import feet
             next(iter(out.values())).steps = partial(feet.figure,made.bones.mover,do,pose,None)
             for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
-        if wear is not None:
+        if wear is not None and not self.sought:
             from .cast.drape import worn
-            air = self.breeze(heading,scale)
-            panel = worn(made,wear,do,pose,life,self.duration,(0,0) if air is None else air[:2],self.t)
+            air = (0,0) if wind is None else tuple(wind[:2])
+            if self.airs:
+                breeze = carry or self.airs(name,air)
+                if not hasattr(breeze,"panel"):
+                    # One local wind for each pose used by worn, including a calm opening.
+                    times = np.linspace(0,self.duration,1+max(1,int(np.ceil(self.duration*30))))
+                    breeze.panel = np.array([breeze.wind(t)[:2] for t in times]).tolist()
+                air = breeze.panel
+            panel = worn(made,wear,do,pose,life,self.duration,air,self.t)
             out["cape"] = self.add(panel,pos=pos,scale=scale,rot=(0,0,heading),name=name+".cape",shadow=shadow)
         if self.recording and do:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
@@ -1592,24 +1600,23 @@ class Script:
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     starts = {cut["at"] for cut in self.data.get("cuts",())}
                     when = set(np.linspace(0,stage.duration,2+int(stage.duration*2)))
-                    eyes,first,flying = [],set(),False
-                    for t in sorted(when | starts | {np.nextafter(at,0.) for at in starts}):
-                        if t in starts:
-                            first.add(len(eyes))
-                            flying = False
-                        if flying: continue
+                    eyes,legs = [],[]
+                    for i,t in enumerate(sorted(when | starts | {np.nextafter(at,0.) for at in starts})):
+                        first,lo = bool(i) and t in starts,self.interval(t)[1]
+                        if lo in self.flights and i and not first: continue
                         sample = Stage(t,stage.duration)
                         sample.past = lambda name: None
                         # Only the eye is wanted here. Keep every town and hill as this frame cut it.
                         sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
                         self.play(sample,t)
-                        eyes.append(tuple(sample.view.eye))
+                        if first: legs.append(len(eyes))
                         if sample.flight:
-                            eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
-                            flying = True
-                    keep = [i for i,p in enumerate(eyes) if not i or i in first or p!=eyes[i-1]]
-                    self.sites["route"] = tuple(eyes[i] for i in keep)
-                    self.sites["legs"] = tuple(k for k,i in enumerate(keep) if i and i in first)
+                            # A camera-only pass plans the way around obstacles without planting the ground.
+                            if lo not in self.flights: self.frame(t,still=True)
+                            eyes.extend(map(tuple,self.flights[lo].eyes))
+                        elif not eyes or first or tuple(sample.view.eye)!=eyes[-1]:
+                            eyes.append(tuple(sample.view.eye))
+                    self.sites["route"],self.sites["legs"] = tuple(eyes),tuple(legs)
                 if not still and "settled" not in self.sites and any(hasattr(m,"grove") and any(m.plants) for m in stage.meshes.values()):
                     # What stands in one place all through the shot, whichever frame is drawn first.
                     from .grow import places

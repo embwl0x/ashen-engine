@@ -278,7 +278,7 @@ def daylight(light):
     wind = light.get("wind",(0,0))
     gain = 1 if exposure is None else .5 if exposure=="keep it dark" else -2**exposure
     rows = [(len(bodies or ()),len(layers),water,math.radians(light.get("softness",.4 if moon else .27))),
-            (*ground,float(natural)),(*aurora,max(aurora)),
+            (*ground,-1. if moon else float(natural)),(*aurora,max(aurora)),
             (*top,dusk),(*rim,path),(*energy,1/math.sqrt(mu*mu+.002)),(*up,gain),
             (*local,(1-haze)/6500+haze/580),
             (bank["base"],bank["height"],bank["scale"],bank["density"]),

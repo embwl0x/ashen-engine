@@ -965,12 +965,15 @@ inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     rim *= mix(float3(.57f,.68f,.82f),float3(1),dusk);
     float3 sky = mix(top,rim,path)*(.86f+.28f*mu*mu);
     // The earth's shadow rises opposite the sun, with a rose band just above it.
-    float belt = z+view.directionAndPower.z*1.25f;
+    // At twilight the moon can carry the direct beam while the sunset still colours the air.
+    bool moon = view.groundLight.w<0.f;
+    float belt = z+(moon ? -1.25f : 1.25f)*view.directionAndPower.z;
+    float solar = moon ? -mu : mu;
     // Bring in the brightness last. Apple's OpenGL compiler never finishes otherwise.
     const float3 blue = float3(.21f,.28f,.48f), pink = float3(.84f,.41f,.42f);
     float3 east = mix(blue,pink,smoothstep(-.045f,.045f,belt))*exp(-7.f*max(0.f,belt-.045f));
-    float away = dusk*(1.f-smoothstep(.1f,.94f,mu));
-    sky = mix(sky,top*(1.f-path)+rim.r*mix(blue*1.22f*path,east,smoothstep(-.58f,.89f,-mu)),away);
+    float away = dusk*(1.f-smoothstep(.1f,.94f,solar));
+    sky = mix(sky,top*(1.f-path)+rim.r*mix(blue*1.22f*path,east,smoothstep(-.58f,.89f,-solar)),away);
     float3 beam = view.beam.rgb;
     float forward = 1.f/max(.022f,1.022f-mu);
     sky += beam*((.003f+.012f*haze)*forward*sqrt(forward));
@@ -1063,7 +1066,9 @@ inline CoreAir coreAerial(float3 a, float3 b, constant CoreView &view) {
     // Nearby air sees the whole dome. Only forward scatter takes the sunset colour.
     float mu = dot(ray/distance,view.directionAndPower.xyz);
     float3 local = view.airLight.rgb, rim = view.rimLight.rgb;
-    float3 scatter = (1.f-through)*mix(local,rim,smoothstep(.52f,1.f,mu))*smoothstep(0.f,.003f,1.f-through.g);
+    float forward = smoothstep(.52f,1.f,mu);
+    if (view.groundLight.w<0.f) forward = mix(smoothstep(.52f,1.f,-mu),forward,smoothstep(.14f,.22f,view.directionAndPower.z));
+    float3 scatter = (1.f-through)*mix(local,rim,forward)*smoothstep(0.f,.003f,1.f-through.g);
     for (int i=0;i<int(view.sky.y);++i) {
         int row = 3*int(view.sky.x)+2*i;
         float4 ink = skyRow(view,row), layer = skyRow(view,row+1);
@@ -4022,7 +4027,8 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     if (ASHEN_SOLAR) sky = coreDaySky(reflected,view);
     float rim = pow(1.f-saturate(dot(n,v)),4.f);
     int code = int(round(in.finish.z*128.f)), part = code%16;
-    bool wet = code&16, snow = code&32;
+    bool wet = code&16, snow = (code&32) || view.climate.w>0.f;
+    float snowfall = snow ? (view.climate.w>0.f ? smoothstep(0.f,.4f,view.climate.w) : 1.f) : 0.f;
     base = in.albedo;
     if (part==2) {
         // A room behind glass brings its own light, worked out where it was built.
@@ -4088,7 +4094,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     rough = .74f;
     if (part==14) {
         base *= .45f+.72f*patch+.23f*grain+.18f*coreGrain(q*17.f);
-        if (snow) base = float3(.74f,.78f,.86f)*wear;
+        if (snow) base = mix(base,float3(.74f,.78f,.86f)*wear,snowfall);
         aglow = base*night*.13f;
         return;
     }
@@ -4137,14 +4143,15 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
             mark = seed>-2.6f || paint==4 ? 0.f : max(bars,max(side*float(paint!=2),middle)*.14f/max(.14f,w))*(.55f+.6f*grain);
         }
         float tracks = .78f+.22f*smoothstep(0.f,.39f,abs(track-.81f));
-        if (ASHEN_SOLAR && !wet) {
+        float rain = view.climate.z>0.f ? view.climate.z : wet && !snow ? .9f : 0.f;
+        float dampness = max(snowfall,smoothstep(0.f,.16f,rain));
+        if (ASHEN_SOLAR && dampness<1.f) {
             // Open aggregate traps light. Keep the white stripes and the grit on top.
             float grit = coreGrain(q*32.f+q.yxz*9.f)-.5f;
-            base *= tracks*(.53f+.1f*grain+.08f*patch+.28f*grit*(1.f-smoothstep(.01f,.12f,px)));
-            rough = .85f;
+            base *= tracks*mix(.53f+.1f*grain+.08f*patch+.28f*grit*(1.f-smoothstep(.01f,.12f,px)),.77f+.5f*grain+.24f*patch,dampness);
+            rough = mix(.85f,.74f,dampness);
         } else base *= (.77f+.5f*grain+.24f*patch)*tracks;
         base = mix(base,seed>0.f && a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
-        float rain = view.climate.z>0.f ? view.climate.z : wet ? .9f : 0.f;
         if (rain>0.f) {
             // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
             // and where water stands over the grain it is still.
@@ -4152,10 +4159,10 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
             float stones = (coreGrain(q*34.f)-.5f)*(1.f-smoothstep(.006f,.03f,px))+.6f*(coreGrain(q*5.3f)-.5f)*(1.f-smoothstep(.05f,.2f,px));
             deep += 1.8f*stones;
             float damp = saturate(rain*2.4f+.09f*deep), film = damp*saturate(rain*1.6f)*mix(.4f*rain,1.f,smoothstep(-9.f,-1.5f,deep)), pool = smoothstep(-.4f,1.6f+2.f*px,deep);
-            base *= mix(1.f,.52f,damp)*mix(1.f,.7f,pool)*(1.f+1.1f*stones);
-            rough = mix(mix(.82f,.27f+.15f*stones,film),.03f,pool);
+            base *= mix(1.f,mix(1.f,.52f,damp)*mix(1.f,.7f,pool)*(1.f+1.1f*stones),dampness);
+            rough = mix(rough,mix(mix(.82f,.27f+.15f*stones,film),.03f,pool),dampness);
             // Water mirrors little from above and nearly all at a slant. Between rough stones much of it is lost.
-            coat.y = saturate(max(pool,film*(.55f+.9f*stones)));
+            coat.y = dampness*saturate(max(pool,film*(.55f+.9f*stones)));
             coat.z = 1.f+coat.y;
         }
         if (snow && view.climate.w<=0.f) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
@@ -4168,11 +4175,13 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     base *= wear;
     // Stone underfoot soaks up the rain and goes dark, whether the town was called wet or the weather made it so.
     // Its grain stands through the film, or a lamp would gleam over the whole of it at a slant.
-    float soaked = smoothstep(.3f,.8f,n.z)*(snow ? view.climate.z : max(view.climate.z,wet ? .9f : 0.f));
+    float water = view.climate.z;
+    float film = water>0.f ? smoothstep(0.f,.16f,water) : float(!snow);
+    float soaked = smoothstep(.3f,.8f,n.z)*max(water,wet ? .9f*film*(1.f-snowfall) : 0.f);
     if (part==1 || (part>=4 && part<=6)) base *= 1.f-.56f*soaked;
     if (part==1) rough = .97f;
     if (part==4 || part==5 || (part==6 && (in.masonry>>7))) {
-        if (snow) base = mix(base,float3(.79f,.86f,.95f),smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
+        if (snow) base = mix(base,float3(.79f,.86f,.95f),snowfall*smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
         aglow = base*night*cool*.042f;
         return;
     }
@@ -4185,7 +4194,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
         // Slabs come from many carts and are trodden for years. A roof is one sheet.
         base *= part==1 ? .52f+.27f*patch+.23f*cityDie(floor(tile+.5f))+.2f*grain : .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
         base *= 1.f-.52f*(1.f-smoothstep(.004f,.019f+px*.24f,min(joint.x,joint.y)))*(1.f-smoothstep(.03f,.35f,px));
-        if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
+        if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),snowfall*smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
         aglow = base*night*cool*.042f;
         if (part==1 && !ASHEN_SOLAR) {
             float2 pool = float2(min(grid.x,grid.y)-6.7f,max(grid.x,grid.y)-pitch/3.f);
