@@ -308,6 +308,7 @@ def prepare(shot, plan):
         if getattr(shot,"piece_detail",None)!=height:
             shot.flights.clear()
         shot.piece_detail = height
+        shot.find_cuts()
     elif not hasattr(shot,"flights") or shot.actions and shot.piece_detail!=height:
         shot.direct(height)
     else: shot.piece_detail = height
@@ -346,7 +347,6 @@ class Drawing(Reader):
         self.paths, self.lenses, self.next_pose = {}, {}, None
         self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
         self.shot, plan = shot, self.plan
-        self.duration = shot.data["duration"]
         prepare(shot,plan)
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
@@ -534,13 +534,7 @@ class Drawing(Reader):
         return self.heard[t]
 
     def within(self, t):
-        if self.shot.data.get("cuts"): return self.shot.interval(t)[1:]
-        lo, hi, reach = 0., self.duration, self.plan.get("shutter_seconds",0)/2
-        if self.action=="preview" and reach and self.plan.get("subframes",1)>1 and hasattr(self.shot,"hops"):
-            for at in self.shot.hops((max(lo,t-reach),min(hi,t+reach))):         # a single picture only asks about its own exposure
-                if at<=t: lo = at
-                else: hi = min(hi,np.nextafter(at,-np.inf))
-        return lo,hi
+        return self.shot.interval(t)[1:]
 
     def survey(self, t, lo, hi):
         """Learn how the camera goes between two cuts, before the first picture there."""
@@ -589,16 +583,17 @@ class Drawing(Reader):
         self.near = {}
         if self.memory:
             fps = self.plan["sampling_fps"]
-            here = round(t*fps)
-            shift = round(t-here/fps,10)                      # frames are counted by film time, also where the film begins elsewhere
+            shift = self.plan.get("from",0.)
+            here = round((t-shift)*fps)                       # count from the trim, which can fall halfway between frames
+            offset = round(shift*fps)                         # keep the sampling pattern of the untrimmed shot
             opens, ends = int(np.floor((lo-shift)*fps))-1, int(np.ceil((hi-shift)*fps))+1
             while opens<here and shift+opens/fps<lo: opens += 1                     # a cut may lie a hair beside a frame
             while ends>here and shift+ends/fps>=hi: ends -= 1
             first = min(here,max(opens,min(here-self.memory,ends+1-total)))        # the nearest ones, on one side where a cut is near
             last = max(here,min(ends,first+total-1))
-            looks = [(i,(lo,shift+i/fps),partial(self.look,i%total,lo,hi,shift+i/fps,shift+(i+1)/fps)) for i in range(first,last+1)]
+            looks = [(offset+i,(lo,shift+i/fps),partial(self.look,(offset+i)%total,lo,hi,shift+i/fps,shift+(i+1)/fps)) for i in range(first,last+1)]
             pixels = renderer.recall(looks,here-first,interval*fps,self.paths[lo])
-            self.words = self.said[here%total]
+            self.words = self.said[(offset+here)%total]
             return pixels
         ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
         # Even a straight midpoint can miss a whole gesture between two keys.
@@ -789,7 +784,6 @@ def edges(shot, args):
 
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
-    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)

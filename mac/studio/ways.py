@@ -119,8 +119,11 @@ def spread(copies, start, path_):
 
 def told(change, field):
     """Whether what is said about one copy speaks of this field."""
-    for word in field.split("."):
-        change = change.get("objects", {}).get(word, change.get(word)) if isinstance(change, dict) else True
+    from .hand import words
+    for word in words(field):
+        if not isinstance(change, dict): return True
+        inside = "except" if word[0].isdigit() else "objects"
+        change = change.get(inside, {}).get(word, change.get(word))
         if change is None:
             return False
     return True

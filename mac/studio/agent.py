@@ -260,7 +260,7 @@ def by_time(keys, patch, path):
         elif keys and isinstance(keys[0], list):
             old = old[1] if matches else None
             kinds = [{"along", "around", "follow"} & v.keys() if isinstance(v, dict) else set() for v in (old, val)]
-            out[at] = [[at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]]          # another way takes the place of the one before
+            out[at] = [[at, merge(None if kinds[1]-kinds[0] else old, val, f"{path}.{key}")]]          # another way takes the place of the one before
         else:
             if not isinstance(val, dict):
                 hint = ' Try '+json.dumps({"cuts": {key: {"view": "camera"}}}) if path.endswith(".cuts") else ""
@@ -545,7 +545,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         out = draw(shot, action, args, rev)
     if action in ("preview", "board") and not args.get("dry_run"):
         w, h = dimensions(shot.data, args.get("size", "draft"))
-        out.update(look(shot, w/h))
+        out.update(look(shot, w/h, fps=args.get("fps", 60)))
     if action == "render" and way == "cli" and out.get("file") and not backend:
         out["next"] = f"./run.sh agent watch {shlex.quote(str(out['file']))}"
         out["several shots"] = "./run.sh agent film NAME joins them, adds sound and titles, and checks the whole"

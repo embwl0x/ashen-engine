@@ -87,7 +87,8 @@ def spare():
     again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers.
     The promises are read first. What a helper takes in between then counts twice for a moment, and never not at all."""
     films = [*told("film")]
-    due = owed(told("core"))+(0 if [p for p, _ in films] == [os.getpid()] else owed(films))       # a film that is alone may use what it was promised for helpers, too
+    alone = len(films) == 1 and films[0][0] in (os.getpid(), os.getppid())
+    due = owed(told("core"))+(0 if alone else owed(films))       # a film that is alone may use what it was promised for helpers, too
     whole, free = memory()
     return free-whole//10-due
 

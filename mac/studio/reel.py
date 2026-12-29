@@ -289,16 +289,17 @@ class Layer:
             if not self.movie: self.open(draw, job)
 
     def open(self, draw, job):
-        from .render import Drawing, gathers, optics
+        from .render import Drawing, gathers, optics, prepare
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
             shot = self.home.run(self.file, draw["source"]).in_film(draw.get("focus")) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
         look = exposure(draw, shot)
         plan, settings = optics(shot, dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
+        plan["from"] = self.first
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
         if draw.get("free"):
-            if hasattr(shot, "find_cuts"): shot.find_cuts()
+            prepare(shot, plan)
             gathers(shot, plan, settings, True, draw.get("draft", False))
         self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=True, draft=draw.get("draft", False))
         self.draw.__enter__()
@@ -416,7 +417,7 @@ def glance(words):
         shot = home.run(words["file"]).in_film(words.get("focus")) if "file" in words else Shot(words["data"])
         end = words["from"]+words["seconds"]
         shot.data["duration"] = max(shot.data["duration"], end)
-        found = look(shot, words["aspect"], words["from"], end).get("found", [])
+        found = look(shot, words["aspect"], words["from"], end, fps=words["fps"], frames=words["frames"]).get("found", [])
     return found, home.sources()
 
 
