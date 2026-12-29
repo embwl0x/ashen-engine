@@ -488,9 +488,12 @@ class Stage:
             support = dict(zip(self.meshes, self.scene.objects)).get(drop["support"])
             if not isinstance(shape, str) or shape not in dynamics.RIGID:
                 raise Problem("drop", "Drop a "+", ".join(dynamics.RIGID))
+            if on is not None or self.inside is not None:
+                raise Problem("drop", 'Place the falling object in world coordinates, outside groups and without "on"')
             if not hasattr(support, "top_box"):
-                raise Problem("drop.support", 'First add s.floor() or a named, level box')
+                raise Problem("drop.support", 'First add s.floor() or a named, level box outside groups and without "on"')
             item = dict(shape=shape, position=pos, rotation=rot, scale=scale, drop=drop)
+            if pivot is not None: item["pivot"] = pivot
             from .pieces import times
             broken = times(None,breaks if breaks is not None else self.group_break,key)[2]
             path = dynamics.Drop(item, mesh, support.top_box, until=self.duration, broken=broken)

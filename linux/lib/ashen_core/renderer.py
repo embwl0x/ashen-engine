@@ -43,6 +43,7 @@ _spec = importlib.util.spec_from_file_location("ashen_core.metal_renderer", Path
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
 _Sun, _SHADOW_WORK, mirror = _metal._Sun, _metal._SHADOW_WORK, _metal._mirror
+shutter_moment = _metal.shutter_moment
 
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),

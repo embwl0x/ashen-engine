@@ -55,6 +55,7 @@
 #define ASHEN_SOLAR 0
 #endif
 #define ASHEN_GL 1
+#define ASHEN_PATHS 0
 
 // A lamp is a glowing capsule. A point has both ends in one place.
 struct CoreLamp {

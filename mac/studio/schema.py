@@ -409,8 +409,8 @@ FUR = either("Try fur, feathers, scales or false for bare skin",{"type":"boolean
 # What a coat's colours keep to, and what rises or hollows on the skin under it.
 MARK = record(dict(color=TINT,on=series(WORD,1),near=array(number(-100,100),4,4),face=XYZ,below=number(-100,100),spots=LENGTH_M,stripes=LENGTH_M,along=XYZ,
                    share=UNIT,soft=UNIT,cover=UNIT),"color")
-ON = either("A segment name such as fore, or several",WORD,series(WORD,1))
-FORM = record(dict(path=series(XYZ,1),radius=LENGTH_M,rise=number(-10,10),color=TINT,on=ON,flat=UNIT,hair=number(0,40),both={"type":"boolean"}),"path")
+SEGMENT_ON = either("A segment name such as fore, or several",WORD,series(WORD,1))
+FORM = record(dict(path=series(XYZ,1),radius=LENGTH_M,rise=number(-10,10),color=TINT,on=SEGMENT_ON,flat=UNIT,hair=number(0,40),both={"type":"boolean"}),"path")
 PLACE = either("A joint counted from 0, as in 2, or at, size, turn and like",{"type":"number"},record(dict(at={"type":"number"},size=LENGTH_M,turn={"type":"number"},like=WORD)))
 UNDER = {"type":"object","description":"What shows under the skin and at which joint, as in {\"knee\":2,\"cord\":2}. See describe under.",
          "additionalProperties":either("One place or a list of them",PLACE,series(PLACE,1))}

@@ -148,6 +148,16 @@ def lay(data, apart=()):
              *(v["focus"] for v in views if isinstance(v.get("focus"), str)),
              *(w for keys in tracks.values() for _, v in keys if isinstance(v, dict) for w in (v.get("around"), v.get("follow")) if isinstance(w, str))]
 
+    def attachments(item):
+        if not isinstance(item, dict): return
+        if isinstance(item.get("on"), str): named.append(item["on"])
+        for field in ("objects", "except"):
+            if isinstance(item.get(field), dict):
+                for part in item[field].values(): attachments(part)
+
+    for item in [*views, *data.get("lamps", {}).values(), *data.get("volumes", {}).values(), *data["objects"].values()]:
+        attachments(item)
+
     def track(kind, key, field, said):
         name = f"{kind}.{key}.{field}"
         out["tracks"][name], out["said"][name] = tracks[said], said

@@ -1261,7 +1261,7 @@ def traces(scene,names,objects,cache,shot,sample):
         elif shot and name in shot.data["objects"] and name not in shot.deeds: rows = steps(shot,name,now)
         prints = list(zip(getattr(o.mesh,"print_times",()),getattr(o.mesh,"prints",()))) if rows is None else [(t,p) for t,_,_,p in rows]
         if not prints: continue
-        if sample and (name in scene.riding or rows and shot and any(k.startswith(f"objects.{name}.") for k in shot.data.get("tracks",{}))):
+        if sample and (name in getattr(scene,"riding",()) or rows and shot and any(k.startswith(f"objects.{name}.") for k in shot.data.get("tracks",{}))):
             history = cache.setdefault(("foot",name),{})
             for t,p in prints:
                 if t not in history: history[t] = sample(t).parent(name) if rows is None else sample(t).origin(name)

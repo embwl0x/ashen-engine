@@ -827,7 +827,7 @@ class Shot:
             if still: return scene,self.lens(camera)
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
-                cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None),self,self.sample if self.joined or "layout" in self.data else None)
+                cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None),self,self.sample)
         if self.actions or self.drops or self.blows:
             from . import marks
             from .pieces import apply
