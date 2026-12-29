@@ -26,12 +26,14 @@ def fingers(limbs, palms):
     return result
 
 
-def prepare(skeleton, data, rows):
+def prepare(skeleton, data, rows, arm_rest=None):
     """Read artist-supplied rotations and flexion shapes on existing finger chains.
 
     Each curl key gives the local turns of three consecutive bones, in degrees.
     The signed rotation along a chosen axis drives the shape keys, including
     when a pose comes from IK or blended joint turns instead of a grip command.
+    An optional rest rotation per rigged arm gives a garment room at the
+    fingers. It applies in the shoulder parent frame, outside the hand keys.
     """
     controls, shapes = {}, []
     for names in skeleton.stance.get("photo_hands", {}).values():
@@ -59,6 +61,17 @@ def prepare(skeleton, data, rows):
             if any(k not in rows for _, k in channel["shapes"]):
                 raise ValueError(f"Missing a skin shape for {name}")
             shapes.append((index+joint, axis, stops, [rows[k] for _, k in channel["shapes"]]))
+    # Keep the imported photo pose and explicit IK targets independent of
+    # the small offset used when these arms hang at the figure's sides.
+    if arm_rest:
+        turns = skeleton.stance.get("turns", {})
+        for arm, digits in skeleton.stance.get("photo_hands", {}).items():
+            if arm not in turns or arm not in arm_rest or not all(d in controls for d in digits):
+                continue
+            offset = np.asarray(arm_rest[arm], float)
+            if offset.shape != (3,) or not np.isfinite(offset).all():
+                raise ValueError(f"Expected a finite rest rotation vector in degrees for {arm}")
+            turns[arm] = spin(offset) @ turns[arm]
     if controls:
         skeleton.stance["finger_keys"] = controls
     return shapes

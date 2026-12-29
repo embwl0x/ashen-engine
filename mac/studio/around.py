@@ -2379,8 +2379,9 @@ class Around(Skeleton):
         self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         hands = photo_hands.fingers(self.limbs, self.palms)
         if hands: self.stance["photo_hands"] = hands
-        curves = (o.get("does") or {}).get("finger_keys")
-        self.flexion = photo_hands.prepare(self, curves, self.face.rows) if hands and curves else ()
+        rig = o.get("does") or {}
+        curves = rig.get("finger_keys")
+        self.flexion = photo_hands.prepare(self, curves, self.face.rows, rig.get("arm_rest")) if hands and curves else ()
         self.ulnas = [i for i, limb in enumerate(self.limbs) if limb.kind == "ulna" and limb.on in hands]
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
