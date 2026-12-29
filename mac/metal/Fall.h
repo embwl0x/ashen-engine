@@ -30,6 +30,10 @@ typedef int int4 __attribute__((vector_size(16)));
 
 inline float dot3(float4 a,float4 b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
 
+inline float floorHeight(constant float4 *load,constant int4 *tick) {
+    return load[4][3]+load[0][2]*float(tick[1][2]);
+}
+
 // How far cloth is bent beyond what was pressed into it, which is given in micrometres.
 inline float4 bent(float4 d,int pressed) {
     float rest=float(pressed)*1.e-6f;
@@ -203,7 +207,7 @@ CALL fall(SHEET) {
         float len=sqrt(dot3(slide,slide)+1.e-16f);
         q-=slide*min(1.f,load[2][1]*(tick[2][0]<0 && tick[2][1] ? .1f : 1.f)*depth/len);
     }
-    q[2]=max(q[2],load[4][3]+load[0][2]*float(tick[1][2]));
+    q[2]=max(q[2],floorHeight(load,tick));
     q[3]=p[3];
     state[N+i]=q;
     state[2*n+N+i]=old;
@@ -244,19 +248,22 @@ CALL pull(SHEET) {
 }
 
 CALL sew(SHEET) {
-    int n=load[3][0], N=tick[0][1], many=0, limb=0, point=0;
-    int4 s=seam[i];
+    int n=load[3][0], N=tick[0][1], many=0;
+    int4 s=seam[i], limbs=s;
     float4 mean=load[0]*0.f;
     for (int j=0;j<4 && s[j]>=0;++j) {
         mean+=state[N+s[j]];
-        int on=beside[3*s[j]+2][3];
-        if (on) { limb=on; point=s[j]; }
+        // One point per limb. At the fork both trouser legs meet here.
+        limbs[j]=beside[3*s[j]+2][3];
+        for (int k=0;k<j;++k) if (limbs[k]==limbs[j]) limbs[k]=0;
         ++many;
     }
-    float4 q=mean/float(many);
+    float4 sewn=mean/float(many), q=sewn;
     // Test the sewn position. A thread pulled after contact can go through
     // the limb, especially where there is little flesh between it and bone.
-    if (limb) {
+    for (int l=0;l<many;++l) {
+        int limb=limbs[l], point=s[l];
+        if (!limb) continue;
         int m=load[3][1];
         float u=float(tick[1][2])/float(tick[1][3]);
         device const float4 *A=skin+2*m*tick[1][0], *B=skin+2*m*tick[1][1];
@@ -286,11 +293,14 @@ CALL sew(SHEET) {
                 push[3]=0;
                 q+=push;
                 d+=push;
-                for (int l=0;l<many;++l) state[4*n+s[l]]+=push;
             }
         }
     }
-    for (int j=0;j<many;++j) state[N+s[j]]=q;
+    q[2]=max(q[2],floorHeight(load,tick));
+    for (int j=0;j<many;++j) {
+        state[N+s[j]]=q;
+        state[4*n+s[j]]+=q-sewn;
+    }
 }
 
 CALL keep(SHEET) { film[int(load[3][0])*tick[0][2]+i]=state[tick[0][1]+i]; }

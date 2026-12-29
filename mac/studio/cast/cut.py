@@ -268,9 +268,10 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     if "gloves" in w: rgb[fingers[ids]],k[fingers[ids]] = pigment(w["gloves"]),-6
     add(points[ids],t,rgb,-ids-1,k,n=b.normals[ids])
 
-    def thin(every,*ends):
+    def thin(every,*ends,closed=False):
         """One thread in so many, with those at the ends of every stretch, so pieces still meet."""
-        return np.unique(np.concatenate([np.rint(np.linspace(a,b,max(2,round((b-a)/every)+1))).astype(int) for a,b in zip(ends,ends[1:])]))
+        least = 4 if closed else 2          # Three points round a tube and the first one again at the seam.
+        return np.unique(np.concatenate([np.rint(np.linspace(a,b,max(least,round((b-a)/every)+1))).astype(int) for a,b in zip(ends,ends[1:])]))
 
     def cut_panel(p,weft,warp,bone,q,a,pin,closed,seams=(),keep=None,origin=(0,0),layers=1):
         """A piece of cloth where it is put on, with the length of its threads along the rows and between them. layers says
@@ -287,7 +288,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         for edge in q.get("_hems",(0,-1)):
             far = np.pad(warp.mean(1).cumsum(),(1,0))
             layers = layers+(abs(far-far[edge])<q.get("hem",1.3))[:,None]
-        keep = keep or (lambda every:(thin(every,0,h-1),thin(every,0,l-1)))
+        keep = keep or (lambda every:(thin(every,0,h-1),thin(every,0,l-1,closed=closed)))
         picks = {every:keep(every) for every in weaves}
         y,x = (np.arange(k) for k in p.shape[:2])
         if j:
@@ -873,7 +874,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             layers[-6:] = 3
             layers[n+4:] += np.clip(1-np.arange(columns)*PITCH/(5*scale),0,1)
             cut_panel(p,weft,warp,None,dict(q,_limb=(bones,n*columns),_hems=(0,),_lining=True),np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins,
-                      lambda every:(thin(every,0,n-1,len(p)-1),thin(every,0,columns-1)),layers=layers)
+                      lambda every:(thin(every,0,n-1,len(p)-1),thin(every,0,columns-1,closed=True)),layers=layers)
             if j<3:
                 dye = q.get("color","color")
                 onto(p,np.arange(len(p)-6,len(p)),np.arange(columns),.14,dye,.05)
