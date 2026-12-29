@@ -13,7 +13,7 @@ from .clay import normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
 from .schema import PHYSIQUE, validate
-from .steps import WALK, RUN, between, ease, spin, tread
+from .steps import WALK, RUN, between, course, ease, spin, tread
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
               stocky=dict(bmi=33,muscle=.66,proportions=.34),toddler=dict(age=2))
@@ -373,22 +373,76 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
     return out
 
 
+def build_factors(q):
+    return np.clip([(q["age"]-48)/40,(13-q["age"])/11,(q["bmi"]-22)/18],0,1)
+
+
+def pace_at(scale,old,child,wide,travel,fast,tired):
+    stride = scale*travel*(1-.27*old-.13*child-.12*wide-.19*tired)
+    period = (1.05-.36*fast)*np.sqrt(scale/1.75)*(1+.18*old+.1*wide+.16*tired)
+    return stride,period
+
+
+def footprint(place,v,s,home,scale,child,wide):
+    here,facing = place(v)
+    return here+facing@(home+[s*(.04+.023*wide+.021*child)*scale,0,0]),facing[:,0]
+
+
+def strides(track,scale,old,child,wide):
+    """A keyed walk. Sample both the gait and the ground mark at each landing, even when seeking backwards."""
+    placed = any("to" in r or "heading" in r for r in track)
+    def key(r):
+        stride,period = pace_at(scale,old,child,wide,r.get("travel",0),r.get("run",0),r.get("tired",0))
+        return r["at"],r.get("period",period),0 if placed else r.get("_stride",stride),0 if placed else r.get("turn",0)
+    clock,when,walked = course(tuple(map(key,track)))
+    def place(v):
+        t = when(v)
+        if placed:
+            rows = goals(track,t)
+            return sum(w*np.asarray(r.get("to",(0,0,0))) for w,r in rows),rotate(z=sum(w*r.get("heading",0) for w,r in rows))
+        point,h = walked(t)
+        return point,rotate(z=h)
+    def going(v):
+        a,b = place(v-.5)[0],place(v+.5)[0]
+        run = sum(w*r.get("run",0) for w,r in goals(track,when(v)))
+        return WALK.to(RUN,run).at(np.linalg.norm(b-a)/(when(v+.5)-when(v-.5))/np.sqrt(scale/1.75))
+    return clock,when,place,going
+
+
+def timed_steps(track,q,seconds):
+    """Read the same prints for sound and ground as for the leg solve."""
+    if not isinstance(track,list) or not track: return
+    track = [intention(r) for r in track]
+    if any("route" in r for r in track) or not any(r.keys() & {"to","heading","turn","travel"} for r in track): return
+    old,child,wide = build_factors(q)
+    scale = q["height"]*.01
+    clock,when,place,going = strides(track,scale,old,child,wide)
+    previous = {}
+    for i in range(int(2*clock(seconds))+1):
+        p = i*.5
+        suffix,s = SIDE[i%2]
+        t = when(p)
+        if t>seconds or any("foot"+suffix in r for _,r in goals(track,t)): continue
+        gait = going(p)
+        point = footprint(place,p+gait.over,s,np.zeros(3),scale,child,wide)[0]
+        if s not in previous:
+            previous[s] = footprint(place,p-1+going(p-1).over,s,np.zeros(3),scale,child,wide)[0]
+        if np.linalg.norm(point-previous[s])>.01*scale:
+            yield float(t),s,1 if gait.duty<.5 else .8,point
+        previous[s] = point
+
+
 def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     from .person import hinge, soft_min
     from .locomotion import plan_route
     j,q = b.joints,b.who
     def get(k,base=0): return sum(w*np.asarray(r.get(k,base)) for w,r in rows)
-    old,child,wide = np.clip([(q["age"]-48)/40,(13-q["age"])/11,(q["bmi"]-22)/18],0,1)
+    old,child,wide = build_factors(q)
     scale = q["height"]*.01
     tired,fast = get("tired"),get("run")
-    stride = get("_stride",scale*get("travel",.72 if walk else 0)*(1-.27*old-.13*child-.12*wide-.19*tired))
-    period = get("period",(1.05-.36*fast)*np.sqrt(scale/1.75)*(1+.18*old+.1*wide+.16*tired))
+    stride,period = pace_at(scale,old,child,wide,get("travel",.72 if walk else 0),fast,tired)
+    stride,period = get("_stride",stride),get("period",period)
     if period<=0: raise ValueError("Give a positive period in seconds, such as 1.05")
-    phase = u if walk else u/period
-    length = abs(stride)
-    step = 2*np.pi*phase
-    pace = min(1,abs(stride)/(.5*scale))
-    tilt,swing = np.sin(step),np.cos(step-.28)
     origin = get("to",[0.,0.,0.]).astype(float)
     heading = get("heading")
     route = next((r["route"] for _,r in rows if "route" in r),None)
@@ -398,23 +452,31 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         heading += path.heading
     direct,deed = rows[0][1].get("_step"),rows[0][1].get("_path")
     path = direct or deed or path
-    if path:
-        tilt,swing,pace = path.weight,path.swing,path.activity
-        period,length = path.seconds,path.stride*scale/1750
-    timed = not deed and isinstance(track,list) and any("to" in r or "heading" in r for r in track)
+    timed = not (path or walk) and isinstance(track,list) and any(
+        r.keys() & {"to","heading","turn","travel","_stride","period","run"} for r in track)
     rate = get("turn")
-    def place(v,start=origin):
-        if timed:
-            key = goals(track,v*period)
-            return sum(w*np.asarray(r.get("to",(0,0,0))) for w,r in key),rotate(z=sum(w*r.get("heading",0) for w,r in key))
-        h = v*period*rate
-        mid = rotate(z=heading+.5*h)
-        return start-mid[:,1]*(stride*v*np.sinc(h/360)),rotate(z=heading+h)
-    origin,world = place(phase if not walk else 0)
+    phase = u if walk else u/period
+    length = abs(stride)
+    pace = min(1,length/(.5*scale))
     if timed:
+        clock,when,place,going = strides(track,scale,old,child,wide)
+        phase = clock(u)
         before,after = place(phase-.5),place(phase+.5)
         length = np.linalg.norm(after[0]-before[0])
         pace = min(1,length/(.5*scale)+np.linalg.norm(after[1]-before[1]))
+        period = when(phase+.5)-when(phase-.5)
+    else:
+        def place(v,start=origin):
+            h = v*period*rate
+            mid = rotate(z=heading+.5*h)
+            return start-mid[:,1]*(stride*v*np.sinc(h/360)),rotate(z=heading+h)
+    origin,world = place(phase if not walk else 0)
+    if path:
+        tilt,swing,pace = path.weight,path.swing,path.activity
+        period,length = path.seconds,path.stride*scale/1750
+        if deed: deed.support = {}
+    step = 2*np.pi*phase
+    if not path: tilt,swing = np.sin(step),np.cos(step-.28)
     dance = np.sin(2*np.pi*u*get("beat",1))*get("sway")
     lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
     # A body sways at rest only as far as both feet share its weight.
@@ -485,12 +547,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
                     azimuth = -np.sign(azimuth)*limit*(1-2*ease(np.pi,limit,abs(azimuth)))
             pitch,yaw = np.clip(np.degrees([np.arctan2(-d[2],np.linalg.norm(d[:2])),azimuth]),[-46,-105],[52,105])
             R[bone] = rotate(share*pitch,0,share*yaw)@R[bone]
-    legs,rounds = [],[]
-    def going(p):
-        """The gait p rounds into the way, as fast as the body goes there."""
-        a,b = place(p-.5)[0],place(p+.5)[0]
-        run = sum(w*r.get("run",0) for w,r in goals(track,p*period))
-        return WALK.to(RUN,run).at(np.linalg.norm(b-a)/period/np.sqrt(scale/1.75))
+    legs,rounds,pinned = [],[],[]
     gait = path.gait if path else going(phase) if timed else WALK.to(RUN,fast).at(length/period/np.sqrt(scale/1.75))
     # Stiff old joints and a sore leg bend the knee less, tired ones and a load more.
     size = 1-.25*old+.4*tired+.6*get("load")
@@ -500,9 +557,14 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         hip,knee,heel,ball = (j[a+suffix] for a in ("thigh","calf","foot","ball"))
         v = (path.rounds[s or 1] if path and gait else phase+lag)%1
         # A foot keeps the gait it landed with, and takes on the next one as it swings there.
-        n = phase+lag-v
+        n = np.floor(phase+lag)
         here,there = (going(n+i-lag) for i in (0,1)) if timed else (gait or WALK,)*2
-        pitch,lift,f,_ = tread(here.to(there,ease(here.duty,1,v)) if timed else here,v,scale,old)
+        pitch,lift,f,_ = tread(here,v,scale,old)
+        if timed:
+            # Keep the take-off time of the planted foot while changing to the new landing.
+            mix = ease(here.duty,1,v)
+            pitch += mix*(there.roll(v)*(1-.28*old)-pitch)
+            v = gait.at_phase(v,here.duty)
         pitch *= pace
         lift *= pace
         width = (.068-.028*pace+.023*wide+.021*child)*scale
@@ -513,22 +575,21 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
             lift = 0
         elif rate or timed:
             # Sample the path when the hips pass over each footprint, even mid-turn.
-            def anchor(v):
-                here,facing = place(v)
-                return here+facing@(home+[s*(.04+.023*wide+.021*child)*scale,0,0]),facing[:,0]
-            previous,next_ = anchor(n-lag+here.over),anchor(n+1-lag+there.over)
+            previous,next_ = (footprint(place,v,s,home,scale,child,wide) for v in (n-lag+here.over,n+1-lag+there.over))
             spot = (1-f)*previous[0]+f*next_[0]
             way = world.T@((1-f)*previous[1]+f*next_[1])
             angle = 4*s+np.degrees(np.arctan2(way[1],way[0]))
         else: spot = origin+world@(home+[s*width,stride*(v-here.over-f),0])
-        if any("foot"+suffix in r for _,r in rows):
+        fixed = any("foot"+suffix in r for _,r in rows)
+        if deed: deed.support[suffix] = deed.feet[s or 1][-1]
+        pinned.append(fixed)
+        if fixed:
             pitch = lift = 0
             spot = get("foot"+suffix,spot)
             if deed:
                 # This pose owns its footprints. The balance solve and the deed report use the same support.
-                at,angle,_,_ = deed.feet[s or 1]
-                on = abs(spot[2]-origin[2]-at[2]*scale/1750)<.001
-                deed.feet[s or 1] = at,angle,0,on
+                floor = at[2]*scale/1750 if deed.move.rise else 0.
+                deed.support[suffix] = abs(spot[2]-origin[2]-floor)<.001
         at = world.T@(spot-origin)
         yaw = rotate(z=angle)
         floor = 0.
@@ -539,24 +600,29 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
                 a,c,d,e = ground.heights(spot[:2]+r*np.array([[1,0],[-1,0],[0,1],[0,-1]]))
             else: a,c,d,e = ground(x+r,y),ground(x-r,y),ground(x,y+r),ground(x,y-r)
             grade,floor = [(a-c)/(2*r),(d-e)/(2*r)],(a+c+d+e)/4
-            yaw = world.T@frame([-grade[0],-grade[1],1],world[:,0])@yaw
+            yaw = world.T@frame([-grade[0],-grade[1],1],world@yaw[:,0])
         toe = max(0,pitch)+min(0,pitch+34)
         F = yaw@rotate(-pitch)
         sole = b.soles[suffix]
-        pivot = np.array([0,.021*scale if pitch>0 else ball[1]-heel[1],-heel[2]])
-        tip = np.array([0,sole[:,1].min()-heel[1],-heel[2]])
-        target = at+yaw@(tip+rotate(-min(0,toe))@(pivot-tip))-F@pivot
+        # Fix the heel, then the ball joint, then the toe. The joint lies above the sole.
+        if pitch>0:
+            target = at+(yaw-F)@[0,.021*scale,-heel[2]]
+        else:
+            tip = np.array([0,sole[:,1].min()-heel[1],-heel[2]])
+            target = at+yaw@tip+(yaw@rotate(-toe))@(ball-heel-tip)-F@(ball-heel)
+        # Seat the rolled sole vertically without moving the print along the slope.
+        toes = yaw@rotate(-toe)
         if ground:
-            # Seat the whole sole on the grade. A stair may rise under the toes.
             local = (sole-heel)@F.T
             ahead = sole[:,1]<ball[1]
-            local[ahead] = (sole[ahead]-ball)@(yaw@rotate(-toe)).T+F@(ball-heel)
+            local[ahead] = (sole[ahead]-ball)@toes.T+F@(ball-heel)
             xy = ((local+target)@world.T+origin)[:,:2]
-            target[2] = spot[2]-origin[2]+lift+(np.max(ground.heights(xy)-local[:,2]) if hasattr(ground,"heights") else max(ground(x,y)-z for (x,y),z in zip(xy,local[:,2])))
+            height = (np.max(ground.heights(xy)-local[:,2]) if hasattr(ground,"heights")
+                      else max(ground(x,y)-z for (x,y),z in zip(xy,local[:,2])))
         else:
             base = (sole-heel)@F[2]
-            toes = (sole-ball)@(yaw@rotate(-toe))[2]+F[2]@(ball-heel)
-            target[2] = at[2]+lift-np.where(sole[:,1]<ball[1],toes,base).min()
+            height = -np.where(sole[:,1]<ball[1],(sole-ball)@toes[2]+F[2]@(ball-heel),base).min()
+        target[2] = at[2]+lift+height
         a,c = np.linalg.norm(knee-hip),np.linalg.norm(heel-knee)
         delta = target-j["pelvis"]-R["pelvis"]@(hip-j["pelvis"])-shift
         legs.append([suffix,s,hip,knee,heel,F,pitch-toe,delta,a,c])
@@ -565,12 +631,13 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     if near:
         v,up,flat,long,rest,size = np.array(rounds).T
         ride,roll,rise = gait.ride(v,up,flat,long,rest,length,period,size,get("gravity",9.81))
-        for leg,more,up in zip(legs,near*roll,near*rise):
-            # Roll the foot further over its ball, and lift it for what that does not give.
+        for leg,more,up,fixed in zip(legs,near*roll,near*rise,pinned):
+            if fixed: continue
+            # Roll about the actual ball joint. Only a released foot may rise freely.
             back = leg[4]-j["ball"+leg[0]]
             angle = min(15.,np.degrees(more/max((leg[5]@back)[1],.03*scale)))
             foot = leg[5]@rotate(angle)
-            leg[7] += [*((foot-leg[5])@back)[:2],more+up]
+            leg[7] += (foot-leg[5])@back+[0,0,up]
             leg[5],leg[6] = foot,leg[6]-angle
     room = [d[2]+np.sqrt(max(0,(a+c)**2-d[:2]@d[:2])) for *_,d,a,c in legs]
     dz = room[0]
@@ -740,14 +807,15 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     # For a held pose, bring the weighted centre back inside the supporting soles.
     standing = deed and path.move.kind in ("wait","hold") and "_air" not in rows[0][1] and any(
         "foot"+k in r for _,r in rows for k,_ in SIDE) and all(np.array_equal(r["to"],track[0]["to"]) for r in track)
-    if adjust is None and not (pace or seat or path and not standing or turn or walk or timed or ground) and any(rows[0][1]):
+    conflict = any(k=="pelvis" or k=="Root" or k.startswith(("thigh_","calf_","foot_","ball_")) for k in turn)
+    if adjust is None and not (pace or seat or path and not standing or turn and (not standing or conflict) or walk or timed or ground) and any(rows[0][1]):
         at = dict(zip(bones,(M@rest[:,:,None])[:,:,0]+T))
         centre = .204*at["pelvis"]+.33*at["spine_03"]+.08*at["head"]
         for suffix,_ in SIDE:
             centre += sum(w*at[name+suffix] for name,w in (("thigh",.05),("calf",.064),("foot",.033),("lowerarm",.027),("hand",.019)))
         feet = np.array([world.T@at["foot"+suffix] for suffix in b.legs])
         if standing:
-            support = feet[[deed.feet[s or 1][-1] for s,_,_ in b.legs.values()],:2]
+            support = feet[[deed.support[k] for k in b.legs],:2]
             if not len(support): return M,T
         else: support = feet[feet[:,2]<feet[:,2].min()+.02,:2]
         xy = (world.T@centre)[:2]
@@ -1111,7 +1179,7 @@ def walkers(people):
             foot = rot(-pitch,0,4*s)
             ankle = j[:,8+i]
             pivot = np.stack((np.zeros(count),np.where(pitch>0,.021*scale,-.082*scale),-ankle[:,2]),1)
-            goal = pivot-apply(foot,pivot)
+            goal = apply(rotate(z=4*s)-foot,pivot)
             goal[:,0] += s*(.04+.023*wide+.021*child)*scale
             goal[:,1] += stride*(passed-f)
             goal[:,2] += ankle[:,2]+lift
@@ -1128,9 +1196,9 @@ def walkers(people):
         room = []
         for leg,more,up in zip(legs,roll,rise):
             a,c,foot,goal = leg
-            ball = np.stack((0*a,-.082*scale,-j[:,8,2]),1)
+            ball = np.stack((0*a,-.082*scale,-j[:,8+len(room),2]),1)
             leg[2] = foot@rot(np.minimum(15,np.degrees(more/np.maximum(-apply(foot,ball)[:,1],.03*scale))))
-            leg[3] = goal+apply(foot-leg[2],ball)*[1,1,0]+(more+up)[:,None]*[0,0,1]
+            leg[3] = goal+apply(foot-leg[2],ball)+up[:,None]*[0,0,1]
             d = leg[3]-j[:,1]-shift-apply(M[:,1],j[:,3+len(room)]-j[:,1])
             room.append(d[:,2]+np.sqrt(np.maximum(0,(a+c)**2-(d[:,:2]**2).sum(1))))
         shift[:,2] = soft_min(ride,soft_min(*room,.002)-.0005,.002)

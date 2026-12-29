@@ -1137,6 +1137,11 @@ def traces(scene,names,objects,cache,shot,sample):
     """The route up to this shutter. A footprint stays where the foot landed."""
     marks,tracks = [],[]
     for name,o in zip(names,objects):
+        if walked:=getattr(o.mesh,"walked",None):
+            from .body import timed_steps
+            steps = [(t,p) for t,_,_,p in timed_steps(*walked)]
+            if sample and name in scene.riding: marks.extend(p for t,q in steps for p in sample(t).origin(name).point(q))
+            else: marks.extend(o.position+o.transform@p for _,p in steps)
         prints = getattr(o.mesh,"prints",())
         if prints and sample and name in scene.riding:
             history = cache.setdefault(("foot",name),{})

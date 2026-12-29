@@ -652,7 +652,10 @@ class Stage:
             self.check.moves(goal)
         seat = self._seat(name)
         lens = seat in self.faces
-        mesh = later(self.past(name or self.unnamed()),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
+        key = name or self.unnamed()
+        if self.recording and isinstance(goal,list):
+            self.data["objects"][key] = dict(shape="measured",position=pos,rotation=(0,0,heading),physique=physique,goal=goal)
+        mesh = later(self.past(key),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name,on=on)
         one.face_key = seat
         one.joint_axes = {k:one.transform@v for k,v in mesh.frames.items()}
@@ -697,9 +700,14 @@ class Stage:
                 lens = eye,getattr(self,"pixels",1080),camera.fov
                 if self.view is self.opening and key not in held and not (on or self.inside): self.unaimed.append((key,pos))
                 else: lens = hold(held,key,lens[0],lens[2],lens[1])
+            actor = name or self.unnamed()
             props = dict(zip(self.meshes,self.scene.objects))
             if self.before==seat: raise Felt(props,pos,heading,settings)
-            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
+            if self.recording and "rig" not in settings:
+                from copy import copy
+                self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
+                self.deed_props[actor] = {k:copy(v) for k,v in props.items()}
+            mesh = acted(self.past(actor),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
                          (self.script,seat) if self.script else None)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
@@ -1397,7 +1405,7 @@ class Script:
         stage.recording,stage.past = True,lambda name: None
         stage.data = dict(self.data, objects={})
         stage.drops = dynamics.Drops(stage.data)
-        stage.sculptures, stage.figures, stage.headings = {}, {}, {}
+        stage.sculptures, stage.figures, stage.headings, stage.deed_props = {}, {}, {}, {}
         with redirect_stdout(sys.stderr):
             self.play(stage, 0)
         stage.hang()

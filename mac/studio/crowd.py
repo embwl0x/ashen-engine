@@ -352,7 +352,7 @@ class Crowd:
                 w = who["dressed"]
                 beat_,period,step = paces[styles[style],move]
                 # They step as fast as they go, to a twentieth of a second, so that many share a loop.
-                if rate and step and not w.get("moves"): period = round(20*step/rate)/20
+                if rate and step and not w.get("moves"): period = round(20*step/rate)/20 or step/rate
                 frames = players.Loop(styles[style],move,(beat_,period,step))
                 period,step = frames.period,frames.step
                 if step:
