@@ -2501,11 +2501,12 @@ class Around(Skeleton):
         if (piece == 4).any(): W[piece == 4] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]      # glasses
         return b.bind(p, W, loose=loose, fall=fall, own=apart_)
 
-    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None):
-        """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures."""
+    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None, hangs=True):
+        """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures.
+        A look that only wants its joints or the camera needs nothing that hangs, and says `hangs=False`."""
         if face and not self.face: raise Problem("face", "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
         moving = do or life or carry or wind is not None or isinstance(pose, (list, tuple))
-        if self.loose and moving: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
+        if self.loose and moving and hangs: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
         broad = {}; acts, turns = self.face(face, t, self.limbs, lambda l: (lambda i: R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]])(self.named[l.name])) if face else ((), {})
         if turns: R, T = self.faced(R, T, turns)
@@ -2520,7 +2521,8 @@ class Around(Skeleton):
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         B = self.told(t, R, T, late, swell, air, life)
         for b, v in broad.items(): B[b, 13, 1:] = v
-        if self.drape: B = np.concatenate((B, self.drape.told(self.drape.at(t, do, pose, life, heading, wind, carry) if moving or pose else self.drape.lies(R, T))))
+        if self.drape and not hangs: B = np.concatenate((B, np.repeat(B[self.start[trunk]][None], self.drape.many, 0)))
+        elif self.drape: B = np.concatenate((B, self.drape.told(self.drape.at(t, do, pose, life, heading, wind, carry) if moving or pose else self.drape.lies(R, T))))
         B = np.concatenate((B, told(*(a[len(R):] for a in self.loosened(R, T))))); B[len(B)-len(self.hips):, 13, 0] = swell[[b for b, *_ in self.hips]]
         out = Bent(self.rest, self.flesh, B, self.some); out.kept = len(B); out.amounts = acts; out.lean = self.lean and (self.lean, R, T); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
