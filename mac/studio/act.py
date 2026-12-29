@@ -302,7 +302,8 @@ def sewn(key,style,color):
     if "bun" in style: style.update(bun=[0,8,168,5.2],volume=1.28,hairline=-.8,sweep=.55,part=.32)
     own = "hair" not in q
     h = q["hair"] = restyled(restyled(None,q.get("hair",style)),opts.get("hair"))
-    if locks and h.get("length",8) and not any(h.get(k) for k in HOLDS): h.update(length=10+38*locks,ponytail=[0,10,160])
+    loose = isinstance(opts.get("hair"),dict) and opts["hair"].get("tie",1) is None
+    if locks and h.get("length",8) and not loose and not any(h.get(k) for k in HOLDS): h.update(length=10+38*locks,ponytail=[0,10,160])
     if own: h["density"] = 1.65*h.get("density",1)
     q.setdefault("skin",opts.get("skin","#b0866c"))
     q.setdefault("male",b.who["sex"])

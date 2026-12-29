@@ -322,6 +322,7 @@ def styled(value, notice=None):
     if isinstance(value, str): return dict(color=value) if value.startswith("#") and len(value) == 7 else read(value, notice)
     q = {ALIKE.get(k, k): v for k, v in value.items() if k != "like"}
     base = styled(value.get("like"), notice)
+    if q.get("tie", 1) is None: base = {k: v for k, v in base.items() if k not in HOLDS}
     q = {**base, **q}
     if q.get("tie"): q["tie"] = tie_fields(q["tie"])
     if isinstance(f := q.get("fringe"), str): q["fringe"] = read(f if f.endswith(("fringe", "bangs")) else f+" fringe").get("fringe", False)

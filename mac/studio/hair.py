@@ -517,7 +517,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         rows.append((p,w,np.zeros(len(p),int),dye*q.get("tone",1)))
     if grown:                                                              # which gets the rest
         room = int(max(POINTS/K-sum(len(p) for p,*_ in rows),.5*POINTS/K))
-        r,n,edge = rooted(mesh,h,o,seed,min(count or 90000,room) if not j else 3600 if j<2 else 2600)
+        r,n,edge = rooted(mesh,h,o,seed,int(min(count or 90000,room if not j else 3600 if j<2 else 2600)))
         cut,ropes,fringe,bare = plan(h,head,r,edge,inner,seed)
         if bare.any():
             r,n,edge = r[~bare],n[~bare],edge[~bare]

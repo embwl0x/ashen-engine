@@ -410,16 +410,24 @@ def _rows(item):
     return getattr(item, "rows", None) if ids is None else ids
 
 
-def _close(height, *moments):
+def _close(size, *moments):
     """The pieces with a finer cut that are seen large enough for it, at either end of an exposure, so that both ends take the same."""
-    near = set()
+    near, (width, height) = set(), size
     for scene, camera in moments:
+        view = None
         for i, item in enumerate(scene.objects):
             for j, (at, dots, _) in getattr(item.mesh, "closer", {}).items():
+                if view is None:
+                    view = np.asarray(camera.matrix(width/height), float)
+                    ahead, off = view[3, :3], view[:2, :3] @ view[3, :3]
+                    wide = np.linalg.norm(view[:2, :3]-off[:, None]*ahead, axis=1)                    # half the picture for a metre at a depth of one
+                    corner = 1/np.sqrt(1+(((1+abs(off))/wide)**2).sum())
                 M = item.records[:, :12].reshape(-1, 3, 4) if hasattr(item, "records") else np.column_stack((item.transform, item.position))[None]
-                size = np.linalg.norm(M[:, :, 2], axis=1)
-                far = np.linalg.norm(M[:, :, :3] @ at+M[:, :, 3]-camera.eye, axis=1)-.42*size          # the nearest of it is before its middle
-                if (height*size > 2*np.tan(np.radians(camera.fov/2))*dots*far).any(): near.add((getattr(item, "known_as", None) or i, j))
+                grown = np.linalg.norm(M[:, :, 2], axis=1)*np.linalg.norm(getattr(item.mesh, "turned", {}).get(j, (np.eye(3),))[0][:, 2])
+                p = M[:, :, :3] @ at+M[:, :, 3]
+                # What is in the picture lies no less deep than its corner. Whoever stands behind the lens may still be seen in a mirror.
+                deep = np.maximum(p @ ahead+view[3, 3], np.linalg.norm(p-camera.eye, axis=1)*corner)-.42*grown      # the nearest of it is before its middle
+                if (height/2*wide[1]*grown > dots*deep).any(): near.add((getattr(item, "known_as", None) or i, j))
     return near
 
 
@@ -430,7 +438,7 @@ def _pieces(scene, near=(), known=None):
     whole = [(i, item) for i, item in enumerate(scene.objects) if getattr(item.mesh, "pieces", None)]
     if not whole: return scene
     known, objects = {} if known is None else known, list(scene.objects)
-    finer = {(i, j): cut for i, item in whole for j, (*_, cut) in getattr(item.mesh, "closer", {}).items() if (getattr(item, "known_as", None) or i, j) in near}
+    finer = {(i, j): cut for i, item in whole if id(item) not in known for j, (*_, cut) in getattr(item.mesh, "closer", {}).items() if (getattr(item, "known_as", None) or i, j) in near}
     finer = dict(zip(finer, crew.several(list(finer.values()))))
     for i, item in whole:
         if id(item) not in known:
@@ -832,7 +840,7 @@ class Renderer:
         # Only immutable Studio geometry gets a token. Any moving pose,
         # material change or sun direction change invalidates reuse.
         stamp = getattr(scene,"_static_token",None)
-        near = _close(self._internal[1],(scene,camera))
+        near = _close(self._internal,(scene,camera))
         key = (stamp,shadows,tuple(scene.sun.direction),near)
         if stamp is not None and self._geometry_key == key:
             return self._packed
@@ -1009,7 +1017,7 @@ class Renderer:
         return parts
 
     def _pair(self, first, last, a, b, shadows, plane, motion=False):
-        known, near = {}, _close(self._internal[1], (first, a), (last, b))
+        known, near = {}, _close(self._internal, (first, a), (last, b))
         first, last = _pieces(first, near, known), _pieces(last, near, known)
         starts, ends = list(first.objects), list(last.objects)
         if motion:
