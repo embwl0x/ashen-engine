@@ -46,7 +46,7 @@ COLLAR = (.33, 32., 34.)                           # degrees the collarbone lift
 SWAY, BREATH = .0035, (.24, .5)                     # metres a standing body wanders, and breaths a second with the degrees the chest rises
 OWN = .28                                          # how much bigger or smaller than most a person dances, as the spread of a logarithm. Measured between takes: quartiles at .7 and 1.5
 SPLIT = 1.25                                       # how far apart two standing feet get at most, in parts of the leg. Sensible.
-OFTEN = (.05, .16)                                 # how much a repeat differs: beats, and share of its size. Measured between two repeats: .10 [.05-.20] and .37 [.15-.69], of which this is the careful half
+OFTEN = (.05, .16)                                 # how much a repeat differs: beats, and share of its size. The knees keep the count closer. Measured between two repeats: .10 [.05-.20] and .37 [.15-.69], of which this is the careful half
 
 FEET, HANDS, SIDES = ("left", "right"), ("left_hand", "right_hand"), np.array([1., -1.])
 PARTS = ("pelvis", "low_back", "back", "chest", "neck", "head", *(s+q for q in ("_collar", "_arm", "_forearm", "_hand", "_thigh", "_shin", "_foot", "_toes") for s in FEET))
@@ -88,10 +88,15 @@ def bent(a, c, first, second, pole):
     along = (first**2-second**2+d*d)/(2*d); return a+way*along+unit(pole-dot(pole, way)*way)*np.sqrt(np.maximum(first**2-along**2, 0)), a+way*d
 
 
-def swung(a, b, u):
-    """From one direction to another along the arc, as a limb goes. Straight opposites go round the front."""
-    b = unit(b-1e-3*np.array([0, 1., 0])*(dot(a, b) < -.99999))
-    q = np.arccos(np.clip(dot(a, b), -1, 1)); s = np.maximum(np.sin(q), 1e-6); near = q < 1e-3; return unit(np.where(near, a*(1-u)+b*u, (a*np.sin((1-u)*q)+b*np.sin(u*q))/s))
+def swung(a, b, u, by):
+    """From one direction to another along the arc, as a limb goes. The more they are opposites the more it goes round `by`."""
+    def arc(a, b): q = np.arccos(np.clip(dot(a, b), -1, 1)); return unit(np.where(q < 1e-3, a*(1-u)+b*u, a*np.sin((1-u)*q)+b*np.sin(u*q)))
+    half = unit(a+b+by*((1-dot(a, b))/2)**2); return arc(arc(a, half), arc(half, b))
+
+
+def carried(v, a, b):
+    """A direction square to a, turned along as a turns to b by the smallest way."""
+    return v-(a+b)*dot(b, v)/np.maximum(1+dot(a, b), .1)
 
 
 def sooner(u, seconds):
@@ -160,7 +165,7 @@ class Score:
         for i, p in enumerate(phrases):
             beat = p.get("beat", 1.); free = p.get("free", 1.); rng = np.random.default_rng((seed, 8, round(1000*(p.get("start", 0.)+900))))
             for k in p["keys"]:
-                late, wide = np.clip(rng.normal(0, 1, 2), -2, 2)*free*OFTEN; keys.append(dict({n: v for n, v in k.items() if own(i, n, p.get("start", 0.)+k["at"]*beat)}, by=i, at=p.get("start", 0.)+k["at"]*beat+late*min(beat, .5), wide=1+wide, much=much**free, hold=k.get("hold", 0)*beat, beat=beat, base=None if p.get("place") is None and p.get("facing") is None else tuple(float(q) for q in (*((0, 0) if p.get("place") is None else p["place"]), p.get("facing") or 0.))))
+                late, wide = np.clip(rng.normal(0, 1, 2), -2, 2)*free*OFTEN; keys.append(dict({n: v for n, v in k.items() if own(i, n, p.get("start", 0.)+k["at"]*beat)}, by=i, at=p.get("start", 0.)+k["at"]*beat+late*min(beat, .5)*(.4 if "low" in k else 1), wide=1+wide, much=much**free, hold=k.get("hold", 0)*beat, beat=beat, base=None if p.get("place") is None and p.get("facing") is None else tuple(float(q) for q in (*((0, 0) if p.get("place") is None else p["place"]), p.get("facing") or 0.))))
         keys.sort(key=lambda k: k["at"]); self.first, self.last = (keys[0]["at"], max(k["at"]+k["hold"] for k in keys)) if keys else (0., 0.)
         self.rows = rows = {n: [] for n in ("low", "hips", "chest", "head", "shoulders", "way", "look", "seat", "sit", "rest", "weight", *HANDS, *(h+q for h in HANDS for q in ("_on", "_palm", "_along", "_elbow", "_fingers")))}
         home = [np.array([s*body.wide, 0.]) for s in SIDES]; feet, weights, seats, way = ([], []), [], [], np.zeros(3); base = keys[0]["base"] or (0., 0., 0.) if keys else (0., 0., 0.); of_base = base; here = np.array(base, float); of_whom = {}; self.start = here; self.begin = [(*spot(here, q), here[2]+body.out*s, 0.) for q, s in zip(home, SIDES)]
@@ -260,6 +265,10 @@ class Move(Cast):
     def __init__(self, body, phrases, seed=0, until=None, loop=None): super().__init__([body], [phrases], [seed], until, loop); self.contacts = self.contacts[0]
 
     def at(self, t): return {k: v[0] for k, v in super().at(t).items()}
+
+    def soon(self, t, around=.35):
+        """How far each hand has something to do, seen over the time before and after. So an arm leaves its swing before it sets out and takes it up again after."""
+        x = np.linspace(-1, 1, 15); i = np.clip(np.round((t+x*around-self.begin)*self.rate).astype(int), 0, len(self.t)-1); u = np.clip(self.told["on"][0, i]/.35, 0, 1); w = 1+np.cos(np.pi*x); return (w[:, None]*u*u*(3-2*u)).sum(0)/w.sum()
 
 
 class Laid:
@@ -427,13 +436,15 @@ class Laid:
             lift = np.zeros(aim.shape[:2]); fore = np.zeros_like(lift); shrug = self.shrug[..., i]
             for _ in range(2):
                 q = lift+16*shrug; f = fore; turn = C @ turned(s*f, -s*q, 0.); joint = root+go(turn, np.stack(np.broadcast_arrays(s*(B["collar"]-.012*B["height"]), .004*B["height"], .0), -1))
-                way = aim-joint; far = np.linalg.norm(way, axis=-1, keepdims=True); full = .992*reach; near = far-soft(far-full, .02*reach); near = .30*reach+soft(near-.30*reach, .02*reach); want = joint+way/far*near; l = go(np.swapaxes(C, -1, -2), way/far); o = s*l[..., :1]
+                way = aim-joint; far = np.linalg.norm(way, axis=-1, keepdims=True); full = .992*reach; near = far-soft(far-full, .02*reach); near = .42*reach+soft(near-.42*reach, .03*reach); want = joint+way/far*near; l = go(np.swapaxes(C, -1, -2), way/far); o = s*l[..., :1]
                 pole = np.stack((0*o[..., 0], -l[..., 2], l[..., 1]), -1)+np.array([s*.42, 0, 0])*(1-np.maximum(o, 0))+np.abs(o)**1.5*np.array([0, .35, -.95]); pole = go(C, pole)
-                r = np.radians(swivel)[..., None]*s; w = way/far; pole = pole-dot(pole, w)*w; pole = unit(pole); pole = pole*np.cos(r)-cross(w, pole)*np.sin(r); elbow, wrist = bent(joint, want, la, lb, pole); up, low = (swung(a, b, on) for a, b in zip(ways, (unit(elbow-joint), unit(wrist-elbow)))); elbow = joint+up*la; wrist = elbow+low*lb
+                r = np.radians(swivel)[..., None]*s; w = way/far; pole = pole-dot(pole, w)*w; pole = unit(pole); pole = pole*np.cos(r)-cross(w, pole)*np.sin(r); elbow, wrist = bent(joint, want, la, lb, pole); held = unit(wrist-elbow); front = go(C, np.array([s*.55, -.82, .15])); up, low = (swung(a, b, on, front) for a, b in zip(ways, (unit(elbow-joint), held))); elbow = joint+up*la; wrist = elbow+low*lb
                 d = go(np.swapaxes(C, -1, -2), unit(elbow-joint)); tall = np.degrees(np.arccos(np.clip(-d[..., 2], -1, 1))); lift = COLLAR[2]*np.tanh(COLLAR[0]*soft(tall-COLLAR[1], 8.)/COLLAR[2])*(.35+.65*np.sqrt(np.clip(1-np.minimum(d[..., 1], 0)**2, 0, 1))); fore = -14*np.clip(-d[..., 1], -.4, 1)
-            pole = unit(pole)*on+C[..., 1]*(1-on); U = framed(up, pole); W = framed(low, pole); self.place |= {side+"_collar": root, side+"_arm": joint, side+"_forearm": elbow, side+"_hand": wrist}; self.frame |= {side+"_collar": turn, side+"_arm": U, side+"_forearm": W}
+            pole = unit(pole); H = framed(held, pole); U = framed(up, pole*on+carried(C[..., 1], -C[..., 2], up)*(1-on)); W = framed(low, carried(U[..., 1], up, low)); self.place |= {side+"_collar": root, side+"_arm": joint, side+"_forearm": elbow, side+"_hand": wrist}; self.frame |= {side+"_collar": turn, side+"_arm": U, side+"_forearm": W}
             tail = lagged(low, HAND["hz"]*1.3, .5); aimed = go(C, long[..., :3]); d = unit(low+(tail-low)*HAND["flop"]); d = unit(d*(1-long[..., 3:]*on)+aimed*on); d = unit(d+low*np.maximum(0, .25-dot(d, low)))
-            rest = W[..., 0]*-s*np.cos(.45)+W[..., 1]*np.sin(.45); n = unit(rest-dot(rest, d)*d); e = s*cross(d, n); to = unit(go(C, flat[..., :3])+1e-9); clear = gaussian_filter1d(np.minimum(1, 1.8*(1-dot(to, d)**2)**2), 5, axis=1); roll = np.arctan2(dot(to, e), dot(to, n)); roll = ((roll+MIDWAY+np.pi) % (2*np.pi)-MIDWAY-np.pi)*clear*flat[..., 3:]*on; clear = gaussian_filter1d(clear, 4, axis=1); roll = roll*clear+gaussian_filter1d(roll, 8, axis=1)*(1-clear); n = n*np.cos(roll)+e*np.sin(roll); x = -s*n; z = -d; self.frame[side+"_hand"] = np.stack((x, cross(z, x), z), -1)
+            def palms(W, d): rest = W[..., 0]*-s*np.cos(.45)+W[..., 1]*np.sin(.45); n = unit(rest-dot(rest, d)*d); return n, s*cross(d, n)
+            # What the palm has to turn is seen from where the hand is held, and stays so while it comes and goes.
+            hand = unit(held*(1-long[..., 3:])+aimed*long[..., 3:]); hand = unit(hand+held*np.maximum(0, .25-dot(hand, held))); n, e = palms(H, hand); to = unit(go(C, flat[..., :3])+1e-9); clear = gaussian_filter1d(np.minimum(1, 1.8*(1-dot(to, hand)**2)**2), 5, axis=1); roll = np.arctan2(dot(to, e), dot(to, n)); roll = ((roll+MIDWAY+np.pi) % (2*np.pi)-MIDWAY-np.pi)*clear*flat[..., 3:]*on; clear = gaussian_filter1d(clear, 4, axis=1); roll = roll*clear+gaussian_filter1d(roll, 8, axis=1)*(1-clear); n, e = palms(W, d); n = n*np.cos(roll)+e*np.sin(roll); x = -s*n; z = -d; self.frame[side+"_hand"] = np.stack((x, cross(z, x), z), -1)
             self.curl[side] = lagged(self.track(h+"_fingers", np.full(5, .28), (.22, 0)).read(t)+self.idle[..., 8+i, None]*.03, 5., .7, 1); inner = go(np.swapaxes(W, -1, -2), n); self.palm[side] = np.degrees(np.arctan2(inner[..., 1], -s*inner[..., 0])); self.on[side] = on[..., 0]
 
     # 6. where the weight of all parts lies ------------------------------------------

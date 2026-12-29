@@ -1114,11 +1114,16 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 point = place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)
                 planted.append((start+time,point))
                 if landings is not None: landings.append((float(start+time),leg,gain,point))
+        if "play" in row and not route and seat is None:
+            for time,leg,gain,foot in led.landings(b,row,end-start,seed):
+                if start+time>t: break
+                planted.append((start+time,place+facing@foot))
+                if landings is not None: landings.append((float(start+time),leg,gain,planted[-1][1]))
         if source and beats: d["beats"] = beats = contacts(beats,props)
         if t<=end or i==len(rows)-1: break
         before = grip,target,d
         if "play" in row:
-            way,turned = led.deed(b,row,end-start,end-start,seed)[1]["home"]
+            way,turned = led.deed(b,row,end-start,end-start,seed,not route and seat is None)[1]["home"]
             place = place+facing@[*way,0]
             heading += turned
         if beats: place = np.asarray(beats[-1].get("to",place))
@@ -1203,6 +1208,11 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
         place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if grip: P,M,spec = grip.site
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
+    if "play" in row:
+        phrase = led.deed(b,row,t-start,end-start,seed,not route and seat is None)
+        way,turned = phrase[1]["home"]
+        place,heading = place+facing@[*way,0],heading+turned
+        facing = rotate(z=heading)
     carry = place+facing@carrying
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
@@ -1249,9 +1259,8 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
     base["lean"] += brace*(13-16*val("carry"))
     if "play" in row:
-        base["_led"] = led.deed(b,row,t-start,end-start,seed)
-        way,turned = base["_led"][1]["home"]
-        base.update(to=base["to"]+facing@[*way,0],heading=heading+turned)
+        base["_led"] = phrase
+        if route: base["_route"] = True
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2

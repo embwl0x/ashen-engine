@@ -110,8 +110,8 @@ def clap(times=6):
 
 def cheer(long=2.4, each=.42):
     """Both arms up, and the whole body bounces under them. Sensible, not measured."""
-    n = max(2, round((long-.9)/each/2)); up = lambda s: {h: dict(to=[k*(.34+.10*s), -.12, .80+.08*s], palm=[-.2*k, -1, 0], along=[.25*k, 0, 1], fingers=.75, elbow=8) for h, k in (("left_hand", 1), ("right_hand", -1))}
-    return [dict(at=.45, **up(0), look=dict(up=8), chest=dict(lean=-6), shoulders=.4)]+[k for i in range(n) for k in (dict(at=.45+each*(2*i+1), **up(-.8), low=.045), dict(at=.45+each*(2*i+2), **up(1), low=0, chest=dict(lean=-7, turn=5*(-1)**i)))]+[dict(at=.55+2*each*n, left_hand=None, right_hand=None, look={}, chest={}, low=0, shoulders=0)]
+    n = max(2, round((long-1.07)/each/2)); up = lambda s, **how: {h: dict(to=[k*(.34+.10*s), -.12, .80+.08*s], palm=[-.2*k, -1, 0], along=[.25*k, 0, 1], fingers=.75, elbow=8, **how) for h, k in (("left_hand", 1), ("right_hand", -1))}
+    return [dict(at=.62, **up(0, time=.62), look=dict(up=8), chest=dict(lean=-6), shoulders=.4)]+[k for i in range(n) for k in (dict(at=.62+each*(2*i+1), **up(-.8), low=.045), dict(at=.62+each*(2*i+2), **up(1), low=0, chest=dict(lean=-7, turn=5*(-1)**i)))]+[dict(at=.72+2*each*n, left_hand=None, right_hand=None, look={}, chest={}, low=0, shoulders=0)]
 
 
 def talk(long=6., seed=0):
@@ -182,9 +182,9 @@ def loose(arms, swing, big=1., counts=8):
     return out
 
 
-def pulse(low, dip, counts=8, late=.15, nod=8., tip=5.):
-    """The knees go down on every count and come up between. The head answers late, and tips over every other time."""
-    return [q for i in range(counts) for q in (dict(at=i+1+late, low=low+dip), dict(at=i+1+late+.1, head=dict(nod=nod, side=tip*(-1)**i)), dict(at=i+1.62, low=low), dict(at=i+1.72, head=dict(nod=-.4*nod, side=.2*tip*(-1)**i)))]
+def pulse(low, dip, lands, counts=8, nod=8., tip=5.):
+    """The knees go down on every count and come up between. After a landing they are lowest a little later, where no foot lands they are the count. The head answers late, and tips over every other time."""
+    return [q for i in range(counts) for late in [.15*(i+1 in lands)] for q in (dict(at=i+1+late, low=low+dip), dict(at=i+1.25, head=dict(nod=nod, side=tip*(-1)**i)), dict(at=i+1.62, low=low), dict(at=i+1.72, head=dict(nod=-.4*nod, side=.2*tip*(-1)**i)))]
 
 
 def grown(keys, big):
@@ -196,7 +196,7 @@ def grown(keys, big):
     return [{n: much(n, v) for n, v in k.items()} for k in keys]
 
 
-def dance(half, other, arms, arms_other, low, dip, big, nod=8., tip=5., swing=1.): return grown(half+later(other, 4)+pulse(low, dip*big**.5, nod=nod, tip=tip), big)+loose(arms+later(arms_other, 4), swing, big)
+def dance(half, other, arms, arms_other, low, dip, big, nod=8., tip=5., swing=1.): steps = half+later(other, 4); return grown(steps+pulse(low, dip*big**.5, {k["at"] for k in steps for f in ("left", "right") if f in k and not k[f].get("up")}, nod=nod, tip=tip), big)+loose(arms+later(arms_other, 4), swing, big)
 
 
 def sway(big=1.):
@@ -216,7 +216,7 @@ def salsa(big=1.):
     """Ahead on one, back home on three, behind on five. The hips go out over the foot that has the weight."""
     hip = lambda s: dict(x=.06*s, turn=-13*s, side=-2*s)
     half = [dict(at=1, left=dict(to=[.02, -.44]), weight=.97, hips=hip(1), chest=dict(turn=2, side=1, lean=11)), dict(at=2, right=dict(to=[0, .04], by="ball"), weight=.03, hips=hip(-1), chest=dict(turn=-2, side=-2, lean=-2)), dict(at=3, left={}, weight=.95, hips=hip(1), chest=dict(turn=1, side=2, lean=7)), dict(at=4, weight=.86, hips=hip(1.3), chest=dict(turn=-2, side=4, lean=1))]
-    back = mirror([dict(half[0], left=dict(to=[.02, .42]), chest=dict(turn=-3, side=2, lean=3)), dict(half[1], right=dict(to=[0, -.04]), chest=dict(turn=3, side=-3, lean=8)), *half[2:]]); one = [*hands(1, (.27, .04, .08), (.24, .12, .27)), *hands(2.2, (.24, .14, .26), (.32, -.02, .06)), *hands(3.5, (.54, .16, .16), (.29, .10, .24))]; two = [*hands(1, (.24, .12, .27), (.27, .04, .08)), *hands(2.2, (.36, .52, .22), (.28, .06, .18)), *hands(3.7, HOME, (.26, .10, .24))]
+    back = mirror([dict(half[0], left=dict(to=[.02, .42]), chest=dict(turn=-3, side=2, lean=3)), dict(half[1], right=dict(to=[0, -.04]), chest=dict(turn=3, side=-3, lean=8)), *half[2:]]); one = [*hands(1, (.27, .04, .08), (.24, .12, .27)), *hands(2.2, (.24, .14, .26), (.32, -.02, .06)), *hands(3.5, (.54, .16, .16), (.29, .10, .24))]; two = [*hands(1, (.24, .12, .27), (.27, .04, .08)), *hands(2.2, (.42, .48, .36), (.28, .06, .18)), *hands(3.7, HOME, (.26, .10, .24))]
     return dance(half, back, one, two, .022, .036, big, 5, 3, 1.6)
 
 

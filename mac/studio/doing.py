@@ -20,7 +20,7 @@ def often(pace, off): return lambda long: max(1, round((long-off)/pace))
 # A word: how its phrase fills some seconds, and the fewest it takes. One that is shorter than that is done faster.
 WORDS = dict(
     idle=(lambda long, seed: phrases.rest(long, seed), 1.), wave=(lambda long, seed: phrases.wave(max(.6, long-1.13)), 2.05), small_wave=(lambda long, seed: phrases.small_wave(max(.5, long-.76)), 1.45),
-    cheer=(lambda long, seed: phrases.cheer(long), 1.9), point=(lambda long, seed: phrases.point(hold=max(.2, long-1.3)), 1.5), beckon=(lambda long, seed: phrases.beckon(often(.55, 1.2)(long)), 1.8),
+    cheer=(lambda long, seed: phrases.cheer(long), 2.1), point=(lambda long, seed: phrases.point(hold=max(.2, long-1.3)), 1.5), beckon=(lambda long, seed: phrases.beckon(often(.55, 1.2)(long)), 1.8),
     shrug=(lambda long, seed: [q for i in range(max(1, int(long/4))) for q in phrases.later(phrases.shrug(), 4*i)], 1.3), clap=(lambda long, seed: phrases.clap(often(.356, .95)(long)), 1.7), talk=(phrases.talk, 2.6),
     look=(phrases.look, 1.6), nod=(lambda long, seed: phrases.nod(max(1, int(long/.9))), 1.3), bow=(lambda long, seed: phrases.bow(max(.2, long-2.)), 2.2), hop=(lambda long, seed: phrases.hop(max(1, int(long/.95+.2))), 1.), reach=(lambda long, seed: phrases.reach(hold=max(.1, long-1.7)), 1.8))
 PACE = dict(nod=.9, hop=.475)                      # seconds a beat has in those of them that count beats
@@ -45,7 +45,7 @@ def done(word, a, b, end, seed=0, bpm=None, beat=None, by=None, seat=None, side=
     if word == "rise": up, back = seat or (.54, .36); return dict(keep, keys=phrases.later(seated(up, back), -3)+phrases.later(phrases.rise(), .1), beat=1. if b is None else min(1., long/1.5))
     make, least = WORDS[word]; pace = min(1., long/least); beats = PACE.get(word); keys = make(long/pace if not (bpm and beats) else long*bpm/60*beats, seed)
     if beats: keep["beat"] = 60/bpm if bpm else beats*pace; keep["start"] = a_ if beat is None else beat+np.ceil((a_-beat)/keep["beat"])*keep["beat"]
-    elif bpm: each = dict(cheer=.42, clap=.356)[word]; keep["beat"] = 60/bpm/each; first = max(a_, 0.) if beat is None else beat; keep["start"] = a_+((first-a_)/keep["beat"]-dict(cheer=.45, clap=.61)[word]) % each*keep["beat"]; keys = make(long/keep["beat"], seed)
+    elif bpm: each = dict(cheer=.42, clap=.356)[word]; keep["beat"] = 60/bpm/each; first = max(a_, 0.) if beat is None else beat; keep["start"] = a_+((first-a_)/keep["beat"]-dict(cheer=.62, clap=.61)[word]) % each*keep["beat"]; keys = make(long/keep["beat"], seed)
     else: keep["beat"] = pace
     return dict(keep, keys=keys if side == "right" else phrases.mirror(keys))
 
@@ -74,9 +74,26 @@ def laid(body, told, seed, until, loop=None):
     q = json.loads(body); return weight.Move(weight.Body(q.pop("height"), q.pop("sex", "woman"), **q), json.loads(told), seed, until, loop)
 
 
-def moment(body, plays, t, seed=0, loop=None):
-    """What a body does at second t. `plays(end)` gives its phrases laid out until some second, which does not change what came before."""
-    end = loop or AFTER*np.ceil((max(t, 0)+4)/AFTER); return laid(body, json.dumps(plays(end), default=lambda v: v.tolist()), seed, end, loop).at(t)
+@lru_cache(256)
+def said(words, end, seed):
+    """Words with what `done` takes of them, as the phrases of one person who is idle in between."""
+    return written([*(done(word, a, b, end, seed, **dict(how)) for word, a, b, how in words if a is None or a <= end+2), done("idle", None, None, end, seed)])
+
+
+def written(phrases): return json.dumps(phrases, default=lambda v: v.tolist())
+
+
+def until(t): return AFTER*np.ceil((max(t, 0)+4)/AFTER)      # what comes later does not change what came before
+
+
+def landings(body, words, long, seed=0):
+    """Where the feet come down up to second `long`, which is 1 for the left, how hard and where, seen from where it all began. Those it stands on from the start did not land."""
+    end = until(long); return [(c["begin"], 1 if c["part"] == "left" else -1, c["strength"], np.array(c["place"], float)) for c in laid(body, said(words, end, seed), seed, end).contacts if c["part"] in weight.FEET and 0 < c["begin"] < long]
+
+
+def moment(body, words, t, seed=0):
+    """What a body does at second t, told some words as `said` takes them."""
+    end = until(t); move = laid(body, said(words, end, seed), seed, end); return dict(move.at(t), soon=move.soon(t), down=[any(c["part"] == f and c["begin"] <= t < c["end"] for c in move.contacts) for f in weight.FEET])
 
 
 def measures(height, **sizes): return json.dumps(dict(height=round(float(height), 5), **{k: v if isinstance(v, str) else round(float(v), 5) for k, v in sizes.items()}))
@@ -87,9 +104,16 @@ def back(low, top):
     own = [weight.SIZE[k] for k in ("low_back", "back", "chest")]; return dict(zip(("low_back", "back", "chest"), (q/sum(own)*(top-low) for q in own)))
 
 
-def twist(R, along):
-    """How far R turns about a direction, in degrees."""
-    v = np.array([R[2, 1]-R[1, 2], R[0, 2]-R[2, 0], R[1, 0]-R[0, 1]]); return float(np.degrees(2*np.arctan2(v @ along, 1+np.trace(R)+1e-12)))
+def align(a, b):
+    """The smallest turn that takes direction a to direction b, as a matrix."""
+    a, b = a/np.sqrt(a @ a), b/np.sqrt(b @ b); c = float(a @ b); x, y, z = a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]
+    if c < -.999999: v = np.array([0, 1., 0]) if abs(a[1]) < .9 else np.array([1., 0, 0]); v = v-a*(v @ a); v /= np.sqrt(v @ v); return 2*np.outer(v, v)-np.eye(3)
+    k = 1/(1+c); return np.array([[1-k*(y*y+z*z), k*x*y-z, k*x*z+y], [k*x*y+z, 1-k*(x*x+z*z), k*y*z-x], [k*x*z-y, k*y*z+x, 1-k*(x*x+y*y)]])
+
+
+def twist(R, along, near=0.):
+    """How far R turns about a direction, in degrees. Of the turns that come to the same it is the one `near` what is known."""
+    v = np.array([R[2, 1]-R[1, 2], R[0, 2]-R[2, 0], R[1, 0]-R[0, 1]]); much = float(np.degrees(2*np.arctan2(v @ along, 1+np.trace(R)+1e-12))); return much+360*round((near-much)/360)
 
 
 def left(phrase, leg):
