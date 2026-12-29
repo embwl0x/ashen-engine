@@ -14,6 +14,7 @@ from ashen_core import Renderer
 from . import clay
 from .body import GOALS, SIDE, body, goals
 from .later import Later
+from .joins import anchored
 from .crew import every, once
 from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
@@ -851,11 +852,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
             if "carry" in tail or any("grasp" in beat for beat in beats):
                 held = name if tail.get("carry") else None
             if tail.get("offer"):
-                obj.position,obj.moved = np.asarray(row["meet"])-M@spec["hold"],True
+                obj.position,obj.moved = anchored(np.asarray(row["meet"]),M,spec["hold"]),True
             if tail.get("swing"):
                 pivot = M@spec["hinge"]
                 D = rotate(z=tail["swing"])
-                obj.position,obj.transform,obj.moved = P+pivot-D@pivot,D@M,True
+                obj.position,obj.transform,obj.moved = anchored(P+pivot,D,pivot),D@M,True
         if path:
             path = path.moves[-1]
             if row.get("transport") and name: obj.position,obj.moved = P+facing@(path.origin*size*.001),True
@@ -954,9 +955,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
         if not name: raise ValueError("Give a thing to reach for, as in drink from the cup")
         def bind(eyes,R,chest,active):
             scale = np.linalg.norm(M,axis=0)
-            pivot = M@spec["hinge"]
+            pivot = M@spec["hinge" if val("swing") else "hold"]
             D = rotate(z=val("swing"))@facing@rotate(val("tilt"))@facing.T
-            at = P+pivot-D@pivot if val("swing") else P+M@spec["hold"]-D@M@spec["hold"]
+            at = anchored(P+pivot,D,pivot)
             lip = eyes+R@[0,-.092*size,-.068*size]
             rim = M@spec["opening"]+facing[:,1]*spec["rim"]*scale[1]
             at += val("sip")*(lip-D@rim-at)
@@ -1025,7 +1026,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
     raised = val("lift") or row.get("rungs") or "flight" in row and 0<elapsed<air
     deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
     if notice: deed["read_as"] = notice
-    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted
+    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,base["to"])
 
 
 def bar(center,radius,axes,points):
@@ -1033,7 +1034,7 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
-def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,still=False):
+def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,origin_frame,still=False):
     """The body and the clothes of somebody whose bones stand already."""
     if still: return bones
     b,(dress,*_) = once(player,key),once(costume,key,style,color)
@@ -1074,10 +1075,12 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
         if mesh.pieces: whole.pieces = [*mesh.pieces,Figure(*liquid.parts[1])]
         mesh = whole
     mesh.joints = p.joints|getattr(mesh,"marks",{})|dict(eyes=eyes)
+    mesh.frames = dict(zip(p.joints,p.frames),eyes=p.frames[list(p.joints).index("head")])
     for k,s in SIDE:
         sole = b.feet & (b.points[:,0]*s>0)
         for label,sign in (("heel",1),("toe",-1)):
             edge = np.flatnonzero(sole & ((b.points[:,1]-b.joints[("foot" if sign>0 else "ball")+k][1])*sign>0))
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
+    mesh.origin_frame = origin_frame
     mesh.deed,mesh.prints,mesh.grasps = deed,planted,report
     return mesh

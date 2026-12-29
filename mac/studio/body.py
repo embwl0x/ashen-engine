@@ -1814,7 +1814,7 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0),check
         near = np.linalg.norm(eye-np.vstack([r["p"] for r in parts.values()])@world.T,axis=1).min()
         px = float(2**(np.round(2*np.log2(2*max(.02,near)*np.tan(np.radians(fov*.5))/pixels))/2))
     return Later((once,hide,text,color,detail,px),partial(coated,np.concatenate((M,shift[:,:,None]),2).astype("f4")),
-                 joints=joints,grasps={},deed=dict(start=start,end=end,planted=planted))
+                 origin_frame=(world,origin),joints=joints,frames=dict(zip(parts,M[edges])),grasps={},deed=dict(start=start,end=end,planted=planted))
 
 
 def coated(bones,cut):
