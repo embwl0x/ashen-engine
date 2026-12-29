@@ -283,6 +283,11 @@ inline float3 coreAlbedoAt(const device CoreObject &o, uint i) {
     if ((o.finish.z == -21.f || o.finish.z == -11.f) && base.x < 0.f) {
         uint rgb = uint(o.data[uint(-base.x-1.f)]);
         float3 dye = float3(rgb >> 16, (rgb >> 8) & 255u, rgb & 255u)/255.f;
+        if (base.x == -4.f && base.z < 0.f) { // skin showing through thin hair
+            uint bits = uint(-base.z);
+            float3 skin = float3(bits >> 16, (bits >> 8) & 255u, bits & 255u)/255.f;
+            return dye*dye*base.y + skin*skin;
+        }
         return dye*dye*base.y;
     }
     return base;

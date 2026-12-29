@@ -360,7 +360,7 @@ def combed_at(w,m,points,v,panels,skull,joints,home,reach,j):
 def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
-    from ..hair import loose_length
+    from ..hair import dyed, loose_length
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
     def when(g): return 0 if "legs" in g else 1+(g.get("opening",0)>=2.5) if "length" in g else 3 if "wound" in g or g.get("folds") else 2
     hoods = [g for g in w["wear"] if "hood" in g and "length" not in g]
@@ -1547,7 +1547,9 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     if combed and hair is not None and head>=2:
         # Far away the hair is part of the figure. Everybody with this cut shares it and brings a dye.
         c = hair.surface[:,:3]
-        if "ink" not in w["hair"]: c = np.column_stack((np.full(len(c),-4),c.mean(1),0*c[:,0]))
+        showing = .62*hair.bare*pigment(skin["color"])
+        c = c*(1-hair.bare)
+        c = dyed(c.mean(1),showing) if "ink" not in w["hair"] else c+showing
         portrait(hair.positions*100,hair.corners.reshape(-1,3),c,skull,-3,hair.surface[:,3:5],hair.normals)
         v = np.vstack((v,rows[-1].astype("f4")))
 

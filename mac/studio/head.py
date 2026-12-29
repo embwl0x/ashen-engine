@@ -465,15 +465,16 @@ def face(w,m,j,add,portrait=False,fine=True):
     b,_,tris,_ = kit()
     p = shape(w,m)
     acting = any(k in w for k in ("feel","speech","mouth","together"))
-    if j>1 and not acting:
-        # Nobody that far off is asked what the face does, so it keeps one look of its own, with the eyes open.
-        p += motion(w,p,(2-.81*w["seed"])%(3.18+.31*(w["seed"]%6)))
     # Cut the hat and comb for this vault.
     vault = p[:11248]-[0,0,human.EYES]
     cap = vault[(vault[:,2]>2)&(abs(b[:11248,0])<7.64)]
     m.update(width=np.ptp(cap[:,0])/14.6,depth=np.ptp(cap[:,1])/18.6,forehead=cap[:,2].max()/10.8,slope=1)
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
     m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
+    if j>1 and not acting:
+        # Nobody that far off is asked what the face does, so it keeps one look of its own, with the eyes open.
+        # What is worn was measured before, for it is one size from near and far.
+        p += motion(w,p,(2-.81*w["seed"])%(3.18+.31*(w["seed"]%6)))
     hair,skin = w["hair"],w["skin"]
     far = j>1
     take,t = cut(j,not far and (acting or portrait))
@@ -492,19 +493,13 @@ def face(w,m,j,add,portrait=False,fine=True):
         edge = growth.line(p[take]-[0,0,human.EYES],dict(hair,_ears=ears(p)))
         # As dark as hair is thick there, and without the steps of a skull's few points.
         cover = growth.edged(edge)[0]*(z>-8)
-        if not far: cover = growth.eased(cover[:,None],t,2)[:,0]
-        cover = shade = cover*min(.96 if j or hair.get("fringe") else .86,hair.get("density",1))
-        roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         if far:
-            # At street distance the scalp carries the body of the cut, strands its outline.
-            roots = .54*np.array(hair["tone"])
-            lift = growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
-            if (trim:=growth.clearance(w)) is not None:
-                # The brim can suppress the added volume, never dent the skull.
-                scalp = p[take]
-                allowed = growth.under(scalp+lift,trim)-scalp
-                lift = np.clip(allowed,np.minimum(lift,0),np.maximum(lift,0))
-            p[take] += lift
+            # The comb grows from this same vault. Only colour the roots here.
+            shade = cover*min(.96,hair.get("density",1))
+            roots = .65*np.array(hair["tone"]) if "ink" in hair else 0.
+        else:
+            shade = growth.eased(cover[:,None],t,2)[:,0]*min(.96 if j or hair.get("fringe") else .86,hair.get("density",1))
+            roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         rgb += (roots-rgb)*shade[:,None]
         roofed = shade[:,None]
     length,moustache = hair.get("beard",0),hair.get("moustache")
@@ -581,7 +576,11 @@ def face(w,m,j,add,portrait=False,fine=True):
         n[eye] = growth.norm(p[take[eye]]-p[pole]-[0,1.21,0])
         at = np.searchsorted(take,own)
         rgb,n = mean@rgb,growth.norm(mean@n)
-        if "ink" not in hair and hair.get("length",8): rgb[(own<11248)&(mean@cover>.5)] = [-4,.54,0]     # the crowd dyes it per person
+        if "ink" not in hair and hair.get("length",8):
+            cover = mean@roofed[:,0]
+            # Only plain colours can mix with the body below the nape.
+            scalp = (own<11248)&(cover>0)&(p[own,2]-.32*p[own,1]>human.EYES-8.5)
+            rgb[scalp] = growth.dyed(.65*cover[scalp],rgb[scalp])
         add(p[own],t,rgb,(False,[136,147,151],[1,2,2]),kind[at],uv[at],n)
         if length or moustache: own = np.r_[own,whiskers(normals)].astype(int)
         return Play(w,p,own) if acting else None

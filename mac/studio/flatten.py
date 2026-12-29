@@ -71,6 +71,10 @@ def dressed(out, surface, records):
     for i in range(4):
         use = surface[:,0] == -1-i
         out[:,use] = dyes[:,i:i+1]**2*surface[use,1,None]
+    thin = (surface[:,0]==-4)&(surface[:,2]<0)
+    if thin.any():
+        skin = ((-surface[thin,2,None].astype("i4") >> [16,8,0]) & 255)/255
+        out[:,thin] += skin**2
 
 
 def _figure(surface):
