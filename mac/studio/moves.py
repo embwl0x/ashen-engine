@@ -17,7 +17,7 @@ from .steps import AMBLE, RUN, SKATE, TROT, UP, WALK, Leg, Path, between, ease, 
 I = np.eye(3)
 TIMES = {"skate": (4, 1.7, 0.)}      # what keeps time by itself: how many beats one round takes, how many seconds that is and when in it the first beat falls
 LIMBS = {"wave": "arm", "small_wave": "arm", "cheer": "arm", "point": "arm", "beckon": "arm", "talk": "arm", "clap": "arms", "shrug": "arms", "look": "head", "nod": "head", "bow": "head", "sit": "two", "rise": "two", "dance": "legs", **dict.fromkeys(doing.DANCES, "two"), "sway": "", "hop": "", "idle": ""}      # what a word needs
-FEET = {"sit", "rise", "hop", "turn", "dance", *doing.DANCES}
+FEET = {"sit", "rise", "hop", "dance", *doing.DANCES}
 GENTLE = .4                 # how much of what a person's trunk does one does that has other legs than two. Sensible.
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 SPEED, ARMS = (MOVE["anyOf"][1]["properties"][k] for k in ("speed", "arms"))
@@ -321,8 +321,7 @@ class Mover:
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
         walks, faces, asked, slides, skated, told, turn, high, rolls, core, on = [], [], [], [], [], [], {}, 0., None, None, 1.
-        do = listed(do); still = not any(q.get("move") in ("walk", "run", "skate") for q in do) and all(q.get("by") is not None and "from" in q and "to" in q for q in do if q.get("move") == "turn") and len(self.legs) == 2 and heading is None
-        for item in do:
+        for item in listed(do):
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
             if name not in self.able: raise ValueError(f"This figure cannot {name!r}. It can "+", ".join(self.able))
             if b <= a: raise ValueError(f"{name} ends at {b} but starts at {a}. Put `to` after `from`")
@@ -331,8 +330,7 @@ class Mover:
             if "arms" in item: validate(item["arms"], ARMS, "arms")
             if "speed" in item: validate(item["speed"], SPEED, "speed")      # Python is held to what JSON is
             own = timed(item, t)
-            if name == "turn" and not still: faces.append((a, b, item.get("by")))
-            elif name == "turn": told.append(item)
+            if name == "turn": faces.append((a, b, item.get("by")))
             elif name in ("walk", "run"): walks.append((a, b, float(name == "run")))
             elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); skated.append((a, b, item))
             elif name in LIMBS: told.append(item)
@@ -362,8 +360,9 @@ class Mover:
         lost = next((f"{k} of {n}" for n, q in put.items() for k in ("fingers", "elbow", "toes", "sole", "knee") if k in q and not np.any(q[k])), None)
         if lost: raise ValueError(f"{lost} is a direction such as [0, -1, 0]. [0, 0, 0] points nowhere")
         if set(put)-known: raise ValueError(f"Only {', '.join(sorted(known))} can be put somewhere, not {', '.join(sorted(set(put)-known))}. Give other joints three turns in degrees")
-        hips = hips @ rotate(*mine.get("turn", (0, 0, 0))).astype(float); turn[self.trunk] = hips @ turn.get(self.trunk, I); size = self.long if self.walkers else self.f.height*.5; body = (self.right*shift[0]+self.ahead*shift[1]+UP*(shift[2]+high))*size+self.place(mine.get("move", (0, 0, 0)))
+        hips = hips @ rotate(*mine.get("turn", (0, 0, 0))).astype(float); turn[self.trunk] = hips @ turn.get(self.trunk, I); size = self.long if self.walkers else self.f.height*.5; body = (self.right*shift[0]+self.ahead*shift[1]+UP*(shift[2]+high))*size
         if core: self.takes(turn, core, on); body, high = self.rides(turn, core, body, high*size, on), high+max(0., min(core["at"][s+"_foot"][2] for s in ("left", "right"))-self.leg_low)/size
+        if "move" in mine: body += self.place(mine["move"])
         if not self.walkers: self.holds(turn, core, body, 0.) if core else None; return turn, body, face
         self.stand(turn, path, t, body, high*size, go, put, skates, shift[2]*size, core, on); world, true = path.read(t, path.world, path.true); xy, h = core["home"] if core else (np.zeros(2), 0.); h = h*(1-on); near = next((q for x, q in reversed(core["gone"]) if x <= t), np.zeros(2)) if core else xy
         if core: self.holds(turn, core, body, on)
