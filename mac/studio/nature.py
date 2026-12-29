@@ -83,23 +83,24 @@ _XYZ = {"type": "array", "items": _NUM, "minItems": 3, "maxItems": 3}
 _XY = {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 2}
 VOLUME_SPEC = {"type": "object", "properties": {
     "like": {"type": "string"}, "kind": {"type": "string"}, "pos": _XYZ, "position": _XYZ,
-    "size": {"anyOf": [_POS, _XYZ]}, "radius": _POS, "height": _POS, "density": _POS,
-    "sigma": _POS, "heat": _POS, "spread": _POS, "color": _COL, "flow": _XYZ,
+    "size": {"anyOf": [_POS, _XYZ]}, "radius": dict(_POS,units="m"), "height": dict(_POS,units="m"), "density": _POS,
+    "sigma": _POS, "heat": _POS, "spread": _POS, "color": _COL, "flow": dict(_XYZ,units="m/s"),
     "scatter": {"type": "number", "minimum": 0, "maximum": .95}, "wisp": _POS, "hug": _POS,
     "soot": _POS, "lip": _POS, "drop": _POS, "slab": {"type": "boolean"},
     "power": _POS, "fire_color": _COL, "seed": {"type": "integer", "minimum": 0},
 }, "additionalProperties": False, "description": "GPU volume (campfire, fire, inferno, smoke, chimney, steam, dust, fog, falls or custom fields)."}
 WATER_SPEC = {"anyOf": [{"type": "string"}, {"type": "object", "properties": {
-    "like": {"type": "string"}, "kind": {"type": "string"}, "z": _NUM, "waves": _POS, "chop": _POS,
-    "gravity": _POS, "shore": _NUM, "slope": _POS, "width": _POS, "flow": _XY,
-    "wakes": {"type": "array", "items": {"type": "array", "items": _NUM, "minItems": 4, "maxItems": 4}},
-    "ripples": {"type": "array", "items": {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 4}},
+    "like": {"type": "string"}, "kind": {"type": "string"}, "z": dict(_NUM,default=0,units="m"),
+    "waves": dict(_POS,units="m or multiplier",description="Height from wind. Multiplies a named preset except sea. Minimum drawn .005 m."), "chop": _POS,
+    "gravity": _POS, "shore": _NUM, "slope": _POS, "width": dict(_POS,units="m"), "flow": dict(_XY,units="m/s"),
+    "wakes": {"type":"array","units":"m, m/s","description":"Boat wakes [x,y,vx,vy]. Eight wakes and ripples combined. Speed must exceed .05 m/s.", "items": {"type": "array", "items": _NUM, "minItems": 4, "maxItems": 4}},
+    "ripples": {"type":"array","units":"m, s","description":"[x,y] with optional start second and amplitude. Eight wakes and ripples combined.", "items": {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 4}},
     "color": _COL, "roughness": {"type": "number", "minimum": 0, "maximum": 1},
     "metallic": {"type": "number", "minimum": 0, "maximum": 1}, "foam": _POS, "clarity": _POS,
 }, "additionalProperties": False}], "description": "GPU water (calm, lake, sea, storm, shore, river or custom liquid/wave fields)."}
 WEATHER_SPEC = {"anyOf": [{"type": "string"}, {"type": "object", "properties": {
     "like": {"type": "string"}, "kind": {"type": "string"}, "amount": _POS, "fall": _POS, "size": _POS,
-    "streak": _POS, "flutter": _POS, "velocity": _XYZ, "color": _COL, "glow": _POS,
+    "streak": _POS, "flutter": _POS, "velocity": dict(_XYZ,units="m/s"), "color": _COL, "glow": _POS,
     "puddles": _POS, "lightning": {"anyOf": [{"type": "boolean"}, _POS]}, "seed": {"type": "integer", "minimum": 0},
 }, "additionalProperties": False}], "description": "GPU weather particles, puddles and lightning (reads wind, rain, snow, wet and temperature from world)."}
 

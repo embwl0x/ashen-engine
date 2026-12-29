@@ -1,16 +1,15 @@
 """Answers about Ashen itself: `./run.sh agent describe s.text` or a question in plain words. Everything comes from what
-is running here (the methods of a shot, the fields of a scene, the actions, the guides and the examples), so an answer
+is running here (the methods of a shot, the fields of a scene, the actions, the presets and the examples), so an answer
 always fits this copy and nobody has to open the source."""
+from collections import Counter, namedtuple
 from difflib import get_close_matches
 from functools import lru_cache
 from importlib import import_module
 import inspect
 import json
 import math
-from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[2]
 
 # Scene fragments used by both the JSON shot and its Python example.
 EFFECTS = {
@@ -37,6 +36,8 @@ def effect(name, scene):
 EXAMPLES = {
     **{name:effect(name,scene) for name,scene in EFFECTS.items()},
     "camera": "s.camera((0, -5+t, 1.6), (0, 0, 1), 40)",
+    "fresh": 's.fresh("model")',
+    "breeze": 's.breeze(0, 1)',
     "box": 's.box("#456680")',
     "cylinder": 's.cylinder("#456680")',
     "sphere": 's.sphere("#456680")',
@@ -75,9 +76,9 @@ EXAMPLES = {
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
        "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),
        "duration": ("How long the shot lasts in seconds, from DURATION.", "left = s.duration-s.t"),
-       "scene": ("The Core scene behind the shot, for what has no call of its own. scene.objects lists all that was added.", "s.scene.objects[-1].casts_shadow = False"),
+       "scene": ("The Core scene behind the shot, for what has no call of its own. scene.objects lists all that was added.", "s.box(); s.scene.objects[-1].casts_shadow = False"),
        "view": ("The camera as it stands now, with eye, target, fov, near, far and roll.", "x, y, z = s.view.eye"),
-       "meshes": ("Every mesh so far by the name of its object.", 'points = s.meshes["planet"].positions')}
+       "meshes": ("Every mesh so far by the name of its object.", 's.sphere(name="planet"); points = s.meshes["planet"].positions')}
 # What a shot imports for itself: where it lives, what it is for, its calls and a shot that works.
 HELPERS = {
     "studio.body": ("Measured people in smooth suits. Try describe body athlete.", ("body","stride","walkers","Body.pose","Body.draw","Body.join","Body.distance"),
@@ -120,12 +121,6 @@ SHOT = {
     "HAND": 'Changes laid over the shot by name, before any call runs. HAND = {"town": {"neon": .6}, "tube-1, tube-2": {"color": "#00c0ff"}, "light": {"haze": .2}, "crowd.12": False}. '
             "A name is what name= says, or camera, light, world, or item3 as the stage counts what has no name. A comma goes between several names and * stands for any part of one. "
             "Something you called light yourself is objects.light. What HAND sets stays still where the script moves it.",
-    "COMMON": "Metal functions the other hooks can call.",
-    "SKY": "Metal that paints the sky.",
-    "MOVE": "Metal that bends the points of copies on the graphics card, as wind does to grass. tag tells objects apart, data has the numbers a swarm gave each copy.",
-    "MATERIAL": "Metal that changes color, roughness, glow or clearness of a surface before it is lit. tag tells objects apart, data has the numbers a swarm gave each copy.",
-    "SURFACE": "Metal that changes the lit color of a surface.",
-    "POST": "Metal that changes the finished picture. uv runs from 0 to 1.",
     "SOUNDTRACK": "Sound that belongs to this shot, as in --mix.",
 }
 ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": "picture text", "caption": "title", "subtitle": "title", "credit": "title",
@@ -137,7 +132,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "people": "crowd person", "crowd": "crowd", "meadow": "plant grass cover", "grove": "plant cover", "grass": "plant cover wind", "forest":"plant cover", "tree":"plant", "rocks":"plant boulder", "many": "swarm copies", "instance": "swarm copies", "duplicate": "copies", "clone": "copies", "fence": "copies along", "follow": "tracks", "chase": "follow tracks", "human": "person sculpt", "character": "person sculpt bring",
          "waterfall":"land falls", "stream":"land brook", "reed":"ground shore", "leaf":"plant whorl", "mountain":"land alps",
          "flag": "cloth", "banner": "cloth", "curtain": "cloth", "woman": "person sculpt", "man": "person sculpt", "talk": "speech mouth", "lipsync": "speech mouth", "walk": "motion route move", "fbx": "model", "glb": "model export", "gltf": "model export", "usdz": "export", "usd": "export", "blender": "export model", "unity": "export", "unreal": "export", "godot": "export", "threejs": "export", "iphone": "export usdz",
-         "flight": "fly camera", "drone": "fly camera bank", "avoid": "fly clearance",
+         "musician":"instrument", "foggy":"fog", "lit":"lamp", "shadow":"softness", "cup":"mug", "jog":"run", "sprint":"run", "speak":"speech dialogue", "speaking":"speech dialogue", "bright":"power lamp", "brightness":"power", "dark":"exposure bodies", "lens":"focus camera", "tilt":"roll", "recording":"clips", "effect":"cues impacts", "speaker":"dialogue focus", "moving":"motion follow", "quieter":"gain music", "softer":"softness", "soften":"softness", "shaft":"air", "sideways":"roll", "vertex":"move", "vertices":"move", "flight": "fly camera", "drone": "fly camera bank", "avoid": "fly clearance",
          "orbit": "around way", "circle": "around", "keyframe": "tracks", "row": "copies", "grid": "copies", "blocked": "seen hides", "occluded": "seen hides", "hidden": "seen hides", "cutoff": "found framing",
          "spectacles": "glasses", "eyeglasses": "glasses", "wrinkle": "skin age", "blemish": "skin", "freckle": "skin", "smoke": "smoke plume", "chimney": "smoke",
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",
@@ -153,10 +148,11 @@ def words(text):
     out = []
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower().replace("_", " ")):
         for end in () if w == "glasses" else ("ings", "ing", "ies", "es", "s", "ed"):
-            if len(w) > len(end)+3 and w.endswith(end) and not w.endswith("ss"):
+            if len(w) > len(end)+2 and w.endswith(end) and not w.endswith("ss"):
                 w = w[:-len(end)]+("y" if end == "ies" else ""); break
+        if w.endswith(("nn","pp","tt")): w = w[:-1]
         if w.endswith("y") and len(w) > 3: w = w[:-1]+"i"               # copy and copies, body and bodies
-        out.append(w.rstrip("e") if len(w) > 4 else w)
+        out.append(w.rstrip("e") if len(w) > 3 and not w.endswith("ee") else w)
     return out
 
 
@@ -195,7 +191,12 @@ def method(name, skip=()):
         return {"name": "s."+name, "about": OWN[name][0], "example": OWN[name][1]}
     from .direct import Stage
     call, text = called("s."+name, getattr(Stage, name), skip)
-    out = {"call": call, "example": EXAMPLES[name]}
+    if name in EXAMPLES:
+        line = EXAMPLES[name]
+    else:
+        args = [f"{k}=1" for k,p in parameters(name).items() if p.default is p.empty]
+        line = f"s.{name}({', '.join(args)})"
+    out = {"call": call, "example": line}
     if text:
         out["about"] = text
     if name in ("box","cylinder","sphere","ring"):
@@ -411,6 +412,16 @@ def rang(schema):
         return "one of "+", ".join(map(str, schema["enum"])) if schema.get("type") != "boolean" else " or ".join(str(q).lower() for q in schema["enum"])
     if "anyOf" in schema:
         return " or ".join(dict.fromkeys(filter(None, map(rang, schema["anyOf"]))))
+    if "exclusiveMinimum" in schema:
+        return f">{schema['exclusiveMinimum']}"
+    if "exclusiveMaximum" in schema:
+        return f"{schema.get('minimum','any')} to <{schema['exclusiveMaximum']}"
+    if "type" in schema and schema["type"]=="array":
+        lo,hi = schema.get("minItems",0),schema.get("maxItems","any")
+        return f"{lo}" + (f"..{hi}" if lo!=hi else "")+" × "+(rang(schema.get("items",{})) or "value")
+    if "pattern" in schema: return schema["pattern"]
+    if "maxLength" in schema: return f"up to {schema['maxLength']} characters"
+    if "maxProperties" in schema: return f"{schema.get('minProperties',0)}..{schema['maxProperties']} entries"
     if "minimum" in schema:
         return f"{schema['minimum']} to {schema.get('maximum', 'any')}"
     return schema.get("type", "")
@@ -426,7 +437,7 @@ def passed(name):
 
 def methods():
     from .direct import Stage
-    return [k for k in vars(Stage) if k in EXAMPLES]
+    return [k for k in vars(Stage) if not k.startswith("_") and callable(getattr(Stage,k))]
 
 
 def names():
@@ -436,127 +447,385 @@ def names():
 
 def shot():
     """Everything a Python shot can use, on one page."""
+    from .direct import HOOKS
     about = {}
     for name in names():
         about["s."+name] = method(name)["example"]
     return {"file": 'DURATION = 6\n\ndef build(s, t):\n    s.camera((0, -5, 1.6), (0, 0, 1))\n    s.light(time=15)\n    s.add("sphere", "#d8a24a", (0, 0, 1+.2*t), .5, metallic=1)',
-            "s": about, "beside build": SHOT, "more": "./run.sh agent describe s.text gives every argument. A question in plain words works too.",
+            "s": about, "beside build": dict(SHOT, **{n:text for n,(text,_) in HOOKS.items()}), "more": "./run.sh agent describe s.text gives every argument. A question in plain words works too.",
             "draw": "./run.sh shot FILE.py preview --at 0"}
 
 
-def fields(schema, path, deep=0):
-    """Every described field below a schema with its path."""
-    for name, q in schema.get("properties", {}).items():
-        yield f"{path}.{name}", q
-        if deep < 4:
-            for one in (q, q.get("items") or {}, q.get("additionalProperties") if isinstance(q.get("additionalProperties"), dict) else {}, *q.get("anyOf", [])):
-                yield from fields(one, f"{path}.{name}"+(".NAME" if one is q.get("additionalProperties") else ""), deep+1)
-
-
-def prose(text):
-    """Markdown as plain words: a link keeps what it says, pictures and tags go, and code stays as it is."""
-    plain = lambda m: m[0] if m[0][0] == "`" else m[1] or " "
-    return " ".join(re.sub(r"`[^`]*`|!\[[^\]]*\]\([^)]*\)|<[^>]+>|\[((?:`[^`]*`|[^\]`])*)\]\([^)]*\)", plain, re.sub(r"```.*?```", " ", text, flags=re.S)).split())
+def fields(roots):
+    """Visit shared schema nodes at their shortest path, including maps, arrays and alternatives."""
+    pending, seen, found = list(roots.items()), set(), {}
+    for path, spec in pending:
+        if id(spec) in seen: continue
+        seen.add(id(spec))
+        for key, q in spec.get("properties", {}).items():
+            name = path+"."+key
+            found.setdefault(name,{})[id(q)] = (q,key in spec.get("required",()))
+            pending.append((name,q))
+        if isinstance(inner := spec.get("additionalProperties"), dict):
+            pending.append((path+".ID", inner))
+        if "items" in spec: pending.append((path, spec["items"]))
+        pending.extend((path,q) for q in spec.get("anyOf", ()))
+        pending.extend((path+"."+str(i),q) for i,q in enumerate(spec.get("prefixItems", ())))
+    for path,branches in found.items():
+        specs, required = zip(*branches.values())
+        yield path, specs[0] if len(specs)==1 else {"anyOf":list(specs)}, all(required)
 
 
 def short(text, most):
-    """The start of a text, up to a whole word and never inside a piece of code."""
-    if len(text) <= most:
-        return text
-    text = text[:most]
-    return (text[:text.rindex("`")] if text.count("`") % 2 else text).rsplit(" ", 1)[0]+" …"
+    if len(text) <= most: return text
+    return text[:most].rsplit(" ",1)[0]+" …"
+
+
+def units(key, q):
+    if "units" in q: return q["units"]
+    if key in ("duration","seconds","by","release","start","end","at","every","attack") and q.get("type")=="number": return "s"
+    if key in ("heading","azimuth","elevation","roll","rotation","rot","sun","fov","tilt","incline"): return "degrees"
+    if key in ("position","pos","target","eye","aim","far","clearance","focus","reflection_z","z","area_position"): return "m"
+    if key=="near" and not q: return "m"
+    if key in ("meet","flight","walk","tread","rise") and q.get("type")!="string": return "m"
+    if key in ("kg","load_kg"): return "kg"
+    if key=="gravity": return "m/s²"
+    if key=="wind": return "m/s"
+    if key=="fps": return "frames/s"
+    if key in ("hz","end_hz"): return "Hz"
+    about = q.get("description","")
+    if " in mm" in about: return "mm"
+    if " in cm" in about: return "cm"
+    if " in degrees" in about: return "degrees"
+    if " in metres" in about: return "m"
+    if " in seconds" in about: return "s"
+    if " in stops" in about: return "stops"
+    if q.get("minimum")==0 and q.get("maximum")==1: return "fraction"
+    return None
+
+
+def sample(q, key="", section=""):
+    """A value for a field fragment. Prefer the author's example over a boundary value."""
+    if q.get("examples"): return q["examples"][0]
+    if "enum" in q: return q["enum"][0]
+    if "default" in q: return q["default"]
+    if "anyOf" in q and "properties" not in q: return sample(q["anyOf"][0],key,section)
+    kind = q.get("type")
+    if kind=="boolean": return True
+    if kind=="string":
+        if pattern := q.get("pattern"):
+            if "#" in pattern: return "#ffbb88"
+            if m := re.match(r"\^\(([a-z]+)\|",pattern):
+                return m[1]+("-aaaaaaaa" if "-" in pattern and "{8}" in pattern else "")
+            if pattern.startswith(r"^(\d"): return "1"
+        book = section if key in ("like","kind") else key
+        if rows := books().get(book): return next(iter(rows))
+        return "hero"
+    if kind=="object":
+        needs = q.get("oneOf",q.get("anyOf",[q]))[0].get("required",())
+        return {k:sample(q["properties"][k],k,key) for k in needs}
+    if kind=="array":
+        if "prefixItems" in q: return list(map(sample,q["prefixItems"]))
+        return [sample(q.get("items",{}))]*max(q.get("minItems",0),min(1,q.get("maxItems",1)))
+    return max(q.get("minimum",0),min(1,q.get("maximum",1)))
+
+
+def hit(name, where, names, example, default=None, limits=None, unit=None, about=""):
+    out = dict(name=name,where=where,names=names,units=unit,default=default,limits=limits,example=example)
+    if about: out["about"] = short(about,112)
+    return out
+
+
+def parameters(name):
+    from .direct import Stage
+    return {k:p for k,p in inspect.signature(getattr(Stage,name)).parameters.items()
+            if k!="self" and p.kind not in (p.VAR_POSITIONAL,p.VAR_KEYWORD)}
+
+
+def field(path, q, required, calls, flags):
+    from . import sound
+    from .agent import ACTIONS
+    from .direct import LAMP_POWER_MAX, OWN as special
+    from .nature import WATER_BASE, WEATHER_BASE, VOLUME_BASE
+    from .scene import Surface
+    from .schema import TOLD, SAID, LAMP_GUIDE, USED_BY
+    head, *middle, key = path.split(".")
+    section = head if not middle else middle[-1]
+    method = {"material":"add","object":"add","town":"city"}.get(section,section)
+    option = {"position":"pos","rotation":"rot","casts_shadow":"shadow","break":"breaks"}.get(key,key)
+    p = calls.get(method,{}).get(option)
+    default = q.get("default")
+    limits = rang(q)
+    if len(limits)>95: limits = short(limits,75)+" (describe "+path+")"
+    example = {key:sample(q,key,section)}
+    names, where = [path], "JSON"
+    if head=="object" and not middle and key in USED_BY:
+        for shape in USED_BY[key]:
+            call = special.get(shape,shape)
+            if option in calls.get(call,{}):
+                names.append(f"s.{call}.{option}")
+        if len(names)>1: where = "JSON/Python"
+        limits += " on "+", ".join(USED_BY[key])
+    if head=="scene" and key in calls:
+        names.append("s."+key)
+        where = "JSON/Python"
+    if head in ACTIONS:
+        from .quality import PRESETS
+        if head in ("render","preview","board") and not middle:
+            default = PRESETS["film"].get(key, default)
+            if key=="quality": default = "film"
+        if not middle: names.extend(flags.get(key,()))
+        if (middle or [key])[0] in (*sound.OPTIONS,*sound.LOCAL):
+            where = "JSON/Python"
+            names.append("SOUNDTRACK."+path.split(".",1)[1])
+        if head in ("render","preview","board") and key in flags and not middle: where = "JSON/Python"
+        if key=="soundtrack": example = {key:"auto"}
+        if key=="scene": example = {key:"start"}
+    elif head not in ("filmed","shot","way"):
+        if p or head in ("person","world","town","city","volume","water","weather","season","light","lamp","material") or middle and head=="object":
+            where = "JSON/Python"
+            if p:
+                names.append(f"s.{method}.{option}")
+                if default is None and not required and p.default is not p.empty: default = p.default
+            elif head=="person": names.append("s."+path)
+        if section=="light":
+            from .scene import Scene, Sun
+            if default is None:
+                default = getattr(Sun,key,getattr(Scene,key,None))
+            if key=="like": example = {key:next(iter(books()["sky"]))}
+        if section=="material":
+            default = getattr(Surface,key,default)
+            if key=="roughness": default = "JSON .7 (.55 with made), Python .55"
+        if section in ("water","weather","volume"):
+            base = {"water":WATER_BASE,"volume":VOLUME_BASE,"weather":WEATHER_BASE}[section]
+            default = base.get(key,default)
+        if section=="lamp":
+            if key=="power": limits = f"JSON {limits}, Python 0 to {LAMP_POWER_MAX:g}"
+            if key=="radius": limits = "JSON "+limits+", Python (0,10]"
+        if section=="town" and key in TOLD: example = {key:TOLD[key][1]}
+        if section=="city" and key in SAID: example = {key:SAID[key]}
+    if default is None and (m:=re.search(r"\bDefault (\d+(?:\.\d+)?|dry)\.",q.get("description",""))):
+        default = "dry" if m[1]=="dry" else float(m[1])
+    if required: default = "required"
+    entry = hit(path,where,names,example,default,limits,units(key,q),q.get("description",""))
+    if path=="lamp.power": entry.update(LAMP_GUIDE)
+    if path.endswith("soundtrack.tempo"): entry.update(units="bpm",example={key:100})
+    if path=="camera.target": entry.update(default=f"required in JSON, Python {p.default}")
+    if path=="light.exposure": entry.update(default="adaptive")
+    return entry
+
+
+Catalogue = namedtuple("Catalogue","rows exact presets")
 
 
 @lru_cache(maxsize=1)
 def library():
-    """All there is to know, as (kind, name, words, answer)."""
-    from .agent import ACTIONS, SECTIONS, inputs
-    from .schema import SHAPES
-    out = []
+    """One entry per declaration. Keep a direct index and word counts for questions."""
+    from .agent import ACTIONS, SECTIONS, inputs, arguments, SOUND_FLAGS, GUIDE
+    from .direct import HOOKS, OWN as special
+    from .schema import SHAPES, SCENE, TOWN, CITY, record, LAMP_GUIDE
+    from . import dynamics
+    out, exact, presets = [], {}, {}
+    def add(entry, title, text="", weight=1):
+        for name in [entry["name"], *entry["names"]]:
+            exact.setdefault(name, entry)
+        exact[entry["name"]] = entry
+        tokens = words(title)
+        out.append((entry,tokens,Counter(tokens*3+words(text)),weight))
+
+    calls = {name:parameters(name) for name in methods()}
+    fragments = {"scene.tracks":GUIDE["animate"]}
     for name in SHAPES:
         q = recipe(name)
-        out.append(("shape", name, f"{name} {name} {name} {q['about']}", {"about":q["about"], "example":q["example"], "more":"./run.sh agent describe object "+name}))
-    for name in methods():
+        if name=="box":
+            for key,value in q["json"].items():
+                fragments["scene."+key] = {key:value}
+            fragments["object.objects"] = fragments["scene.objects"]
+        for obj in q["json"]["objects"].values():
+            for key,value in obj.items():
+                if key!="material": fragments.setdefault("object."+key,{key:value})
+        method_name = special.get(name,name if name in calls else "add")
+        names = [name, "s."+method_name if method_name!="add" else f"s.add({name!r})"]
+        if name in dynamics.SHAPES+dynamics.RIGID:
+            names += [f"s.add({k!r})" for k,v in LIKE.items() if v==name]
+        add(hit(name,"JSON/Python",names,q["example"],"scale 1","Z up","m",q.get("about","")),name,q.get("about",""),1.2)
+    roots = {**SECTIONS,"town":TOWN,"city":record(CITY),"volume":SCENE["properties"]["volumes"]["additionalProperties"]}
+    roots.update({k:SCENE["properties"][k] for k in ("water","weather","world","season")})
+    for name, params in calls.items():
         q = method(name)
-        out.append(("shot", "s."+name, f"{name} {name} {name} {q['call']} {q.get('about', '')} {' '.join(q.get('settings', ()))}", q))
-    for name, text in SHOT.items():
-        out.append(("shot", name, f"{name} {name} {text}", {"about": text}))
-    for name, (text, _) in OWN.items():
-        out.append(("shot", "s."+name, f"{name} {text}", method(name)))
-    for name in HELPERS:
-        q = helper(name)
-        out.append(("shot", name, f"{name} {name} {' '.join(HELPERS[name][1]*2)} {q['about']} {' '.join(q['calls'])}", q))
-    for name, entry in ACTIONS.items():
-        out.append(("action", name, f"{name} {name} {name} {entry[0]}", {"about": entry[0], "more": f"./run.sh agent describe {name}"}))
-        for field, q in inputs(name)["properties"].items():
-            if q.get("description") and name in ("render", "film", "bring", "sculpt", "watch", "score", "export"):
-                out.append(("action", f"{name} {field}", f"{field} {field} {name} {q['description']}", {"about": q["description"], "more": f"./run.sh agent describe {name} {field}"}))
-    seen = set()
-    for section in ("scene", "way", "filmed"):
-        for path, q in fields(SECTIONS[section], section):
-            text = q.get("description")
-            if text and (path.split(".")[-1], text) not in seen:
-                seen.add((path.split(".")[-1], text))
-                out.append(("film.json" if section == "filmed" else "scene.json", path.split(".", 1)[1], f"{path.replace('.', ' ')} {path.split('.')[-1]} {text}", {"about": text, "takes": rang(q)}))
-    for file in sorted(ROOT.glob("*.md")):
-        if file.stem in ("CONTRIBUTING", "QUALITY", "AGENTS", "README", "LINUX", "WINDOWS"):
-            continue
-        top, head, lines, fence = file.stem.title(), None, [], False
-        for line in [*file.read_text(encoding="utf-8").splitlines(), "# end"]:
-            fence ^= line.startswith("```")
-            if line.startswith("#") and not fence:
-                body = "\n".join(lines).strip()
-                if head and body:
-                    code = re.search(r"```(\w*)\n(.*?)```", body, re.S)
-                    example = code and code[2].strip()
-                    if code and code[1] == "json" and example[0] == '"':       # part of a scene, given as an object of its own
-                        example = "{"+example+"}"
-                    anchor = re.sub(r"[^\w -]", "", head.lower()).strip().replace(" ", "-")
-                    q = {"about": short(prose(body), 600), **({"example": example} if code else {}), "read": f"{file.name}#{anchor}"}
-                    out.append(("guide", f"{top}: {head}", f"{head} {head} {head} {body}", q))
-                head, lines = line.lstrip("# ").strip(), []
-            else:
-                lines.append(line)
-    for file in sorted((ROOT/"examples").glob("*.py")):
-        about = re.match(r'\s*"""(.*?)"""', file.read_text(encoding="utf-8"), re.S)
-        if about:
-            text = " ".join(about[1].split())
-            out.append(("example", f"examples/{file.name}", f"{file.stem} {text}", {"about": short(text, 400), "draw": f"./run.sh shot examples/{file.name} preview --at 1"}))
-    for title, book in filled().items():
-        for name, row in book.items():
-            inside = " ".join(re.findall(r"[a-z]+", json.dumps(row, default=str).lower()))
-            out.append(("row", f"{title} {name}", f"{name} {name} {name} {title} {inside}", {"about": f"A row of {title}: every field of it is open, and a row of your own works the same way.", "more": f"./run.sh agent describe {title} {name}"}))
-    return [(kind, name, words(text), answer) for kind, name, text, answer in out]
+        about = q.get("about","")
+        both = name in roots or name in special.values() or name in SHAPES or name in EFFECTS or name in ("add","fly","cover","marks","blow","ground","orbit")
+        example = q["example"]
+        if name=="cover": example = "s.floor(); "+example
+        if name in ("fly","blow","float"):
+            example = recipe(name)["python"].split("def build(s, t):")[-1].strip().replace("\n    ","; ")
+        required = [k for k,p in params.items() if p.default is p.empty]
+        defaults = {k:p.default for k,p in params.items() if p.default is not p.empty and p.default is not None}
+        if len(defaults)>8: defaults = "describe s."+name
+        names = ["s."+name]+([name] if both else [])
+        entry = hit("s."+name,"JSON/Python" if both else "Python",names,example,defaults,
+                    "requires "+", ".join(required) if required else None,"m, degrees, s",about)
+        if name=="lamp":
+            entry.update(LAMP_GUIDE)
+            entry["names"] = ["s.lamp","lamps.ID"]
+        add(entry,name," ".join(params)+" "+about,1.1)
+    for name,(about,line) in OWN.items():
+        add(hit("s."+name,"Python",["s."+name],line,about=about),name,about,.65)
+    for name,(about,line) in HOOKS.items():
+        add(hit(name,"Python",[name],f"{name} = {line!r}",None,"Metal","t in s" if name!="COMMON" else None,about),
+            name,"Metal shader hook "+about)
+    for name,about in SHOT.items():
+        line = {"HAND":'HAND = {"light":{"haze":.2}}',"SOUNDTRACK":'SOUNDTRACK = "auto"',
+                "build":"def build(s,t): s.box()"}.get(name,about.split(". ")[-1])
+        add(hit(name,"Python",[name],line,about=about),name,about,.8)
+    for name,(about,items,code) in HELPERS.items():
+        add(hit(name,"Python",[name],next(line for line in code.splitlines() if line.startswith("from studio.")),about=about),name,about+" "+" ".join(items))
+    flags = {p.dest:p.option_strings for p in arguments([])._actions if p.option_strings}
+    for name,(about,_) in ACTIONS.items():
+        roots[name] = inputs(name,local=True)
+        add(hit(name,"JSON",[name],"./run.sh agent describe "+name,limits=roots[name]["required"],about=about),name,about,1.2)
+    for name,info in SOUND_FLAGS.items():
+        add(hit("--"+name,"CLI",["--"+name],"./run.sh agent sound 3 "+info["example"],about=info["about"]),name,info["about"])
+    shared = {}
+    for path,q,required in fields(roots):
+        entry = field(path,q,required,calls,flags)
+        if path in fragments: entry["example"] = fragments[path]
+        if path.split(".")[0] in ACTIONS:
+            identity = (path.partition(".")[2],id(q),required)
+            if same := shared.get(identity):
+                exact[path] = same
+                same["names"].append(path)
+                continue
+            shared[identity] = entry
+        depth = path.count(".")
+        title = path.split(".")[-1]
+        text = path.replace("."," ")+" "+q.get("description","")
+        if "enum" in q and len(q["enum"])<12: text += " "+" ".join(map(str,q["enum"]))
+        add(entry,title,text,1 if depth==1 else .88/depth**.3)
+    for name,params in calls.items():
+        for key,p in params.items():
+            path = f"s.{name}.{key}"
+            if path in exact: continue
+            default = "required" if p.default is p.empty else p.default
+            line = exact["s."+name]["example"]
+            if p.kind==p.KEYWORD_ONLY and default is not None and line.startswith("s."+name+"(") and key+"=" not in line:
+                value = not default if isinstance(default,bool) else default
+                line = line[:-1]+(", " if line[-2]!="(" else "")+f"{key}={value!r})"
+            add(hit(path,"Python",[path],line,default,unit=units(key,{})),key,name,.56)
+    for labels,(rows,form) in shelves().items():
+        label = labels.split()[0]
+        for name,row in rows.items():
+            line = form(name,row) if callable(form) else form.replace("?",repr(name))
+            names = [k+" "+name for k in labels.split()]
+            if label=="verb" and " " in name: names.append("verb "+name.replace(" ","_"))
+            unit = "s" if label in ("verb","cue") else "cm" if label in ("body","hair") else None
+            default = row if label=="cue" else row.get("seconds") if label=="verb" else None
+            if label=="verb" and row.get("beats"): default = row["beats"][-1]["at"]
+            limits = "named preset" if label!="verb" else "person.do"
+            if label=="verb":
+                if "thing=" in line: limits += ", named prop"
+                if "meet=" in line: limits += ", meet XYZ m"
+            entry = hit(names[0],"JSON/Python",names,line,default,limits,unit)
+            for alias in names:
+                presets[alias.lower()] = (entry,label,name,row)
+            if label not in ("ware","laid","cue","instrument","soundtrack","fabric","wear","feel","who"):
+                presets.setdefault(name.lower(),(entry,label,name,row))
+            add(entry,name,labels+" "+(short(" ".join(row),100) if isinstance(row,dict) else ""),1.5 if label=="verb" else 1)
+        if label not in exact:
+            first = next(iter(rows))
+            one = exact[label+" "+first]
+            add(dict(one,name=label,names=labels.split(),about=f"{len(rows)} presets. Try describe {label} {first}."),label,weight=.9)
+    return Catalogue(out,exact,presets)
 
 
-def filled():
-    """The rows that are filled in already, by what they are of. None of these lists is closed."""
-    from .urban import STYLES, TOWNS, ROOMS, SIGNS
-    from .land import LANDS
-    from .nature import VOLUMES, WATERS, WEATHERS
-    from .grow import KINDS
-    from .marks import STRIKERS
-    from .motor import MOTORS
-    return dict(blow=STRIKERS, car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
+def deed(name, row):
+    """Supply the partners and props required by the action itself."""
+    beats = row.get("beats", [row])
+    if any(k.startswith("join_") for k in row):
+        return f'for y in (-.45,.45): s.person((0,y,0),heading=180 if y<0 else 0,do=[dict(like={name!r},meet=[0,0,1.1])])'
+    setup, fields = "", ""
+    if row.get("rungs"):
+        setup = 's.box(pos=(0,-.4,0),scale=(.5,.1,1),sites=dict(rungs=[[0,0,.3],[0,0,.6],[0,0,.9]]),name="step"); '
+        fields = ',thing="step"'
+    elif "transport" in row or "release" in row or any(b.keys() & {"touch","swing","offer","carry"} for b in beats):
+        setup = 's.add("mug",pos=(.2,-.4,1),name="cup"); '
+        fields = ',thing="cup"'
+        if any(b.get("offer") for b in beats): fields += ',meet=[0,-.55,1.1]'
+    move = f'dict(like={name!r}{fields})' if fields else repr(name)
+    return f'{setup}s.person(do=[{move}])'
 
 
 @lru_cache(maxsize=1)
-def books():
-    """Every table of filled rows by what its rows are."""
+def shelves():
+    """Each book with the expression that selects one row. Shared books have several names."""
     from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, LIGHTS, ROOFTOP, STACK
     from .schema import WARES, LAID, SKIES, WORLDS, CLOUDS
     from .traffic import FLOW
     from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
     from .body import PEOPLE, GRIP, GOALS, RIGS, PACES, PADS, UNDER
-    from .grow import GROUNDS, SEASONS
+    from .grow import GROUNDS, SEASONS, KINDS
+    from .land import LANDS
+    from .marks import STRIKERS
+    from .motor import MOTORS
     from .matter import ROWS
     from .act import VERBS
-    from .haircut import HAIR
+    from .hairwords import CUTS
+    from .hair import COATS
+    from .cast.people import WHO, PATTERN, CLOTH
+    from .head import FEEL
+    from . import sound
     def presets(base, rows):
         return {name:{k:v for k,v in {**base,**row}.items() if v is not None} for name,row in rows.items()}
-    return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
-                volume=presets(VOLUME_BASE,VOLUMES), water=presets(WATER_BASE,WATERS), weather=presets(WEATHER_BASE,WEATHERS),
-                ground=GROUNDS,season=SEASONS,sky=SKIES,light=SKIES,world=WORLDS,cloud=CLOUDS,clouds=CLOUDS,made=ROWS,material=ROWS,rig=RIGS,gait=PACES,pad=PADS,under=UNDER,verb=VERBS,hair=HAIR)
+    return {
+        "blow": (STRIKERS, 's.box(name="b"); s.blow("b",.5,[0,0,1],like=?)'),
+        "car": (MOTORS, "s.car(kind=?)"),
+        "town": (TOWNS, "s.city(town=?)"),
+        "building": (STYLES, "s.building(style=?)"),
+        "room": (ROOMS, "s.building(style=dict(rooms=[?]))"),
+        "roof": (ROOFS, "s.building(style=dict(roof=?))"),
+        "part": (PARTS, "s.building(style=dict(parts=[?]))"),
+        "block": (DISTRICTS, 's.city(blocks={"1,1":?})'),
+        "sign": (SIGNS, "s.building(sign=[?])"),
+        "lights": (LIGHTS, "s.building(style=dict(lights=[?]))"),
+        "rooftop": (ROOFTOP, "s.building(style=dict(rooftop=[?]))"),
+        "stack": (STACK, "s.building(stack=[?])"),
+        "flow": (FLOW, "s.city(town=dict(flow=[?]))"),
+        "ware": (WARES, 's.building(style=dict(rooms=[dict(goods=[[?,"shelf"]])]))'),
+        "laid": (LAID, 's.building(style=dict(rooms=[dict(goods=[["cup",?]])]))'),
+        "land": (LANDS, "s.land(?)"),
+        "plant": (KINDS, "s.plant(?)"),
+        "volume": (presets(VOLUME_BASE,VOLUMES), "s.volume(?)"),
+        "water": (presets(WATER_BASE,WATERS), "s.water(?)"),
+        "weather": (presets(WEATHER_BASE,WEATHERS), "s.weather(?)"),
+        "ground": (GROUNDS, "s.ground(?)"),
+        "season": (SEASONS, "s.season(?)"),
+        "sky light": (SKIES, "s.light(?)"),
+        "world": (WORLDS, "s.world(?)"),
+        "cloud clouds": (CLOUDS, "s.light(clouds=?)"),
+        "material made": (ROWS, "s.box(made=?)"),
+        "body": (PEOPLE, "s.measured(physique=?)"),
+        "grip": (GRIP, "s.measured(dict(grip_r=?))"),
+        "goal": (GOALS, "s.measured(?)"),
+        "rig": (RIGS, "s.person(rig=?)"),
+        "gait": (PACES, 's.person(rig=dict(like="dog",gait=?),do=["walk"])'),
+        "pad": (PADS, 's.person(rig=dict(like="dog",segments=dict(fore_l=dict(foot=?))))'),
+        "under": (UNDER, 's.person(rig=dict(like="dog",segments=dict(fore_l=dict(under={?:1}))))'),
+        "verb": (VERBS, deed),
+        "hair": (CUTS, "s.person(hair=?)"),
+        "coat": (COATS, 's.person(rig=dict(like="dog",coat=?))'),
+        "who": (WHO, "s.crowd(2,who=?)"),
+        "wear": (PATTERN, "s.person(wear=?)"),
+        "fabric": (CLOTH, 's.person(wear=dict(like="cape",made=?))'),
+        "feel": (FEEL, "s.person(do=[dict(like='wait',feel=?)])"),
+        "soundtrack": (sound.score.ROWS, "SOUNDTRACK = ?"),
+        "instrument": (sound.INSTRUMENTS, 'SOUNDTRACK = dict(parts=[dict(voice=?,notes="D3")])'),
+        "cue": (sound.LENGTHS, "SOUNDTRACK = dict(cues=[dict(at=0,kind=?)])"),
+    }
+
+
+@lru_cache(maxsize=1)
+def books():
+    return {name:rows for names,(rows,_) in shelves().items() for name in names.split()}
 
 
 def props(spec):
@@ -607,26 +876,103 @@ def unknown(path):
                   +(f". {word} is a field of {', '.join(elsewhere)}" if elsewhere else ""))
 
 
-def ask(question, most=4):
+def search(question, most=3):
+    rows = library().rows
+    tokens = words(question)
+    alike = words(" ".join(LIKE.get(w,w) for w in re.findall(r"[a-z0-9-]+",question.lower())))
+    wanted = {}
+    for w in re.findall(r"[a-z0-9][a-z0-9-]*",question.lower().replace("_"," ")):
+        if w in PLAIN: continue
+        for term in words(w): wanted[term] = 1.
+        for other in (ALIKE.get(w,FAMILIES.get(words(w)[0],""))+" "+LIKE.get(w,"")).split():
+            for term in words(other): wanted.setdefault(term,.73)
+    counts = frequency()
+    for term in list(wanted):
+        if term not in counts and term not in FAMILIES:
+            for near in get_close_matches(term,counts,1,.8): wanted.setdefault(near,.66)
+    ranks = []
+    lead = words(FAMILIES.get(tokens[0],"")) if tokens and tokens[0] not in books()["verb"] else ()
+    for entry,title,text,weight in rows:
+        phrase = len(title) if len(title)>1 and any(tokens[i:i+len(title)]==title for i in range(len(tokens)-len(title)+1)) else 0
+        score = sum(k*math.log(1+len(rows)/(1+counts[w]))*n*2.2/(n+1+.025*text.total())*
+                    (1.65 if w in title else 1) for w,k in wanted.items() if (n:=text[w]))
+        if phrase or score:
+            if len(title)==1 and title[0] in tokens:
+                weight *= 1.12
+                if title[0]==tokens[0]: weight *= 1.25
+            if len(title)>1 and not phrase: weight *= .68
+            full = words(entry["name"])
+            if len(full)>len(title):
+                if any(tokens[i:i+len(full)]==full for i in range(len(tokens)-len(full)+1)):
+                    phrase = len(full)
+                elif any(alike[i:i+len(full)]==full for i in range(len(alike)-len(full)+1)):
+                    weight *= 2
+            if "." in entry["name"] and any(t in wanted for t in words(entry["name"].split(".")[-2])): weight *= 1.45
+            if entry["name"].startswith("verb ") and title[0] in lead: weight *= 1.6
+            if entry["name"].startswith("s.") and len(full)==2: weight *= 1.25
+            ranks.append((phrase,score*weight,entry))
+    ranks.sort(key=lambda r:r[:2],reverse=True)
+    best, seen = [], set()
+    for phrase,score,q in ranks:
+        if len(best)==most or not phrase and score<.24*ranks[0][1]: break
+        key = q["name"].removeprefix("s.")
+        if key in seen or any(a["example"]==q["example"] and a.get("about")==q.get("about") for a in best): continue
+        seen.add(key)
+        if "grey_card" in q and any("grey_card" in a for a in best):
+            q = {k:v for k,v in q.items() if k not in ("grey_card","try_at_1m")}
+        best.append(q)
+    return dict(asked=question,answers=best)
+
+
+@lru_cache(maxsize=1)
+def frequency():
+    return Counter(w for _,_,text,_ in library().rows for w in text)
+
+
+def preset(question):
+    """Resolve a whole name before a word in it can be taken for a field."""
+    text = question.lower().strip()
+    head,_,tail = text.partition(".")
+    if head in books() and tail: text = head+" "+tail
+    if text in names(): return
+    index = library().presets
+    for spelling in dict.fromkeys((text,text.replace("_"," "),text.replace(" ","_"))):
+        if spelling not in index: continue
+        entry,label,key,row = index[spelling]
+        use = {"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(label,label)
+        result = dict(entry,use=use,name=key,row=row)
+        if label in ("land","plant","season","ground","world","material","car","rig"):
+            result["python"] = result["example"]
+        if label=="material":
+            from .matter import resolve
+            result.update(row=resolve(key))
+        if label in ("sky","cloud"): result["light" if label=="sky" else "clouds"] = result.pop("row")
+        if label in ("instrument","soundtrack"): result["fields"] = result.pop("row")
+        return result
+
+
+def ask(question, most=3):
     """The best answers to a question in plain words."""
     from .urban import TOWNS, ROOMS
     from .schema import CITY, TOWN, TOLD, SAID
     from .body import PEOPLE, GRIP, GOALS, kit
+    if row := preset(question): return row
+    if question in HELPERS and question!="studio.body": return helper(question)
     if question=="verb" or question.startswith("verb "):
         from .act import VERBS, PACE, read
         from .schema import DEED, SITES
         if question!="verb":
             notice = {}
             row = read(question[5:],notice=notice)
-            return dict(row=row,read_as=notice) if notice else dict(row=row)
+            name = max((k for k in VERBS if question[5:].replace("_"," ").startswith(k)),key=len,default=None)
+            entry = preset("verb "+name) if name else {}
+            return dict(entry,row=row,**({"read_as":notice} if notice else {}))
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     from .body import RIGS, PACES, PADS, UNDER, jointed
     from .schema import RIG, PACE as GAIT, PAD, UNDER as BONED
     from .hair import COATS
     for key,rows,schema in (("rig",RIGS,RIG),("gait",PACES,GAIT),("pad",PADS,PAD),("under",UNDER,BONED)):
         if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])',**(dict(coats=COATS) if key=="rig" else {}))
-        if question.startswith(key+" ") and question[len(key)+1:] in rows: return dict(row=rows[question[len(key)+1:]])
-    if question in RIGS: return dict(row=RIGS[question],python=f's.person(rig="{question}")')
     if question=="goal":
         from .schema import INTENT
         return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
@@ -661,20 +1007,15 @@ def ask(question, most=4):
             return len(wish & {name,*town,*town.get("reasons",{}),*(word.lower() for word in town.get("trades",[]) if isinstance(word,str))})
         name = max(TOWNS,key=score)
         if fields: return dict(use="town",row={**TOWNS[name],**fields})
-        if score(name): key = name
+        if score(name): return preset("town "+name)
         else:
             # A new word is a new town. A word that is a field, or all but one of a town's, is asked for as a field.
             if any(key in fields for fields in things().values()) or get_close_matches(key, things()["town"], 1, .8):
                 unknown("town."+key)
             return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
-    for title,book in books().items():
-        label = key if where==title else question
-        if label in book and (where==title or title not in ("ware","laid") and "goods" not in book[label]):      # a shop for music is not music
-            return {"name":label,"use":{"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(title,title),"row":book[label]}
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair,haircut,hairwords
     HAIR = haircut.HAIR
-    if question in hair.COATS: return dict(use=hair.fur.__doc__,rig=f'coat="{question}" or coat=dict(like="{question}",length=3) on a rig or a segment',row=hair.COATS[question])
     if where=="hair" and not key: return dict(use=hair.__doc__,cuts=list(HAIR)+[k for k in hairwords.CUTS if k not in HAIR],more="describe hair tie, describe hair <any words>")
     if where=="hair" and key in ("tie","ties","fringe","fringes"):
         return dict(tie=dict(rows=haircut.KNOTS,at=haircut.PLACES,over=haircut.OVER,take="all top back front left right sides"),fringe=["blunt","curtain","wispy",dict(like="blunt",level=1.5)],
@@ -709,38 +1050,7 @@ def ask(question, most=4):
         row = hairwords.read(name.removeprefix("hair "),notice)
         if where=="hair" or row and not notice: return dict(hair=row,**notice)
     if dotted: unknown(question.strip())
-    known = library()
-    wanted = {}
-    for w in re.findall(r"[a-z0-9][a-z0-9-]*", question.lower()):
-        if w in PLAIN:
-            continue
-        for one in words(w): wanted[one] = 1.
-        for other in ALIKE.get(w, ALIKE.get(w.rstrip("s"), "")).split():
-            for one in words(other): wanted.setdefault(one, .55)
-    every = {w for _, _, text, _ in known for w in text}
-    for w in [w for w in wanted if w not in every]:                     # a slip of the pen
-        for near in get_close_matches(w, every, 1, .8): wanted.setdefault(near, .7*wanted[w])
-    size = sum(len(text) for *_, text, _ in known)/len(known)
-    rare = {w: math.log(1+len(known)/(1+sum(w in text for _, _, text, _ in known))) for w in wanted}
-    found = []
-    for kind, name, text, answer in known:
-        score = sum(k*rare[w]*(n := text.count(w))*2.2/(n+1.2*(.4+.6*len(text)/size)) for w, k in wanted.items())
-        title = set(words(name))
-        score *= 1+.25*sum(k for w, k in wanted.items() if w in title)
-        if score > 0:
-            found.append((score*(1.15 if kind == "shot" else 1), kind, name, answer))
-    found.sort(key=lambda q: -q[0])
-    best, per = [], {}
-    for score, kind, name, answer in found:
-        if score < .35*found[0][0] or len(best) == most:
-            break
-        if per.get(kind, 0) < 2:
-            per[kind] = per.get(kind, 0)+1
-            best.append({"where": "python shot" if kind == "shot" else kind, "name": name, **{k: v for k, v in answer.items() if k != "settings"}})
-    if not best:
-        return {"asked": question, "answers": [], "do": "Nothing here has that name, and nothing needs one. Say what it is made of: take the row that comes nearest and change its fields, or write your own.",
-                "nearest": {title: list(book) for title, book in filled().items()}, "more": "./run.sh agent describe town neon gives one row. ./run.sh agent describe s lists what a shot can use."}
-    return {"asked": question, "answers": best}
+    return search(question, most)
 
 
 LIKE = {"ground":"floor", "plane":"floor", "cube":"box", "ball":"sphere", "torus":"ring", "disc":"cylinder",
@@ -748,6 +1058,8 @@ LIKE = {"ground":"floor", "plane":"floor", "cube":"box", "ball":"sphere", "torus
         "mountains":"land", "sky":"light", "sun":"light", "fog":"light", "wind":"light",
         "spotlight":"lamp", "point_light":"lamp", "human":"person", "character":"person", "walk":"person",
         "run":"person", "image":"picture", "logo":"picture", "label":"text", "caption":"title", "particles":"swarm"}
+
+FAMILIES = {words(k)[0]:v for k,v in {**LIKE,**ALIKE}.items()}
 
 
 def nearest(name):
