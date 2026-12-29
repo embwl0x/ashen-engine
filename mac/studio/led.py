@@ -72,11 +72,16 @@ def deed(b, row, t, long, seed, free=True):
 
 def stands(row):
     """Whether what is asked for says already where the hips and the feet are. Then a phrase has only what is above them."""
-    return any(k in row for k in ("seat", "route", "_route")) or bool(row.get("travel"))
+    return any(k in row for k in ("seat", "route", "_route", "foot_l", "foot_r")) or bool(row.get("travel"))
+
+
+def free(row, route, seat):
+    """Whether the hips and the feet are the phrase's for a whole deed of a person, so it may take them somewhere."""
+    return not route and seat is None and not any(map(stands, (row, *row.get("beats", ()))))
 
 
 def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
-    """The bones M, T gone over to the pose q as far as `much`. The hands, the feet and the head stay where they were as far as `keep` says.
+    """The bones M, T gone over to the pose q as far as `much`. The hands and the head stay where they were as far as `keep` says.
     So does the `body` that sits or walks: there the back only adds what the phrase does with it, and the arms go along with the chest."""
     j, names = b.joints, list(b.joints); at, W = q["at"], {k: world @ v for k, v in q["turn"].items()}; up = {n: names[h] for n, h in zip(names, b.parent) if h >= 0}
     was, stood = dict(zip(names, M)), {n: M[i] @ j[n]+T[i] for i, n in enumerate(names)}; own = {n: was[h].T @ was[n] for n, h in up.items()}; fixed = keep["body"]; free = much*(1-fixed); G, P = {"Root": world}, {"Root": origin+world @ j["Root"]}
@@ -109,7 +114,7 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
     for k, s in SIDE:
         side = "left" if s > 0 else "right"; foot, ball, collar, arm, fore, hand = (n+k for n in ("foot", "ball", "clavicle", "upperarm", "lowerarm", "hand")); spot = origin+world @ at[side+"_foot"]
         if ground: spot = spot+[0, 0, ground(*spot[:2])-origin[2]]
-        w = free*(1-keep[foot]); limb("thigh"+k, "calf"+k, foot, (side+"_thigh", side+"_shin"), stood[foot]*(1-w)+spot*w, free); G[foot] = was[foot] @ part(was[foot].T @ W[side+"_foot"], w); towards(ball, W[side+"_toes"], w); follow(ball)
+        limb("thigh"+k, "calf"+k, foot, (side+"_thigh", side+"_shin"), stood[foot]*(1-free)+spot*free, free); G[foot] = was[foot] @ part(was[foot].T @ W[side+"_foot"], free); towards(ball, W[side+"_toes"], free); follow(ball)
         w = much*(1-keep[hand]); towards(collar, W[side+"_collar"], w); follow(collar)
         there = origin+lift+world @ at[side+"_hand"]
         if fixed: follow(arm); there = there*(1-fixed)+(P[arm]+aside @ world @ (at[side+"_hand"]-at[side+"_arm"]))*fixed
@@ -118,6 +123,7 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
         along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along, w*s*float(q["twist"][int(s < 0)]))) @ G[fore]      # the forearm does most of the rolling
         if w:
             for n, R in close(j, k, s, G[hand], P[hand], np.clip(q["fingers"][int(s < 0)], 0, 1), None, b.pixels*.025, b.thickness[s]).items(): towards(n, G[up[n]] @ R, w)
+    for k in list(b.legs)[2:]: limb("thigh"+k, "calf"+k, "foot"+k, ("pelvis", "pelvis"), stood["foot"+k], 0); G["foot"+k] = was["foot"+k]      # what no phrase knows of stays where it stands
     for n in names[1:]:
         if n not in G: G[n] = G[up[n]] @ own[n]
         if n not in P: follow(n)

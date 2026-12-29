@@ -1217,7 +1217,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 point = place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)
                 planted.append((start+time,point))
                 if landings is not None: landings.append((float(start+time),leg,gain,point))
-        if "play" in row and not route and seat is None:
+        if "play" in row and led.free(row,route,seat):
             for time,leg,gain,foot in led.landings(b,row,end-start,seed):
                 if start+time>t: break
                 planted.append((start+time,place+facing@foot))
@@ -1226,7 +1226,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         if cue is None and (t<end or i==len(rows)-1): break
         before = grip,target,d
         if "play" in row:
-            way,turned = led.deed(b,row,end-start,end-start,seed,not route and seat is None)[1]["home"]
+            way,turned = led.deed(b,row,end-start,end-start,seed,led.free(row,route,seat))[1]["home"]
             place = place+facing@[*way,0]
             heading += turned
         if beats:
@@ -1315,7 +1315,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     if grip: P,M,spec = grip.site
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
     if "play" in row:
-        phrase = led.deed(b,row,t-start,end-start,seed,not route and seat is None)
+        phrase = led.deed(b,row,t-start,end-start,seed,led.free(row,route,seat))
         way,turned = phrase[1]["home"]
         place,heading = place+facing@[*way,0],heading+turned
         facing = rotate(z=heading)
@@ -1326,7 +1326,8 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
         beats = [dict(at=a,touch=1,grasp=1) for a in (0,span)]
     if not beats:
         pose = {} if route else row
-        beats = [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
+        # A phrase comes and goes by itself, so what is held beside it is held from start to end.
+        beats = [dict(pose,at=0),dict(pose,at=span)] if "play" in row else [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
     if held==name and held and not any("touch" in q for q in beats):
         beats = [dict(touch=1,grasp=1,carry=1)|q for q in beats]
     def local(point): return None if point is None else chair or tuple(np.round(facing.T@(point-place),6))
