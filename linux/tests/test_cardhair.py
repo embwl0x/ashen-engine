@@ -70,6 +70,28 @@ class CardHair(Sculpted):
         r = self.renderer(False)
         self.assertIsNone(r._card)
 
+    def test_a_context_with_compute_shaders_is_asked_for(self):
+        """Some drivers give exactly the version that is asked for, and 4.1 has no compute shaders."""
+        from ashen_core import renderer
+        usual = renderer.create_standalone_context
+        for on, refused, expected in ((False, 0, [410]), (True, 0, [430]), (True, 430, [430, 410])):
+            asked = []
+
+            def made(require):
+                asked.append(require)
+                if require == refused:
+                    raise RuntimeError("This card has no such version")
+                return usual(require=require)
+
+            with mock.patch.object(renderer, "create_standalone_context", made):
+                self._asks(on)
+            self.assertEqual(asked, expected)
+
+    def _asks(self, on):
+        from ashen_core.renderer import Renderer
+        with mock.patch.dict(os.environ, {"ASHEN_CARD_HAIR": "1" if on else ""}):
+            self.addCleanup(Renderer(160, 120, 512, lifelike=True).close)
+
     def test_the_hair_of_this_sculpture_hangs_and_swings(self):
         """Else the tests below would not reach the hanging."""
         bind = self.made.meshes["fur"].bind

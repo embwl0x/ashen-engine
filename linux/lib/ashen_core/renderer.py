@@ -634,10 +634,10 @@ def _paint_runs(keys, chosen, starts, sizes):
     return zip(draw[first].tolist(), starts[first].tolist(), counts.tolist())
 
 
-def _context():
-    """A context of OpenGL 4.1. With ASHEN_THREE_POSES=1, of 4.3 where the card has it: a driver may give exactly what is
-    asked for, and compute shaders came with 4.3."""
-    if os.environ.get("ASHEN_THREE_POSES") == "1":
+def _context(computing):
+    """A context of OpenGL 4.1. With `computing` or ASHEN_THREE_POSES=1, of 4.3 where the card has it, for a driver may
+    give exactly what is asked for and compute shaders came with 4.3."""
+    if computing or os.environ.get("ASHEN_THREE_POSES") == "1":
         try:
             return create_standalone_context(require=430)
         except Exception:
@@ -812,7 +812,7 @@ class Renderer:
             defines["ASHEN_COMPACT_HOOKS"] = True
         scene_dtype = "f2" if self._linear else "f1"
         try:
-            self.ctx = self._keep(_context())
+            self.ctx = self._keep(_context(lifelike and cardhair.wanted()))
             self._resources.callback(self._release_paints)
             self._matter = ExitStack()
             self._resources.callback(self._matter.close)
