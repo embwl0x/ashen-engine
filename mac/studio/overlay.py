@@ -72,7 +72,7 @@ class Laid:
         if clay: made = copy(made); made.rest = copy(made.rest); look = np.zeros_like(made.rest.surface); look[:, :3] = .5; look[:, 3] = .8; look.setflags(write=False); made.rest.surface = look; made.rest.worn = None
         mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
         try:
-            made.stance = mover.stance = {"turns": {}}      # use the open reference pose
+            made.stance = mover.stance = {"turns": {}, **{k: v for k, v in (rest[0] or {}).items() if k in ("photo_hands", "finger_keys")}}      # use the open reference pose
             shot = Shot(plan); shot.meshes.update({k: made for k in shot.meshes if k.startswith("figure")})
             with Drawing(shot, how, settings, (S, S), action="preview") as draw: seen = [np.asarray(draw(t)()).copy() for t in at]
         finally: made.stance, mover.stance = rest

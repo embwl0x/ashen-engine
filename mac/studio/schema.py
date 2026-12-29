@@ -331,7 +331,7 @@ MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
               "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
-              "grip":{"anyOf":[number(-1,1),mapping(number(-1,1),8,r"^[a-z][a-z0-9_]*$")],"description":"0 is an open hand and 1 a fist. By finger: {\"index\": 0, \"rest\": 0.9} points."},
+              "grip":{"anyOf":[number(-1,1),mapping(number(-1,1),8,r"^[a-z][a-z0-9_]*$")],"description":"0 is an open hand and 1 a fist. By finger: {\"index\": 0, \"rest\": 0.9} points. On hands with jointed fingers spread fans them out."},
               "toes":{**WAY,"description":"The way the foot points."}, "sole":{**WAY,"description":"The way the sole faces."}, "knee":{**WAY,"description":"The way the knee goes."}, "bend":{**number(-90,90),"description":"Degrees the toes bend up."},
               "move":{**array(number(-1000,1000),3,3),"description":"For the body: centimetres it moves. Down to sit or kneel."}, "turn":{**array(number(-180,180),3,3),"description":"For the body: XYZ degrees it turns at the hips."}})
 POSE = mapping({"anyOf":[array(number(-180,180),3,3), PUT]},64,r"^.{1,80}$")

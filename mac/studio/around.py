@@ -2389,7 +2389,7 @@ class Around(Skeleton):
         curves = rig.get("finger_keys")
         self.flexion = photo_hands.prepare(self, curves, self.face.rows, rig.get("arm_rest")) if hands and curves else ()
         self.ulnas = [i for i, limb in enumerate(self.limbs) if limb.kind == "ulna" and limb.on in hands]
-        self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
+        self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
@@ -2467,7 +2467,7 @@ class Around(Skeleton):
         """Pictures with the arms held out show more. Left to itself the figure lets them hang."""
         out = {}
         for l in self.limbs:
-            if "arm" not in l.name: continue
+            if "arm" not in l.name or l.kind in ("finger", "ulna"): continue
             j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = np.degrees(np.arctan2(s*d[0], -d[2]))
             if self.by_hand: q = j[2]-j[0]; wide = max(wide, np.degrees(np.arctan2(s*q[0], -q[2])))
             if wide < 25: continue
@@ -2543,7 +2543,7 @@ class Around(Skeleton):
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T = np.array(T); C = R[self.start[self.order[0]+1]-1]
             for l in self.limbs:
-                if "arm" not in l.name: continue
+                if l.name not in self.risen: continue
                 i = self.named[l.name]; s = slice(self.start[i], self.start[i+1]); a = l.joints[1]-l.joints[0]; d = C.T @ R[s.start] @ a; high, was = (np.degrees(np.arccos(np.clip(-v[2]/np.linalg.norm(v), -1, 1))) for v in (d, a))
                 out = 1-(d[1]**2+min(d[0]*np.sign(a[0]), 0)**2)/(d @ d); rise = .017*self.height*smooth(45., 150., high)*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = .048*self.height*up_, rise, up_
             # Correcting the upper arm after forward kinematics also moves its children.

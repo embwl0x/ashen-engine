@@ -259,11 +259,13 @@ class Mover:
         shift = np.array([.022*np.sin(beat+.25)*(1-.6*quick), 0, 0]); hips = spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.ahead*4*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.5, 8)*go)
         self.spine(turn, spin(UP*mix(11, 17)*np.cos(beat)*go) @ spin(-self.ahead*3.6*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.2, 5)*go)); self.nods(turn, spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.side*mix(1.5, 9)*go))
         for arm in self.arms:                                            # an arm swings against the leg on its side
-            leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*mix(3-17*b, -25-22*b)*go))
+            leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*(3-17*b)*(1-quick)*go)); w = quick*go; hung = turn[arm]; turn[arm] = spin(self.side*(-25-22*b)*w) @ hung
             if len(self.limb(arm).joints) > 2:
                 k = arm+".1"; add(turn, k, spin(self.side*(9-9*b)*(1-quick)*go))
-                if quick*go > 0: turn[k] = spin(UP*self.sided(arm)*-(14-14*b)*quick*go) @ spin(self.side*(98-13*b)*quick*go) @ turn[k]      # a runner's elbow folds the forearm as it hangs, however that is rolled, so a hand goes back beside the hip and comes in a little before the chest
-            for q in self.fingers.get(arm, ()): [add(turn, k, v) for k, v in self.curl(q, .5*quick*go).items()]
+                if w > 0: turn[k] = hung.T @ spin(UP*self.sided(arm)*-(14-14*b)*w) @ spin(self.side*(98-13*b)*w) @ hung @ turn[k]      # a runner's arm swings and folds as it hangs, however it was held in the pictures, so a hand goes back beside the hip and comes in a little before the chest
+            for q in self.fingers.get(arm, ()) if w > 0 else ():
+                if q in self.stance.get("photo_hands", {}).get(arm, ()): turn.update({k: turn.get(k, I) @ part(turn.get(k, I).T @ v, w) for k, v in self.curl(q, .5).items()})
+                else: [add(turn, k, v) for k, v in self.curl(q, .5*w).items()]
         if quick*go > 1e-3:
             R, _ = self.f.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs})
             for arm in self.arms:                                        # a hand that runs has the thumb up and the palm to the body, and the forearm does most of the rolling

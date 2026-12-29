@@ -20,7 +20,8 @@ def fingers(limbs, palms):
     for arm in palms:
         if arm not in helpers: continue
         children = {l.name.rsplit("_", 1)[-1]: l.name for l in limbs
-                    if l.on == arm and l.kind == "finger" and len(l.joints) == 4}
+                    if l.on == arm and l.kind == "finger" and len(l.joints) == 4
+                    and np.linalg.norm(np.diff(l.joints, axis=0), axis=1).min() > 1e-6}
         if all(key in children for key in DIGITS):
             result[arm] = [children[key] for key in DIGITS]
     return result
