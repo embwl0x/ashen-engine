@@ -867,14 +867,10 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
             contacts = footsteps(shot.contacts() if isinstance(shot, Script) else shot,count/fps)
             plan["footsteps"] = sum(c["count"] for c in contacts)
             audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
-        if "soundtrack" in audio_args and audio_args["soundtrack"]!="off":
-            from .soundstage import cues
-            asked = audio_args.get("cues",[])
-            if heard:=cues(shot,count/fps,asked): audio_args["cues"] = [*asked,*heard]
         if audio_args:
             outdoors = (isinstance(shot, Script) or "world" in shot.data or "weather" in shot.data
                         or "wind" in shot.data.get("light",{}) or "light.wind" in shot.data.get("tracks",{}))
-            music = sound.plan(audio_args,count/fps,weather=outdoors)
+            music = sound.plan(audio_args,count/fps,weather=outdoors,shot=shot)
             if music:
                 plan["sound"] = music
         else:
@@ -937,7 +933,7 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
                 for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
-            if weather and not custom and audio_args.get("soundtrack")!="off":
+            if weather and not custom and (music or not audio_args):
                 music = sound.outdoors(music,weather,count/fps)
                 if music: plan["sound"] = music
             if sound.empty(music):

@@ -728,7 +728,10 @@ def casting(settings,seed):
     who = style.get("who",style.get("physique"))
     key = json.dumps(dict(seed=seed)|(dict(like=who) if isinstance(who,str) else who))
     style = {k:style[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","coat","_close") if k in style}
-    if "speech" in settings: style["_close"] = True
+    rows = settings.get("do",())
+    if any("speech" in d for d in settings.get("verbs",{}).values()): rows = deeds(settings,{})
+    if "speech" in settings or any(isinstance(d,dict) and "speech" in d for d in rows):
+        style["_close"] = True
     return key,json.dumps(style)
 
 
@@ -940,6 +943,28 @@ def deeds(settings,props,h=1.75,notice=None):
         if "run" not in settings.get("verbs",{}): verbs["run"] = dict(verbs["run"],speed=1.8)
     do = settings.get("do","wait")
     return [read(w,verbs,notice,h,props) for w in ([do] if isinstance(do,str) else do)]
+
+
+def speech(rows,starts,base):
+    """The lips lead the jaw. Sample both from the same keys on either side of a deed change."""
+    if not any("speech" in row for row in rows): return base
+    keys,release = {},None
+    for j,(row,at) in enumerate(zip(rows,starts)):
+        if not (said:=row.get("speech")):
+            stop = starts[j+1] if j+1<len(starts) else float("inf")
+            keys.update((q["at"],q["sound"]) for q in base if at<=q["at"]<stop)
+            continue
+        # Leave room for the mouth to rest between phrases. Across a short pause interpolate directly.
+        if not base and j and "speech" not in rows[j-1]:
+            lead = max(0,at+said[0]["at"]-(0 if said[0]["sound"]=="rest" else .3))
+            if release is None or release<=lead:
+                if release is not None: keys[release] = "rest"
+                keys[lead] = "rest"
+        keys.update((at+q["at"],q["sound"]) for q in said)
+        release = at+said[-1]["at"]+(0 if said[-1]["sound"]=="rest" else .35)
+    if not base and release is not None and "speech" not in rows[len(starts)-1]:
+        keys[release] = "rest"
+    return [dict(at=t,sound=keys[t]) for t in sorted(keys)]
 
 
 def handles(rows):
@@ -1217,6 +1242,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         else: book = books[entry][1]
     if "rows" not in book: book["rows"] = deeds(settings,props,h,notice),notice
     rows,notice = book["rows"]
+    starts = [0.]
     for i,row in enumerate(rows):
         owner = who,i,t
         facts = book.setdefault(i,{})
@@ -1454,6 +1480,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             for time,leg,gain,foot in led.landings(b,row,end-start,seed,pins,clock):
                 if time>t-start: break
                 plant(time,leg,gain,foot)
+        if i+1<len(rows): starts.append(end)
         if t<end or i==len(rows)-1 or i==props_only: break
         yield end
         if "end" not in facts: facts["end"] = at(end)
@@ -1498,8 +1525,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         for k,v in feeling(beat.get("feel",{})).items():
             if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
     actor = dict(seed=seed,feel=mood)
-    actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
-    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
+    if "mouth" in settings: actor["mouth"] = settings["mouth"]
+    if said:=speech(rows,starts,settings.get("speech",())): actor["speech"] = said
     # What is drunk from, as it is held now.
     cups = []
     for cup in {r.get("thing") for r in rows[:i+1] if any(q.get("sip") for q in r.get("beats",[]))}:
