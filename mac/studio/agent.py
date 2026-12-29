@@ -627,7 +627,7 @@ def too_large(exc):
     if hasattr(exc, "reason"): return exc.reason
     import ctypes as ct
     from ready import allocator
-    from .machine import room as most, TEST_ROOM
+    from .machine import affordable, TEST_ROOM
 
     def amount(n):
         return f"{n/1e9:.3g} GB" if n >= 1e9 else f"{n/1e6:.3g} MB"
@@ -635,7 +635,7 @@ def too_large(exc):
     left = ct.c_size_t()
     refused = allocator.ashen_refused(ct.byref(left)) if allocator else 0
     need = getattr(exc, "_total_size", None) or refused
-    room = left.value if refused and need == refused else max(0, min(TEST_ROOM, most()))
+    room = left.value if refused and need == refused else max(0, min(TEST_ROOM, affordable()))
     if need and need > room and amount(need) == amount(room):
         amount = lambda n: f"{n:,} bytes"
     what = f"This needs {amount(need)} in one piece" if need else "There isn’t enough memory for this"

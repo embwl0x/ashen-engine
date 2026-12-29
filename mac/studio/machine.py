@@ -86,7 +86,7 @@ def memory():
 TEST_ROOM = int(os.environ.get("ASHEN_TEST_ROOM", sys.maxsize))
 
 
-def room():
+def affordable():
     """What one process may take at once. Leave a tenth for the system. A quarter is always there, because a busy
     computer makes room by moving out what nobody uses."""
     whole, free = memory()
@@ -95,7 +95,7 @@ def room():
 
 def fits(size):
     """Room for one request, including what it gathers in small pieces."""
-    return size <= TEST_ROOM and (size < 64 << 20 or size <= room())
+    return size <= TEST_ROOM and (size < 64 << 20 or size <= affordable())
 
 
 def spare():
@@ -214,7 +214,7 @@ FILM = 8 << 30                               # what the process that asked for a
 films = 0                                    # those this process is at, or helps with. One inside another never waits for it
 
 
-def room():
+def largest():
     """A place for a film, or None when there is no memory for a large one beside those that are being drawn. The first one always
     gets one. What helpers hold counts as free, as a film goes before them: once it is promised its memory the others see that
     there is too little, and let go of as many as it takes. One at a time looks."""

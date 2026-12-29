@@ -43,7 +43,7 @@ def arrays():
     import ctypes as ct
     import sys
     from numpy._core._multiarray_umath import _ARRAY_API
-    from .machine import room as most, TEST_ROOM
+    from .machine import affordable, TEST_ROOM
 
     library = Path(__file__).resolve().parents[2]/".build/ashen.dylib"
     try:
@@ -55,7 +55,7 @@ def arrays():
 
     @ct.CFUNCTYPE(None, ct.POINTER(ct.c_size_t))
     def measure(room):
-        try: room[0] = max(0, min(TEST_ROOM, most()))
+        try: room[0] = max(0, min(TEST_ROOM, affordable()))
         except Exception: room[0] = sys.maxsize
 
     # NumPy 2.5, __multiarray_api.h: SetHandler and the address of DefaultHandler.
