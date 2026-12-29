@@ -84,13 +84,18 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,target=None,rider=None):
     for j,rows in parts[1:]:
         scene.objects[j].outer = rows
         if car.born is not None: scene.objects[j].born = car.born[rows]
-    scene.drivers.append((car,path))
+    fleet = car
     # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
     body,car = scene.objects.pop(first),car.subset(parts[0][1])
     car.outer = parts[0][1]
     car.mesh,car.reach = body.mesh,body.reach
     car.traced = bool(getattr(scene,"daylight",0))
     scene.objects[i] = car
+    scene.drivers.append((car if car.count==fleet.count else fleet,path))
+    car.fittings = tuple(scene.objects[first:])
+    if hasattr(one,"_float_opts"):
+        for part in (car,*car.fittings):
+            part._float_party,part._float_opts = one._float_party,one._float_opts
     return car
 
 
@@ -135,6 +140,7 @@ def reserve(scene):
     if getattr(scene,"world",{}).get("years",0)<0: return
     solar = getattr(scene,"daylight",0)
     for car,_ in scene.drivers:
+        if hasattr(car,"_float_opts") and getattr(scene,"_nature",{}).get("water"): continue  # its lamps go with the swell
         rows = car.records[:,:12].reshape(-1,3,4)
         at = rows[:,:,3].copy()
         if solar:

@@ -1804,7 +1804,8 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
         if state.get("garland") and state["years"]>=0:
             if town is None: rule.update(TOWNS["city"])
             rule["garland"] = state["garland"]
-        wet,snow = bool(state["wet"]>.08 or state["years"]<0),bool(state["snow"]>0)      # NumPy's own True would name another town
+        # The town needs a mirror where water can lie. The shader takes the amounts from the world.
+        wet,snow = bool(state["wet"]>0 or state["snow"]>0 or state["years"]<0),False
         if state["years"]: rule["years"] = state["years"]
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
     # The street stays put. Age the stone in the shader and let the new trees grow in place.

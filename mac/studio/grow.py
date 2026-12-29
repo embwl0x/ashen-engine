@@ -1711,7 +1711,7 @@ def seen(scene, camera, aspect, height):
         # With fixed sites and lens the vertex stage alone stirs the wood.
         reuse = plant and getattr(o,"covered",False) and hasattr(o,"nearest") and not mesh.attachments
         if reuse:
-            stamp = i,own,nth,height,camera.fov,weather,tuple(getattr(scene,"wind",()))
+            stamp = i,own,nth,lens,weather,tuple(getattr(scene,"wind",()))
             if old is keep and o.view.get("stamp")==stamp:
                 scene.objects[i],more = o.view["batch"]
                 scene.objects.extend(more)

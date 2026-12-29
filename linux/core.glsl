@@ -1547,7 +1547,7 @@ void main() {
     vLies = normal.z > .9 && min(abs(point.z - view.eyeAndPlane.w), abs(point.z - view.adaptation.y)) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
     if (natRow(0).x > 0.0 && vHolds == 3.0) {
-        float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
+        float vFoot = natWaveFoot(length(view.eyeAndPlane.xyz - at));
         float fF, fC, fD;
         at = natWaterDisplace(at, view.zenithAndTime.w, vFoot, facing, fF, fC, fD);
     } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && emission > -2.5) {
@@ -1790,7 +1790,8 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     if (view.daylight.x>0.0) sky = daylightReflection(reflected,.12);
     float rim = pow(1.0-saturate(dot(n, v)), 4.0);
     int code = int(round(abs(vData.w)*128.0)), part = code % 16;
-    bool wet = (code & 16) != 0, snow = (code & 32) != 0;
+    bool wet = (code & 16) != 0, snow = (code & 32) != 0 || view.climate.w>0.0;
+    float snowfall = snow ? (view.climate.w>0.0 ? smoothstep(0.0,.4,view.climate.w) : 1.0) : 0.0;
     base = vAlbedo;
     if (part == 2) {
         // A room behind glass brings its own light, worked out where it was built.
@@ -1844,7 +1845,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     rough = .74;
     if (part==14) {
         base *= .45+.72*mottle+.23*grain+.18*coreGrain(q*17.0);
-        if (snow) base = vec3(.74,.78,.86)*wear;
+        if (snow) base = mix(base,vec3(.74,.78,.86)*wear,snowfall);
         return;
     }
     if (part==DOOR || part==LAID || part==COURSE) {
@@ -1874,13 +1875,14 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             mark = seed>-2.6 || paint==4 ? 0.0 : max(bars, max(side*float(paint!=2), middle)*.14/max(.14, w))*(.55+.6*grain);
         }
         float tracks = .78+.22*smoothstep(0.0, .39, abs(track-.81));
-        if (view.daylight.x>0.0 && !wet) {
+        float rain = view.climate.z>0.0 ? view.climate.z : wet && !snow ? .9 : 0.0;
+        float dampness = max(snowfall,smoothstep(0.0,.16,rain));
+        if (view.daylight.x>0.0 && dampness<1.0) {
             float grit = coreGrain(q*32.0+q.yxz*9.0)-.5;
-            base *= tracks*(.53+.1*grain+.08*mottle+.28*grit*(1.0-smoothstep(.01,.12,px)));
-            rough = .85;
+            base *= tracks*mix(.53+.1*grain+.08*mottle+.28*grit*(1.0-smoothstep(.01,.12,px)),.77+.5*grain+.24*mottle,dampness);
+            rough = mix(.85,.74,dampness);
         } else base *= (.77+.5*grain+.24*mottle)*tracks;
         base = mix(base, seed>0.0 && a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
-        float rain = view.climate.z>0.0 ? view.climate.z : wet ? .9 : 0.0;
         if (rain>0.0) {
             // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
             // and where water stands over the grain it is still.
@@ -1888,21 +1890,23 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             float stones = (coreGrain(q*34.0)-.5)*(1.0-smoothstep(.006,.03,px))+.6*(coreGrain(q*5.3)-.5)*(1.0-smoothstep(.05,.2,px));
             deep += 1.8*stones;
             float damp = saturate(rain*2.4+.09*deep), film = damp*saturate(rain*1.6)*mix(.4*rain,1.0,smoothstep(-9.0,-1.5,deep)), pool = smoothstep(-.4,1.6+2.0*px,deep);
-            base *= mix(1.0,.52,damp)*mix(1.0,.7,pool)*(1.0+1.1*stones);
-            rough = mix(mix(.82,.27+.15*stones,film),.03,pool);
+            base *= mix(1.0,mix(1.0,.52,damp)*mix(1.0,.7,pool)*(1.0+1.1*stones),dampness);
+            rough = mix(rough,mix(mix(.82,.27+.15*stones,film),.03,pool),dampness);
             // Water mirrors little from above and nearly all at a slant. Between rough stones much of it is lost.
             float nv = saturate(dot(n,v)), much = .02+.98*pow(1.0-nv,5.0);
-            still = max(pool,film*(.55+.9*stones));
+            still = dampness*saturate(max(pool,film*(.55+.9*stones)));
             mirrors = still*saturate(much/(.20+.79*pow(1.0-nv,2.0)));
         }
-        if (snow) base = mix(base, vec3(.59, .62, .66), smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
+        if (snow) base = mix(base, vec3(.59, .62, .66), snowfall*smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
         return;
     }
     base *= wear;
     // Stone underfoot soaks up the rain and goes dark, whether the town was called wet or the weather made it so.
     // Its grain stands through the film, or a lamp would gleam over the whole of it at a slant.
     if (part == WALK) {
-        base *= 1.0-.56*smoothstep(.3, .8, n.z)*(snow ? view.climate.z : max(view.climate.z, wet ? .9 : 0.0));
+        float water = view.climate.z;
+        float film = water>0.0 ? smoothstep(0.0,.16,water) : float(!snow);
+        base *= 1.0-.56*smoothstep(.3,.8,n.z)*max(water,wet ? .9*film*(1.0-snowfall) : 0.0);
         rough = .97;
     }
     if (part == WALK || n.z > .6 || part == ROOF) {
@@ -1911,7 +1915,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         // Slabs come from many carts and are trodden for years. A roof is one sheet.
         base *= part == WALK ? .52+.27*mottle+.23*cityDie(floor(tile+.5))+.2*grain : .76+.25*mottle+.11*cityDie(floor(tile+.5));
         base *= 1.0-.52*(1.0-smoothstep(.004, .019+px*.24, min(joint.x, joint.y)))*(1.0-smoothstep(.03, .35, px));
-        if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), smoothstep(.33, .68, n.z+.21*(mottle-.5)));
+        if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), snowfall*smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;
     }
     if (part == LAMP || part == SIGN) { aglow = (part == LAMP ? 7.0 : 1.6)*(.09*min(base,vec3(1.))+base*night); return; }

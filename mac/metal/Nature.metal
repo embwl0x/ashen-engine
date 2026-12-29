@@ -33,9 +33,8 @@ inline float natZig(float x, float seed) {
 }
 
 inline float natBathyAt(float2 xy, constant CoreView &view, int bStart, float4 bBox) {
-    float2 g = (xy-bBox.xy)*bBox.z;
-    if (g.x<=0.f || g.y<=0.f || g.x>=31.f || g.y>=31.f) return bBox.w;
-    int2 c = int2(floor(g));
+    float2 g = clamp((xy-bBox.xy)/2.75f, 0.f, 31.f);
+    int2 c = min(int2(floor(g)), int2(30));
     float2 f = g-float2(c);
     int i00 = c.y*32+c.x, i10 = i00+1, i01 = i00+32, i11 = i01+1;
     float d00 = natRow(view, bStart+(i00>>2))[i00&3];
@@ -69,12 +68,24 @@ WHOLE inline float natDepth(float2 xy, constant CoreView &view, thread float2 &g
     if ((int(hdr.w+.5f)&1)==0) return 30.f;
     float4 bBox = natRow(view, 3);
     int bStart = 8+int(hdr.y+.5f)+4*int(hdr.z+.5f);
+    // Fade the measured bed and its slope separately. Differencing the fade would invent a reef.
+    float fade = smoothstep(30.f, 39.f, length(xy-view.eyeAndPlane.xy));
+    float sea = 25.f;
+    float2 slope = float2(0.f);
+    if (fade>0.f && bBox.w>0.f) {
+        float a = xy.x*.045f, b = xy.x*.11f+1.3f;
+        float shore = xy.y-bBox.z-1.8f*sin(a)-.9f*sin(b);
+        float grade = bBox.w*(shore<0.f ? .82f : 1.f);
+        sea = shore*grade;
+        slope = float2(-.081f*cos(a)-.099f*cos(b),1.f)*grade;
+    }
+    if (fade>=1.f) { gradD = slope; return sea; }
     float d = natBathyAt(xy, view, bStart, bBox);
-    float eps = max(.75f, .5f/max(bBox.z, 1e-4f));
+    float eps = 1.375f;
     float dx = natBathyAt(xy+float2(eps, 0.f), view, bStart, bBox)-natBathyAt(xy-float2(eps, 0.f), view, bStart, bBox);
     float dy = natBathyAt(xy+float2(0.f, eps), view, bStart, bBox)-natBathyAt(xy-float2(0.f, eps), view, bStart, bBox);
-    gradD = float2(dx, dy)/max(2.f*eps, 1e-4f);
-    return d;
+    gradD = mix(float2(dx, dy)/(2.f*eps), slope, fade);
+    return mix(d, sea, fade);
 }
 
 // Exact falling-water sheet centerline XY and ledge kinematics at height z (branchless, zero inner loop).
@@ -103,6 +114,9 @@ WHOLE inline float2 natFallsKinematics(float z, float4 v0, float4 v1, float2 win
     float2 drift = wind*(pow(ucF, 1.9f)*tFall*(.16f+.32f*dropK));
     return v0.xy+fwd2*launch+drift;
 }
+
+// Keep the original 1080-line geometry at every size. Pixel filtering belongs to the surface normals.
+inline float natWaveFoot(float dist) { return max(.08f, dist/675.f); }
 
 // Continuous GPU water surface: 6 directional Gerstner swells, bathymetry shoaling and sectional
 // breaking, rock wave-parting with leeward V-shadow, Kelvin wakes, dispersive ripples, shore wash and plunge pools.
@@ -434,17 +448,13 @@ WHOLE inline bool natUnderWater(constant CoreView &view) {
 // END NATURE_COMMON
 
 // BEGIN NATURE_SKY
-inline float3 natLightningBolt(float3 ray, constant CoreView &view) {
-    float4 bolt = natRow(view, 7);
-    float flash = bolt.w;
-    if (flash<=.01f || ray.z<-.02f) return float3(0.f);
-    float3 bDir = normalize(bolt.xyz+float3(0.f, 0.f, 1e-5f));
+inline float3 natLightningBolt(float3 ray, float3 bDir, float seed, float flash) {
+    if (ray.z<-.02f) return float3(0.f);
     float fwd = dot(ray, bDir);
     if (fwd<.42f) return float3(0.f);
     float3 rightB = normalize(cross(bDir, float3(0.f, 0.f, 1.f)));
     float u = dot(ray, rightB)/max(fwd, .2f), h = ray.z, top = bDir.z+.07f;
     if (h>top+.05f) return float3(0.f);
-    float seed = floor(view.zenithAndTime.w/1.9f)*7.13f+3.5f;
     float y = saturate((top-h)/max(top+.01f, .08f));
     float jag = .046f*natZig(y*6.5f,seed)+.022f*natZig(y*17.f,seed+5.3f)+.010f*natZig(y*43.f,seed+11.7f)+.0045f*natZig(y*97.f,seed+23.1f);
     float uMain = jag*smoothstep(0.f, .08f, y), d0 = abs(u-uMain);
@@ -478,11 +488,11 @@ WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &
     }
     float4 bolt = natRow(view, 7);
     if (bolt.w>.01f) {
-        float3 bDir = normalize(bolt.xyz+float3(0.f, 0.f, 1e-5f));
+        float3 bDir = normalize(float3(bolt.x, 1.f, bolt.y));
         float bCos = saturate(dot(ray, bDir));
         float cloudGlow = .10f+.44f*pow(bCos, 4.5f)+.85f*pow(bCos, 16.f)*view.weather.x;
         sky += float3(.24f,.33f,.58f)*(bolt.w*cloudGlow*smoothstep(-.04f,.32f,ray.z));
-        if (view.viewportAndFlags.w>=0.f) sky += natLightningBolt(ray, view);
+        if (view.viewportAndFlags.w>=0.f) sky += natLightningBolt(ray, bDir, bolt.z, bolt.w);
     }
 }
 // END NATURE_SKY
@@ -493,8 +503,7 @@ WHOLE inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, 
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
     if (hdr.x>0.f && o.finish.w==3.f) {
-        float dist = length(view.eyeAndPlane.xyz-at);
-        float vFoot = max(.08f, dist*1.6f/max(view.viewportAndFlags.y, 360.f));
+        float vFoot = natWaveFoot(length(view.eyeAndPlane.xyz-at));
         float fFoam, fCrest, fDep;
         return natWaterDisplaceEx(at, time, vFoot, view, false, normal, fFoam, fCrest, fDep);
     }
@@ -1601,7 +1610,11 @@ WHOLE inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pix
         if (fv2.y>fireHeat) { fireHeat = fv2.y; fireV0 = fv0; }
     }
     int nSub = max(1, int(view.shutter.w+.5f)), curSub = int(view.shutter.z+.5f);
+    // Only samples inside one exposure share the drops. A remembered look is a whole frame.
     bool stratStreak = streakK>.25f && nSub>1;
+#if !ASHEN_GL
+    if (view.adaptation.z>0.f) stratStreak = false;
+#endif
     float subGain = stratStreak ? float(nSub) : 1.f;
     // Four distance bands to 62 m: keeps 1080p60 storm fast while rain fades smoothly into the base rain fog.
     float prob = saturate((.44f+.22f*streakK)*min(amt, 2.2f));
