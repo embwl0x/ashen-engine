@@ -166,6 +166,7 @@ def holds(item):
     mat = item.material
     if getattr(item.mesh, "wave_surface", False):
         return 3.                                      # water that has waves
+    if getattr(item, "_nature_tag", None) == "water": return 4.   # still water or a stream
     drinks, made = getattr(mat, "drinks", None), getattr(mat, "made", None)
     if drinks is None and isinstance(made, dict): drinks = made.get("drinks")
     if drinks is not None:

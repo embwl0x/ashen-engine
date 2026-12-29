@@ -492,7 +492,7 @@ WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &
 WHOLE inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, thread float3 &normal, constant CoreView &view, float time) {
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
-    if (hdr.x>0.f && o.finish.w>2.5f) {
+    if (hdr.x>0.f && o.finish.w==3.f) {
         float dist = length(view.eyeAndPlane.xyz-at);
         float vFoot = max(.08f, dist*1.6f/max(view.viewportAndFlags.y, 360.f));
         float fFoam, fCrest, fDep;
@@ -1202,7 +1202,7 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                 float clearW = (1.f-airS)*(1.f-airS)*smoothstep(.003f, .028f, sig*dL);
                 if (layer==0 && clearW>1e-3f) {
                     float ndotv = saturate(abs(dot(-way, nStrand)));
-                    float fres = .02f+.98f*pow(1.f-ndotv, 5.f);
+                    float fres = .0204f+.9796f*pow(1.f-ndotv, 5.f);
                     float ambL = dot(baseAmb, float3(.299f, .587f, .114f));
                     float3 neutSky = mix(baseAmb, float3(ambL), .82f);
                     surfSheen = neutSky*(fres*.18f);
@@ -1964,10 +1964,15 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
                           , CoreWorld sceneAS, const device CoreObject *mesh
 #endif
                           , thread float3 &n, thread float3 &base, thread float &roughness, thread float &metalness,
-                          thread float &refl, thread bool &unlit, thread float &oceanFoam, thread float &oceanCrest, thread bool &isOcean) {
+                          thread float &refl, thread bool &unlit, thread float &oceanFoam, thread float &oceanCrest, thread bool &isOcean
+#if !ASHEN_GL
+                          , thread float &wetness
+#endif
+                          ) {
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1), w1 = natRow(view, 2);
-    isOcean = bool(NAT_SEA) && hdr.x>0.f && holds>2.5f;
-    if (holds>2.5f) holds = 0.f;
+    bool waterSheet = holds>2.5f;
+    isOcean = bool(NAT_SEA) && hdr.x>0.f && waterSheet && holds<3.5f;
+    if (waterSheet) holds = 0.f;
     oceanFoam = 0.f; oceanCrest = 0.f;
     float oceanDepth = 30.f;
     bool underWater = natUnderWater(view);
@@ -2007,8 +2012,8 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
         if (underWater) {
             float3 nUp = normalize(float3(n.xy, abs(n.z)));
             float3 refr = refract(-v, -nUp, 1.333f);
-            float cosI = saturate(dot(-v, nUp));
-            float fTir = (dot(refr,refr)>.5f && refr.z>0.f) ? saturate(.02f+.98f*pow(1.f-cosI,5.f)) : 1.f;
+            float cosI = saturate(dot(refr, nUp)); // cosine on the air side, up to total reflection
+            float fTir = (dot(refr,refr)>.5f && refr.z>0.f) ? saturate(.0204f+.9796f*pow(1.f-cosI,5.f)) : 1.f;
             float3 aboveLin = float3(0.f);
             if (fTir<.999f) {
                 float3 envSrgb = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(refr.z), .58f));
@@ -2070,6 +2075,9 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
                 float fallWet = smoothstep(1.25f, .25f, dot(dxy, dxy)/(rZone*rZone))*smoothstep(-.08f, .06f, uF)*(1.f-smoothstep(.96f, 1.12f, uF));
                 base *= mix(1.f, .32f, fallWet*(1.f-metalness));
                 roughness = mix(roughness, .48f, .45f*fallWet);
+#if !ASHEN_GL
+                wetness = max(wetness,fallWet);
+#endif
             }
         }
     }
@@ -2123,6 +2131,9 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
         if (meltWet>.01f) {
             base *= 1.f-.42f*meltWet*(1.f-metalness);
             roughness = mix(roughness, .14f, .62f*meltWet);
+#if !ASHEN_GL
+            wetness = max(wetness,meltWet);
+#endif
         }
         if (snowMask>.005f) {
             float fine = (natGrain(p*26.f)-.5f)*(1.f-smoothstep(.04f,.22f,foot*26.f));
@@ -2148,9 +2159,12 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
         if (transmission>.08f) {
 #if ASHEN_GL || !ASHEN_MATTER
             n = natWetGlassNormal(n, p, t, foot, rainWet);
+#if !ASHEN_GL
+            wetness = max(wetness,rainWet);
+#endif
             roughness = max(roughness, .048f*saturate(rainWet));
 #endif
-        } else if (isOcean || (refl>.99f && coreWater(roughness))) { // water gets no wetter. Rain rings it
+        } else if (waterSheet) { // water gets no wetter. Rain rings it
             if (rainRate>.01f) {
                 float2 rg = natRainRingsGrad(p.xy, t, foot, rainRate)*(1.f-.8f*oceanFoam);
                 n = normalize(n-float3(rg.x, rg.y, 0.f));
@@ -2182,13 +2196,16 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
                     if (dampRim>.01f) base *= (1.f-.26f*dampRim*(1.f-pud));
                 }
             }
+#if !ASHEN_GL
+            wetness = max(wetness,max(wetS,pud));
+#endif
             if (pud>.01f) {
                 float2 rg = rainRate>.01f ? natRainRingsGrad(p.xy, t, foot, rainRate)*1.25f : float2(0.f);
                 n = normalize(mix(n, normalize(float3(-rg.x, -rg.y, 1.f)), pud*.98f));
                 if (!road) {
                     base = mix(base, base*.46f, pud);
                     roughness = mix(roughness, .018f, pud);
-                    refl = mix(refl, .91f, pud);
+                    refl = mix(refl, 1.f, pud);
                 }
             }
         }
@@ -2205,15 +2222,15 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #if !ASHEN_GL
 #if ASHEN_RT
 #define NAT_REFLECT if (glossy && !inside) natureReflect(from, dir, found ? hit.distance : 2500.f, dice, view, shadow, sceneAS, mesh, endL);
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean, wetness); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, sceneAS, mesh, c.rgb);
 #else
 #define NAT_REFLECT
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean, wetness); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, c.rgb);
 #endif
 #define NAT_SHADOW if (!unlit && spread<=0.f && lit>0.f) lit *= natureVolumeShadow(p+n*.01f, light, view);
-#define NAT_CREST if (natOcean) radiance += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest); const bool water = natOcean ? true : coreWater(roughness);
+#define NAT_CREST if (natOcean) radiance += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest);
 #define NAT_UP (natOcean ? n : in.normal)
 #endif
 #if ASHEN_SHINING // light lies on snow, no snow lies on light
@@ -2224,7 +2241,7 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #define NAT_REFLECT
 #define NAT_SURFACE
 #define NAT_SHADOW
-#define NAT_CREST const bool water = coreWater(roughness);
+#define NAT_CREST
 #define NAT_UP in.normal
 #define NAT_AIR
 #endif

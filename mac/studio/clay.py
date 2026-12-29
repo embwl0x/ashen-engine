@@ -629,4 +629,6 @@ def merged(f, dot, island=None):
         if not len(left): break
     many = np.bincount(group)[:, None]; mean = lambda v: np.stack([np.bincount(group, w) for w in v.T], 1)/many; far = ((p-mean(p)[group])**2).sum(1); near = np.full(count, np.inf); np.minimum.at(near, group, far); at = np.flatnonzero(far == near[group])[::-1]; own = np.empty(count, "i8"); own[group[at]] = at      # the one nearest the middle stands for all of them, the first of several
     c = group[f.corners.reshape(-1, 3)]; c = c[(c[:, 0] != c[:, 1]) & (c[:, 1] != c[:, 2]) & (c[:, 2] != c[:, 0])]; m = mean(n); look = s[own].copy(); look[:, :3] = mean(s[:, :3])
+    if getattr(f, "alive", 0) == 9 and s[0, 3] < 0 and s[0, 4] < 0:
+        look[:, 3:5] = -1-group[-1-s[0, 3:5].astype(int)]    # lip points of a speaking mouth
     return p[own], (m/np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)).astype("f4"), look, c.astype("u4").ravel(), own

@@ -524,7 +524,15 @@ def bound(doc, made):
                 W = to.weights(line.reshape(-1, 3).astype("f4")).reshape(*run.shape, -1)*f*.8+W0[i:i+8000, None]*(1-f*.8); rows.append(np.repeat(to.bind(line.reshape(-1, 3).astype("f4"), W.reshape(-1, W.shape[-1]).astype("f4"), **swings(line, run, ties), own=np.repeat(own[i:i+8000], step//2)), 2))
             out[n] = np.concatenate(rows); continue
         if "eye" in q: sides = [k for k in s.named if s.limbs[s.named[k]].kind == "eye" and k in (n, "left_"+n, "right_"+n)]; W = np.zeros((len(p), s.start[-1]), "f4"); near = np.argmin([np.linalg.norm(p-s.limbs[s.named[k]].joints[0], axis=1) for k in sides], 0); W[np.arange(len(p)), np.array([at(k) for k in sides])[near]] = 1; out[n] = to.bind(p, W); continue
-        if has(q, "mouth"): W = np.zeros((len(p), s.start[-1]), "f4"); W[np.arange(len(p)), np.array([s.start[s.up[s.named[n+"_jaw"]]]+s.grown[s.named[n+"_jaw"]], at(n+"_jaw"), at(n+"_tongue")])[mouth(parts, n, m).inside()[1]]] = 1; out[n] = to.bind(p, W); continue
+        if has(q, "mouth"):
+            W = np.zeros((len(p), s.start[-1]), "f4")
+            jaw = s.named[n+"_jaw"]
+            joints = [s.start[s.up[jaw]]+s.grown[jaw], at(n+"_jaw"), at(n+"_tongue")]
+            W[np.arange(len(p)), np.array(joints)[mouth(parts, n, m).inside()[1]]] = 1
+            W[-2:] *= .4
+            W[-2, at(n+"_upper")] = W[-1, at(n+"_lower")] = .6
+            out[n] = to.bind(p, W)
+            continue
         if has(q, "brow"): W = np.zeros((len(p), s.start[-1]), "f4"); W[np.arange(len(p)), np.where(p[:, 0] > 0, at("left_"+n), at("right_"+n)) if "left_"+n in s.named else at(n)] = 1; out[n] = to.bind(p, W); continue
         if over[n]: out[n] = cover(n, [(*made[k][:2], out[k], k) for k in over[n]]); continue
         if q.get("on") in made and n not in homes and not any(l.of == n for l in s.limbs):      # each piece keeps its shape and goes with the spot it sits on
@@ -617,6 +625,16 @@ def shaped(text, n, sheets):
     else:
         c = whole(); q = c.worn(n, p["worn"], **{k: p[k] for k in ("slack", "stiff", "gap") if k in p}) if p.get("worn") else creased(c.raw(n)) if c.edged(n) else c.raw(n)
         hair, beard = (next((v for v in parts.values() if v.get("grow") == k and v.get("on") == n), None) for k in ("hair", "beard"))
+        if p.get("from") == "teeth":
+            points, look = q[0], q[2].copy()
+            slit = np.array(human.gap(m["smile"], m["open"]))
+            # The smile lifts the corners even with the lips shut. Measure at the inner pair.
+            gap = abs(slit[2, 1]-slit[-2, 1])
+            depth = np.linalg.norm(points-([0, 0, human.EYES]+np.array(human.lipline(m)[-1])), axis=1)
+            look[:, 3:5] = np.column_stack((-np.ones(len(points)), gap/np.maximum(np.hypot(gap, 2*depth), .001)))
+            crown = np.clip(points[:, 2]-points[:, 2].min(), 0, 1)
+            look[:, 5] = np.where(crown<1, -9.41-.07*crown, -9.38)
+            q = (points, q[1], look, q[3])
         if p.get("from") == "body": q = (q[0], q[1], human.complexion(q[2], q[0], q[1], dict(m,blood=who["skin"]["blood"]) if who else m), q[3])
         if hair and p.get("from") == "body": q = (q[0], q[1], strands.scalp(q[2], q[0], np.asarray(Clay.tint(hair["color"])), o, **roots), q[3])
         if beard and p.get("from") == "body": q = (q[0], q[1], strands.stubbled(q[2], q[0], np.asarray(Clay.tint(beard["color"])), o), q[3])

@@ -1252,13 +1252,18 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     v = np.vstack(rows).astype("f4")
 
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
-    if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])
+    inside = bare&(v[:,12]<-9.36)&(v[:,10]<0)
+    bare &= ~inside
+    if skin.get("made"):
+        v[bare,12] = -32-recipe(skin["made"])
+        v[inside,12] += 7
     elif not head or not j:
         roofed = v[bare,10]*(np.flatnonzero(bare)>=start)     # the scalp under hair
         v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18))
         v[bare,10] += roofed
     else:
         v[bare,12] = -1
+        v[inside,12] += 7
         v[v[:,12]==-10,12] = -4.22
     t = np.concatenate(tri).astype("u4")
     if pair: t = t,np.concatenate([farther.get(i,c) for i,c in enumerate(tri)]).astype("u4")

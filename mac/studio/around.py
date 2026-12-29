@@ -2219,12 +2219,57 @@ class Coat:
     """The pictures a figure wears, as the renderer takes them."""
 
 
+def face_finish(s, o, bind, starts):
+    """The mouth behind the outline veil, and the painted grids that turn in their sockets.
+    Read the parts at load time so that a fitted figure keeps its pictures and its moves."""
+    from .head import crowns
+    if o.get("does") and "acts" in o:
+        moved = o["acts"]["at"]
+        s[moved[moved < o["skin"]], 3] = 1       # skin that the muscles pull
+        seen = o["seen"][:, 0]
+        hem = np.flatnonzero(seen["own"][:, 2] == -1)
+        if len(hem):
+            top = hem[len(hem)//2]
+            a, b = seen["at"][top].astype(int)
+            bottom = a+(b << 16)
+            start = hem[-1]+1
+            end = o["does"].get("lashes", len(s)-int(o.get("mane", 0)))
+            # muscles.piece lays down the measured teeth first, then tissue and any photographed rows.
+            if bottom < len(s) and end-start >= muscles.BALLS-muscles.TEETH:
+                s[start:end, 3:5] = -1-top, -1-bottom
+                s[start:end, 5] = -9.38
+                s[start:start+muscles.BALLS-muscles.TEETH, 5] = -9.41-.07*crowns()
+                row = start+np.flatnonzero(seen["own"][start:end, 2] > 0)
+                if len(row):
+                    teeth = cKDTree(o["p"][start:start+len(crowns())])
+                    s[row, 5] = s[start+teeth.query(o["p"][row])[1], 5]
+    for bone, limb in zip(starts, o["limbs"]):
+        if limb.kind != "eye": continue
+        # sight.painted samples the sphere in equal angular steps. Keep the separate glint in front.
+        grid = np.flatnonzero((bind["bone"][:, 0] == bone) & (bind["weight"][:, 0] == 65535))
+        if not len(grid) or grid[-1]-grid[0]+1 != len(grid): continue
+        step = .028/limb.radii[0]
+        width = len(np.arange(-104, 104.1, np.degrees(step)))
+        high, tail = divmod(len(grid), width)
+        if tail or high < 3: continue
+        radius = limb.goes/(2.04*step)
+        y, x = np.divmod(np.arange(len(grid)), width)
+        dark = s[grid, :3].sum(1)
+        front = (x-width*.5)**2+(y-high*.5)**2 < (1.35*radius)**2
+        if not front.any(): continue
+        pupil = front & (dark <= np.quantile(dark[front], .06))
+        i, j = int(np.median(x[pupil])), int(np.median(y[pupil]))
+        radius = min(radius, min(i, width-1-i, j, high-1-j)-2)
+        if radius >= 2: s[grid, 3:] = grid[j*width+i], width, -8.1-radius*.001
+
+
 class Around(Skeleton):
     """A figure from pictures all round it, ready to move."""
 
     def __init__(self, made, height=1.7):
         k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); last = len(piece)-int(o.get("mane", 0)); piece[last-int(o["rings"][3]):last] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, {"on": l.on, "as": l.kind, "goes": l.goes}, l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
         c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); c.swing = int(o.get("swing", 0)); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
+        if "bind" in made: face_finish(s, o, made["bind"], self.start)
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170) if o.get("does") else None; self.rest.looks = self.face.table if self.face else None

@@ -410,6 +410,28 @@ class Play:
         return np.vstack((change,hair,d[self.roots])),dn
 
 
+@cache
+def crowns():
+    """From cutting edge to neck, one centimetre along each tooth's own axis."""
+    from .bones import lumps
+    b,_,t,_ = kit()
+    teeth = (t>=17039)&(t<21451)
+    tooth = lumps(t[teeth.all(1)]-17039,21451-17039)
+    height = b[17039:21451,2]*np.where(np.arange(17039,21451)<19247,1,-1)
+    edge = np.full(tooth.max()+1,np.inf)
+    np.minimum.at(edge,tooth,height)
+    return np.clip(height-edge[tooth],0,1)
+
+
+def held_open(s,p):
+    """A head kept in a single pose can measure the opening here, before its points are reordered."""
+    inside = (s[:,5]<-9.36)&(s[:,5]>-9.5)&(s[:,3]<0)
+    a,b = p[-1-s[inside,3:5].astype(int)].transpose(1,0,2)
+    gap = np.linalg.norm(a-b,axis=1)
+    depth = np.linalg.norm(p[inside]-(a+b)*.5,axis=1)
+    s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,.001))
+
+
 def face(w,m,j,add,portrait=False,fine=True):
     from .schema import Problem
     for k in ("speech","feel"):
@@ -508,15 +530,21 @@ def face(w,m,j,add,portrait=False,fine=True):
         d = np.linalg.norm((p[take]-[0,0,human.EYES]-mark["at"])/mark["size"],axis=1)
         rgb += (pigment(mark["color"])-rgb)*np.clip((1-d)*6,0,1)[:,None]
     rgb[take>=11248] = [.007,.001,.001]
-    rgb[take>=14062] = dye*[.16,.09,.11]
-    rgb[take>=17039] = np.exp(-.19*a[take>=17039,None]**2)*[.36,.29,.23]
+    tissue = (take>=14062)&(take<17039)
+    teeth = (take>=17039)&(take<21451)
+    rgb[tissue] = [.36,.072,.074]+.22*dye
+    rgb[teeth] = [.74,.65,.52]
     rgb[take>=24591] = base*[.76,.63,.62]
     kind[take>=11248] = -9.3
-    rgb[(take>=19247)&(take<21451)] *= .34
     eye = (take>=21451)&(take<24591)
     kind[eye],rgb[eye] = (EYE-.24 if far else DETAIL_EYE if portrait else DETAIL_EYE-.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
     if hair.get("length",8): uv[:,:1] = 3.4*roofed     # skin the hair above keeps from shining
+    if not far and teeth.any():
+        # Negative coordinates name the moving lips. The finish carries the height along the crown.
+        lips = b[L[62]],b[L[66]]
+        uv[tissue|teeth] = [-1-np.argmin(np.linalg.norm(home-(q-[0,0,human.EYES]),axis=1)) for q in lips]
+        kind[tissue],kind[teeth] = -9.38,-9.41-.07*crowns()[take[teeth]-17039]
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
     p[take[eye],1] += .154
@@ -600,6 +628,10 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
             p,d = p+d[:len(p)],d[len(p):]
             if len(dn): n,dn = n+dn[:len(n)],dn[len(n):]
         if not index:
+            inside = (k<-9.36)&(k>-9.5)&(attr[:,3]<0)
+            a[inside] = attr[inside]
+            held_open(a,p)
+            a[inside,5] += 7
             low = human.smooth_(146,143,p[:,2])*human.smooth_(-9,-5,p[:,1])
             p = p+(np.array([0,1,144])-p)*low[:,None]
         s.parts.append(((p-[0,0,human.EYES])*10,n,a,t))
@@ -701,4 +733,8 @@ def sculpt(doc,out,body):
             take = slice(None,k) if left else slice(k,None)
             put(name,((a+d[len(p):len(p)+len(a)])[take],b[take],c[take],f[f<k] if left else f[f>=k]-k))
     a,b,c,f = subset(~eye)
-    put(body,join((a,b,human.complexion(c,a,b,m),f),out[body][:4]))
+    held_open(c,a)
+    skin = human.complexion(c,a,b,m)
+    inside = c[:,3]<0
+    skin[inside] = c[inside]
+    put(body,join((a,b,skin,f),out[body][:4]))

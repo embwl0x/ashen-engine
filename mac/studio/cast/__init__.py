@@ -547,6 +547,16 @@ def split(kinds,t,surface,v,own,place):
             ink[other] = surface[edge[np.arange(len(edge)),(kinds[edge]==kind).argmax(1)]]
             corners = corners.astype("u4")
         else: corners = faces.ravel()-np.uint32(ids[0])
+        if kind in (9,21):
+            # A mouth names its lips in head order. Each draw has its own numbering.
+            inside = (ink[:,3]<0)&(ink[:,4]<0)&(abs(ink[:,5]+(9.43 if kind==9 else 2.43))<.065)
+            if inside.any():
+                at = own[take]
+                lips = int(place[4])-1-ink[inside,3:5].astype(int)
+                ink = ink.copy()
+                back = np.empty(len(v),int)
+                back[at] = np.arange(len(at))
+                ink[inside,3:5] = -1-back[lips]
         corners.flags.writeable = ink.flags.writeable = False
         if kind==9:
             # Pores and lines stay where they are on the skin. A head lies ten metres off, where the shader knows it from a hand.
