@@ -2483,7 +2483,7 @@ struct CoreRenderer {
             direct = direct ?: color;
             combined = a.image; color = count ? direct : a.image; travel = a.way;
             a.view = viewed(view); a.lit = count;
-        }
+        } else if (direct) color = direct;            // the last look kept may have been empty and drawn straight into its picture
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
         const bool trace = (flags & Trace || ((daylight || rays || stands) && device.supportsRaytracingFromRender)) && count;
