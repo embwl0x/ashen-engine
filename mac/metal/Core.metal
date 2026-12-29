@@ -93,7 +93,7 @@ struct CoreWear {            // one mesh in one pose
     const device CoreCloth *tone;  // or null
     uint2 spare;
     float4 middle[2];        // of the head and of the trunk, and in w how much its limbs have moved
-    int4 kind;               // nothing, whether it has the features of a face, pictures in the set, the ones for raised arms last, and how far red, green and blue go along where its light goes with the side, 64 for all the way, eight bits each
+    int4 kind;               // first knot of a gown or -1, whether it has the features of a face, pictures in the set, the ones for raised arms last, and how far red, green and blue go along where its light goes with the side, 64 for all the way, eight bits each
 };
 
 // One blow and what it left, in metres along the axes of the thing it hit. studio.marks works them out.
@@ -418,7 +418,7 @@ inline Step apart(float3 q) { return {dfdx(q),dfdy(q),quad_all(!simd_is_helper_t
 
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
 // and the air have it, and stays as long as it is.
-WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
+WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
                      thread float3 &place, thread float3 &n) {
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     // The end of a long one answers the air a little later.
@@ -431,9 +431,9 @@ WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint count,
     float3 lean = fall*(way-rest), out = 0;
     // Blown against the body it lies down on it, and hardly slides.
     float room = 1e9f;
-    for (uint k = 0; k < count; ++k) {
-        const device CoreBone &o = bones[k];
-        if (o.shape.x <= 0.f) continue;
+    const device uint *body = (const device uint *)(bones+rows.x); // after all rows, including the shifts for the eye
+    for (uint k = 0; k < rows.y; ++k) {
+        const device CoreBone &o = bones[body[k]];
         const float4 here = coreBeside(o,place);
         room = min(room,here.w-o.shape.z);
         out += exp(-max(here.w-o.shape.z,0.f)/.03f)*here.xyz;
@@ -448,9 +448,8 @@ WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint count,
     const float cosine = dot(rest,way);
     if (!faces && cosine > -.99f) n = n*cosine+cross(axis,n)+axis*dot(axis,n)/(1.f+cosine);
     // What was outside the body stays outside it.
-    for (uint k = 0; k < count; ++k) {
-        const device CoreBone &o = bones[k];
-        if (o.shape.x <= 0.f) continue;
+    for (uint k = 0; k < rows.y; ++k) {
+        const device CoreBone &o = bones[body[k]];
         const float4 here = coreBeside(o,place);
         if (here.w < o.shape.z) place += max(min(coreRound(o,p).w,o.shape.z)-here.w,0.f)*here.xyz;
     }
@@ -548,7 +547,7 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
 
 // After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
 // three numbers each, and last what the box is: lean.py.
-WHOLE inline float3 coreLean(const device CoreBone *bones, thread uint &count, float3 p) {
+WHOLE inline float3 coreLean(const device CoreBone *bones, uint count, float3 p) {
     const device float *box = (const device float *)(bones+count-1);
     if (count < 2 || box[0] != 7777.f) return p;
     const int3 n = int3(box[1],box[2],box[3]); const uint many = uint(box[8]);
@@ -567,13 +566,12 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
                      const device CoreJoin &join [[buffer(8)]], const device float *grids [[buffer(9)]],
                      const device uchar *tags [[buffer(10)]], constant uint2 &does [[buffer(11)]], // whether it joins, and whether its face does something
                      device CoreCloth *tones [[buffer(12)]],
-                     constant uint &all [[buffer(13)]], uint i [[thread_position_in_grid]]) {
+                     constant uint2 &rows [[buffer(13)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
-    uint count = all;
     // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
     uint seat = 0;
     for (int k = 0; k < 4; ++k) if (b.weight[k]) seat = max(seat,uint(bones[b.bone[k]].shape.w));
-    const float3 p = seat ? float3(points[i]) : coreLean(bones,count,points[i]), middle = b.middle;
+    const float3 p = seat ? float3(points[i]) : coreLean(bones,rows.x,points[i]), middle = b.middle;
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
     // A long lock swings slowly and a short one fast. What holds it is that far above it.
@@ -602,9 +600,9 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     if (seat) {
         const device CoreBone &o = bones[seat-1];
         const float3 out = place-float3(o.now[0].w,o.now[1].w,o.now[2].w), rest = o.now[0].xyz*out.x+o.now[1].xyz*out.y+o.now[2].xyz*out.z;
-        place += coreTurn(o.turn,coreLean(bones,count,rest)-rest);
+        place += coreTurn(o.turn,coreLean(bones,rows.x,rest)-rest);
     }
-    if (hangs) coreHang(b,bones,count,p,q,air,stir,lag,faces,place,n);
+    if (hangs) coreHang(b,bones,rows,p,q,air,stir,lag,faces,place,n);
     if (does.x) {
         float4 tone = 0.f;
         if (tags[i]) place = coreJoined(place,p,tags[i],join,grids,bones,tone);
@@ -1512,12 +1510,16 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
 
 // How much lighter a place is from the side it is seen from now than on the whole: a throat lies in the shadow of the jaw from
 // the side and is lit from the front. The eye is taken along with every turn of its bones since the pictures.
-inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, float3 eye) {
+inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, float3 eye, thread float &fold) {
     const device CoreWear &wear = *o.wear;
     float light = 0.f; if (wear.tone) for (int c=0; c<3; ++c) light += where[c]*wear.tone[o.corners[3*facet+uint(c)]].light;
     if (wear.bind) for (int c=0; c<3; ++c) { // cloth is dark down in a fold and light along its crest, wherever its folds go
         const CoreBind b = wear.bind[o.corners[3*facet+uint(c)]];
-        for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) light += where[c]*float(b.weight[k])/65535.f*wear.bones[b.bone[k]].shape.z;
+        for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) {
+            const float change = where[c]*float(b.weight[k])/65535.f*wear.bones[b.bone[k]].shape.z;
+            if (uint(b.bone[k]) >= uint(wear.kind.x)) fold += change;
+            else light += change;
+        }
     }
     if (!wear.kind.w) return exp(light);
     const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each); // in blue light a shadow is a deeper blue: how far each color goes along
@@ -5624,7 +5626,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const CoreWornAt at_ = coreWornAt(who,facet,on); const float4 edges = outline.sample(sampler(filter::linear),in.position.xy/view.viewportAndFlags.xy);
         const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : (at_.sheer > 0.f ? edges.xy : edges.zw)*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
         float3 dye = in.finish.z< -8.1f && in.finish.z> -9.f ? in.albedo : coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z;
-        base = coreWorn(at_,*who.wear,dye,coreRaised(who,facet,on,step/unit),coreSwing(who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z),1.f-abs(dot(n,v)),step/unit,deep);
+        float fold = 0.f;
+        base = coreWorn(at_,*who.wear,dye,coreRaised(who,facet,on,step/unit),coreSwing(who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z,fold),1.f-abs(dot(n,v)),step/unit,deep);
+        // A fold changes only brightness, even where one channel reaches white first.
+        if (fold != 0.f) base *= min(exp(fold),.97f/max(max3(base.r,base.g,base.b),1e-3f));
         // The pictures supply the incident light. Keep it and the colours of the fitted rows.
         if (in.finish.z< -9.36f) {
             float crown = (-in.finish.z-9.41f)/.07f;

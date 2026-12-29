@@ -218,8 +218,8 @@ class Rig:
             l, a = s.limbs[i], s.start[i]
             for k in range(s.start[i+1]-a): self.joints[a+k] = l.joints[k]; names[a+k] = l.name+(f"_{k}" if k else ""); above[a+k] = a+k-1 if k else s.start[s.up[i]]+s.grown[i] if s.up[i] >= 0 else -1
         loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.drape = getattr(s, "drape", None); knots = self.drape.d["knots"] if self.drape else np.zeros((0, 3)); self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
-        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; M, R = self.locals(*[v[None] for v in self.stands(0., (), 0., pose)])
-        for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]))
+        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; P, R, S = self.stands(0., (), 0., pose); M, R = self.locals(P[None], R[None])
+        for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]), size=tuple(S[b]))
         self.order = order; binds_ = np.tile(np.eye(4), (len(order), 1, 1)); binds_[:, :3, 3] = -self.joints[order] @ TURN.T; stage.skins.append(([self.nodes[b] for b in order], binds_)); self.skin = len(stage.skins)-1; self.spot = np.argsort(order)
 
     def held(self, bind):
@@ -230,10 +230,10 @@ class Rig:
     def stands(self, t, *how): return stands(self.s, self.loose, self.joints, t, *how)
 
     def told(self, bones):
-        """Every bone as a turn and a place, from the rows the chip gets."""
-        n, l = len(self.swing), len(self.loose); B = bones[:len(self.joints)-l, :3].astype(float); M = np.concatenate((B[:n], B[self.loose]+bones[self.loose, 7:10], B[n:])); R = M[:, :, :3].copy()
-        if l: R[n:n+l] = apart(M[n:n+l])[1]
-        return (np.einsum("nij,nj->ni", M[:, :, :3], self.joints)+M[:, :, 3]) @ TURN.T, TURN @ R @ TURN.T
+        """The full matrix places the joint. Only its turn goes into a quaternion."""
+        n, l = len(self.swing), len(self.loose); B = bones[:len(self.joints)-l, :3].astype(float); M = np.concatenate((B[:n], B[self.loose]+bones[self.loose, 7:10], B[n:]))
+        T, R, S = apart(M); S[:n+l] = 1      # a swing is rigid, a knot can stretch
+        return (np.einsum("nij,nj->ni", M[:, :, :3], self.joints)+T) @ TURN.T, TURN @ R @ TURN.T, S[:, [0, 2, 1]]
 
     def locals(self, P, R):
         """Places and turns over time, each on the bone it grows from."""
@@ -248,17 +248,18 @@ class Rig:
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
         return float(long), times, (do, at, partial(waking, long) if move == "idle" else 0.)
 
-    def play(self, clip, times, P, R):
+    def play(self, clip, times, P, R, S):
         M, L = self.locals(P, R); times = times.astype("f4")
         if clip.loop:                                                    # what is still off where it ends, such as a tail with a beat of its own, is made up along the way
             u = (times/times[-1])[:, None]; M = M+u[..., None]*(M[0]-M[-1]); off = Rotation.from_matrix(L[-1].transpose(0, 2, 1) @ L[0]).as_rotvec(); L = L @ Rotation.from_rotvec((u[..., None]*off).reshape(-1, 3)).as_matrix().reshape(L.shape)
-        for b in self.order: node = self.nodes[b]; track(clip, node, times, self.stage.nodes[node], M[:, b], quaternions(L[:, b]))
+            S = S*(1+u[..., None]*(S[0]/S[-1]-1))      # keep every size positive
+        for b in self.order: node = self.nodes[b]; track(clip, node, times, self.stage.nodes[node], M[:, b], quaternions(L[:, b]), S[:, b])
 
     def can(self): return [m for m in (self.s.mover.can() if hasattr(self.s, "mover") else []) if m in AROUND or m in ONCE or m == "idle" and hasattr(self.s, "alive")]
     def clips(self):
         moves, m = self.can(), self.s.mover if hasattr(self.s, "mover") else None; plans = [self.plan(q) for q in moves]; out = []
-        for move, (long, times, _), (P, R) in zip(moves, plans, each(partial(course, self.s.bare(), self.loose, self.joints, self.pose), [q[2] for q in plans]) if plans else ()):
-            out.append(Clip(move, long, loop=move in AROUND or move == "idle", speed=round(float({"walk": m.pace, "run": m.dash}[move]), 3) if move in ("walk", "run") else 0.)); self.play(out[-1], times, P, R)
+        for move, (long, times, _), rows in zip(moves, plans, each(partial(course, self.s.bare(), self.loose, self.joints, self.pose), [q[2] for q in plans]) if plans else ()):
+            out.append(Clip(move, long, loop=move in AROUND or move == "idle", speed=round(float({"walk": m.pace, "run": m.dash}[move]), 3) if move in ("walk", "run") else 0.)); self.play(out[-1], times, *rows)
         return out
 
 
@@ -280,8 +281,14 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
         R, T = np.concatenate((R, Q)), np.concatenate((T, q))
     J = joints[:len(R)]; P = np.einsum("nij,nj->ni", R, J)+T
     if late is not None and len(loose): j = J[len(own):]; P[len(own):] = np.einsum("nij,nj->ni", R[loose]+late[loose, :, :3], j)+T[loose]+late[loose, :, 3]
-    if (cloth := getattr(s, "drape", None)): x = cloth.at(t, do, pose, life, heading) if do or life or isinstance(pose, list) else cloth.lies(R, T+went); P, R = np.concatenate((P, x-went)), np.concatenate((R, cloth.bones(x)[0]))      # every knot of a cloth goes its own way
-    return P @ TURN.T, TURN @ R @ TURN.T
+    S = np.ones_like(joints)
+    if (cloth := getattr(s, "drape", None)):
+        x = cloth.at(t, do, pose, life, heading) if do or life or isinstance(pose, list) else cloth.lies(R, T+went)
+        if "form" in cloth.d:
+            Q, A, _ = cloth.bones(x, True); S[len(R):] = np.einsum("nij,nij->nj", Q, A)      # diagonal of the stretch before the turn
+        else: Q = cloth.bones(x)[0]
+        P, R = np.concatenate((P, x-went)), np.concatenate((R, Q))
+    return P @ TURN.T, TURN @ R @ TURN.T, S[:, [0, 2, 1]]
 
 
 def course(s, loose, joints, pose, run):

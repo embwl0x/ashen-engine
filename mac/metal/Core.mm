@@ -143,7 +143,7 @@ struct Mesh {
     // A model from a file has bones of another kind, and shapes that move some of its points.
     Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
     unsigned ways = 0;
-    NSUInteger bones = 0;
+    NSUInteger bones = 0, bodies = 0;
     struct Change { uint32_t first, count; float amount; };
     std::vector<Change> changes;
     const Paint *paint = nullptr;
@@ -1039,7 +1039,7 @@ struct CoreRenderer {
     }
 
     // The same mesh in another pose. Only its bones cross to the GPU, and how much its face takes of each of its shapes.
-    Mesh *poseMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed) {
+    Mesh *poseMesh(Mesh *rest, const float *bones, NSUInteger count, const uint32_t *body, size_t bodies, const Mesh::Change *changes, size_t changed) {
         if (!rest->bind) throw std::runtime_error("This mesh has no bones");
         auto mesh = std::make_unique<Mesh>();
         mesh->count = rest->count;
@@ -1050,12 +1050,16 @@ struct CoreRenderer {
         mesh->rest = rest;
         mesh->fresh = true;
         mesh->bones = count;
+        mesh->bodies = bodies;
         mesh->changes.assign(changes, changes + changed);
         ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
-        mesh->toneOffset = mesh->boneOffset + (count*boneBytes + 255) / 256 * 256;
-        mesh->memory = reserve(rest->join || changed ? mesh->toneOffset + rest->count*6*sizeof(float) : mesh->boneOffset + count*boneBytes);
-        std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
+        const NSUInteger bytes = count*boneBytes + bodies*sizeof(uint32_t);
+        mesh->toneOffset = mesh->boneOffset + (bytes + 255) / 256 * 256;
+        mesh->memory = reserve(rest->join || changed ? mesh->toneOffset + rest->count*6*sizeof(float) : mesh->boneOffset + bytes);
+        char *rows = static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset;
+        std::memcpy(rows, bones, count*boneBytes);
+        if (bodies) std::memcpy(rows + count*boneBytes, body, bodies*sizeof(uint32_t));
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
         return key;
@@ -1381,8 +1385,8 @@ struct CoreRenderer {
             const uint32_t does[] = {joins, acts};
             [e setBytes:does length:sizeof(does) atIndex:11];
             [e setBuffer:m->memory.data offset:joins || acts ? m->toneOffset : 0 atIndex:12];
-            const uint32_t bones = uint32_t(m->bones);
-            [e setBytes:&bones length:sizeof(bones) atIndex:13];
+            const uint32_t bones[] = {uint32_t(m->bones), uint32_t(m->bodies)};
+            [e setBytes:bones length:sizeof(bones) atIndex:13];
             run(bend, m->count);
             if (surface) {
                 [e setComputePipelineState:facing];
@@ -2846,10 +2850,10 @@ extern "C" int ashen_mesh_join(void *handle, void *rest, const void *join, size_
     }
 }
 
-extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, size_t count, const void *changes, size_t changed, char *error, size_t length) {
+extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, size_t count, const uint32_t *body, size_t bodies, const void *changes, size_t changed, char *error, size_t length) {
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->poseMesh(static_cast<Mesh *>(rest), bones, count, static_cast<const Mesh::Change *>(changes), changed);
+            return static_cast<CoreRenderer *>(handle)->poseMesh(static_cast<Mesh *>(rest), bones, count, body, bodies, static_cast<const Mesh::Change *>(changes), changed);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

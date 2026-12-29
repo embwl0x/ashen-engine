@@ -73,7 +73,7 @@ inline V stirred(V p, float t, float own) {
 
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
 // and the air have it, and stays as long as it is.
-void hang(const Bind &b, const Bone *bones, int64_t count, V p, Q q, const float *air, float stir, V lag, bool faces, V &place, V &n) {
+void hang(const Bind &b, const std::vector<Bone> &bodies, V p, Q q, const float *air, float stir, V lag, bool faces, V &place, V &n) {
     const float own = float(b.own)/65535.f, fall = half(b.fall);
     // The end of a long one answers the air a little later.
     const V rest = turned(q, {0, 0, -1}), blown = {air[0], air[1], air[2]};
@@ -85,9 +85,7 @@ void hang(const Bind &b, const Bone *bones, int64_t count, V p, Q q, const float
     V lean = (way-rest)*fall, out = {0, 0, 0};
     // Blown against the body it lies down on it, and hardly slides.
     float room = 1e9f;
-    for (int64_t k = 0; k < count; ++k) {
-        const Bone &o = bones[k];
-        if (o.shape[0] <= 0.f) continue;
+    for (const Bone &o : bodies) {
         const Out here = beside(o, place);
         room = std::min(room, here.far-o.shape[2]);
         out += here.way*std::exp(-std::max(here.far-o.shape[2], 0.f)/.03f);
@@ -102,15 +100,13 @@ void hang(const Bind &b, const Bone *bones, int64_t count, V p, Q q, const float
     const float cosine = simd_dot(rest, way);
     if (!faces && cosine > -.99f) n = n*cosine+simd_cross(axis, n)+axis*(simd_dot(axis, n)/(1.f+cosine));
     // What was outside the body stays outside it.
-    for (int64_t k = 0; k < count; ++k) {
-        const Bone &o = bones[k];
-        if (o.shape[0] <= 0.f) continue;
+    for (const Bone &o : bodies) {
         const Out here = beside(o, place);
         if (here.far < o.shape[2]) place += here.way*std::max(std::min(around(o, p).far, o.shape[2])-here.far, 0.f);
     }
 }
 
-void bend(const Bind &b, const Bone *bones, int64_t count, V p, bool faces, V &place, V &n) {
+void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, V p, bool faces, V &place, V &n) {
     const V middle = at(b.middle);
     const float own = float(b.own)/65535.f, fall = half(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
@@ -136,7 +132,7 @@ void bend(const Bind &b, const Bone *bones, int64_t count, V p, bool faces, V &p
     q = unit(q);
     place = to+turned(q, p-middle)*(1.f+swell);
     n = turned(q, n);
-    if (hangs) hang(b, bones, count, p, q, air, stir, lag, faces, place, n);
+    if (hangs) hang(b, bodies, p, q, air, stir, lag, faces, place, n);
 }
 
 // Which way the triangles around each point face, added up in their order so every run gives the same.
@@ -175,9 +171,11 @@ template <class F> void blocks(int64_t n, F f) {
 // Without corners, as for hair, only the bones turn the normals.
 extern "C" void ashen_bend(const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
                            const uint32_t *corners, int64_t triangles, float *bent, float *directions) {
+    std::vector<Bone> bodies;
+    for (int64_t k = 0; k < count; ++k) if (bones[k].shape[0] > 0.f) bodies.push_back(bones[k]);
     blocks(n, [&](int64_t i) {
         V place, way = at(normals+3*i);
-        bend(bind[i], bones, count, at(points+3*i), corners != nullptr, place, way);
+        bend(bind[i], bones, bodies, at(points+3*i), corners != nullptr, place, way);
         put(bent+3*i, place);
         put(directions+3*i, way);
     });

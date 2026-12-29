@@ -762,14 +762,14 @@ class Stage:
         """The wind in the frame of something that is turned."""
         wind = getattr(self.scene,"wind",(0,0)); return (rotate(z=heading).T @ [*wind,0.])/np.mean(scale) if any(wind) else None
 
-    def _air(self, key, heading, scale, on=None):
+    def _air(self, key, heading, scale, on=None, draped=False):
         """The wind as a figure feels it, and what tells it for any time, as in `Shot.air`."""
         wind = self.breeze(heading, scale)
         if self.sought == key: raise Felt(wind)
         if self.sample and (on or self.inside):
             carry = self.airs(key,wind,True)
             return carry.wind(self.t),carry
-        return (None, None) if self.sought else (wind, self.airs(key, wind) if self.airs and wind is not None else None)
+        return (None, None) if self.sought else (wind, self.airs(key, wind) if self.airs and (draped or wind is not None) else None)
 
     def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
               coarse=False, name=None, shadow=True, tag=0, face=None, on=None):
@@ -786,7 +786,7 @@ class Stage:
             key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose, **({"face": face} if face else {}))
             self.figures[key] = figure
-        wind, carry = self._air(name or self.unnamed(), heading, scale, on); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}))
+        wind, carry = self._air(name or self.unnamed(), heading, scale, on, bool(getattr(figure, "drape", None))); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag, on=on)
         instance.joint_axes = {k:instance.transform@v for k,v in getattr(mesh.joints,"frames",{}).items()}
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
@@ -1326,8 +1326,7 @@ class Script:
         return frames
 
     def air(self, key, now, riding=False):
-        """What tells the wind a figure of the shot feels at any time. The shot is played as far as the figure for each. One that
-        comes later or leaves sooner feels what it did when it was first or last there, or `now` if it is there too briefly to be found."""
+        """The wind at each scene time, in the figure's frame while it is there and in world axes while it is away."""
         if riding:
             if (key,True) not in self.airs:
                 def carry(t):
@@ -1349,10 +1348,9 @@ class Script:
                 try:
                     with redirect_stdout(sys.stderr): self.play(stage, t)
                 except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0]
+                return np.r_[getattr(stage.scene, "wind", (0, 0)), 0.]
             def carry(t): return np.eye(3), np.zeros(3)
-            def wind(t):
-                looks = min(t, end), *sorted(np.linspace(0, end, 2+int(end*4)).tolist(), key=lambda at: abs(at-t))
-                return next((air for at in looks if (air := felt(at)) is not None), now)
+            def wind(t): return felt(min(t, end))
             carry.moves, carry.wind = False, wind
             self.airs[key] = carry
         return self.airs[key]

@@ -2317,22 +2317,36 @@ class Around(Skeleton):
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170) if o.get("does") else None; self.rest.looks = self.face.table if self.face else None
+        self.saved_height = height
         if "bind" in made: made = self.resized(made, p)
         self.bind = made["bind"].astype(BIND, copy=False) if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
         self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
+        if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
         self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
+    def old_height(self, made, p):
+        """In older files the middle kept for cloth is the point itself. Elsewhere it is the weighted middle of the limbs, except where a face or hair was fitted later."""
+        n = made["out"]["skin"]; sample = slice(0, n, max(1, n//8192)); b, now = made["bind"][sample], p[sample]
+        cloth = b["bone"][:, 0] >= self.start[-1]
+        if cloth.any(): b, now = b[cloth], now[cloth]
+        else:
+            A, B = (np.concatenate([l.joints[q] if len(l.joints) > 1 else l.joints for l in self.limbs]) for q in (slice(-1), slice(1, None)))
+            a, v = A[b["bone"]], (B-A)[b["bone"]]; u = np.clip(((now[:, None]-a)*v).sum(2)/np.maximum((v*v).sum(2), 1e-9), 0, 1)
+            now = np.einsum("ij,ijk->ik", b["weight"]/65535., a+u[..., None]*v)
+        size = (now*now).sum(1); old = (b["middle"]*now).sum(1); ok = (size > 1e-9) & (old > 0)
+        ratio = float(np.median(old[ok]/size[ok])) if ok.any() else 1.
+        return self.height if abs(ratio-1) < 1e-4 else self.height*ratio
+
     def resized(self, made, p):
-        """What was kept in metres of the height it was made at, in metres of this one. How far the middles of the limbs lie apart in it tells that height."""
-        b = made["bind"]; one = np.flatnonzero((b["weight"] == 65535).any(1) & (b["bone"].max(1) < self.start[-1])); A, B = (np.concatenate([l.joints[q] if len(l.joints) > 1 else l.joints for l in self.limbs]) for q in (slice(-1), slice(1, None))); j = b["bone"][one, b["weight"][one].argmax(1)]; v = B[j]-A[j]
-        now = A[j]+np.clip(((p[one]-A[j])*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]*v; was = float((b["middle"][one]*now).sum()/max((now*now).sum(), 1e-9))
-        if not len(one) or abs(was-1) < 1e-4: return made
-        made = dict(made, bind=b.copy()); k = np.float32(1/was); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
+        """What was kept in metres at the old height, in metres at this one."""
+        self.saved_height = made.get("height") or self.old_height(made, p)
+        if self.saved_height == self.height: return made
+        made = dict(made, height=self.height, bind=made["bind"].copy()); k = np.float32(self.height/self.saved_height); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
         if d := made.get("cloth"):
             d = dict(d, **{q: d[q]*k for q in ("knots", "form", "bodies") if q in d}); made["cloth"] = dict(d, **once(drape.settled, d))      # as heavy as before, so it does not sag in proportion
         if "join" in made: walls, tags = made["join"]; q = np.frombuffer(walls, "f4").copy(); many = np.frombuffer(walls, np.int32, 1, 128)[0]; q[[0, 1, 2, 4, 5, 6]] *= k; q[[3, 7]] /= k; q[8:16] *= k; q[40:40+4*many**3] *= k; made["join"] = q.tobytes(), tags      # laid out as `joined` does
