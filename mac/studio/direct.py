@@ -1550,6 +1550,8 @@ class Script:
                     request, focus = stage.flight
                     if check and request["at"] is not None: stage.check.times.update(request["at"])
                     if lo not in self.flights:
+                        follows = {k for k in (request["on"],request["subject"]) if isinstance(k,str)}
+                        if follows: follows.update(stage.links.values())
                         def sample(t):
                             other = Stage(t, self.data["duration"])
                             if check:
@@ -1559,14 +1561,18 @@ class Script:
                             other.hang()
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
+                            if follows and other.links: follows.update(other.links.values())
+                            if follows and other.roots:
+                                # A deed can move a prop without an attachment for just part of the cut.
+                                for k in other.roots:
+                                    if k in other.meshes and vars(other.meshes[k]).get("person"): follows.add(k)
                             subject = other.flight[0]["subject"]
                             if other.view_on and not isinstance(subject,str): subject = other.view.target
                             return other.scene, other.meshes, subject
                         names = list(stage.meshes)
                         actions = {k:([names[i] for i in group],spec) for k,(group,spec) in stage.scene.actions.items()}
                         flight = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
-                        flight.follows = {k for k in (request["on"],request["subject"]) if isinstance(k,str)}
-                        if flight.follows: flight.follows.update(stage.links.values())
+                        flight.follows = follows
                         self.flights[lo] = flight
                     stage.camera(**(stage.flown or self.flights[lo](time)), fov=stage.view.fov, focus=focus)
                     if stage.flown is None and stage.aimed is not None:

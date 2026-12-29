@@ -255,6 +255,13 @@ def motion_ids(item):
     ids = getattr(item, "ids", None)
     born = getattr(item, "born", None)
     if born is None: return ids
+    if born.ndim == 2:
+        # Keep the full sequence of births. A sum or hash can join two different lives.
+        fields = ["born", *(f"born{i}" for i in range(1, born.shape[1]))]
+        keys = np.empty(len(ids), [("copy", ids.dtype), *((k, float) for k in fields)])
+        keys["copy"] = ids
+        for k, values in zip(fields, born.T): keys[k] = values
+        return keys
     keys = np.empty(len(ids), [("copy", ids.dtype), ("born", float)])
     keys["copy"], keys["born"] = ids, born
     return keys
