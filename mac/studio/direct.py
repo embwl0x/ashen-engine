@@ -121,6 +121,7 @@ class Stage:
         self.links,self.roots,self.parts,self.lit,self.riders = {},{},{},{},{}
         self.inside = None
         self.covers = []
+        self.faces = ()
         self.unaimed = []                               # animals named before the camera
         self.bare,self.waiting = [],[]                  # buildings and crowds whose parts are not here yet
         self.ahead = None                               # makes all the buildings the shot has yet to name, too
@@ -620,10 +621,11 @@ class Stage:
         if self.check:
             self.check.actors.add(name or self.unnamed())
             self.check.moves(goal)
-        self.aimed = self.aimed or self.view
-        lens = rotate(z=heading).T@np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
+        seat = self._seat(name)
+        lens = seat in self.faces
         mesh = later(self.past(name or self.unnamed()),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name,on=on)
+        one.face_key = seat
         one.joint_axes = {k:one.transform@v for k,v in mesh.frames.items()}
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
@@ -647,21 +649,23 @@ class Stage:
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
-        if "rig" not in settings: self.aimed = self.aimed or self.view
-        lens = np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
+        seat = self._seat(name)
+        lens = seat in self.faces
         if self.check:
             self.check.person(name or self.unnamed(), settings, seed)
         if "do" in settings or "rig" in settings:
             from .act import acted
             from .lens import hold
-            key,held = ("actor",self._seat(name)),getattr(self,"lenses",{})
+            key,held = ("actor",seat),getattr(self,"lenses",{})
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
-            if "rig" in settings and self.view is self.opening and key not in held:
-                self.unaimed.append((key,pos))
-            elif "rig" in settings: lens = hold(held,key,lens[0],lens[2],lens[1])
+            if "rig" in settings:
+                lens = np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
+                if self.view is self.opening and key not in held: self.unaimed.append((key,pos))
+                else: lens = hold(held,key,lens[0],lens[2],lens[1])
             mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)),self.check)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
+            if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True
             return one
         holds = {}
@@ -686,6 +690,7 @@ class Stage:
         wind = getattr(self.scene,"wind",(0,0))
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
+        one.face_key = seat
         one.known,one.follows_body = rig,True
         return one
 
@@ -1108,6 +1113,7 @@ class Script:
         self.calls = {c.func.attr for c in calls if isinstance(c.func, ast.Attribute)}
         self.fields = {k.arg for c in calls for k in c.keywords}
         self.places = "place" in self.calls
+        self.has_faces = bool(self.calls & {"person","measured"})
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
         self.sites = {"checking": True} if check else {}
@@ -1278,7 +1284,7 @@ class Script:
     def __reduce__(self):
         # The detail, the focus of the film and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
         return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed","checking")}),
-                {k: v for k, v in vars(self).items() if k in ("piece_detail","picture_height","flights","counts","lent","soft","has_focus")})
+                {k: v for k, v in vars(self).items() if k in ("piece_detail","picture_height","picture_aspect","flights","counts","lent","soft","has_focus")})
 
     @staticmethod
     def shader(module):
@@ -1344,7 +1350,10 @@ class Script:
     def frame(self, time, raw=False, *, calls=None, still=False, aim=None, sky=None, check=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
+        from .lens import detail
+        stage.faces = detail(self,time,still or raw)
         stage.check = check
+        stage.scene.aspect = getattr(self,"picture_aspect",16/9)
         late = aim is None and "late" in self.sites
         stage.scene.still = still or late
         stage.past = lambda name: None if stage.scene.still else (Shown(self,together=True),name)

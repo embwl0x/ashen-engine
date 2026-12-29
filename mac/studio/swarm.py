@@ -38,6 +38,27 @@ def turns(axis, angle):
                      z*x*k-y*s, z*y*k+x*s, c+z*z*k), -1).reshape(*c.shape, 3, 3)
 
 
+def clearance(o, eye):
+    """A bounding ball gives no clearance inside it. Measure there to the planes of the copy's own box."""
+    centres, radii = (o.balls[:, :3], o.balls[:, 3]) if hasattr(o, "balls") else (o.records[:, 3:12:4], o.reach)
+    gap = np.linalg.norm(centres-eye, axis=1)-radii
+    inside = gap <= 0
+    if inside.any():
+        rows = o.records[inside]
+        back = rows[:, 12:24].reshape(-1, 3, 4)[:, :, :3].transpose(0, 2, 1)
+        here = (back @ (eye-rows[:, 3:12:4])[..., None])[..., 0]
+        p = o.mesh.positions
+        low, high = p.min(0), p.max(0)
+        walls = np.maximum(low-here, here-high)/np.maximum(np.linalg.norm(back, axis=2), 1e-20)
+        side = walls.max(1)
+        # From inside the box its walls count only if every triangle lies on one of them.
+        if side.min() < 0 and ((p == low) | (p == high)).all():
+            triangles = p[o.mesh.corners] if hasattr(o.mesh,"corners") else p
+            if (np.ptp(triangles.reshape(-1,3,3),axis=1)==0).any(1).all(): side = abs(side)
+        gap[inside] = side
+    return max(0., gap.min())
+
+
 class Swarm:
     """One entry in a scene's draw order holding N objects that share a mesh.
 

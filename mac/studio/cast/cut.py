@@ -101,6 +101,84 @@ def socket(height,neck):
     return np.array([0,neck[1]-1.5*reach,height-11*reach]),reach
 
 
+def features(add,tri,farther,pair,ring,throat,skin,skull,home,reach,size):
+    from ..head import cut as traced
+    first = len(tri)
+    def portrait(p,t,c,bone,k,uv=None,n=None):
+        p = (p-[0,0,human.EYES])*reach+home
+        if len(tri)!=first: return add(p,t,c,skull,k,uv,n)
+        lower = np.array(throat)
+        def jaw(p,t,c):
+            # Cut below the jaw, higher at the nape. Keep face indices for speech.
+            h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
+            keep = h > -11.8
+            # Slide the points just below up to the cut, so that a coarse head ends as evenly as a fine one.
+            u,v = np.vstack([t[:,[i,k]] for i in range(3) for k in (i-1,i-2)]).T
+            over = keep[u]&~keep[v]
+            u,v = u[over],v[over]
+            part = (-11.8-h[v])/(h[u]-h[v])
+            order = np.argsort(-part,kind="stable")
+            u,v,part = u[order],v[order],part[order]
+            to = p.copy()
+            to[v] += (p[u]-p[v])*part[:,None]
+            p,last = to,np.zeros(len(p),bool)
+            last[v] = True
+            t = t[(keep|last)[t].all(1)&keep[t].any(1)]
+            # Walk the actual boundary. A concave rim can double back in angle.
+            edge = np.vstack([t[:,[i,i-2]] for i in range(3)])
+            edge = edge[h[edge].min(1)<-8]
+            _,index,num = np.unique(np.sort(edge,axis=1)@[len(p),1],return_index=True,return_counts=True)
+            path = dict(edge[index[num==1]])
+            bridge = None
+            if path and len(lower):
+                rim = [min(path,key=h.__getitem__)]
+                while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
+                rim = np.array(rim)
+                from ..body import seam
+                both = np.r_[lower,size+rim]
+                bridge = both[seam(np.vstack((ring,p[rim])),np.arange(len(lower)),len(lower)+np.arange(len(rim)))]
+                throat.extend(size+rim)
+                c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
+            add(p,t,c,skull,k,uv,n)
+            if bridge is not None: tri[-1] = np.r_[bridge.ravel(),tri[-1]]
+        if pair:
+            # Both faces use the same points, but the cut at the jaw follows different edges.
+            jaw(p,traced(3,False)[1],c.copy())
+            far = tri.pop()
+            farther[len(tri)] = far
+        jaw(p,t,c)
+    return portrait
+
+
+def finish_skin(v,start,w,m,j,head):
+    skin = w["skin"]
+    bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
+    if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])
+    elif not head or not j:
+        roofed = v[bare,10]*(np.flatnonzero(bare)>=start)     # the scalp under hair
+        v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18))
+        v[bare,10] += roofed
+    else:
+        v[bare,12] = -1
+        v[v[:,12]==-10,12] = -4.22
+
+
+def finer(play,b):
+    """Cut the face alone, down to the same ring of the neck."""
+    from ..head import face
+    m,skull,home,reach,lower,start,end,first,last = play.cut
+    w,m,throat = play.w,m.copy(),lower.copy()
+    rows,tri = [],[]
+    def add(p,t,c,bone,k,uv,n):
+        tri.append(t.ravel()+start+sum(map(len,rows)))
+        rows.append(np.column_stack((p*.01,n,c,np.full(len(p),bone),uv,np.broadcast_to(k,len(p)))))
+    portrait = features(add,tri,{},False,b.points[b.ring]*100,throat,w["skin"],skull,home,reach,start)
+    play = face(w,m,0,portrait,fine=True)
+    v = np.vstack(rows).astype("f4")
+    finish_skin(v,0,w,m,1,0)
+    return play,v,np.concatenate(tri).astype("u4"),throat
+
+
 def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
@@ -1099,50 +1177,13 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     anchors["head"] = skull,home
     anchors["neck"] = anchors["neck"][0],np.array([0,neck[1],top])
     start = size
-    def portrait(p,t,c,bone,k,uv=None,n=None):
-        p = (p-[0,0,human.EYES])*reach+home
-        if size!=start: return add(p,t,c,skull,k,uv,n)
-        lower = np.array(throat)
-        def jaw(p,t,c):
-            # Cut below the jaw, higher at the nape. Keep face indices for speech.
-            h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
-            keep = h > -11.8
-            # Slide the points just below up to the cut, so that a coarse head ends as evenly as a fine one.
-            u,v = np.vstack([t[:,[i,k]] for i in range(3) for k in (i-1,i-2)]).T
-            over = keep[u]&~keep[v]
-            u,v = u[over],v[over]
-            part = (-11.8-h[v])/(h[u]-h[v])
-            order = np.argsort(-part,kind="stable")
-            u,v,part = u[order],v[order],part[order]
-            to = p.copy()
-            to[v] += (p[u]-p[v])*part[:,None]
-            p,last = to,np.zeros(len(p),bool)
-            last[v] = True
-            t = t[(keep|last)[t].all(1)&keep[t].any(1)]
-            # Walk the actual boundary. A concave rim can double back in angle.
-            edge = np.vstack([t[:,[i,i-2]] for i in range(3)])
-            edge = edge[h[edge].min(1)<-8]
-            _,index,num = np.unique(np.sort(edge,axis=1)@[len(p),1],return_index=True,return_counts=True)
-            path = dict(edge[index[num==1]])
-            bridge = None
-            if path and len(lower):
-                rim = [min(path,key=h.__getitem__)]
-                while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
-                rim = np.array(rim)
-                from ..body import seam
-                both = np.r_[lower,size+rim]
-                bridge = both[seam(np.vstack((points[b.ring],p[rim])),np.arange(len(lower)),len(lower)+np.arange(len(rim)))]
-                throat.extend(size+rim)
-                c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
-            add(p,t,c,skull,k,uv,n)
-            if bridge is not None: tri[-1] = np.r_[bridge.ravel(),tri[-1]]
-        if pair:
-            # Both faces use the same points, but the cut at the jaw follows different edges.
-            jaw(p,traced(3,False)[1],c.copy())
-            far = tri.pop()
-            farther[len(tri)] = far
-        jaw(p,t,c)
+    if fine is None:
+        before = sum(map(len,tri))
+        lower = throat.copy()
+    portrait = features(add,tri,farther,pair,points[b.ring],throat,skin,skull,home,reach,start)
     play = face(w,m,head if shared else min(head,2),portrait,fine=fine)
+    if fine is None:
+        play.cut = (m.copy(),skull,home,reach,lower,start,size,before,sum(map(len,tri)))
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)
     p = m["_bare"][np.minimum(take,len(m["_bare"])-1)]-[0,0,human.EYES]
@@ -1271,15 +1312,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         v = np.vstack((v,rows[-1].astype("f4")))
         hair = None
 
-    bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
-    if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])
-    elif not head or not j:
-        roofed = v[bare,10]*(np.flatnonzero(bare)>=start)     # the scalp under hair
-        v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18))
-        v[bare,10] += roofed
-    else:
-        v[bare,12] = -1
-        v[v[:,12]==-10,12] = -4.22
+    finish_skin(v,start,w,m,j,head)
     t = np.concatenate(tri).astype("u4")
     if pair: t = t,np.concatenate([farther.get(i,c) for i,c in enumerate(tri)]).astype("u4")
     return v,t,panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,under[ids]*.01),screen,crown
