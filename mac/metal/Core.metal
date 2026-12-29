@@ -131,6 +131,7 @@ struct CoreObject {
     uint glows;                          // from the first record on: which objects glow,
     float upto;                          // and the share of the light that they and those before them give
     uint name;                           // what a film finds it by in the pictures around
+    uint wrapped;                        // number of vertices with a separate float3 after the surface
 };
 
 // An object has one tag, so the host compiles a shot's hooks once for each tag in
@@ -283,6 +284,8 @@ struct CoreVaryings {
 #endif
 #if ASHEN_LIFE == 1 || ASHEN_LIFE == 5
     float3 rest; // where this skin is on the body at rest, so its pores stay on it however it bends. A strand of a coat carries the skin's normal
+#elif ASHEN_LIFE == 2
+    float3 forward [[flat]], across [[flat]];
 #endif
 #if ASHEN_WORN
     uint wornBy [[flat]];
@@ -1449,12 +1452,38 @@ inline float4 motion(const device CoreObject &o, uint corner, constant CoreView 
 }
 #endif
 
+#if ASHEN_LIFE == 2
+// The pole normal and a chord across the iris follow both the glance and the turn of the head.
+inline float3 eyeChord(const device CoreObject &o, uint3 k) {
+    float3 d = float3(o.points[k.z])-float3(o.points[k.y]);
+    return float3(dot(o.place[0].xyz,d),dot(o.place[1].xyz,d),dot(o.place[2].xyz,d));
+}
+#endif
+
 vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
                                 const device CoreObject *objects [[buffer(0)]],
                                 constant CoreView &view [[buffer(1)]]) {
     const device CoreObject &o = objects[id];
     float s = coreMoment(o,view);
     float3 at = corePoint(o,i), normal = coreNormal(o,i), albedo = coreAlbedo(o,i);
+#if ASHEN_LIFE == 2
+    float3 forward = -normalize(float3(o.turn[0].y,o.turn[1].y,o.turn[2].y));
+    float3 across = float3(o.place[0].x,o.place[1].x,o.place[2].x);
+    if (o.wrapped) {
+        uint3 k = min(uint3(o.wrap[i]),uint3(o.wrapped-1));
+        float3 f = coreNormal(o,k.x), chord = eyeChord(o,k);
+        if (s > 0.f) {
+            f = normalize(mix(f,coreNormal(*o.later,k.x),s));
+            chord = mix(chord,eyeChord(*o.later,k),s);
+        }
+        float2 uv = coreFinish(o,k.z).xy-coreFinish(o,k.y).xy;
+        float3 up = cross(f,chord);
+        if (dot(up,up)>1e-20f && dot(uv,uv)>1e-12f) {
+            forward = f;
+            across = uv.x*cross(up,f)-uv.y*up;
+        }
+    }
+#endif
     float emission = o.turn[1].w;
 #if ASHEN_MATTER
     float3 soil = o.surface ? float3(o.surface[2*i+1]) : float3(0);
@@ -1586,6 +1615,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
 #if ASHEN_LIFE == 1
             , float3(o.wrap[i])
+#elif ASHEN_LIFE == 2
+            , forward, normalize(across)
 #elif ASHEN_LIFE == 5
             , strand ? coreNormal(o,uint(float3(o.surface[2*i+1]).x)) : float3(o.wrap[i])
 #endif
@@ -3135,10 +3166,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
 #endif
                      ) {
     float2 uv = in.finish.xy, ux = dfdx(uv), uy = dfdy(uv); float foot = max(length(ux),length(uy))/sqrt(max(1.f,view.shutter.w)), out = length(uv);
-    // The eye's own axes, read back from how its coordinates run over the surface.
-    float3 px = dfdx(p), py = dfdy(p), r1 = cross(py,n), r2 = cross(n,px); float det = dot(px,r1); det = abs(det) < 1e-18f ? 1e-18f : det;
-    float3 X = normalize((r1*ux.x+r2*uy.x)/det), Z = normalize((r1*ux.y+r2*uy.y)/det);
-    float3 F = normalize(n-.46f*(uv.x*X+uv.y*Z));
+    float3 F = in.forward, X = in.across, Z = cross(F,X);
     // Refract toward the pole. The depth goes to zero at the limbus.
     float2 at = uv+.31f*max(0.f,1.f-out*out)*float2(dot(n-v,X),dot(n-v,Z));
     float r = length(at), w = clamp(foot,.012f,.3f), sharp = 1.f-smoothstep(.03f,.2f,foot); float2 dir = at/max(r,1e-4f);

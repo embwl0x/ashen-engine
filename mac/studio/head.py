@@ -266,7 +266,7 @@ def expression(w,t):
     return q
 
 
-def motion(w,p,t,lead=0):
+def motion(w,p,t,lead=0,eyes=None):
     from .schema import Problem
     moves = kit()[3]
     q,d = expression(w,t),np.zeros_like(p)
@@ -289,7 +289,12 @@ def motion(w,p,t,lead=0):
         if dilate:
             radius = np.linalg.norm(axis[:,[0,2]],axis=1)
             d[eye] = axis*[1,0,1]*(dilate*.63*np.clip(2-radius/.32,0,1))[:,None]
-        d[eye] += axis@(rotate(-up,0,yaw)-np.eye(3)).T
+        turn = (rotate(-up,0,yaw)-np.eye(3)).T
+        d[eye] += axis@turn
+        if eyes is not None:
+            normals,dn = eyes
+            at,n = normals[i]
+            dn[at:at+len(n)] = n@turn
         q.setdefault("eyeLookUp"+side,.55*max(0,up/20))
         q.setdefault("eyeLookDown"+side,.55*max(0,-up/20))
     for k,v in q.items():
@@ -344,19 +349,24 @@ def lashed():
 
 class Play:
     """How a face moves. It holds what that takes, so a finished person can go to another process or wait in a store."""
-    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False):
+    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False,normals=None):
         self.w,self.p,self.take,self.hairs,self.roots,self.neutral,self.turns,self.near = w,p,take,hairs,roots,neutral,turns,near
+        self.eyes = {}
+        if normals is not None:
+            for i in (21451,23021):
+                a,b = np.searchsorted(take,[i,i+770])
+                self.eyes[i] = int(a),normals[a:b].astype("f4")
 
     def __call__(self,time,lead,actor=None):
-        """How far each of its points goes, in cm, and how much the normals of the skin change."""
-        d,dn = motion(actor or self.w,self.p,time,lead),np.empty((0,3),"f4")
+        """How far each of its points goes, in cm, and how much the normals of the skin and eyes change."""
+        dn = np.zeros((len(self.take) if self.eyes else 0,3),"f4")
+        d = motion(actor or self.w,self.p,time,lead,(self.eyes,dn) if self.eyes else None)
         if self.neutral is None: return d[self.take],dn
         change = np.take(d,self.take,axis=0)
         if self.turns or (self.near and np.max(abs(d[:9409]))>.23):
             a,b,c = np.take(self.p[:11248]+d[:11248],kit()[2][:22288].T,axis=0)
             n = surface()[1]@np.cross(b-a,c-a)
             diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-self.neutral
-            dn = np.zeros((len(self.take),3),"f4")
             outer = self.take<11248
             dn[outer] = np.take(diff,self.take[outer],axis=0)
         return np.vstack((change,(self.hairs@d).repeat(2,0),d[self.roots])),dn
@@ -492,7 +502,7 @@ def face(w,m,j,add,portrait=False):
     if j: n[outer] = neutral[take[outer]]
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
     hairs,roots = growth.fringe(p,w,m,j,add),whiskers(neutral)
-    return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j)
+    return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j,n)
 
 
 def parts(text):

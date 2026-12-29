@@ -555,6 +555,8 @@ def split(kinds,t,surface,v,own,place):
             home = np.where(face[:,None],(home-place[:3])/place[3]+[10,0,-.01*human.EYES],home)
             ink = np.concatenate((ink.ravel(),home.astype("f4").ravel())).reshape(-1,9)
             ink.flags.writeable = False
+        elif kind==10:
+            ink = sculpt.eye_frame(ink,corners,v[own[take],3:6])
         parts.append((int(kind),take,ink,corners))
     return parts
 
