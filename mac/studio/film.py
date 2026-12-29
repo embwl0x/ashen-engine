@@ -571,7 +571,7 @@ START = f"import sys; sys.path[:] = {sys.path!r}; import ready; from studio.film
 
 
 def python(call):
-    return [sys.executable, "-I", "-B", "-c", START+call]
+    return [sys.executable, "-I", "-B", "-X", "thread_inherit_context=1", "-c", START+call]
 
 
 class Stopped(BaseException):
@@ -870,8 +870,9 @@ def lead(folder, final, local, run):
         pass
     except Exception as exc:
         from .agent import failure
-        import traceback
-        traceback.print_exc()
+        if not isinstance(exc, MemoryError):
+            import traceback
+            traceback.print_exc()
         write(attempt(work, final), dict(run=run, film=state.get("film"), failed=failure(exc)))
     else:
         retire(film)
@@ -1309,7 +1310,10 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
 
 
 def trouble(wrong):
-    problem = Problem(wrong["path"], wrong["message"])
+    if wrong.get("error") == "MemoryError":
+        problem = MemoryError(wrong["message"])
+        problem.report = wrong
+    else: problem = Problem(wrong["path"], wrong["message"])
     if "at" in wrong: problem.second = wrong["at"]
     return problem
 

@@ -556,7 +556,7 @@ def acted(style,move,pace,seed,block=0):
         path = route(actions,pace)
         actions = path[0]
     frames,travel = [],[]
-    spans = [(q["move"],q.get("from",0),q.get("to",period),led.how(q)) for q in actions or () if q["move"]!="turn"]
+    spans = [(q["move"],q.get("from",0),q.get("to",period),led.how(q)) for q in actions or () if q["move"] not in ("turn",*faces.EYE_MOVES)]
     words = [(plays(w,m),a,None if q>=period else q,how) for m,a,q,how in spans if plays(w,m) not in (None,"idle")]
     def stood(u,seat): return led.many(b,word,own,u,seat),0
     def moved(t,going,seat):

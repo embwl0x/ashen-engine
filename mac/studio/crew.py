@@ -123,6 +123,17 @@ def bulk(result):
     return sum(map(bulk, result)) if isinstance(result, (tuple, list)) else getattr(result, "nbytes", 0)
 
 
+def failed(wrong):
+    """Send a refusal with its sizes and shot line. Trying it again here can exhaust the parent too."""
+    if not isinstance(wrong, MemoryError): return str(wrong)
+    from .agent import failure
+    report = failure(wrong)
+    error = MemoryError(report["message"])
+    error.report = report
+    if hasattr(wrong, "shot"): error.shot = wrong.shot
+    return error
+
+
 # A helper.
 
 def serve(link, life):
@@ -193,7 +204,7 @@ def serve(link, life):
             batch, lasts, alone, met, since = [], set(), set(), set(), monotonic()-loading()
             for k, state, answer in answers(work, items, more):
                 if state == FAILED and isinstance(answer, Refused): return report("refused", k)
-                batch.append((k, state, answer if state is DONE else str(answer)))
+                batch.append((k, state, answer if state is DONE else failed(answer)))
                 if alone or k in lasts or (kin := work.kin(items[k])) not in met and not met.add(kin) or monotonic()-loading()-since > .05 or bulk(answer) > 1 << 20:
                     tell()
                     alone.discard(k)
@@ -205,6 +216,8 @@ def serve(link, life):
         report("refused", None)
     except (EOFError, ConnectionError):
         gone.join()
+    except MemoryError as wrong:
+        report("cannot", failed(wrong))
     except Exception as wrong:
         report("cannot", f"{type(wrong).__name__}: {wrong}")
 
@@ -229,7 +242,7 @@ class Helper:
         self.seat = self.process = self.trunks = None
         try:
             with theirs:
-                self.process = subprocess.Popen([sys.executable, "-I", "-B", "-c", code.format([*path], theirs.fileno(), life()[0])],
+                self.process = subprocess.Popen([sys.executable, "-I", "-B", "-X", "thread_inherit_context=1", "-c", code.format([*path], theirs.fileno(), life()[0])],
                                                 stdin=subprocess.DEVNULL, stdout=2, pass_fds=(theirs.fileno(), life()[0]), env={**os.environ, **one})
             say(self.link, "begin", [*begin, partial(files.join, files.folder, files.least)])
         except BaseException:
@@ -304,11 +317,13 @@ def elsewhere(function, item):
                 h.end()
                 current.spare = None
                 continue
+            if word == "cannot" and isinstance(more[0], MemoryError): raise more[0]
             if word == "cannot": raise RuntimeError(more[0])
             batch, _, cpu, spans, _ = more
             Machine.note(cpu, spans)
             say(h.link, "rest")
             (_, state, answer), = batch
+            if state == FAILED and isinstance(answer, MemoryError): raise answer
             if state == FAILED: raise RuntimeError(answer)
             return answer[0]
     finally:
@@ -553,6 +568,7 @@ class Foreman(threading.Thread):
             if word == "refused":
                 self.replace(h, more[0])
                 continue
+            if word == "cannot" and isinstance(more[0], MemoryError): raise more[0]
             if word == "cannot": raise RuntimeError(more[0])     # nor could any other
             if h.lends: self.longest = max(self.longest, monotonic()-h.spoke)
             if h.lends or word == "lends": h.spoke = monotonic()
@@ -808,6 +824,7 @@ class Job:
         while not found: found = self.table.take(k, wait=not (self.make() or files.filing and files.lend(lambda: k in self.table.answers)))
         state, answer = found
         if state == FAILED:
+            if isinstance(answer, MemoryError): answer.item = self.items[k]
             if isinstance(answer, Exception): raise answer
             if self.lost is not None: raise RuntimeError(answer)
             try: answer = self.work.start(self.items[k])()
@@ -861,6 +878,7 @@ def several(calls):
     out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
     new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key, call[1] if call[0] is once else call[0]) if key else call[0] is once)}
     try: made = each(files.offered, new.values()) if new else ()
+    except MemoryError: raise
     except Exception:                                            # one that only this process can name comes last, and may have been the first to fail
         if any(f is once and key is None for key, (f, *_) in zip(names, calls)):
             for f, *args in calls: f(*args)
@@ -895,6 +913,9 @@ def beside(calls):
                 if f is once: names[n] and files.find(names[n], args[0], args[1:], wait=False)
                 elif not note: out[n] = f(*args)
                 elif made := files.begin(names[n], f, args): out[n] = made[0]
+            except MemoryError as wrong:
+                wrong.item = calls[n]
+                raise
             except Exception: break                              # the first failure is met below, after all before it
         for n, (f, *args) in enumerate(calls):
             if n not in out: out[n] = files.find(names[n], args[0], args[1:]) if f is once else files.pick(names[n], f, args) if note else f(*args)
