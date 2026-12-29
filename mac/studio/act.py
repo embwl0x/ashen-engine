@@ -858,9 +858,10 @@ def seam(before,now):
     b = once(player,now[-1]["actor"][0])
     def posed(u,deed): return loose(b,stance(u,*deed[:-1],**deed[-1]))
     def apart(a,b): return Rotation.from_matrix(a[0]@np.swapaxes(b[0],1,2)).as_rotvec(),a[1]-b[1]
-    end,first = posed(start,before),posed(start,now)
-    left,coming = apart(end,posed(start-h,before)),apart(posed(start+h,now),first)
-    return apart(end,first),[(p-q)/h for p,q in zip(left,coming)]
+    # An elbow may change sides as a reach begins, so the new deed is read just after that and followed back.
+    end,first = posed(start,before),posed(start+h,now)
+    left,coming = apart(end,posed(start-h,before)),apart(posed(start+2*h,now),first)
+    return [p+q for p,q in zip(apart(end,first),coming)],[(p-q)/h for p,q in zip(left,coming)]
 
 
 def carried(t,now,before,made):
