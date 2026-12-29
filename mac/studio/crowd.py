@@ -380,7 +380,7 @@ class Crowd:
         """What it was last drawn with is not part of who they are."""
         return self.__dict__ | dict(batches=None,lens=None,beside={})
 
-    def places(self,t,R,T,target):
+    def places(self,t,R,T,target,street_z=None):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
         lap = np.zeros(self.count,int)
         across = np.zeros((self.count,2))
@@ -397,9 +397,11 @@ class Crowd:
             # Nobody walks on a line drawn for them. Each keeps to one side of it, further where they pass somebody, and turns that way.
             side = self.aside(t)
             at[:,:2] += across*side[:,None]
-            heading += np.degrees(np.arctan2(self.aside(t+.1)-side,.1*self.speed))
+            moving = self.speed!=0
+            heading[moving] += np.degrees(np.arctan2((self.aside(t+.1)-side)[moving],.1*self.speed[moving]))
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
+        if street_z: at[:,2] += street_z(at[:,:2])
         heading[self.headings] = self.base[self.headings,3]
         start = at @ R.transpose(0,2,1)+T[:,None]
         turn = R[:,None] @ ways.spin(heading)
@@ -440,8 +442,8 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None):
-        start,turn,lap = self.places(t,R,T,target)
+    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None,street_z=None):
+        start,turn,lap = self.places(t,R,T,target,street_z)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         if check:
             # A whole cycle of clothes per face would cost as much as the film. Keep the actual paths and focus points.
@@ -458,6 +460,13 @@ class Crowd:
             self.locate(main,start,turn)
             yield [main]
             return
+        def sidestep(at,step):
+            # On a hill the other side of the pavement is at a different height.
+            if street_z:
+                xy = (at-T[0])@R[0,:,:2]
+                rise = street_z(xy+step@R[0,:,:2])-street_z(xy)
+                step += rise[:,None]*R[0,:,2]
+            return step
         if city and self.lanes:
             # In a town they walk round the camera as round anybody who stands in the way.
             far = np.asarray(eye)-start
@@ -465,14 +474,14 @@ class Crowd:
             near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
             # Each placement repeats the same people in the same order.
             if self.fixed: near.reshape(-1,self.count)[:,self.fixed] = 0
-            start = start-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None]
+            start += sidestep(start,-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None])
         if lens is not None:
             # Each shot owns its sampled views. The same crowd may also be placed more than once.
             placement = pixels,R.tobytes(),T.tobytes(),tuple(tuple(target(k)) for k in self.toward if isinstance(k,str))
         if lens is not None and (self.lens is not lens or self.placement!=placement):
             # Keep the same cut through a camera move. A distant back still casts a shadow.
             def need(t,c):
-                a,b,_ = self.places(t,R,T,target)
+                a,b,_ = self.places(t,R,T,target,street_z)
                 return self.detail(a.reshape(-1,3),b.reshape(-1,3,3),c["eye"],c["target"],c.get("fov",45),pixels,t)
             self.detail_needed = np.minimum.reduce([need(at,c) for at,c in lens])
             self.lens,self.placement = lens,placement
@@ -545,7 +554,8 @@ class Crowd:
                     # Make room as opposite streams pass.
                     close = np.clip(1.05-d[:,1],0,.22)*np.clip(.62-ahead,0,1)
                     aside = (turn[focus,:,1]*turn[near[:,1],:,1]).sum(1)<0
-                    start[focus] -= turn[focus,:,0]*(aside*close*np.sign(across)*.49)[:,None]
+                    if city: aside &= self.speed[np.asarray(focus)%self.count]!=0
+                    start[focus] += sidestep(start[focus],-turn[focus,:,0]*(aside*close*np.sign(across)*.49)[:,None])
                 look[focus] += 20*np.tanh(2*across)*np.clip(2.15-d[:,1],0,1)*np.clip(.72-ahead,0,1)
         for i,point in self.gaze.items():
             across,back,up = np.subtract(point,start[i])@turn[i]

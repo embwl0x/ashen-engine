@@ -1675,7 +1675,7 @@ def park(b,r,x,y,width,color):
                 at = np.array([u,v])+a*([dx,dy]+r.uniform(-.085,.085,2))
                 b.grove.append((*at,.16+(b.street_z(at)[0] if b.street_z else 0),r.uniform(0,6.28),r.uniform(1.35,2.35),r.integers(3)))
             box(TRIM,IRON,x+i*1.84,y+j*1.84,.17,.17,.28,1.04)
-            pt = x+i*1.84,y+j*1.84
+            pt = [x+i*1.84,y+j*1.84]
             b.lamp((*pt,1.04+(b.street_z(pt)[0] if b.street_z else 0)),(.16,.16,.24),0,2)
             box(TRIM,IRON,x+i*1.84,y+j*1.84,.2,.2,1.28,1.34)
             for e in (-.7,.7):
@@ -1788,8 +1788,16 @@ def landing(mesh,offset,turn,tile):
     return m@[x,y,z]+offset
 
 
-def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None,passage=None,bare=False):
-    rule = row(TOWNS,town)
+def layout(town):
+    # Ground alone says where to build, not how to lay out the streets.
+    if isinstance(town,dict) and "ground" in town:
+        town = {k:v for k,v in town.items() if k!="ground"} or None
+    return row(TOWNS,"city" if town is None else town)
+
+
+def city(size=None,height=None,seed=0,traffic=None,wet=None,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None,passage=None,bare=False):
+    rule = layout(town)
+    if wet is not None and "wet" in rule: rule["wet"] = bool(wet)
     # Whoever draws the streets draws the town. What its row would build around and above them has to be said.
     if isinstance(town,dict) and "streets" in town:
         for k in ("extent","towers","skyline"):
@@ -1802,7 +1810,6 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
         rule["rooms"] = ["shop",*rule["rooms"][1:]]
     if state:
         if state.get("garland") and state["years"]>=0:
-            if town is None: rule.update(TOWNS["city"])
             rule["garland"] = state["garland"]
         # The town needs a mirror where water can lie. The shader takes the amounts from the world.
         wet,snow = bool(state["wet"]>0 or state["snow"]>0 or state["years"]<0),False
@@ -1816,7 +1823,6 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
         if passage is not None: passage = passage-[0,*origin]
         if ground[0].sea is not None: rule["water"] = float(ground[0].sea*ground[2][-1]+ground[1][-1]-origin[-1])
         elif "water" in rule and not (isinstance(town,dict) and "water" in town): rule.pop("water")
-        if town is None: rule.update(TOWNS["city"])
     explicit = rule.keys() & {"streets","radial","rows","winding","canal","trams","terrace"}
     grow = rule.keys() & {"reasons","population","ruler","gates","homes","wealth","periods","spokes","pitch","avoid"}
     if not (rule.get("grid") or explicit) and (grow or ground or rule.keys() & {"relief","incline","trades","hall"} or town=={}):
@@ -1842,7 +1848,7 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
         far = float(np.abs(boundary(rule["extent"])).max())
         if rule.get("grid"): size = max(92,2*far+16)
         elif "reasons" not in rule: size = 2*far+30
-    size = size or rule.get("size",120 if town is not None else 720)
+    size = size or rule.get("size",120)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
     if bare:
@@ -3473,7 +3479,12 @@ class Town:
     def plan(self):
         m = self.mesh
         if m.lines:
-            return dict(streets=m.lines,blocks={k:dict(middle=list(self.point(*p)),size=w,**({"house":self.about(k)} if k in m.known else {})) for k,(p,w) in m.sites.items()})
+            streets = {}
+            for k,line in m.lines.items():
+                p = np.asarray(line)
+                q = p@self.turn[:,:p.shape[1]].T+self.origin
+                streets[k] = (q[:,:2] if p.shape[1]==2 and not q[:,2].any() else q).tolist()
+            return dict(streets=streets,blocks={k:dict(middle=list(self.point(*p)),size=w,**({"house":self.about(k)} if k in m.known else {})) for k,(p,w) in m.sites.items()})
         # Rotated streets have no single world x or y. Read offsets on the two city axes.
         aligned = np.array_equal(self.turn,np.eye(3))
         streets = {k:np.round(m.roads+(self.origin[i] if aligned else 0),5).tolist() for i,k in enumerate("xy")}
@@ -3638,12 +3649,4 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080,target=None):
     shown = at_once([one for one,_ in folk+aboard])
     for (_,what),parts in zip(folk+aboard,shown):
         for part in parts: part.known_as += what
-    walking,riding = ([part for parts in some for part in parts] for some in (shown[:len(folk)],shown[len(folk):]))
-    scene.objects += walking+riding                              # the traffic knows its cars by their numbers here
-    if mesh.street_z:
-        for group in walking:
-            if not hasattr(group,"records") or not group.count: continue
-            at = group.records[:,3:12:4]
-            dz = mesh.street_z(((at-host.position)@host.transform)[:,:2])
-            at += dz[:,None]*host.transform[:,2]
-            group.low,group.high = (at-group.reach[:,None]).min(0),(at+group.reach[:,None]).max(0)
+        scene.objects.extend(parts)

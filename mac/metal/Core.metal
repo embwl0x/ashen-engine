@@ -326,6 +326,7 @@ struct CoreVaryings {
     float4 data [[flat]];
 #if ASHEN_CITY
     int masonry [[flat]];
+    float3 townX [[flat]], townY [[flat]];
 #endif
 #if ASHEN_MATTER
     float3 metres;
@@ -1850,7 +1851,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies,
             holds,
 #if ASHEN_CITY
-            recipeData, masonry | (kept ? 1<<24 : 0)
+            recipeData, masonry | (kept ? 1<<24 : 0),
+            coreWorldNormal(o,s,float3(1,0,0)), coreWorldNormal(o,s,float3(0,1,0))
 #else
             data
 #endif
@@ -3996,7 +3998,7 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
 
 // What the glass before a shop shows of the street: the sky over the roofs across and their fronts below, and how much of it.
 // `turn` is the way the window faces, in 64ths of a circle.
-WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant CoreView &view) {
+WHOLE inline float4 cityGlass(float3 q, float3 v, float3x3 axes, float turn, float px, constant CoreView &view) {
     float a = (turn-1.f)*.0981748f;
     float3 out = float3(cos(a),sin(a),0.f), d = reflect(-v,out);
     float facing = saturate(dot(out,v));
@@ -4005,6 +4007,7 @@ WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant
     float house = floor(at.x/11.f), die = cityDie(float2(house,7.f));
     float2 cell = at/float2(2.7f,3.1f), g = abs(fract(cell)-.5f);
     float panes = mix(step(g.x,.26f)*step(g.y,.28f),.29f,smoothstep(.2f,.7f,2.f*px));
+    d = axes*d;
     float3 up = float3(d.xy,max(.04f,d.z));
     float3 air = ASHEN_SOLAR ? coreDaySky(up,view) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
     float3 wall = air*mix(float3(.42f,.33f,.26f),float3(.34f,.36f,.37f),fract(die*31.f))*mix(1.f,.35f,panes);
@@ -4013,7 +4016,7 @@ WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant
 }
 
 // What a town reads of a point.
-struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; Step along; float4 bays; };
+struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; Step along; float4 bays; float3x3 axes; };
 
 WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease,
@@ -4040,7 +4043,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
 #else
         if (turn>0.f) {
             // Some daylight finds its way in, and the glass in front throws the street back.
-            float4 glass = cityGlass(q,v,turn,px,view);
+            float4 glass = cityGlass(q,v*in.axes,in.axes,turn,px,view);
             if (ASHEN_SOLAR) aglow += base*coreDaySky(float3(0,0,1),view)*(.09f+.04f*n.z);
             aglow = mix(aglow,glass.xyz,glass.w);
         }
@@ -4187,7 +4190,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     }
     int facade = part==3 ? int(round(in.data.w)) : 0;
     bool mirrorGlass = facade&2;
-    if (part==1 || n.z>.6f || part==7) {
+    if (part==1 || dot(n,in.axes[2])>.6f || part==7) {
         if (mirrorGlass) base = mix(base,float3(.045f,.070f,.081f),.73f);
         float2 tile = q.xy/(part==1 ? 1.48f : 3.47f);
         float2 joint = abs(fract(tile)-.5f);
@@ -4220,6 +4223,9 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
         }
         return;
     }
+    // Bays, courses and the street across the way turn with the house. The sky stays put.
+    n = n*in.axes;
+    v = v*in.axes;
     float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
     float u = dot(q,side);
     bool paneOnly = part==15;
@@ -4296,6 +4302,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
 #else
     float mirror = (.08f+.46f*rim)*(mirrorGlass ? 2.55f : .78f)*(.24f+.76f*smoothstep(-.19f,.35f,reflected.z));
     // Facing buildings cut into the reflection of the sky. A slight bend from pane to pane breaks the edges.
+    reflected = reflected*in.axes;
     float3 across = q+reflected*(34.f/max(.14f,dot(reflected,n)));
     float2 other = float2(dot(across,side),across.z)+float2(dice,shade)*.86f;
     float block = cityDie(float2(floor(other.x/27.f),salt));
@@ -5162,7 +5169,8 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
         float broken = max(float((in.masonry>>16)&15)/15.f,saturate(lost*.014f));
         float close = 1.f-smoothstep(.054f,.14f,footprint);
         float3 q = in.local;
-        float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
+        float3 wallNormal = n*in.axes;
+        float3 side = normalize(float3(-wallNormal.y,wallNormal.x,0)+1e-6f);
         float2 face = float2(dot(q,side),q.z);
         float relief = 0.f, cut = -1.f;
         float2 shift = 0.f;
@@ -5192,7 +5200,7 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
             float2 unit = exp2((float2(rule&4095,rule>>12)-2048.f)/64.f);
             bool sheet = (rule>>12)==0;
             unit.y = sheet ? 8.f : unit.y;
-            if (part==4) face.y /= max(.04f,length(n.xy));
+            if (part==4) face.y /= max(.04f,length(wallNormal.xy));
             float detail = 1.f-smoothstep(.13f,.68f,footprint/min(unit.x,unit.y));
             float grit = coreGrain(q*33.f)-.5f;
             float2 uv = (face+.003f*grit+.009f*coreGrain(q*2.f))/unit;
@@ -5709,7 +5717,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     metalness = 0.f;
     float3 topcoat = 0;
     const CityLook town = cityLook({in.local,in.finish,in.albedo,in.worldPoint,in.data,in.masonry,in.reflection,
-                                    apart(in.local),float4(dfdx(in.finish.xy),dfdy(in.finish.xy))},view,n,v,px,py,footprint,climate,
+                                    apart(in.local),float4(dfdx(in.finish.xy),dfdy(in.finish.xy)),
+                                    float3x3(in.townX,in.townY,cross(in.townX,in.townY))},view,n,v,px,py,footprint,climate,
                                    pieces,curves,base,aglow,roughness,crease);
     base = town.base; n = simd_is_helper_thread() ? normalize(in.normal) : town.n; aglow = town.aglow; topcoat = town.coat; roughness = town.rough; metalness = town.metal;
     crease = town.crease; in.reflection = town.reflection; wetness = town.wet;
