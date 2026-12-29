@@ -69,7 +69,7 @@ The first takes a JSON scene, makes a folder, `takes/links/NAME`, and says how t
 | Unreal Editor 5 | Enable Python Editor Script, Interchange, glTF Exporter and Procedural Mesh Component. Copy [connect/unreal/ashen.py](connect/unreal/ashen.py) into Content/Python. In the Python console run `import ashen`, then `link = ashen.link("PATH")` with the folder. What lies in the new Ashen folder of the Outliner belongs to both programs. Set `link.through` to a camera actor for Ashen’s view and `link.at` to the second to show. `link.look` holds the picture. `link.leave()` ends it. On a Mac it needs Apple’s Metal Toolchain, `xcodebuild -downloadComponent MetalToolchain`. |
 | Any other | It takes part by reading and writing small files in that folder. [link.py](mac/studio/link.py) begins with all there is to know. A program that can only save whole files can write `world-1.glb`, `world-2.glb` and so on in its own subfolder. USD works too. |
 
-- Change the scene from here with `./run.sh agent link NAME --set '{"objects":{"crate":{"position":[1,0,0]}}}'`. It takes effect at once on every side.
+- Move the orb in `start` with `./run.sh agent link start --set '{"objects":{"orb":{"position":[1,0,1.35]}}}'`. All sides update at once.
 - `--wait 60` waits up to a minute for a change from another side. Stop the `--live` command to end the link.
 - Any number of programs can share one link. When two change the same place of the same thing, the last one counts. What one takes away stays away.
 - If Ashen cannot take a change, check `wrong` in `changed`. Correct the edit and send it again.

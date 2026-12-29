@@ -135,6 +135,12 @@ def validate(value, spec, path="$"):
         if not spec.get("minProperties", 0) <= len(value) <= spec.get("maxProperties", math.inf):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
+        for form in spec.get("oneOf", ()):
+            if form.get("type") == "object" and form.get("required") and form["required"][0] in value:
+                return validate(value, form, path)
+        forbidden = spec.get("not", {}).get("required")
+        if forbidden and all(k in value for k in forbidden):
+            raise Problem(path+"."+forbidden[-1], "Choose either "+" or ".join(forbidden))
         needs = [one["required"] for one in spec.get("oneOf", spec.get("anyOf", [spec])) if "required" in one]
         if props is OBJECT and value.get("shape") in ("crowd","measured","person"): needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
@@ -1175,7 +1181,7 @@ WORLDS = {
 WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
              sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
              wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
-             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights={**POSITIVE,"description":"How many windows are lit and how bright the street lamps burn, by themselves after the hour. Give 0 to 1, or keys such as [[0,0],[8,1]] to light a town window by window at dusk."},**dict.fromkeys(SEASONS["summer"],UNIT))
+             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights={**POSITIVE,"description":'Give a number or {"tracks":{"world.lights":[[0,0],[4,1]]}}. Python also takes keys directly.'},**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
     "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
              "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},
@@ -1338,7 +1344,7 @@ def check(data, where=None, apart=()):
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["shape"] == "figure" and "figure" not in item:
             raise Problem(path+".figure", "Name the figure. Bring one in with ./run.sh agent bring PICTURE")
-        for shape, missing in (("place","Name the place. Bring one in with ./run.sh agent bring PICTURE --kind place"), ("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
+        for shape, missing in (("sculpture","Name a saved sculpture, such as traveler"), ("place","Name the place. Bring one in with ./run.sh agent bring PICTURE --kind place"), ("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
             if item["shape"] == shape and shape not in item:
                 raise Problem(f"{path}.{shape}", missing)
         if item["shape"]=="crowd":

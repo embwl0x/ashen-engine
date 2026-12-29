@@ -513,7 +513,7 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
     return result
 
 
-def explain():
+def explain(*, local=False):
     """One answer at a time, so a slow last note never costs the earlier answers."""
     for i, note in enumerate(json.load(sys.stdin)):
         if "file" in note and "spot" in note:
@@ -523,4 +523,4 @@ def explain():
             if "changed" in note:                    # another film lies there now, and what is on the spot in that one is not what they meant
                 give({"on":[], "why":"The film was drawn again after these words were begun. Look at seen, the picture they were written about"})
                 continue
-            give(point(note["file"], progress=give, **{k:note[k] for k in ("spot","at","drawing","to","area","scene","receipt","hand","view") if k in note}, source=note.get("take")))
+            give(point(note["file"], local=local, progress=give, **{k:note[k] for k in ("spot","at","drawing","to","area","scene","receipt","hand","view") if k in note}, source=note.get("take")))

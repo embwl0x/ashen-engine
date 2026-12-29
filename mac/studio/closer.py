@@ -127,8 +127,11 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
     if not scene and (take/"film.json").is_file():
         from .film import Film, plan_key, read, recorded
         doc = data((take/"film.json").read_text())
-        scenes = [s["scene"] for s in doc["shots"]]
-        code = {str(Path(c.file).resolve()): c for c in ours(*(take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")))}
+        scenes = (s["scene"] for s in doc["shots"])
+        files = [take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")]
+        if files and not local:
+            raise NotHere("Ask about Python shots on the command line")
+        code = {str(Path(c.file).resolve()): c for c in ours(*files)}
         drawing = read(take/"pieces"/"now.json") if movie is None else {}
         final, done = (drawing["final"], drawing) if drawing else recorded(take, Path(movie))
         with live.looking(): film = Film(take, final=final, local=local, doc=doc)

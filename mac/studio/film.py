@@ -138,7 +138,7 @@ def watched(data, want, chosen=False):
     own = any("focus" in v for v in views) or any(k.endswith(".focus") for k in data.get("tracks", {}))
     someone = lambda things: any(isinstance(q, dict) and (q.get("shape") in PEOPLE or isinstance(q.get("objects"), dict) and someone(q["objects"])) for q in things.values())
     people = someone(data["objects"])
-    if own and not chosen or want in (True, "auto") and not people:
+    if own and not chosen or (want is True or want == "auto") and not people:
         return data
     keep = lambda v: {**{k: q for k, q in v.items() if k != "focus"}, **({} if want is False else {"focus": "auto" if want is True else want})}
     out = {**data, "camera": keep(data["camera"])}
@@ -230,7 +230,9 @@ def by_name(doc, change):
     at = {name: i for i, name in enumerate(names(out))}
     for name, q in change.items():
         new = isinstance(q, dict) and "scene" in q                       # the start of a name finds a shot, unless this can be a new one
-        near = [n for n in at if n == name] or [n for n in at if not new and n.lower().startswith(str(name).lower())]
+        if q is None and name not in at:
+            raise Problem(f"set.shots.{name}", "Use the full shot name to delete it. Shots here: "+", ".join(at))
+        near = [name] if name in at else [n for n in at if not new and n.lower().startswith(str(name).lower())]
         if len(near) == 1:
             out[at[near[0]]] = q if q is None else merge(out[at[near[0]]], q)
         elif not new:

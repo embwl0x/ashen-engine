@@ -123,9 +123,13 @@ def ran(process):
 def ledger():
     """Where all of Ashen that this user runs finds one another, wherever each puts its temporary files. If it
     may not write there it goes by those of its own place."""
-    for home in (os.confstr(65537) if sys.platform == "darwin" else "/tmp", None):       # _CS_DARWIN_USER_TEMP_DIR
+    home = "/tmp"
+    if sys.platform == "darwin":
+        with suppress(OSError, ValueError):
+            home = os.confstr(65537) or home                # _CS_DARWIN_USER_TEMP_DIR
+    for folder in (home, None):
         with suppress(OSError):
-            place = f"{home or tempfile.gettempdir()}/ashen-cores-{os.getuid()}"
+            place = f"{folder or tempfile.gettempdir()}/ashen-cores-{os.getuid()}"
             os.makedirs(place, 0o700, exist_ok=True)
             if (what := os.lstat(place)).st_uid == os.getuid() and S_ISDIR(what.st_mode) and os.access(place, os.W_OK): return Path(place)
     return Path(place)
