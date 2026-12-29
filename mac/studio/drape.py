@@ -105,7 +105,8 @@ class Drape:
     """It in motion: where every knot is at any time of a scene."""
 
     def __init__(self, d, skeleton):
-        self.d, self.s = d, skeleton; x = d["knots"].astype(float); n = len(x); link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
+        self.d, self.s = d, skeleton; hip = d["hip"]*.5; hip[:, skeleton.start[skeleton.order[0]]] += .5; self.worn = dict(d, hip=hip.astype("f4"), shut=shut(d))      # a stride tugs at the edge that is held half as much as at the leg below it
+        x = d["knots"].astype(float); n = len(x); link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
         face = d["faces"]; self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; G += (size[:, None]*self.normal)[:, :, None]*self.normal[:, None]; self.inverse = np.linalg.inv(G+1e-9*np.eye(3))
 
     def normals(self, x):
@@ -133,11 +134,12 @@ class Drape:
                 if k >= 0: C, c = carried(k/RATE)
                 else: (C, a), (_, b) = carried(0.), carried(-k/RATE); c = 2*a-b      # it was already on its way when the scene began
                 return C @ R, T @ C.T+c, C @ felt
+            if k < 0: h = s.start[s.order[0]]; (_, a), (_, b) = (s.standing(j/RATE, do, pose, life(j/RATE) if callable(life) else life, heading) for j in (0, 1)); T = T+a[h]-T[h]+k*(b[h]-a[h])      # whoever walks as the scene begins was walking before it
             return R, T, felt
         # Everyone extends the same run in the same pieces, whichever frame came first.
         while len(frames) <= last:
             first = len(frames)-BEFORE//2; end = first+RATE//4 if frames else 3
-            more, run["cloth"] = once(fall, self.d, s.start[s.order[0]], run["cloth"], first, [stands(k) for k in range(first, end)])
+            more, run["cloth"] = once(fall, self.worn, s.start[s.order[0]], run["cloth"], first, [stands(k) for k in range(first, end)])
             frames.extend(more)
         x = between(frames, t*RATE+BEFORE//2).astype(float)
         if goes: C, c = carried(t); x = (x-c) @ C
@@ -153,7 +155,7 @@ def shut(d):
 def around(d, x, bodies):
     """How far the knots must go for the legs to be inside. A quick leg slips through between two knots, so the piece of cloth it reaches is pushed as a whole."""
     if not len(bodies): return np.zeros_like(x)
-    f, u = d["faces"], np.linspace(0, 1, 4); past = .15 if shut(d) else 0.; at = (bodies[:, None, :4]*(1-u)[None, :, None]+bodies[:, None, 4:]*u[None, :, None]).reshape(-1, 4); c, r = at[:, :3], at[:, 3]; was = x; x = x.copy()
+    f, u = d["faces"], np.linspace(0, 1, 4); past = .15 if d["shut"] else 0.; at = (bodies[:, None, :4]*(1-u)[None, :, None]+bodies[:, None, 4:]*u[None, :, None]).reshape(-1, 4); c, r = at[:, :3], at[:, 3]; was = x; x = x.copy()
     for _ in range(3):
         a, e, g = x[f[:, 0]], x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]; m = np.cross(e, g); big = np.maximum((m*m).sum(1), 1e-12); v = c[:, None]-a; s = (np.cross(v, g)*m).sum(2)/big; t = (np.cross(e, v)*m).sum(2)/big; n = m/np.sqrt(big)[:, None]; out = (v*n).sum(2)
         deep = np.where((s > -.1) & (t > -.1) & (s+t < 1.1) & (out < np.maximum(past, r[:, None])), out+r[:, None], 0).max(0); hit = np.flatnonzero(deep > 1e-4)
