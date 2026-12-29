@@ -21,7 +21,7 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] [After rain](examples/after_rain.py) and [Window](examples/window.py) · Plaster mottles, wet reflections sparkle and reflected windows lose detail. Mac OpenGL lacks off-screen bounce and gave lighter shadows. Native Linux daylight, clouds and lanterns need separate checks.
 - [ ] [Orbit](examples/orbit.py) · Compare the ringed sky with and without a floor. Mean OpenGL versus Metal difference rose from 0.13 to 13.2 levels out of 255. Smoke can disappear in curved reflections. The wall view cost 380.6 ms/frame.
 - [ ] [Matter](examples/matter.py) · Distant brick loses contrast. Wrap a picture round a sphere and check for a fold and Mac OpenGL texture warnings.
-- [ ] Nine-lamp workshop · A visible bulb can block its own lamp. Use `traced=False` for the bulb. Compare thin bars over a floor with geometry 10 km away. Edges roughen and a 4 mm sheet lost its shadow. Haze ends at the scene.
+- [ ] Nine-lamp workshop · Use `s.lamp(..., show=True)` for a built-in bulb. Its mesh casts no shadow and stays out of ordinary ray tracing. For a separate bulb use `s.add(..., shadow=False, traced=False)`. Check Photo separately. Compare thin bars over a floor with geometry 10 km away. Edges roughen and a 4 mm sheet lost its shadow. Haze ends at the scene.
 - [ ] Clear material over a lit background · Fewer than about 16 samples left grain. Check [Glass](examples/glass.json) against the [optical limits](OPTICS.md).
 
 ### Land and plants
