@@ -139,8 +139,8 @@ The additions by embw_l0x are under the [Apache License 2.0](LICENSE). Keep the 
 Three contributors brought Ashen to Linux.
 
 - [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters, cloth, places from pictures and spoken dialogue.
-- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
-- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate and let hair follow lines you draw.
+- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8, got X11 displays working and turned one picture into a figure on Linux.
+- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate, let hair follow lines you draw and made crowds that share a body lighter to draw.
 
 Their code is copyright of its authors.
 
