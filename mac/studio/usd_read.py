@@ -1392,7 +1392,15 @@ class Build:
         purpose = prim.get("purpose")
         if purpose and ctx["purpose"] == "default": ctx["purpose"] = purpose
         got = prim.raw("visibility")
-        if got is not None and all(real(x) == "invisible" for x in ([got[1]] if got[0] is None else got[1])): ctx["hidden"] = True
+        if got is not None:
+            times, values = got
+            if times is None: values = [values]
+            else:
+                # Visibility holds from the last key at or before the start.
+                first = max(0, np.searchsorted(times, self.t0, "right")-1)
+                last = len(times) if self.end is None else np.searchsorted(times, self.end, "right")
+                values = values[first:max(first+1, last)]
+            if all(real(x) == "invisible" for x in values): ctx["hidden"] = True
         for name in ("material:binding:preview", "material:binding", "material:binding:full"):
             to = prim.to(name)
             if to:
@@ -1417,8 +1425,8 @@ class Build:
 
     def thing(self, prim, ctx):
         kind = prim.type
+        if ctx["hidden"] and (kind in DRAWN or kind in LAMPS or kind == "Camera"): self.count("hidden"); return
         if kind in DRAWN or kind in LAMPS:
-            if ctx["hidden"]: self.count("hidden"); return
             if ctx["purpose"] in ("proxy", "guide"): self.count(ctx["purpose"]); return
         if kind == "Mesh" and ctx["skeleton"] and prim.has("primvars:skel:jointIndices") and self.skinned(prim, ctx): return
         if kind == "PointInstancer": self.instancer(prim, ctx)
@@ -2025,14 +2033,15 @@ class Build:
             frames = prim.moving("points")
             if frames is not None and len(frames[0]) > 1:
                 times, rows = frames
-                inside = (times >= self.t0) & (times <= (self.end if self.end is not None else times[-1]))
-                if inside.sum() <= 1: pass
-                elif len(rows) <= 300 and rows[0].size*len(rows) <= 12_000_000 and rows.shape[1:] == data[0].shape:
-                    times, rows = times[inside], np.nan_to_num(rows[inside].astype(float))
+                end = times[-1] if self.end is None else self.end
+                at = np.unique(np.clip(times, self.t0, end))
+                if len(at) <= 300 and rows[0].size*len(at) <= 12_000_000 and rows.shape[1:] == data[0].shape:
+                    times, rows = at, np.nan_to_num(sample(times, rows, at))
                     data = rows[0], data[1], data[2]
-                    names = [f"frame_{k+1}" for k in range(1, len(rows))]; moves = [(r-rows[0], None) for r in rows[1:]]
-                    rest = [0.]*len(names); track = times, np.eye(len(rows))[:, 1:]; self.last = max(self.last, float(times[-1]))
-                    self.note("Meshes whose points move become shapes that follow one another.")
+                    if len(times) > 1:
+                        names = [f"frame_{k+1}" for k in range(1, len(rows))]; moves = [(r-rows[0], None) for r in rows[1:]]
+                        rest = [0.]*len(names); track = times, np.eye(len(rows))[:, 1:]; self.last = max(self.last, float(times[-1]))
+                        self.note("Meshes whose points move become shapes that follow one another.")
                 else: self.note(f"The points of {prim.name} move over more frames than a stage holds. It keeps how it starts.")
             pieces = self.pieces(prim, ctx, data, moves=moves)
         elif prim.type in SHAPED:
@@ -2332,7 +2341,8 @@ class Build:
         """Every surface of a mould, with where it stands in it: (mesh, matrices)."""
         if deep > 16 or len(out) > 2000: return
         ctx = self.inherited(prim, ctx)
-        if ctx["hidden"] or ctx["purpose"] in ("proxy", "guide"): return
+        if ctx["hidden"]: self.count("hidden"); return
+        if ctx["purpose"] in ("proxy", "guide"): return
         if prim.type not in ("", "Scope"): M = M @ self.local(prim)[1][0]
         if prim.type == "PointInstancer":
             got = self.copies(prim, np.array([self.t0]))

@@ -163,7 +163,11 @@ def opened(data, path, light=WATT):
         if "matrix" in q: t, r, s, lean = gltf.apart(numbers(q["matrix"], 0, 16).reshape(4, 4).T); lean and notes.append("A node leans to one side, which is left out")
         else: t, r, s = numbers(q.get("translation"), (0, 0, 0), 3), numbers(q.get("rotation"), (0, 0, 0, 1), 4), numbers(q.get("scale"), (1, 1, 1), 3)
         r = r/np.linalg.norm(r) if np.linalg.norm(r) > 1e-9 else np.array([0, 0, 0, 1.])
-        spot[i] = k = stage.add(q.get("name") or f"node {i+1}", spot[above[i]] if above[i] >= 0 and above[i] in spot else -1, move=tuple(t), turn=tuple(r), size=tuple(s)); node = stage.nodes[k]; node.more = q["extras"] if isinstance(q.get("extras"), dict) else None; node.hides = more.get("KHR_node_visibility", {}).get("visible", True) is False
+        spot[i] = k = stage.add(q.get("name") or f"node {i+1}", spot.get(above[i], -1), move=tuple(t), turn=tuple(r), size=tuple(s)); node = stage.nodes[k]; node.more = q["extras"] if isinstance(q.get("extras"), dict) else None
+        node.hides = more.get("KHR_node_visibility", {}).get("visible", True) is False or node.up >= 0 and stage.nodes[node.up].hides
+        if node.hides:                                    # a visible skin may still need this transform
+            notes.append("Things hidden in the file stay out.")
+            continue
         if "mesh" in q: node.mesh = mesh(q["mesh"]); w = q.get("weights") or one("meshes", q["mesh"]).get("weights"); node.shapes = tuple(numbers(w, None, len(w))) if w and any(w) else ()
         if "camera" in q:
             c = one("cameras", q["camera"]); see = c.get("perspective")

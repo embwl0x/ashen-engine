@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+from weakref import ref
 import zlib
 
 import numpy as np
@@ -54,6 +55,19 @@ def lens(eye, at, roll=None):
     return quaternions(TURN @ np.stack((right*np.cos(a)-over*np.sin(a), right*np.sin(a)+over*np.cos(a), back), 2))
 
 
+def tilted(back, right):
+    level = unit(np.cross(np.where(np.abs(back[:, 2:]) > .999, [0, 1., 0], [0, 0, 1.]), back))
+    return np.unwrap(np.degrees(np.arctan2(-(right*np.cross(back, level)).sum(1), (right*level).sum(1))), period=360)
+
+
+def parent(shot, rows, times, on):
+    R, T = np.empty((len(times), 3, 3)), np.empty((len(times), 3))
+    for j, (p, t) in enumerate(zip(rows, times)):
+        frame = shot.frames(p, t).find(on)
+        R[j], T[j] = frame.R[0], frame.T[0]
+    return R, T
+
+
 def beam(rows):
     """Where a lamp is and the way it shines."""
     at = np.array([(np.asarray(v["position"], float)+v.get("to", v["position"]))/2 for v in rows]); return at, np.array([np.subtract(v["aim"], a) if "aim" in v else (0, 0, -1.) for v, a in zip(rows, at)])
@@ -91,6 +105,7 @@ def measure(stage, node, own, clips=(), skip=(), legacy=False):
     """What stays the same of a shape at its first moment however a program cuts its corners: its surface, and where that lies and
     how wide. Programs keep what hangs on bones in poses and places of their own, so that counts as it shows, wherever it lies."""
     area, first, second, looks = 0., np.zeros(3), 0., set()
+    mapped, uv = 0., np.zeros((2, 6))
     moment = np.zeros((3, 3)); low = np.full(len(DIRECTIONS), np.inf); high = -low
     for i in stage.under(node):
         n = stage.nodes[i]
@@ -111,11 +126,18 @@ def measure(stage, node, own, clips=(), skip=(), legacy=False):
                     continue
                 # The integral of x x.T on a triangle is its area times this sum divided by twelve.
                 for v in (a, b, c_, a+b+c_): moment += v.T @ (full[:, None]*v)
+                if q.uv is not None:
+                    # Include where each UV lies on the surface, so a flip counts and renumbering points does not.
+                    mapped += full.sum()
+                    x, y, z = (np.asarray(q.uv[j], float) for j in f.T)
+                    uv[:, 0] += full @ (x+y+z)
+                    for u, v in ((x, a), (y, b), (z, c_), (x+y+z, a+b+c_)):
+                        uv[:, 1:] += (full[:, None]*u).T @ np.c_[u, v]
                 # The outer profile distinguishes shapes with the same moments, even after retriangulation.
                 for v in (a, b, c_):
                     reach = v @ DIRECTIONS.T
                     low = np.minimum(low, reach.min(0, initial=np.inf)); high = np.maximum(high, reach.max(0, initial=-np.inf))
-    profile = [second] if legacy or not area else [*moment[np.triu_indices(3)], *low, *high]
+    profile = [second] if legacy or not area else [*moment[np.triu_indices(3)], *low, *high, mapped, *uv.ravel()]
     return [float(f"{v:.7g}") for v in (area, *first, *profile)], sorted(looks)
 
 
@@ -125,7 +147,7 @@ _middles = {}
 def middle(picture, alpha=False):
     """A picture as 8 by 8 wide dots, worked out once, which tell it from others however it was packed."""
     if picture is None: return None
-    if id(picture) not in _middles or _middles[id(picture)][0] is not picture:
+    if id(picture) not in _middles or _middles[id(picture)][0]() is not picture:
         from PIL import Image
         if len(_middles) > 500: _middles.clear()
         a = np.asarray(picture); a = a.reshape(*a.shape[:2], -1)
@@ -133,7 +155,7 @@ def middle(picture, alpha=False):
         if a.shape[2] == 4 and a[..., 3].min() < 255:
             mask = [*a.shape[:2], sha256(a[..., 3].tobytes()).hexdigest()]
         a = a[..., :3] if a.shape[2] > 2 else a[..., :1].repeat(3, 2)
-        _middles[id(picture)] = picture, b64encode(np.asarray(Image.fromarray(np.ascontiguousarray(a, "u1")).resize((8, 8), Image.Resampling.BOX)).tobytes()).decode(), mask
+        _middles[id(picture)] = ref(picture), b64encode(np.asarray(Image.fromarray(np.ascontiguousarray(a, "u1")).resize((8, 8), Image.Resampling.BOX)).tobytes()).decode(), mask
     return _middles[id(picture)][2 if alpha else 1]
 
 
@@ -196,7 +218,7 @@ class Back:
     def __init__(self, stage, name, quick=False, had=None, others=()):
         """`had` is what new things of this file were called before, and `others` the names that are taken elsewhere."""
         self.quick, self.had, self.others = quick, dict(had or {}), others; self.eyes_of = {}; self.whole = set(); self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
-        self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 3) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
+        self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 4) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
         for q in stage.looks:                                  # some programs put a number behind a name
             if self.said["looks"] and re.sub(r"\.\d{3}$", "", q.name) not in self.said["looks"] and (near := [n for n in self.said["looks"] if re.fullmatch(re.escape(n)+r"[ ._-]?\d+", q.name)]): near.sort(key=len, reverse=True); q.name = next((n for n in near if not alike(self.said["looks"][n], worn(q))), near[0])
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
@@ -249,7 +271,12 @@ class Back:
                 self.notes.append(f"{name} has 128 keys, the most a track holds, so it moves a little smoother here")
             while len(keys) > 128: wide *= 1.5; keys = thinned(times, now, wide)
             if wide > near: self.notes.append(f"{name} has 128 keys, the most a track holds, so it is up to {wide:.2g} off between them")
-            tracks[name] = [[round(float(times[k]), 4), form(now[k])] for k in keys]
+            # A STEP holds until the float just before the jump. Give it the last tick we can write.
+            ticks = np.rint(times[keys]*10000).astype(int)
+            ticks[-1] = min(ticks[-1], round(self.data["duration"]*10000))
+            for k in range(len(ticks)-2, -1, -1): ticks[k] = min(ticks[k], ticks[k+1]-1)
+            ticks = np.maximum(ticks, np.arange(len(keys)))
+            tracks[name] = [[int(t)/10000, form(now[k])] for t, k in zip(ticks, keys)]
         own[field] = form(now[0])
         if not tracks: del self.data["tracks"]
         return True
@@ -291,8 +318,11 @@ class Back:
                         self.added.setdefault(i, {})[word] = keep
             return np.unique(np.clip(grid, 0, long))
         keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]
-        every = np.unique(np.concatenate([np.zeros(1), *(np.asarray(times, float) for c in self.clips for _, _, times, _ in c.tracks)]).round(3)); keys += [*every] if len(every) < 2400 else []
-        return np.unique(np.clip(np.r_[np.linspace(0, long, int(np.clip(long*20, 1, 600))+1), keys], 0, long).round(5))
+        every = np.unique(np.concatenate([np.zeros(1), *(times for c in self.clips for _, _, times, _ in c.tracks)])); keys += [*every] if len(every) < 2400 else []
+        # Sample the actual end even when the scene duration rounded down.
+        long = min(60, max([long, *(c.seconds for c in self.clips)]))
+        grid = np.linspace(0, long, int(np.clip(long*20, 1, 600))+1)
+        return np.unique(np.clip(np.r_[grid, keys], 0, long).astype("f4")).astype(float)
 
     def between(self, i, times, *channels):
         """Keep unchanged channels on their arcs when a key on another channel falls between samples."""
@@ -354,7 +384,7 @@ class Back:
                 if kind in ("objects", "groups"):
                     up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None); self.placed(path, i, when, [p[kind][key] for p in rows], up)
                     if kind == "objects" and not self.quick: self.shaped(path, i, own)
-                elif kind in ("camera", "views"): self.looked(path, i, when, [shot.view_at(p, t, view=key or "camera") for p, t in zip(rows, when)])
+                elif kind in ("camera", "views"): self.looked(path, i, when, rows, shot)
                 elif kind == "lamps": self.lit(path, i, when, rows, shot)
                 elif kind == "light": self.sunned(i)
             for path in self.said["sent"]:
@@ -406,7 +436,7 @@ class Back:
             if not self.missing: return True
             # A copy can lose both its name and mark. Its parent and surface still identify it.
             shape, looks = measure(self.stage, i, own, self.clips)
-            if any(q.get("looks") == looks and len(q["shape"]) == len(shape) and np.allclose(q["shape"], shape)
+            if any(q.get("looks") == looks and len(q["shape"]) <= len(shape) and np.allclose(q["shape"], shape[:len(q["shape"])])
                    for q in self.said["sent"].values()): return False
         return True
 
@@ -455,8 +485,10 @@ class Back:
         def fits(shape):
             size = max(old[0], 1e-12); wide = np.sqrt(size)
             scale = [size, *[size*wide]*3, size**2] if legacy else [size, *[size*wide]*3, *[size**2]*6, *[wide]*(2*len(DIRECTIONS))]
+            # Files from before texture coordinates were counted end at the profile.
+            if len(old) > len(scale): scale += [size]+([size]*3+[size*wide]*3)*2
             # Distant parts can have large moments, saved to seven significant figures.
-            return len(shape) == len(old) and np.allclose(shape, old, rtol=1e-6, atol=np.multiply(scale, 4e-3 if bent else 2e-4))
+            return len(old) == len(scale) <= len(shape) and np.allclose(shape[:len(old)], old, rtol=1e-6, atol=np.multiply(scale, 4e-3 if bent else 2e-4))
         under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same = fits(shape); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
         if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests, legacy))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
         else: self.whole.add(i)
@@ -506,18 +538,27 @@ class Back:
     def eyes(self, i, times, far=None):
         """A camera as eye, target, roll and fov at some times."""
         W = self.stage.seen(i, times, self.clips, self.top); R, T = W[:, :3, :3]/np.linalg.norm(W[:, :3, :3], axis=1)[:, None], W[:, :3, 3] @ TURN; R = TURN.T @ R; back, right = R[:, :, 2], R[:, :, 0]; far = np.full(len(times), 5.) if far is None else far
-        level = np.cross(np.where(np.abs(back[:, 2:]) > .999, [0, 1., 0], [0, 0, 1.]), back); level = unit(level); roll = np.degrees(np.arctan2(-(right*np.cross(back, level)).sum(1), (right*level).sum(1))); t = next(((t, v) for c in self.clips for n, w, t, v in c.tracks if n == i and w == "fov"), None)
-        fov = np.degrees(np.interp(times, *t) if t else np.full(len(times), self.stage.nodes[i].eye["fov"])); return T, T-back*far[:, None], np.unwrap(roll, period=360), fov, back, right
+        t = next(((t, v) for c in self.clips for n, w, t, v in c.tracks if n == i and w == "fov"), None)
+        fov = np.degrees(np.interp(times, *t) if t else np.full(len(times), self.stage.nodes[i].eye["fov"])); return T, T-back*far[:, None], tilted(back, right), fov, back, right
 
-    def looked(self, path, i, times, was):
+    def looked(self, path, i, times, rows, shot):
         if not self.stage.nodes[i].eye: return
-        get = lambda k, d: np.array([q.get(k, d) for q in was], float); eye, at = get("eye", 0), get("target", 0); far = np.linalg.norm(eye-at, axis=1); T, to, roll, fov, back, right = self.eyes(i, times, far); done = []; flown = "fly" in (self.data["camera"] if path == "camera" else self.data["views"][path.partition(".")[2]])
+        key = path.partition(".")[2]; own = self.data["views"][key] if key else self.data["camera"]
+        was = [shot.view_at(p, t, view=key or "camera") for p, t in zip(rows, times)]
+        get = lambda k, d: np.array([q.get(k, d) for q in was], float); eye, at = get("eye", 0), get("target", 0); far = np.linalg.norm(eye-at, axis=1); T, to, roll, fov, back, right = self.eyes(i, times, far); done = []
         if i in self.added:
             self.between(i, times, ("move", T, eye), ("turn", back, unit(eye-at)), ("turn", roll, get("roll", 0)), ("fov", fov, get("fov", 45)))
             to = T-back*far[:, None]
         off = max(np.abs(T-eye).max(), np.abs(back-unit(eye-at)).max()*max(1, far.max())); bent = np.abs((roll-get("roll", 0)+180)%360-180).max()
         if off > 2e-3*max(1., np.abs(eye).max()) or bent > .1:
-            if flown: (self.data["camera"] if path == "camera" else self.data["views"][path.partition(".")[2]]).pop("fly")
+            own.pop("fly", None)
+            if "on" in own:
+                R, offset = parent(shot, rows, times, own["on"])
+                local = np.linalg.solve(R, np.stack((T-offset, to-offset), 2))
+                T, to = local[:, :, 0], local[:, :, 1]
+                # Right is normal to the plane of sight and up, even under uneven scale.
+                roll = tilted(unit(T-to), np.einsum("nji,nj->ni", R, right))
+                far = np.linalg.norm(T-to, axis=1)
             near = 2e-3*max(1., far.min()); self.put(path, "eye", times, T, eye+1e3, near); self.put(path, "target", times, to, at+1e3, near); done.append("moved")
             if np.abs(roll).max() > .1 or bent > .1: self.put(path, "roll", times, roll, get("roll", 0)+1e3, .05, lambda v: round(float(v[0]), 3))
         if self.put(path, "fov", times, fov, get("fov", 45), .05, lambda v: round(float(v[0]), 3)): done.append("zoomed")
@@ -535,10 +576,7 @@ class Back:
         was = [p["lamps"][key] for p in now]; at, way, power, hue = self.lamp(i, times); grow = 1.
         if "on" in was[0]:
             # Only the first lamp carries the name. Its position, beam and radius left in world metres.
-            R, T = np.empty((len(times), 3, 3)), np.empty_like(at)
-            for j, (p, t) in enumerate(zip(now, times)):
-                frame = shot.frames(p, t).find(was[0]["on"])
-                R[j], T[j] = frame.R[0], frame.T[0]
+            R, T = parent(shot, now, times, was[0]["on"])
             grow = np.cbrt(abs(np.linalg.det(R[0])))
             local = np.linalg.solve(R, np.stack((at-T, way), 2))
             at, way = local[:, :, 0], unit(local[:, :, 1])
@@ -699,7 +737,7 @@ class Back:
     def bring_view(self, i, times):
         T, to, roll, fov, *_ = self.eyes(i, times); n = self.stage.nodes[i]
         if self.foreign and not getattr(self, "filmed", False): self.filmed, path = True, "camera"
-        else: views = self.data.setdefault("views", {}); name = self.free(n.name, views, "view"); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
+        else: views = self.data.setdefault("views", {}); name = self.free(n.name, {*views, "camera"}, "view"); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
         self.eyes_of[i] = path.partition(".")[2] or "camera"
         for field, v, near, form in (("eye", T, 1e-3, rounded), ("target", to, 1e-3, rounded), ("fov", fov[:, None], .05, lambda v: round(float(np.clip(v[0], 3, 140)), 3))): self.put(path, field, times, v, v+1e3, near, form)
         if np.abs(roll).max() > .1: self.put(path, "roll", times, roll, roll+1e3, .05, lambda v: round(float(v[0]), 3))

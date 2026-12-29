@@ -18,6 +18,7 @@ A side that can only save a whole file just writes world-1.glb, world-2.glb and 
 from contextlib import contextmanager
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -213,17 +214,22 @@ class Link:
 
     def others(self):
         """What each other side says, or only shows by the files it writes."""
-        out = {}
-        for p in sorted(self.folder.iterdir()) if self.folder.is_dir() else ():
+        out, published = {}, {}
+        for p in self.folder.iterdir() if self.folder.is_dir() else ():
             if not p.is_dir() or p.is_symlink() or p.name == OURS or p.name[0] == ".": continue
-            q = read(p/"now.json"); files = {int(m[1]): f for f in p.iterdir() if (m := re.fullmatch(r"world-(\d{1,9})(\.\w+)", f.name)) and m[2].lower() in ENDS and f.is_file() and not f.is_symlink()}; speaks = isinstance(q, dict) and bool(q)
+            try:
+                with (p/"now.json").open() as stream:
+                    q = json.load(stream); published[p.name] = os.fstat(stream.fileno()).st_mtime_ns
+            except (OSError, ValueError): q = {}
+            files = {int(m[1]): f for f in p.iterdir() if (m := re.fullmatch(r"world-(\d{1,9})(\.\w+)", f.name)) and m[2].lower() in ENDS and f.is_file() and not f.is_symlink()}; speaks = isinstance(q, dict) and bool(q)
             if not speaks:
                 files = {k: f for k, f in files.items() if time()-f.stat().st_mtime > .5}      # one that is still being written waits
                 if not files: continue
                 q = {"n": 0, "world": max(files)}
+                published[p.name] = files[q["world"]].stat().st_mtime_ns
             whole = lambda q, k: q[k] if isinstance(q.get(k), int) and not isinstance(q[k], bool) else 0
             out[p.name] = {**{k: q[k] for k in ("at", "eye") if k in q}, "n": whole(q, "n"), "world": whole(q, "world"), "edits": {str(k): {str(w): e for w, e in v.items() if isinstance(e, list) and len(e) == 2 and isinstance(e[0], int)} for k, v in q["edits"].items() if isinstance(v, dict)} if isinstance(q.get("edits"), dict) else {}, "file": files.get(whole(q, "world")), "speaks": speaks, "off": q.get("off") is True}
-        return out
+        return {k: out[k] for k in sorted(out, key=lambda k: (published[k], k))}
 
     def set(self, data):
         """What somebody changed on this side."""
@@ -246,6 +252,7 @@ class Link:
                 if "camera" in tracked or not isinstance(v, dict) or v.keys()-{*PLACED["camera"]}: return False
             elif k in ("objects", "lamps", "materials"):
                 if not isinstance(v, dict) or any(q is None or n not in data.get(k, {}) or f"{k}.{n}" in tracked or not placed(k, q) for n, q in v.items()): return False
+                if k == "lamps" and any("aim" in q and ("aim" in data[k][n]) != (q["aim"] is not None) for n, q in v.items()): return False
             else: return False
         return not mounted(change, data)
 
