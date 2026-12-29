@@ -36,10 +36,12 @@ def _cofactors(linear):
     return cof.transpose(2, 0, 1)
 
 
-def pose_scene(scene):
-    """Share local deformation within one pose, before applying each placement."""
+def pose_scene(scene, card=False):
+    """Share local deformation within one pose, before applying each placement. With `card`, hair that the card can bend
+    stays at rest, with its bones beside it."""
     from studio.bones import Bent
     from studio.model import Moved
+    from .cardhair import proxy, takes
     result = copy(scene)
     result.objects = []
     shared = {}
@@ -57,9 +59,10 @@ def pose_scene(scene):
             item = copy(item)
             item.mesh = shared[key]
         elif isinstance(mesh, Bent):
-            key = id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes(), tuple(map(tuple, getattr(mesh, "amounts", ()))), getattr(mesh, "lit", False)
+            make = proxy if card and takes(item) else bent      # the card takes no figure from a picture
+            key = make, id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes(), tuple(map(tuple, getattr(mesh, "amounts", ()))), getattr(mesh, "lit", False)
             if key not in shared:
-                shared[key] = bent(mesh)
+                shared[key] = make(mesh)
             item = copy(item)
             item.mesh = shared[key]
         result.objects.append(item)
@@ -173,6 +176,7 @@ class Spread:
 
     def __init__(self, scene, kept, lifelike=False, share=False):
         self.kept, self.still, self.lifelike = kept, None, lifelike
+        self.jobs = []                  # parts whose rows the card makes, see cardhair
         self.each, self.orders, self.firsts, self.used, self.index = [], [], {}, 0, None
         self.living = any(9 <= getattr(item.mesh, "alive", 0) <= 12 for item in scene.objects)
         if share and any(self.lays(item) for item in scene.objects):
@@ -284,16 +288,23 @@ class Spread:
         points, normals = np.ascontiguousarray(mesh.positions, "f4"), np.ascontiguousarray(mesh.normals, "f4")
         rest = np.ascontiguousarray(getattr(mesh, "still", points), "f4")
         size = len(corners) if first is None else len(first)
+        card = getattr(mesh, "card", None)
         share = None
         if self.lifelike and self.still is not None:
             share = getattr(mesh, "open", (None, None))[1]
             share = np.ones(len(points), "f4") if share is None else np.ascontiguousarray(share, "f4")
             if len(share) != len(points):
                 raise ValueError("Every point needs its openness")
+        if card:
+            # The card makes all the rows. This side makes only the first one, for the renderer reads the look of each
+            # part from it.
+            self.jobs.append(dict(item=item, mesh=mesh, bind=card[2], bones=card[1], first=first, share=None if share is None else getattr(mesh, "open", (None, None))[1],
+                                  rows=size, start=start, place=place[0], turn=turn[0], row=rows[0]))
+            size = 1
         for k in range(count):
             a = start+k*size
             still = None if self.still is None else _at(self.still[a:a+size])
             _native().ashen_spread(_at(points), _at(normals), _at(surface), _at(rest), _at(corners), None if first is None else _at(first), ct.c_int64(size), _at(place[k]), _at(turn[k]),
                                    _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)),
                                    None if share is None else _at(share))
-        return True
+        return "complete" if card else True

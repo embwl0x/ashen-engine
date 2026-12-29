@@ -41,6 +41,7 @@ from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ra
 from studio.matter import mirrors
 from studio.pupil import pupil
 from studio.threads import together
+from . import cardhair
 from .between import Frame, Span, Unlike
 from .scene import Camera, Scene, unit, vector, view_matrix
 
@@ -825,6 +826,11 @@ class Renderer:
             self._resources.callback(lambda: [buffer.release() for buffer in self._refilled.values()])
             self._resources.callback(lambda: [buffer.release() for buffer in self._keys.values()])
             self._resources.callback(self._kept.clear)
+            self._card = None
+            if lifelike and cardhair.wanted():
+                self._card = cardhair.CardHair.made(ctx)
+                if self._card:
+                    self._resources.callback(self._card.release)
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
             if max(width, height) > limit:
@@ -1482,7 +1488,7 @@ class Renderer:
             from .openness import lidded, opened
             opened(scene)
         if any(hasattr(item.mesh, "rest") for item in moving):
-            scene = pose_scene(scene)
+            scene = pose_scene(scene, card=self._card is not None)
         if self._lifelike:
             scene = lidded(scene)
         moving = scene.objects
@@ -1521,6 +1527,9 @@ class Renderer:
         room = fill.each if shared else each[:len(moving)]
         heads = np.repeat(room, counts[:len(moving)]).astype(int)
         heads = np.cumsum(heads) - heads
+        if fill.jobs:
+            self._make_current()
+        ends_of_card = self._card.run(fill.jobs, vertices.shape[1]) if fill.jobs else ()
         first = vertices[heads, :16]
         if batches:
             first = np.vstack([first[:,:16], *(b.first[:,:16] for b in batches)])
@@ -1610,6 +1619,10 @@ class Renderer:
         sun = spheres = None
         if casts.any():
             low, high = _bounds(vertices, heads) if n else (np.empty((0,3)),)*2
+            if fill.jobs:           # the card knows where its corners are, the rows here do not
+                part = {id(item): k for (item, _), k in zip(items[:len(moving)], np.cumsum([0, *counts[:len(moving)]]))}
+                for job, ends in zip(fill.jobs, ends_of_card):
+                    low[part[id(job["item"])]], high[part[id(job["item"])]] = ends
             if batches:
                 low, high = (np.vstack([a, *(b.bounds[k] for b in batches)]) for k,a in enumerate((low, high)))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
@@ -1652,6 +1665,7 @@ class Renderer:
             kinds = np.repeat([alive(item.mesh) if paint is None else 0 for (item, _), paint in zip(items, paints)], counts)
             geometry.life = {f"{kind}{day}": kinds == kind for kind in np.unique(kinds[kinds > 0]).tolist()}
         geometry.still = fill.still
+        geometry.card = (fill.jobs, self._card.token) if fill.jobs else None
         if self._lifelike:
             geometry.eyes = [(a+b)/2 for item in moving if alive(item.mesh) == 2 and not hasattr(item, "records")
                              for a, b in [(p.min(0), p.max(0)) for p in [item.mesh.positions @ np.asarray(item.transform).T + item.position]]]
@@ -1863,7 +1877,8 @@ class Renderer:
         # Keep them until all VAOs succeed so a failed upload can be retried.
         vertices, extra = geometry.vertices, geometry.extra
         if len(vertices):
-            buffer = self._refill("vertices", vertices) if geometry.life or geometry.index is not None else own(ctx.buffer(vertices))
+            keep = geometry.life or geometry.index is not None      # as many rows come with every pose
+            buffer = self._refill("vertices", vertices, not geometry.card) if keep else own(ctx.buffer(vertices))     # what the card made is laid over them below
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             more = [one for one, used in ((DATA, geometry.data), ((" 4f",("substance",)), geometry.matter is not None), (LOCAL, geometry.local)) if used]
@@ -1879,9 +1894,11 @@ class Renderer:
             for offsets in geometry.strands:
                 correction.append((own(ctx.buffer(offsets)), "3f", "strandOffset"))
             content = [(buffer, layout, *names)] + correction
-            still = [(self._refill("still", geometry.still), "4f", "still")] if geometry.life else []
+            still = [(self._refill("still", geometry.still, not geometry.card), "4f", "still")] if geometry.life else []
             # What a pose moves, for a span to fill in: the rows, what goes beside them and the offsets of thin strands.
             self._buffers = buffer, still[0][0] if still else None, [one[0] for one in correction[len(correction)-len(geometry.strands):]]
+            if geometry.card:
+                self._lay_from_card(geometry, buffer, still[0][0] if still else None)
             late = geometry.glass | geometry.light | geometry.smoky if self._screen else None
             for name, mask in (("surface", None), ("surface city", geometry.city), ("surface land", geometry.land),
                                ("surface matter", geometry.matter), ("surface grow", geometry.grow),
@@ -1923,6 +1940,21 @@ class Renderer:
         geometry.vertices = geometry.index = geometry.extra = geometry.still = geometry.palette = geometry.strands = None
         self._loaded = geometry
         geometry.errors = None
+
+    def _lay_from_card(self, geometry, buffer, still):
+        """Send the rows made here and copy the rest from what the card made."""
+        jobs, token = geometry.card
+        vertices = geometry.vertices
+        if token != self._card.token:       # another pose has used the card's buffers since
+            self._card.run(jobs, vertices.shape[1])
+        a = 0
+        for start, end in [*sorted((job["start"], job["start"]+job["rows"]) for job in jobs), (len(vertices),)*2]:
+            if start > a:
+                buffer.write(vertices[a:start], offset=a*vertices.strides[0])
+                if still is not None:
+                    still.write(geometry.still[a:start], offset=a*16)
+            a = end
+        self._card.put(jobs, vertices.shape[1], buffer, still)
 
     def _refill(self, name, rows, fresh=True):
         """A sculpture that moves brings as many rows with every pose. Writing over them takes a third of a new buffer's time."""
