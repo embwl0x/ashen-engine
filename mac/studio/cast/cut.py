@@ -780,7 +780,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         cols_ = np.arange(columns)
         p = p[row,cols_]*(1-u_)+p[row+1,cols_]*u_
 
-        def fitted(g):
+        def laid_on(g):
             # Lay the binding against the ribs and shoulder, never on the arm.
             pool,tree = trunk
             d,i = tree.query(g,8)
@@ -795,7 +795,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             # Take up the ease under the arm and let it out again down the side.
             fit = np.exp((heights-heights[-1])/(12*scale))
             high = fit>.05
-            p[high] += fitted(p[high])*fit[high,None,None]
+            p[high] += laid_on(p[high])*fit[high,None,None]
             p[:,:,0] *= 1-.12*fit[:,None]*(edge[:,0]/edge[:,0].max())**4
         row,u_ = row[:,:-1],u_[:,:-1,0]
         weft = np.hypot(weft[row,cols_[:-1]]*(1-u_)+weft[row+1,cols_[:-1]]*u_,np.diff(p[:,:,2],axis=1))
@@ -889,7 +889,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             if bare:
                 strap = np.clip((curve[:,2]-shoulder)/(6*scale),0,1)
                 g[:,:,1] += (skin_y-g[:,:,1])*(1-strap*t**6)*np.minimum(1,6*t)
-                g += fitted(g)
+                g += laid_on(g)
                 g[:] = gaussian_filter1d(g,1.1,axis=1,mode="nearest")
                 g[1:-1] = gaussian_filter1d(g,1.2,axis=0,mode="nearest")[1:-1]
                 if not both and buttoned: g[:,0 if name=="left" else -1,0] = 0
