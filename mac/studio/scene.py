@@ -634,7 +634,7 @@ class Shot:
         if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
             from .pieces import actions
             self.actions = actions(data)
-        self.hands,self.targets = {},{}
+        self.hands,self.targets = set(),{}
         if self.deeds: self.dependants()
         self.drops = dynamics.prepare(data,self.meshes,self.actions)
         if by_way:
@@ -893,10 +893,11 @@ class Shot:
         return self.frames(p,time)
 
     def dependants(self):
-        from .act import predecessors
+        from .act import deeds,handles
         items = self.data["objects"]
         for who in self.deeds:
-            self.targets[who] = predecessors(items[who]["person"],items,self.hands,who)
+            self.targets[who] = handles(deeds(items[who]["person"],items))
+            self.hands.update(self.targets[who][0])
 
     def frames(self,p,time):
         # Most questions need only placements. Make a body only for a moving root or a joint.
@@ -905,10 +906,10 @@ class Shot:
             return self.stand(quiet(),p,time,wind,key,{},frames)
         return joins.Frames({},joins.links(p),posed=p,make=make,time=time,moving=self.hands)
 
-    def before(self, who, t):
-        """Pose each outside thing on its own track, including any earlier hand on it."""
+    def cast(self,t):
+        """Only the tracks. A prop may be asked for while a track that follows it is being made."""
         from types import SimpleNamespace
-        from .act import outside
+        from .act import Props
         items = self.data["objects"]
         def raw(k):
             at,M = placed(ways.standing(self.data,"objects",k,t))
@@ -920,9 +921,19 @@ class Shot:
                 if keys:=self.data.get("tracks",{}).get(f"objects.{k}.person.{field}"):
                     item["person"] = item["person"]|{field:sample(keys,t,self.data.get("ease")=="smooth")}
             return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
-        props = outside(self,t,items,raw,person,self.targets,self.targets[who] if who else self.hands)
-        if not who: return props
-        settings,_,pos,heading = person(who)
+        return Props(items,raw),Props(self.targets,person)
+
+    def before(self,who,t):
+        props,players = self.cast(t)
+        if who is None:
+            from .act import Props,Hands,together
+            def moved(k):
+                hands = Hands()
+                if k in self.hands:
+                    together(self,t,props,players,hands,only=k)
+                return hands.read(props,k,t)
+            return Props(props,moved)
+        settings,_,pos,heading = players[who]
         return props,pos,heading,settings
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
@@ -985,10 +996,11 @@ class Shot:
             if "rig" not in opts and p.get("state",{}).get("temperature",20)<9:
                 return {"coat":.92,**opts}
             return opts
-        deeds = self.deeds if not only else [only] if only in self.targets else ()
+        deeds = self.deeds if not only else [only] if only in self.deeds else ()
         if only in self.hands: props[only] = self.before(None,time)[only]
         if deeds:
-            from .act import acted
+            from .act import acted,Hands
+            company = Hands()
             from .lens import hold
             from types import SimpleNamespace
             if only: props = self.before(only,time)[0]
@@ -1005,7 +1017,7 @@ class Shot:
                 lens = actor_lens(name,pos)
                 if lens: lens = hold(lenses,("actor",name),lens[0],lens[2],lens[1])
             actors[name] = acted(past(name),time,dressed(entry),entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,breeze(name)[0],getattr(scene,"check",None),(self,name))
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,breeze(name)[0],getattr(scene,"check",None),(self,name),company)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return ways.whereabouts(self,name,time,frames) if frames else self.where(name,time)
