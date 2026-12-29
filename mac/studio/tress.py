@@ -44,11 +44,16 @@ def edged(e):
 
 class Head:
     """The skin hair lies on: points `p` in cm with the ways out `n`. `o` is the middle between the eyes."""
-    def __init__(self, p, n, o):
+    def __init__(self, p, n, o, ears=None):
         self.p, self.n, self.o = np.asarray(p, float), np.asarray(n, float), np.asarray(o, float)
         self.tree, self.mid = cKDTree(self.p), self.o+[0, 1, 1.5]
         v = self.p-self.mid
-        skull = (v[:, 2] > -9) & (np.abs(v[:, 0]) < 7.6)         # without ears and neck, for reach()
+        skull = v[:, 2] > -9                                    # without ears and neck, for reach()
+        if ears is None: skull &= np.abs(v[:, 0]) < 7.6
+        else:
+            x, y, z = (self.p-self.o).T
+            front, back, top = ears[(x < 0).astype(int)].T
+            skull &= (y < front) | (y > back) | (z > top)
         self.far = np.linalg.norm(v[skull], axis=1)
         self.ways = cKDTree(v[skull]/self.far[:, None])
 
@@ -134,14 +139,34 @@ class Rest:
                                              (z-self.low[1])/self.cell], order=1, mode="constant", cval=-50)
 
 
-class Drape:
+class Temples:
+    """The sides of the head, also on a portrait with no body below it."""
+    def __init__(self, skin):
+        self.ears = Rest(skin[abs(skin[:, 0]) > 4][:, [1, 2, 0]], .15, 1.35)
+
+    def temples(self, x, y, z):
+        return ramp(4, 5.5, abs(x))*ramp(6, 4.5, abs(y))*ramp(5.5, 4, z)*ramp(-9, -6, z)
+
+    def over_ears(self, q, o, solid=False):
+        x, y, z = np.moveaxis(q-o, -1, 0)
+        temple = self.temples(x, y, z)
+        ear = temple > 0
+        if ear.any():
+            a = x[ear]
+            high = self.ears(y[ear], z[ear], a)+(.55 if solid else .16)
+            q[..., 0][ear] += np.sign(a)*np.maximum(0, high-abs(a))*temple[ear]
+            x = q[..., 0]-o[0]
+        return x, y, z
+
+
+class Drape(Temples):
     """What a falling fibre rests on, relative to the eyes. Across the temples depth is measured
     out to the sides. Below the ears it is measured towards the chest or the back."""
     def __init__(self, skin, worn, hood, length=48):
         # Allow for the head, the comb and the extra run of a blunt cut.
         across = min(100,32+length)
         reach = (across,min(220,32+1.6*length),across)
-        self.ears = Rest(skin[abs(skin[:, 0]) > 4][:, [1, 2, 0]], .15, .9)
+        super().__init__(skin)
         self.coat = Rest(worn[:, [0, 2, 1]], .4, 3.2, reach, 7.)
         self.neck = Rest(worn[worn[:, 2] > -22][:, [1, 2, 0]], .3, 1.4,(32,32,32))
         self.hood = Rest(hood[:, [0, 2, 1]], .2, .8,reach) if len(hood) else None
@@ -176,18 +201,8 @@ class Drape:
             depth = np.where(abs(depth-centre[own]) < 2, centre[own], depth)
         return np.where(depth > 0, 1, -1)
 
-    def temples(self, x, y, z):
-        return ramp(4, 5.5, abs(x))*ramp(5.5, 4, abs(y))*ramp(3.5, 2, z)*ramp(-9, -6, z)
-
     def lay(self, q, o, side, solid=False):
-        x, y, z = np.moveaxis(q-o, -1, 0)
-        temple = self.temples(x, y, z)
-        ear = temple > 0
-        if ear.any():
-            a = x[ear]
-            high = self.ears(y[ear], z[ear], a)+(.55 if solid else .25)
-            q[..., 0][ear] += np.sign(a)*np.maximum(0, high-abs(a))*temple[ear]
-            x = q[..., 0]-o[0]
+        x, y, z = self.over_ears(q, o, solid)
         low = z < 1
         if low.any():
             x, y, z, side = x[low], y[low], z[low], np.broadcast_to(side, low.shape)[low]
@@ -272,7 +287,13 @@ def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.
     ds, keep = (length/(K-1))[:, None], None
     keep = np.exp(-ds/stiff)*(1-coil)+coil
     p, s, lain = r.copy(), np.zeros(len(r)), np.zeros(len(r))
-    t = norm(comb(r, n)+n*(.35+.5*volume if lift is None else lift)*(1-.2*coil))
+    # Over the temples hair leaves the skin nearly tangent, then follows
+    # the turn of the skull until it clears the ear.
+    def side(p, m):
+        z = p[:, 2]-head.o[2]
+        return (1-coil)*ramp(.45, .94, np.abs(m[:, 0]))*ramp(8, 3, z)*ramp(-7, -2, z)
+    rise = .35+.5*volume if lift is None else lift
+    t = norm(comb(r, n)+n*rise*(1-.2*coil)*(1-.82*side(r, n))[:, None])
     t = norm(t*(1-coil)+n*coil+rng.normal(0, .12+.1*coil, r.shape))
     out = [p.copy()]
     for _ in range(K-1):
@@ -283,6 +304,7 @@ def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.
         on = ramp(3, .2, d-top)
         lain += ds[:, 0]*on
         want = comb(q, m)*(on*np.exp(-s/hold))[:, None]*1.6
+        want -= m*(side(q, m)*ramp(0, 1.6, d-top)*on*2.8)[:, None]
         want[:, 2] -= (.35+ramp(0, 7, s))*(1-.93*coil)
         if face:
             x, y, z = (q-head.o).T

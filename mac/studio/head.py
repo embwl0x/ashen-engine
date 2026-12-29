@@ -448,6 +448,12 @@ def held_open(s,p,inside=None,unit=.001):
     s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,unit))
 
 
+def ears(p):
+    """Front, back and top of each rim, in the frame of the hair."""
+    front,back,a,b = p[np.array([7402,6863,6822,6844])[:,None]+[0,727]]
+    return np.stack((front[:,1],back[:,1],np.maximum(a[:,2],b[:,2])-human.EYES),1)
+
+
 def face(w,m,j,add,portrait=False,fine=True):
     from .schema import Problem
     for k in ("speech","feel"):
@@ -483,7 +489,7 @@ def face(w,m,j,add,portrait=False,fine=True):
     rgb[outer] *= detail("shade")[take[outer],None]
     ink = hair.get("ink",hair["tone"])
     if hair.get("length",8):
-        edge = growth.line(p[take]-[0,0,human.EYES],hair)
+        edge = growth.line(p[take]-[0,0,human.EYES],dict(hair,_ears=ears(p)))
         # As dark as hair is thick there, and without the steps of a skull's few points.
         cover = growth.edged(edge)[0]*(z>-8)
         if not far: cover = growth.eased(cover[:,None],t,2)[:,0]
