@@ -104,7 +104,8 @@ def all_steps(shot,seconds):
         if script and name not in shot.data["objects"]:
             shot.data["objects"][name] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
         item = shot.data["objects"][name]
-        turn = rotate(z=heading)*np.asarray(item.get("scale",1))
+        # Deeds include position and heading. The placement still supplies scale and tilt.
+        turn = rotate(z=heading)
         for at,side,gain,point in contacts:
             if at>=seconds: continue
             if script:

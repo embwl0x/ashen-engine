@@ -1,6 +1,6 @@
 """Data-only shots. No evaluation of user code or paths."""
 from bisect import bisect_left, bisect_right
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from itertools import product
@@ -1164,7 +1164,6 @@ class Shot:
             if item["shape"]=="person": instance.follows_body = True
             if key in actors:
                 instance.material = Surface()
-                instance.transform,instance.position = deed_frame(item) or (np.eye(3),np.zeros(3))
                 from .person import acting
                 instance.__class__,instance.known = Posed,acting
             elif item["shape"] == "person":
@@ -1173,6 +1172,13 @@ class Shot:
         if not still: finish(scene.objects,{})
         pool = not still and any(o["shape"]=="pool" for o in p["objects"].values())
         for (key,item),o in zip(items.items(),scene.objects):
+            if key in actors:
+                frame = deed_frame(item)
+                o.transform,o.position = frame or (np.eye(3),np.zeros(3))
+                # Grass reads the deed's prints in the parent frame. Keep the shared pose unplaced.
+                if frame and not still and getattr(o.mesh,"prints",None):
+                    o.mesh = copy(o.mesh)
+                    o.mesh.prints = [o.position+o.transform@point for point in o.mesh.prints]
             if item["shape"] in ("figure","measured"):
                 o.joints = {k:o.transform @ v+o.position for k,v in o.mesh.joints.items()}
                 axes = o.mesh.frames if item["shape"]=="measured" else getattr(o.mesh.joints,"frames",{})

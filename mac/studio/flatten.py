@@ -488,11 +488,13 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         if data:
             values = item.records[:, None, 32:36] if swarm else 0
             if hasattr(mesh, "foundation") or hasattr(mesh, "pavement"):
-                # Keep the house's turn for OpenGL. The identity stays zero for shader hooks.
-                from scipy.spatial.transform import Rotation
-                axes = item.records[:, :12].reshape(count, 3, 4)[:, :, :3] if swarm else item.transform[None]
-                values = Rotation.from_matrix(axes).as_quat(scalar_first=True)[:, None]
-                values[..., 0] -= 1
+                # A stretched group can give the two walls nonperpendicular normals.
+                # Octahedral coordinates keep both in four floats, identity zero for hooks.
+                axes = item.records[:, 12:24].reshape(count, 3, 4)[:, :, :2].transpose(0, 2, 1) if swarm else np.linalg.inv(item.transform)[None, :2]
+                axes = axes / np.abs(axes).sum(2, keepdims=True)
+                xy = axes[:, :, :2]
+                folded = (1 - np.abs(xy[:, :, ::-1])) * np.where(xy < 0, -1, 1)
+                values = np.where(axes[:, :, 2:] < 0, folded, xy).reshape(count, 1, 4) - [1, 0, 0, 1]
             chunk.reshape(count, -1, width)[..., own:own+4] = values
         if matter and not code:
             chunk[:,own+4*data:own+4*data+4] = 0

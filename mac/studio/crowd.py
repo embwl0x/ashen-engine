@@ -473,7 +473,9 @@ class Crowd:
             ahead,off = -(far*turn[:,:,1]).sum(1),(far*turn[:,:,0]).sum(1)
             near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
             # Each placement repeats the same people in the same order.
-            if self.fixed: near.reshape(-1,self.count)[:,self.fixed] = 0
+            aside = near.reshape(-1,self.count)
+            aside[:,self.speed==0] = 0
+            aside[:,self.fixed] = 0
             start += sidestep(start,-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None])
         if lens is not None:
             # Each shot owns its sampled views. The same crowd may also be placed more than once.

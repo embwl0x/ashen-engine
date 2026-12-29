@@ -994,7 +994,7 @@ def keeps(row,beats,held):
 GRIP = {"touch","grasp","carry","swing","offer"}
 PART = GRIP | {"thing","site","handles","hand","back","transport","release","sip","tilt","turns",
                "at","by","seconds","speed","tired","impaired","route","run","approach","sitting","rungs","flight","gravity","bpm","beat"}
-FOOTWORK = PART | {"play","land"}
+FOOTWORK = PART | {"play","land","big","side","seat","travel","foot_l","foot_r","_walks"}
 
 
 def moves_prop(row):
@@ -1120,8 +1120,12 @@ class Hands:
 def same_part(who,before,now,props,fields=FOOTWORK):
     # A change of footwork can start a new set of landings without ending a hold.
     if isinstance(who,int) and before[1]!=now[1]: return False
-    def action(q): return {k:v for k,v in q.items() if k in fields}
     def lines(settings):
+        def action(q):
+            if fields is FOOTWORK:
+                q = wanted(q,settings,settings.get("height",1.75))
+                if "contacts" in q: q = q|q["contacts"]
+            return {k:v for k,v in q.items() if k in fields}
         return settings.get("tempo",1),[[action(q) for q in (row,*row.get("beats",()))] for row in deeds(settings,props)]
     return lines(before[0])==lines(now[0])
 

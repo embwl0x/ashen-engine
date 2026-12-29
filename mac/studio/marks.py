@@ -316,15 +316,23 @@ def lowest(plan, t, share):
 
 
 def contacts(plan):
-    return np.array([p[p[:,2].argmin()] for p in lowest(plan,plan.land,0)])
+    """Each piece first hits on its own arc, then falls with the others on the same shelf."""
+    def points(t,ids):
+        low = lowest(plan,t,0)
+        return np.array([low[i][low[i][:,2].argmin()] for i in ids])
+    ids = np.arange(len(plan.land))
+    yield plan.land,ids,points(plan.land,ids),0
+    for ids,_,land,drop in plan.falls:
+        yield np.full(len(ids),land),ids,points(land,ids),drop
 
 
 def landings(plan, by):
-    """The first contact of every piece of a break, the slap as it tips onto its broad side and its slide from there."""
+    """The first contact, the slap and slide as the piece tips onto its broad side, and any further falls."""
     n, land, rest = len(plan.center), plan.land, plan.land+plan.hop
     mass, kinds = weights(plan,by)
     rng = np.random.default_rng(311)
-    first = contacts(plan)
+    hits = contacts(plan)
+    _,_,first,_ = next(hits)
     last = lowest(plan,rest,.03)
     other = np.array([p[np.linalg.norm(p-f,axis=1).argmax()] for p,f in zip(last,first)])
     more = np.array([p[rng.integers(len(p))] for p in last])
@@ -335,10 +343,14 @@ def landings(plan, by):
     way = flat*(.095*plan.scale*np.exp(-6*plan.hop/plan.scale))[:,None]
     drag = .35*mass*G*np.linalg.norm(way,axis=1)*.5
     slides = dict(at=rest,slide=way,lasts=-plan.scale/6,round=np.maximum(.0002,.1*sharp),wide=.3*plan.radius)
-    return joined([blows(n,at=land,hit=first,slide=flat*.002,energy=.45*mass*(v**2).sum(1),round=sharp,wide=.6*plan.radius,**face),
-                   blows(n,at=rest,hit=other,slide=flat*.001,energy=.5*mass*G*plan.radius,round=2*sharp,wide=.6*plan.radius,**face),
-                   blows(n,hit=other,energy=drag*rng.uniform(.3,1.5,n),**slides,**face),
-                   blows(n,hit=more,energy=drag*rng.uniform(.1,.8,n),**slides,**face)])
+    out = [blows(n,at=land,hit=first,slide=flat*.002,energy=.45*mass*(v**2).sum(1),round=sharp,wide=.6*plan.radius,**face),
+           blows(n,at=rest,hit=other,slide=flat*.001,energy=.5*mass*G*plan.radius,round=2*sharp,wide=.6*plan.radius,**face),
+           blows(n,hit=other,energy=drag*rng.uniform(.3,1.5,n),**slides,**face),
+           blows(n,hit=more,energy=drag*rng.uniform(.1,.8,n),**slides,**face)]
+    for times,i,points,drop in hits:
+        out.append(blows(len(i),at=times,hit=points,energy=.9*mass[i]*plan.gravity*drop,
+                         round=2*sharp[i],wide=.6*plan.radius[i],face=[0,0,1],by=kinds[i]))
+    return joined(out)
 
 
 def shattered(shot, key, schedule):
@@ -535,22 +547,23 @@ def voice(gain, kg, on, by):
     return [dict(kind="tick",gain=gain,pitch=pitch(-5),duration=.14),dict(kind="impact",gain=gain*low,pitch=pitch(10),duration=.22)]
 
 
-def voices(plan, told):
+def voices(plan, told, land, ids):
     """How the pieces of a break sound that land on something which keeps their marks, by the second of each."""
     if not plan.tops: return {}
     mass, _ = weights(plan,[stuff(o.material) for o in plan.objects])
+    mass = mass[ids]
     glass = plan.glass is not None
     usual = .02 if glass else .5
     out,free = {},np.ones(len(mass),bool)
     for o,_,_,start,end in plan.tops:
         if not told.much(o.owner): continue
-        mine = free & (plan.land>=start) & (plan.land<end)
+        mine = free & (land>=start) & (land<end)
         if not mine.any(): continue
         m = mass[mine]
         on = stuff(o.material)
         pitch = (8 if glass else -3)+np.clip(2*np.log2(usual/m),-6,6)+np.clip(3*np.log10(on["hard"]/120),-6,4)
         gain = np.clip(.49*(m/usual)**.25,.2,1.2)*(1-.75*on["spring"]**2)
-        out.update({t:dict(pitch=round(float(np.clip(p,-24,24)),2),gain=round(float(g),4)) for t,p,g in zip(plan.land[mine],pitch,gain)})
+        out.update({t:dict(pitch=round(float(np.clip(p,-24,24)),2),gain=round(float(g),4)) for t,p,g in zip(land[mine],pitch,gain)})
         free &= ~mine
         if not free.any(): break
     return out
