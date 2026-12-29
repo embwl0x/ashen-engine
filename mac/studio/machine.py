@@ -27,14 +27,16 @@ def host():
     return ct.CDLL(None).mach_host_self()
 
 
-def free_pages():
+def free_pages(whole):
     """Those nobody has, and those with something the system can drop. What other apps hold is not among them, though the
     system calls it available, as it could be pressed together or swapped out. HOST_VM_INFO64 counts speculative pages as free."""
-    stats = (ct.c_uint*40)()
+    stats = (ct.c_uint*64)()
     count = ct.c_uint(len(stats))
     if ct.CDLL(None).host_statistics64(host(), 4, stats, ct.byref(count)):
         return 0
-    return max(0, stats[0]-stats[23])+stats[22]+stats[34]         # free without the speculative, purgeable, and pages of files
+    # File pages include speculative and inactive files. Inactive anonymous pages still need backing.
+    reclaimable = max(0, stats[0]-stats[23])+stats[22]+stats[34]
+    return max(0, min(reclaimable, whole//mmap.PAGESIZE-stats[3]-stats[32]))    # neither wired nor compressed
 
 
 def groups(name, kind=""):
@@ -68,7 +70,7 @@ def memory():
         whole = int(float(TRIAL.split(",")[1])*2**30)
         here()
         return whole, max(0, whole*2//3-sum(weight(process) for process, _ in told("trial")))
-    if whole := asked("hw.memsize"): return whole, free_pages()*mmap.PAGESIZE
+    if whole := asked("hw.memsize"): return whole, free_pages(whole)*mmap.PAGESIZE
     has = {k: int(v.split()[0])*1024 for k, v in (line.split(":") for line in open("/proc/meminfo"))}
     whole, free = has["MemTotal"], has["MemAvailable"]
     for now, idle, some in (("memory.current", "inactive_file", groups("memory.max")),
@@ -79,6 +81,21 @@ def memory():
             used = int((place/now).read_text())-int(stat[stat.index(idle)+1])
             whole, free = min(whole, int(most[0])), min(free, int(most[0])-used)
     return whole, free
+
+
+TEST_ROOM = int(os.environ.get("ASHEN_TEST_ROOM", sys.maxsize))
+
+
+def affordable():
+    """What one process may take at once. Leave a tenth for the system. A quarter is always there, because a busy
+    computer makes room by moving out what nobody uses."""
+    whole, free = memory()
+    return max(free-whole//10, whole//4)
+
+
+def fits(size):
+    """Room for one request, including what it gathers in small pieces."""
+    return size <= TEST_ROOM and (size < 64 << 20 or size <= affordable())
 
 
 def spare():
@@ -197,7 +214,7 @@ FILM = 8 << 30                               # what the process that asked for a
 films = 0                                    # those this process is at, or helps with. One inside another never waits for it
 
 
-def room():
+def largest():
     """A place for a film, or None when there is no memory for a large one beside those that are being drawn. The first one always
     gets one. What helpers hold counts as free, as a film goes before them: once it is promised its memory the others see that
     there is too little, and let go of as many as it takes. One at a time looks."""

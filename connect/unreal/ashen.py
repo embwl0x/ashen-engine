@@ -519,13 +519,13 @@ class Link:
         self.old = {}; self.through = self.shown = self.look = self.drawn = self.handle = None; self.at = self.next = 0.
 
     def gather(self, off=False):
-        h = self.here; now = time.monotonic(); members = h.present()
+        h = self.here; now = time.monotonic(); at = time.time(); members = h.present()
         if members != h.members: h.members = members; self.dirty = now
         inner = h.inner()
         if inner != h.parts: h.parts = inner; self.dirty = now
         if h.reshaped(): self.dirty = now
         for key, q in h.values().items():
-            new = {w: [self.n+1, v] for w, v in q.items() if apart(v, h.was[key][w])}
+            new = {w: [self.n+1, v, at] for w, v in q.items() if apart(v, h.was[key][w])}
             for w, e in new.items():                              # Ashen counts what is on a track from where that begins
                 if (key, w) in h.begin: e[1] = h.moved[key, w] = begun(w, h.begin[key, w], h.animated[key, w], e[1])
             if new: h.was[key] = q; self.edits.setdefault(key, {}).update(new); self.due = True
@@ -538,7 +538,7 @@ class Link:
             for a, name in old.keys.items() if old else ():        # an edit of something new, which may hang elsewhere there
                 key = called.get(name); b = next((b for b, q in h.keys.items() if q == key), None)
                 if b and alive(a) and (own := self.edits.get(name, {}).keys() & set(TRS.values())):
-                    b.set_actor_transform(a.get_actor_transform(), False, True); now = where(b, h.up[b]); self.edits[name].update({w: [self.edits[name][w][0], now[w]] for w in own}); place(b, h.base[key], h.up[b])
+                    b.set_actor_transform(a.get_actor_transform(), False, True); now = where(b, h.up[b]); self.edits[name].update({w: [self.edits[name][w][0], now[w], *self.edits[name][w][2:]] for w in own}); place(b, h.base[key], h.up[b])
             mine = {a: old.names.get(a) for a in old.members if a not in old.nodes} if old else {a: n for a, n in self.old.items() if called.get(n) in h.base}
             clear(self.actors, [*(old.owned if old else ()), *mine]); self.old = {}      # what somebody made is in the new world
         except Exception:
@@ -565,7 +565,7 @@ class Link:
             again = False; placed = sorted(((k, a) for a, k in h.keys.items() if a in h.members and a in h.nodes), key=lambda q: depth(q[1]))
             for key, a in (*placed, *h.paints.items()):
                 if key not in h.base: continue
-                told = {**q.get("things", {}).get(key, {}), **{w: v for w, (_, v) in self.edits.get(key, {}).items()}}; now = h.where(a) if a in h.up else painted(a)
+                told = {**q.get("things", {}).get(key, {}), **{w: e[1] for w, e in self.edits.get(key, {}).items()}}; now = h.where(a) if a in h.up else painted(a)
                 for w in h.base[key]:
                     if (key, w) not in h.begin: told.setdefault(w, h.base[key][w]); continue
                     if w in told: h.moved[key, w] = told[w]

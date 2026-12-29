@@ -1,5 +1,6 @@
 """A picture on a flat panel: a print, a poster, a logo or a screen."""
 from collections import OrderedDict
+from copy import copy
 from pathlib import Path
 from weakref import ref
 
@@ -8,16 +9,17 @@ from PIL import Image, ImageOps
 import scipy
 
 from .model import Solid
+from .once import ByteCache
 from .paint import MOST, ROOM, Paint, bleed, straight
 
 DARK = 0xff000000                                    # the back and the edge of a panel, as packed RGBA
-_files, _arrays = OrderedDict(), {}
+pictures = ByteCache(ROOM)
 
 
 class Held:
     """A picture that is on the GPU, and the panels that show it."""
 
-    def __init__(self, rgba, roughness, metallic):
+    def __init__(self, rgba):
         clear, veil = rgba[..., 3], 0
         if clear.min() < 250:
             # A cut-out has edges a dot or two wide. Smoke, glass and soft shadows fade over many.
@@ -29,9 +31,22 @@ class Held:
         self.rim = max(8, max(rgba.shape)//64)
         self.shape = rgba.shape[:2]
         wide = np.pad(rgba, ((self.rim,)*2, (self.rim,)*2, (0, 0)), "edge")
-        self.paint, self.panels = Paint([wide, None, None, None], [1, 1, 1, 1, roughness, metallic, 0, 1, 0, 0, 0, veil, 0, 0, 0, 0]), {}
+        wide.flags.writeable = False
+        self.wide, self.veil, self.finishes = wide, veil, OrderedDict()
 
-    def panel(self, width, height, corner, depth):
+    def finished(self, roughness, metallic):
+        """The same pixels with another surface. A few stay, as two prints of one picture can hang in a room."""
+        key = roughness, metallic
+        if key in self.finishes:
+            self.finishes.move_to_end(key)
+            return self.finishes[key]
+        while len(self.finishes) > 3: self.finishes.popitem(last=False)
+        made = self.finishes[key] = copy(self)
+        made.panels = {}
+        made.paint = Paint([self.wide, None, None, None], [1, 1, 1, 1, roughness, metallic, 0, 1, 0, 0, 0, self.veil, 0, 0, 0, 0])
+        return made
+
+    def panel(self, source, width, height, corner, depth):
         height = height or width*self.shape[0]/self.shape[1]
         for name, value in (("width", width), ("height", height)):
             if not 1e-4 <= value <= 10000:
@@ -43,6 +58,7 @@ class Held:
             if len(self.panels) > 7:
                 self.panels.clear()
             self.panels[key] = self.cut(*key)
+            pictures.put(source, self)
         return self.panels[key]
 
     def cut(self, width, height, corner, depth):
@@ -56,7 +72,7 @@ class Held:
         n, y = len(rim), depth/2
         flat = lambda y, face: (np.column_stack((rim[:, 0], np.full(n, y), rim[:, 1]+height/2)), np.tile([0., face, 0.], (n, 1)))
         fan = np.column_stack((np.zeros(n-2, int), np.arange(1, n-1), np.arange(2, n)))
-        if self.paint.veil or not depth:              # one sheet, seen from both sides
+        if self.veil or not depth:              # one sheet, seen from both sides
             (p, q), ink, corners = flat(-y, -1), np.full(n, 0xffffffff, "u4"), fan
             shown = [shown]
         else:
@@ -131,34 +147,28 @@ def asset(source, kind):
     return path, (str(path.resolve()), hangs(looked, str(path.absolute())))
 
 
-def held(source, roughness, metallic):
-    """The same file, image or array goes up once. One that was drawn on since goes up again."""
+def held(source):
+    """Keep one set of pixels for every material. A mutable source may have been drawn on since."""
     if isinstance(source, (str, Path)):
         path, key = asset(source, "picture")
-        key = *key, roughness, metallic
-        if key not in _files:
-            try:
-                rgba = dots(opened(path))
-            except Exception:
-                raise ValueError(f"{path.name} is not a picture Ashen can read. Use PNG or JPEG") from None
-            _files[key] = Held(rgba, roughness, metallic)
-            while len(_files) > 1 and sum(h.paint.pictures[0].nbytes for h in _files.values()) > ROOM:
-                _files.popitem(last=False)
-        _files.move_to_end(key)
-        return _files[key]
+        if old := pictures.get(key): return key, old
+        try: rgba = dots(opened(path))
+        except MemoryError: raise
+        except Exception:
+            raise ValueError(f"{path.name} is not a picture Ashen can read. Use PNG or JPEG") from None
+        return key, Held(rgba)
     if not isinstance(source, (np.ndarray, Image.Image)):
         raise ValueError("A picture is the path of a PNG or JPEG, a Pillow image or a uint8 array")
-    key = id(source), roughness, metallic
+    key = id(source)
     fixed = isinstance(source, np.ndarray) and not source.flags.writeable
-    old = _arrays.get(key)
-    if old and fixed and old[1] is None:
-        return old[2]
-    now = np.asarray(source)
-    if old and old[1] is not None and np.array_equal(old[1], now):
-        return old[2]
-    made = Held(dots(source), roughness, metallic)
-    _arrays[key] = ref(source, lambda _: _arrays.pop(key, None)), None if fixed else now.copy(), made
-    return made
+    old = pictures.get(key)
+    if old and old.source() is source:
+        if fixed and old.before is None or old.before is not None and np.array_equal(old.before, source):
+            return key, old
+    made = Held(dots(source))
+    made.source = ref(source, lambda _: pictures.forget(key))
+    made.before = None if fixed else np.asarray(source).copy()
+    return key, made
 
 
 class Reel:
@@ -221,7 +231,8 @@ def playing(source, t):
 
 def panel(source, width=1, height=None, corner=0, depth=.004, roughness=.55, metallic=0):
     """The mesh of a picture: upright, facing -y, the middle of its lower edge at the origin."""
-    return held(source, float(roughness), float(metallic)).panel(float(width), height and float(height), float(corner), float(depth))
+    key, picture = held(source)
+    return picture.finished(float(roughness), float(metallic)).panel(key, float(width), height and float(height), float(corner), float(depth))
 
 
 def shine(glow):

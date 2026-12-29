@@ -277,10 +277,10 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
                     raise Problem(f"cues.{i}.wave","Use wave on a tone or laser")
                 if item.get("count",1)>1 and "every" not in item:
                     raise Problem(f"cues.{i}.every","Set seconds between repeats")
-                if not any(overlaps(c,total,first) for c in repeats(item)):
+                if not all(overlaps(c,total,first) for c in repeats(item)):
                     if kind=="rise" and not item["at"] and not first:
                         raise Problem(f"cues.{i}.at","A rise ends at its cue time. Choose a time above 0")
-                    raise Problem(f"cues.{i}.at",f"Place some of this sound within the {seconds:g} seconds")
+                    raise Problem(f"cues.{i}.at",f"Place some of each sound within the {seconds:g} seconds")
     if sum(c.get("count",1) for c in data.get("cues",[]))-len(made)>512:
         raise Problem("cues","Use at most 512 sounds including repeats")
     if "surfaces" in data or any("material" in c for c in data.get("cues",[])):

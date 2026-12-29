@@ -330,10 +330,19 @@ class Loop:
         if far and j>=2: head = 2
         return (*(self.far if far else self.own),int(j),int(head),None if far or seed is None else int(seed),far,first)
 
-    def __call__(self,*seen): return once(level,self.key(*seen))
+    def __call__(self,*seen,ready=None):
+        key = self.key(*seen)
+        return ready[key] if ready and key in ready else once(level,key)
 
 
-def level(key):
+def levels(keys):
+    """Two sizes can share the cut and the walk. Do neither fit until a kept size is missing."""
+    if len(keys)==1: return (level(keys[0]),)
+    both = lru_cache(maxsize=1)(partial(posed,*keys[0],True))
+    return tuple(level(key,both) for key in keys)
+
+
+def level(key,both=None):
     """A figure for each key of a move. The first carries what stays awake in between."""
     if not key[6]: return once(near,*key)
     # A material's number is this process's own, so what was kept hangs on it.
@@ -341,8 +350,7 @@ def level(key):
     made = [cloth(q|part).get("surface") for q in w["wear"] for part in ({},*q.get("panels",()))]+[w["skin"].get("made")]
     def pack():
         j = key[3]
-        if j>=2: p,n,s,t = once(posed,*key[:3],2,*key[4:],True)[j-2]
-        else: p,n,s,t = posed(*key)
+        p,n,s,t = both()[j-2] if both else posed(*key)
         size = np.abs(p).max()/32767
         return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t.astype("u2" if len(s)<2**16 else "u4")
     p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
@@ -556,7 +564,7 @@ def acted(style,move,pace,seed,block=0):
         path = route(actions,pace)
         actions = path[0]
     frames,travel = [],[]
-    spans = [(q["move"],q.get("from",0),q.get("to",period),led.how(q)) for q in actions or () if q["move"]!="turn"]
+    spans = [(q["move"],q.get("from",0),q.get("to",period),led.how(q)) for q in actions or () if q["move"] not in ("turn",*faces.EYE_MOVES)]
     words = [(plays(w,m),a,None if q>=period else q,how) for m,a,q,how in spans if plays(w,m) not in (None,"idle")]
     def stood(u,seat): return led.many(b,word,own,u,seat),0
     def moved(t,going,seat):
@@ -704,7 +712,9 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         take = slice(start,start+min(drape.OVER,drape.LONG-offset)+1)
         frames,travel,transforms = frames[take],travel[take],transforms[take]
         between = transforms
-    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared=shared,pair=pair)
+    # Both distant sizes take their skin and fittings from the same cut, even when only one is seen.
+    distant = shared and j>=2
+    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,2 if distant else j,head,BONES,shared=shared,pair=distant)
     p,n = carried(b,v,transforms)
     if shared:
         carry = b.neck.bands(b,v)
@@ -739,7 +749,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         above = np.zeros(len(v),bool)
         tri = t.reshape(-1,3)
         for parts,take in reversed(layers):
-            if pair and j==3:
+            if distant and j==3:
                 # Leave the buttons, pockets and facings with the closer weave.
                 for _,end,*_,over in parts: deep[end:over] = True
                 parts = [(*part[:-1],part[1]) for part in parts]
@@ -776,7 +786,8 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         some,t = np.unique(t,return_inverse=True)
         return *filled(b,v[some],t,p[:,some],n[:,some],transforms,between,when),v[some][:,[6,7,8,10,11,12]],t.astype("u4")
 
-    if pair:
+    if distant:
+        if not pair: return fit(j,t[j-2],p,n)
         # Fitting changes the skin and cloth in place. Keep only what the second fit will need.
         keep = np.union1d(np.arange(len(bodyids)),t[1])
         saved = p[:,keep],n[:,keep]

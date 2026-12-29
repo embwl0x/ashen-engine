@@ -99,9 +99,9 @@ def understood(notes, seconds=1.8, *, local=False):
         return []
     import subprocess
     notes = [note for note, *_ in notes]
-    code = f"import sys; sys.path[:] = {sys.path!r}; from studio.point import explain; explain(local={local!r})"
+    code = f"import sys; sys.path[:] = {sys.path!r}; import ready; from studio.point import explain; explain(local={local!r})"
     try:
-        with subprocess.Popen([sys.executable,"-I","-B","-c",code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        with subprocess.Popen([sys.executable,"-I","-B","-X","thread_inherit_context=1","-c",code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, start_new_session=True) as child:
             try:
                 out, _ = child.communicate(json.dumps(notes).encode(), timeout=seconds)

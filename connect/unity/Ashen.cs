@@ -89,7 +89,7 @@ public sealed class Ashen : MonoBehaviour
         public readonly bool ready;
         readonly string mine, theirs, file;
         public World world;
-        Dictionary<(string key, string field), (long n, float[] value)> edits = new();
+        Dictionary<(string key, string field), (long n, float[] value, double time)> edits = new();
         long n, made, wait;
         int on, last, own, asked;
         bool due, stuck;
@@ -107,7 +107,8 @@ public sealed class Ashen : MonoBehaviour
                 if (own > 0) { made = n; sent = Path.Combine(mine, $"world-{own}.glb"); }
                 foreach (var (key, fields) in saved.At("edits")) foreach (var (field, pair) in (Map)fields) {
                     var e = (List<object>)pair;
-                    edits[(key, field)] = (Convert.ToInt64(e[0]), ((List<object>)e[1]).Select(x => Convert.ToSingle(x)).ToArray());
+                    edits[(key, field)] = (Convert.ToInt64(e[0]), ((List<object>)e[1]).Select(x => Convert.ToSingle(x)).ToArray(),
+                        e.Count > 2 ? Convert.ToDouble(e[2]) : (File.GetLastWriteTimeUtc(file) - DateTime.UnixEpoch).TotalSeconds);
                 }
             }
             if (Directory.Exists(mine)) foreach (string path in Directory.GetFiles(mine, "world-*.glb"))
@@ -131,13 +132,14 @@ public sealed class Ashen : MonoBehaviour
         {
             if (world == null || !world.root) return;
             bool changed = false;
+            double at = (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
             foreach (var (key, row) in world.known) {
                 if (!row.Alive(world.root)) continue;
                 if (row.node && row.first != null && (!row.parent || !row.parent.IsChildOf(world.root))) row.parent = world.root;
                 foreach (var (field, value) in row.Where()) {
                     if (row.Playing(field) || !row.was.TryGetValue(field, out var was) || !Apart(value, was)) continue;
                     if (row.first == null && row.paint) changed = true;
-                    else { edits[(key, field)] = (n + 1, value); due = true; }
+                    else { edits[(key, field)] = (n + 1, value, at); due = true; }
                     row.was[field] = value;
                 }
             }
@@ -173,14 +175,14 @@ public sealed class Ashen : MonoBehaviour
                     if (dirty > 0 || made > seen) return false;
                     fresh.root.SetParent(host.transform, false);
                     var names = now.At("names").At(side);
-                    var pending = new Dictionary<(string key, string field), (long n, float[] value)>();
+                    var pending = new Dictionary<(string key, string field), (long n, float[] value, double time)>();
                     foreach (var (id, edit) in edits) {
                         string key = fresh.known.ContainsKey(id.key) ? id.key : names.Str(id.key);
                         if (!fresh.known.TryGetValue(key, out var row)) { pending[id] = edit; continue; }
                         var value = edit.value;
                         if (key != id.key && world != null && world.known.TryGetValue(id.key, out var old) && old.node &&
                             id.field is "move" or "turn" or "size") value = old.Where(row.node.parent)[id.field];
-                        pending[(key, id.field)] = (edit.n, value); row.Set(id.field, value);
+                        pending[(key, id.field)] = (edit.n, value, edit.time); row.Set(id.field, value);
                     }
                     world?.Clear(); world = fresh; fresh = null; edits = pending; world.root.gameObject.SetActive(true);
                     world.start = Time.time; on = kWorld; own = asked = 0; made = 0; due = true;
@@ -215,7 +217,7 @@ public sealed class Ashen : MonoBehaviour
             string view = Json(new object[] { eye, at });
             if (!due && !off && shown == view) return;
             var rows = new Map();
-            foreach (var (id, edit) in edits) rows.Need(id.key)[id.field] = new object[] { edit.n, edit.value };
+            foreach (var (id, edit) in edits) rows.Need(id.key)[id.field] = new object[] { edit.n, edit.value, edit.time };
             var outbox = new Map { ["n"] = n + 1, ["world"] = own, ["edits"] = rows, ["eye"] = eye, ["at"] = at, ["off"] = off };
             Directory.CreateDirectory(mine); File.WriteAllText(file + ".new", Json(outbox));
             if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file);

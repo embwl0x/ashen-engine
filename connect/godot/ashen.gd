@@ -275,7 +275,7 @@ func gather() -> void:
 		if key.begins_with("materials.") and not base.has(key): dirty = now_ if things else 0.0      # one that was made here goes with its world
 		else:
 			if not edits.has(key): edits[key] = {}
-			for field: String in new: edits[key][field] = [count + 1, new[field]]
+			for field: String in new: edits[key][field] = [count + 1, new[field], now_]
 			due = true
 	if not things: dirty = 0.0; return
 	var there := present()

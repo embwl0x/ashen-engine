@@ -177,10 +177,10 @@ class Link:
         stood = {self.called[k]: M for k, M in stood.items()}
         for u, row in self.known.items():
             if row[0] in stood and row[0] in self.edits:      # it may hang under something else now
-                o = self.at(u); was = o.matrix_local.copy(); o.matrix_world = stood[row[0]]; bpy.context.view_layer.update(); now = self.where(o); o.matrix_local = was; bpy.context.view_layer.update(); mine = self.edits[row[0]]; mine.update({w: [mine[w][0], now[w]] for w in ("move", "turn", "size") if w in mine and w in now})
-            if row[0] in self.edits: self.change(row, self.at(u), {w: v for w, (_, v) in self.edits[row[0]].items()})
+                o = self.at(u); was = o.matrix_local.copy(); o.matrix_world = stood[row[0]]; bpy.context.view_layer.update(); now = self.where(o); o.matrix_local = was; bpy.context.view_layer.update(); mine = self.edits[row[0]]; mine.update({w: [mine[w][0], now[w], *mine[w][2:]] for w in ("move", "turn", "size") if w in mine and w in now})
+            if row[0] in self.edits: self.change(row, self.at(u), {w: e[1] for w, e in self.edits[row[0]].items()})
         for name, row in self.paints.items():
-            if row[0] in self.edits: self.change(row, bpy.data.materials.get(name), {w: v for w, (_, v) in self.edits[row[0]].items()})
+            if row[0] in self.edits: self.change(row, bpy.data.materials.get(name), {w: e[1] for w, e in self.edits[row[0]].items()})
 
     def at(self, u): return next((o for o in self.scene.objects if uid(o) == u), None)
 
@@ -227,13 +227,13 @@ class Link:
 
     def gather(self):
         """What somebody changed here since the last time."""
-        s = self.scene; tell = False; bpy.context.view_layer.update(); here = {uid(o): o for o in s.objects}; rows = [(row, self.where(here[u])) for u, row in self.known.items() if u in here]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
+        s = self.scene; tell = False; at = time.time(); bpy.context.view_layer.update(); here = {uid(o): o for o in s.objects}; rows = [(row, self.where(here[u])) for u, row in self.known.items() if u in here]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
         for row, now in rows:
             new = {k: v for k, v in now.items() if off(v, row[1].get(k, v))}
             if not new: continue
             row[1] = now
             if row[0].startswith("materials.") and row[0] not in self.base: self.dirty = time.time()      # one that was made here goes with its world
-            else: self.edits.setdefault(row[0], {}).update({k: [self.n+1, v] for k, v in new.items()}); tell = True
+            else: self.edits.setdefault(row[0], {}).update({k: [self.n+1, v, at] for k, v in new.items()}); tell = True
         for u, row in self.known.items():
             if u in here and self.wear(here[u]) != row[2]: row[2] = self.wear(here[u]); self.dirty = time.time()
         if self.on and {o.name for o in s.objects} != self.names: self.names, self.dirty = {o.name for o in s.objects}, time.time()

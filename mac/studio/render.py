@@ -970,6 +970,9 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
                             sound.produce(music,scored,dest)
                         else:
                             soundtrack(custom, dest, scored, count/fps)
+                except MemoryError as exc:
+                    from .agent import failure
+                    raise Problem("score", f"{failure(exc)['message']} Silent movie saved at {dest}") from exc
                 except Exception as exc:
                     raise Problem("score", f"{exc}. Silent movie saved at {dest}") from exc
                 report["audio"] = sound.AUDIO

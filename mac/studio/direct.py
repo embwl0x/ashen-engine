@@ -20,6 +20,7 @@ from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole
 from .world import geometry, settle, Sparks
 from . import dynamics, joins
 from .crew import each, every
+from .once import ByteCache
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
@@ -38,8 +39,12 @@ LAMP_POWER_MAX = 1e6
 LOOKS = 24                                   # moments of a shot that are looked at for a name in its HAND
 
 
-@lru_cache(maxsize=24)
+primitives = ByteCache(256 << 20)
+
+
 def primitive(shape, seed, count, tube):
+    key = shape, seed, count, tube
+    if (mesh := primitives.get(key)) is not None: return mesh
     from .schema import SHAPES, Problem
     own = [k for k in SHAPES if k not in OWN or k == "city"]        # the small tile of towers is a shape too
     if shape not in own:
@@ -50,7 +55,7 @@ def primitive(shape, seed, count, tube):
     item = dict(shape=shape, seed=seed, tube=tube)
     if count is not None:
         item["count"] = count
-    return settle(geometry(item))
+    return primitives.put(key, settle(geometry(item)))
 
 
 @lru_cache
@@ -1258,8 +1263,7 @@ def hops(shot, between, check=None, views=None):
         if b in shot.branches or b in shot.cast_changes:
             before = float(np.nextafter(b,a))
             if far(before,b) >= .7*whole: lo = before
-        while hi-lo > 1e-7:
-            m = (lo+hi)/2
+        while lo < (m := (lo+hi)/2) < hi:
             lo, hi = (lo, m) if far(lo, m) > far(m, hi) else (m, hi)
             if far(lo, hi) < .7*whole:
                 return []
@@ -1767,7 +1771,7 @@ class Script:
                     stage.camera(**dict(vars(stage.view), near=stage.near), focus=self.data["focus"])
                 stage.focused()
         except Exception as problem:
-            if not (stage.counted or self.counts):          # it may have asked for something by a name that is only counted
+            if not (stage.counted or self.counts or isinstance(problem, MemoryError)):          # it may have asked for something by a name that is only counted
                 self.counts = True
                 back()
                 return self.frame(time,raw,still=still,aim=aim,sky=sky)

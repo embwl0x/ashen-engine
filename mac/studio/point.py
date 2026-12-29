@@ -509,6 +509,10 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
             elif action=="board":
                 t = result["at"] = float(np.linspace(0,max(0,shot.data["duration"]-1/rate),6)[i])
             result.update(pick(shot, t, aspect, height, look, spots, area))
+    except MemoryError as exc:
+        from .agent import failure
+        problem = failure(exc)
+        result.update(problem, why=problem["message"])
     except Exception as exc:
         result["why"] = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else "There is no usable scene for this picture"
     return result

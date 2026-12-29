@@ -4,6 +4,7 @@ threads that start threads, and other runs beside this one, share what is left."
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes as ct
+import sys
 from threading import Lock
 
 from .machine import cores, held
@@ -14,7 +15,16 @@ def together(work, items, most=None):
     items = list(items)
     with held(min(len(items), most or len(items))-1) as more:
         if not more: return [work(i) for i in items]
-        with ThreadPoolExecutor(1+more) as pool: return list(pool.map(work, items))
+        from ready import inherit_arrays
+        def one(item):
+            try: return work(item)
+            except MemoryError as exc:
+                from .agent import too_large
+                exc.reason = too_large(exc)                  # the refusal belongs to this thread
+                raise
+        # A direct Python launcher such as gpu may have started without -X thread_inherit_context.
+        with ThreadPoolExecutor(1+more, initializer=None if sys.flags.thread_inherit_context else inherit_arrays) as pool:
+            return list(pool.map(one, items))
 
 
 class Library(ct.CDLL):

@@ -95,7 +95,7 @@ def read(path):
     from .glb import Stage
     file = rows()[path.suffix.lower()]["read"]; stage = Stage(); stage.notes = []
     try: made = works(file).read(path, stage)
-    except Problem: raise
+    except (Problem, MemoryError): raise
     except Exception as exc: raise wrong(exc, file) from exc
     return sound(made if isinstance(made, Stage) else stage, file)
 
@@ -120,7 +120,7 @@ def sound(stage, file):
 def write(stage, path, end):
     file = rows()[end]["write"]
     try: works(file).write(stage, Path(path))
-    except Problem: raise
+    except (Problem, MemoryError): raise
     except Exception as exc: raise wrong(exc, file) from exc
     if not Path(path).is_file(): raise Problem("way", f"{file}: write left no file at the path it was given")
 

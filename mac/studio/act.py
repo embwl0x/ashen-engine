@@ -1271,6 +1271,14 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         burden = kg/(kg+.14*b.who["weight"])
         plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=hips)
         return burden,plan,plan_route(plan) if route else None
+    def timing(row,path,beats):
+        # Count the shortest unassigned gesture. Going forward it can take longer if there is room.
+        step = path.starts[-1] if path else 0
+        approach = step if "sitting" in row else 0
+        span = 1 if approach else beats[-1]["at"] if beats else step or 1.35
+        waits = sum(m.seconds for m in path.moves if m.kind=="wait") if path else 0.
+        total = approach+row.get("seconds",span if "by" in row else SHORT.get(row.get("play"),span))
+        return total,waits,step,approach,span
     def duration(row,total,waits,kg):
         speed = row.get("speed",1)*settings.get("tempo",1)
         strain = age+.64*row.get("tired",0)
@@ -1282,8 +1290,9 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         first = next((j for j,q in enumerate(rows) if "thing" in q),len(rows))
         for j in reversed(range(len(rows))):
             q = rows[j]
-            waits = sum(step.get("wait",0) for step in q.get("route",()))
-            if "by" in q: latest = q["by"]-max(waits,q.get("release",0))
+            if "by" in q:
+                waits = sum(step.get("wait",0) for step in q.get("route",()))
+                latest = q["by"]-max(waits,q.get("release",0))
             elif latest is not None:
                 if "seconds" not in q and q.get("play") in SHORT: limits[j] = latest
                 inherited = q.get("sitting") and j>first
@@ -1293,8 +1302,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 route = list(q.get("route",()))
                 if "approach" in q: route.append(dict(walk=h))
                 _,_,path = journey(q,route,kg)
-                span = q["beats"][-1]["at"] if q.get("beats") else path.starts[-1] if path else SHORT.get(q.get("play"),1.35)
-                latest -= duration(q,q.get("seconds",span),waits,kg)
+                total,waits,*_ = timing(q,path,q.get("beats"))
+                latest -= duration(q,total,waits,kg)
         return limits
     starts,initial_heading = [0.],heading
     for i,row in enumerate(rows):
@@ -1396,18 +1405,13 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             pause = .39*burden
             beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
             lift += 1
-        step = path.starts[-1] if path else 0
-        approach = step if "sitting" in row else 0
-        span = 1 if approach else beats[-1]["at"] if beats else step or 1.35
         if beats and any(a["at"]>=b["at"] for a,b in zip(beats,beats[1:])): raise ValueError("Give beats increasing at times in seconds")
-        waits = sum(m.seconds for m in path.moves if m.kind=="wait") if path else 0.
+        total,waits,step,approach,span = timing(row,path,beats)
         word = row.get("play")
-        total = approach+row.get("seconds",span)
         if word in SHORT and "seconds" not in row and "by" not in row:
             if ("limits",kg) not in book: book["limits",kg] = deadlines(kg)
-            total = approach+VERBS[word]["seconds"]
-            if start+duration(row,total,waits,kg)>=book["limits",kg].get(i,np.inf):
-                total = approach+SHORT[word]
+            full = approach+VERBS[word]["seconds"]
+            if start+duration(row,full,waits,kg)<book["limits",kg].get(i,np.inf): total = full
         end = row.get("by",start+duration(row,total,waits,kg))
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         if i+1<len(rows): starts.append(end)

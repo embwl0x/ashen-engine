@@ -4,8 +4,9 @@ Each side writes only in a folder of its own and reads the one called ashen. One
 A file is written beside itself and then put in place, so nobody reads half of one. Ashen's folder has world-3.glb, the whole world, and
   now.json  {"n": 41, "world": 3, "things": {"objects.crate": {"move": [x,y,z]}}, "seen": {"blender": 17}, "wrong": {}, "names": {}}
 `things` has what is not as it is in that world. What is not listed is as it is there. A side writes a
-  now.json  {"n": 18, "edits": {"objects.crate": {"move": [18, [x,y,z]], "turn": [15, [x,y,z,w]], "size": [18, [x,y,z]]}}, "world": 0}
-`n` goes up with every change, and each edit starts with the `n` it was last made at. Things go by the name their node has in its extras as
+  now.json  {"n": 18, "edits": {"objects.crate": {"move": [18, [x,y,z], 1780000001.4], "turn": [15, [x,y,z,w], 1780000000.3]}}, "world": 0}
+`n` goes up with every change, and each edit starts with the `n` it was last made at. The third value is the time of that edit in
+Unix seconds. Keep it when sending the edit again. Without it the file time counts. Things go by the name their node has in its extras as
 "ashen", and one the side made itself by the name of its node. Places are those of glTF: metres, Y up, each inside its parent. A camera
 also has "fov", a lamp "power" and "hue", and "materials.red" has "color", "rough" and "metal", numbers as in the file.
 An edit stays listed until `seen` has its `n`. Until then it is newer than what Ashen says of that field. All else is set to what Ashen says.
@@ -17,6 +18,7 @@ with a new `n`. Only what was added, taken away or given another shape counts of
 A side that can only save a whole file just writes world-1.glb, world-2.glb and so on, or .usdz or .usdc, and no now.json. What changed last counts."""
 from contextlib import contextmanager
 from copy import deepcopy
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -229,7 +231,7 @@ class Link:
                 q = {"n": 0, "world": max(files)}
                 published[p.name] = files[q["world"]].stat().st_mtime_ns
             whole = lambda q, k: q[k] if isinstance(q.get(k), int) and not isinstance(q[k], bool) else 0
-            out[p.name] = {**{k: q[k] for k in ("at", "eye") if k in q}, "n": whole(q, "n"), "world": whole(q, "world"), "edits": {str(k): {str(w): e for w, e in v.items() if isinstance(e, list) and len(e) == 2 and isinstance(e[0], int)} for k, v in q["edits"].items() if isinstance(v, dict)} if isinstance(q.get("edits"), dict) else {}, "file": files.get(whole(q, "world")), "speaks": speaks, "off": q.get("off") is True}
+            out[p.name] = {**{k: q[k] for k in ("at", "eye") if k in q}, "n": whole(q, "n"), "world": whole(q, "world"), "published": published[p.name]/1e9, "edits": {str(k): {str(w): e for w, e in v.items() if isinstance(e, list) and len(e) in (2, 3) and isinstance(e[0], int)} for k, v in q["edits"].items() if isinstance(v, dict)} if isinstance(q.get("edits"), dict) else {}, "file": files.get(whole(q, "world")), "speaks": speaks, "off": q.get("off") is True}
         return {k: out[k] for k in sorted(out, key=lambda k: (published[k], k))}
 
     def set(self, data):
@@ -279,24 +281,35 @@ class Link:
 
     def take(self):
         """What the other sides changed since. Gives what to say of it."""
-        said = []; sides = self.others(); last = self.state["last"]
+        said, pending = [], []; sides = self.others(); last = self.state["last"]
         for side, q in sides.items():
             seen = self.state["taken"].get(side) or {"n": 0, "world": 0}; fresh = q["world"] not in (0, seen["world"])
             if fresh and q["file"] is None or not fresh and (q["n"], q["world"]) == (seen["n"], seen["world"]): continue
             since = seen["n"] if q["n"] >= seen["n"] else 0; self.state["taken"][side] = {"n": q["n"], "world": q["world"]}; self.fresh = True; self.state["shown"] = {**self.state.get("shown", {}), **{k: q[k] for k in ("at", "eye") if k in q}}
             if fresh or not q["world"]: self.state["wrong"].pop(side, None)
             if not q["world"]: last.pop(side, None)
-            for take in (*([self.whole] if fresh else ()), self.edited):
-                try: some = take(side, q, since)
-                except (Problem, Broken, KeyError, TypeError, ValueError, IndexError, OSError) as exc:
-                    why = f"{exc.path}: {exc}" if isinstance(exc, Problem) else str(exc) or type(exc).__name__; some = {"wrong": why}
-                    if take == self.whole: self.state["wrong"][side] = {"world": q["world"], "why": why}
-                if some: said.append({"side": side, **some})
+            first = q["published"]
+            for key, fields in q["edits"].items():
+                for word, e in fields.items():
+                    if e[0] <= since: continue
+                    at = e[2] if len(e) == 3 and type(e[2]) in (int, float) and 0 < e[2] < float("inf") else q["published"]
+                    pending.append((at, side, True, key, word, e[1]))
+                    first = min(first, at)
+            if fresh: pending.append((first, side, False, None, None, None))
+        # Open each world before its edits. Apply consecutive edits from one side together.
+        pending.sort(key=lambda e: (e[0], sides[e[1]]["published"], e[1], e[2]))
+        for (side, edits), rows in groupby(pending, lambda e: e[1:3]):
+            q = sides[side]
+            try: some = self.edited(side, q, rows) if edits else self.whole(side, q)
+            except (Problem, Broken, KeyError, TypeError, ValueError, IndexError, OSError) as exc:
+                why = f"{exc.path}: {exc}" if isinstance(exc, Problem) else str(exc) or type(exc).__name__; some = {"wrong": why}
+                if not edits: self.state["wrong"][side] = {"world": q["world"], "why": why}
+            if some: said.append({"side": side, **some})
         loose = self.state["loose"]
         if loose and any([side, q["world"]] != loose for side, q in sides.items() if not q["off"]): self.build(); self.fresh = True
         return said
 
-    def whole(self, side, q, since):
+    def whole(self, side, q):
         """A world somebody wrote: what is in it that was not, and the other way round."""
         from .agent import digest
         last = self.state["last"].get(side) or {}; b = self.back(self.stage(q["file"]), side); data = b.compare()
@@ -309,13 +322,21 @@ class Link:
         elif self.state["loose"] and self.state["loose"][0] == side or not self.lightly(delta, was): self.state["loose"] = [side, q["world"]]
         return out
 
-    def edited(self, side, q, since):
+    def edited(self, side, q, rows):
         """What somebody moved or tinted. It counts from how everything is now, whatever that side knew of it."""
-        before = self.state["scene"]; edits = {k: new for k, e in q["edits"].items() if (new := {w: v for w, (n, v) in e.items() if n > since})}; there = home.values(self.state["scene"]); ours = {k: e for k, e in edits.items() if k in there}; own = {k: e for k, e in edits.items() if k not in there}; out = []
+        before = self.state["scene"]; there = home.values(before); ours, own, out = {}, {}, []
+        times = self.state.setdefault("times", {}); changed = {}
+        for at, _, _, key, word, value in rows:
+            if key in there:
+                field = key+"."+word
+                if at < times.get(field, 0): continue
+                changed[field] = at
+            (ours if key in there else own).setdefault(key, {})[word] = value
         if ours: file = self.own/f"world-{self.state['world']}.glb"; things = self.things(); was, _ = self.places(file, things, side); data, b = self.places(file, patched(things, ours), side); out.append(self.accept(differs(was, data), was, b))
         last = self.state["last"].get(side)
         if own and last and q["file"]:
             new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new; last["scene"] = patched(last["scene"], differs(was, data)); out.append(self.accept(differs(was, data), was, b))
+        times.update(changed)
         if bent(before, self.state["scene"]) or mounted(differs(before, self.state["scene"]), before): self.build(); self.fresh = True
         out = [q for q in out if q]; return {k: [v for q in out for v in q.get(k, ())] for k in ("changed", "notes") if any(k in q for q in out)}
 
