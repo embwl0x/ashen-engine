@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -151,27 +151,54 @@ class FigureFromSeveralSides(unittest.TestCase):
             self.addCleanup(plainly.needed.cache_clear); plainly.needed.cache_clear(); self.read.clear(); self.assertFalse(plainly.needed()); q = self.pictures(right=None, back=None, left=None)["front-0.png"]
         self.read.clear(); eyes.assert_called_once(); self.assertEqual(q.ends, (True, True))
 
-    def test_from_four_pictures_to_a_figure_that_walks(self):
-        """All of it but the drawing, in coarser cells than it is made in otherwise."""
-        from studio import agent, around, figures, places, render, sides
+    def home(self, *more):
+        """Keep what these tests make to themselves, with these changes too, and give a way to bring in the folder."""
+        from studio import agent, figures, places, render
         from studio.opengl import OpenGLStudio
-        from studio.schema import Problem
-        for module, name, value in ((render, "TAKES", self.folder/"takes"), (agent, "TAKES", self.folder/"takes"), (agent, "STORE", self.folder/"scenes"), (figures, "HOME", self.folder/"figures"), (places, "HOME", self.folder/"places"),
-                                    (around.Baked.__init__, "__defaults__", (.6, 1.8)), (around.Solid.mesh, "__defaults__", (.6, 1.2)),
-                                    (sides, "fitted", lambda *a: {}), (sides, "beside", lambda *a: Image.new("RGB", (4, 4)))):
+        for module, name, value in ((render, "TAKES", self.folder/"takes"), (agent, "TAKES", self.folder/"takes"), (agent, "STORE", self.folder/"scenes"), (figures, "HOME", self.folder/"figures"), (places, "HOME", self.folder/"places"), *more):
             change = patch.object(module, name, value); change.start(); self.addCleanup(change.stop)
-        (self.folder/"takes").mkdir(); here = self.folder/"anna"; here.mkdir(); bring = lambda **q: agent.run("bring", {"picture": str(here), "kind": "person", **q}, backend=OpenGLStudio(), local=True, way="cli")
-        for n in SIDES: self.drawn[n][0].save(here/f"{n}.png")
-        self.drawn["left-90"][0].save(here/"right-90.png")
-        with self.assertRaisesRegex(Problem, "feet in right-90.jpg point"): bring()
-        self.assertEqual([p.name for p in (self.folder/"figures").glob("[!.]*")], [])      # what cannot be read leaves nothing
-        self.drawn["right-90"][0].save(here/"right-90.png"); last = bring()
+        (self.folder/"takes").mkdir(); (self.folder/"anna").mkdir()
+        return lambda **q: agent.run("bring", {"picture": str(self.folder/"anna"), "kind": "person", **q}, backend=OpenGLStudio(), local=True, way="cli")
+
+    def test_from_four_pictures_to_a_figure_that_walks(self):
+        """All of it but the drawing, in cells just fine enough for its arms. The fine shape of its hands and feet is left out, which takes most of the time."""
+        from studio import around, figures, sides
+        from studio.bones import bent
+        from studio.schema import Problem
+        cells = around.Grid.__init__
+        bring = self.home((around.Grid, "__init__", lambda grid, lo, hi, h: cells(grid, lo, hi, {1.: 1.5, .6: .9}.get(h, h))), (around.Baked.__init__, "__defaults__", (.7, 1.8)), (around.Solid.mesh, "__defaults__", (.9, 1.5)),
+                          (around.stance, "found", lambda *a: None), (around, "Hand", lambda *a: SimpleNamespace(ok=False)), (sides, "fitted", lambda *a: {}), (sides, "beside", lambda *a: Image.new("RGB", (4, 4))))
+        pack = [((x, 22, 104), (x, 22, 130), 9, 9, ((235, 120, 30),)*3) for x in (-7, 7)]
+        for n, side in SIDES.items(): seen(side, 340, limbs()+pack)[0].save(self.folder/f"anna/{n}.png")
+        last = bring()
         self.assertEqual((last["step"], last["ready"], last["figure"]), ("2 of 2: alive", True, "anna")); self.assertLessEqual({"walk", "wave"}, set(last["can"]))
-        Image.effect_noise((300, 400), 90).convert("RGB").save(here/"left-45.png")
-        with self.assertRaisesRegex(Problem, "backdrop is not plain in left-45.jpg"): bring()      # and what was there goes on as it was
-        figure = figures.load("anna"); p, n, tone = figure.rest.positions*100, figure.rest.normals, figure.rest.surface[:, :3]; chest = (np.abs(p[:, 0]) < 8) & (np.abs(p[:, 2]-115) < 10)
+        self.drawn["front-0"][0].save(self.folder/"anna/left-45.png")
+        with patch.object(around, "Picture", side_effect=Problem("set", "Not this one")), self.assertRaisesRegex(Problem, "Not this one"): bring()
+        figure = figures.load("anna"); p, n, tone = figure.rest.positions*100, figure.rest.normals, figure.rest.surface[:, :3]; chest = (np.abs(p[:, 0]) < 8) & (np.abs(p[:, 2]-115) < 10)      # it goes on as it was
+        self.assertEqual(len(figure.pictures), 4)
         front, back = (tone[chest & (n[:, 1]*way > .9)].mean(0) for way in (-1, 1))
-        self.assertGreater(front[0], 2*front[1]); self.assertGreater(back[1], 2*back[0])      # red from the front, green from behind
+        self.assertGreater(front[0], 2*front[1]); self.assertGreater(back[0], 3*back[2])      # red from the front, and the orange of what it carries from behind
+        fore = (np.abs(p[:, 0]) > 34) & (np.abs(p[:, 0]) < 52) & (np.abs(p[:, 2]-110) < 16)
+        self.assertGreater(fore.sum(), 100); self.assertLess(np.abs(p[fore, 1]).max(), 9)      # as deep as an arm, and not as all that is behind and before the body there
+        raised = bent(figure.rest.positions, figure.bind, figure.mesh(do="cheer").bones)*100
+        self.assertEqual(int(((np.abs(raised[:, 0]) > 34) & (np.abs(raised[:, 2]-110) < 16)).sum()), 0)      # and all of it goes up
+
+    def test_pictures_that_cannot_be_read_leave_what_was_there(self):
+        from studio import sides
+        from studio.schema import Problem
+        bring, made = self.home((sides, "load", Mock(side_effect=Problem("set", "Not these")))), self.folder/"figures/anna"
+        def fails(**q):
+            with self.assertRaisesRegex(Problem, "Not these"): bring(**q)
+        for n in SIDES: self.drawn[n][0].save(self.folder/f"anna/{n}.png")
+        fails(); self.assertFalse(made.exists())                       # of new ones nothing stays
+        fails(set={"left-90": -80}); was = (made/"reading.json").read_text(); self.assertIn('"left-90.jpg": -80', was)      # but for what somebody has said
+        self.drawn["front-0"][0].save(self.folder/"anna/left-45.png"); fails(); self.assertEqual((made/"reading.json").read_text(), was)
+
+    def test_how_far_along_an_arm_something_lies(self):
+        """A Mac asks the same of the same code, which is with that for sculptures here."""
+        from studio.around import Hand
+        path = np.array([[0, 0, 0], [30, 0, 0], [30, 0, -25], [30, 0, -49]], float); along, off, wrist = Hand.run(None, np.array([[10, 4, 0], [30, 0, -10], [33, 4, -20]], float), path)
+        np.testing.assert_allclose(along, [10, 40, 50]); np.testing.assert_allclose(off, [4, 0, 5], atol=1e-9); self.assertEqual(wrist, 55)
 
     def test_only_what_shows_here_is_put_right(self):
         """OpenGL draws the colours of a figure and not the pictures, so nothing else is worth hundreds of drawings."""

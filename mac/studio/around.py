@@ -1969,6 +1969,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     found = around(pictures, tell); views, tracks = found["views"], found["tracks"]; together(lambda k: pictures[k].under_strays(views[k]), [k for k in pictures if pictures[k].close and k in views]); field = Solid(found, pictures); tell("solid")
     X = [(t[2], ((t[7]-t[2])*t[5]).sum(1), t[6]) for t in tracks]
     if X: field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X]), pictures, views, found["face"]); tell("sunk")
+    if plainly.needed(): plainly.slimmed(field, found, pictures, tell)
     glasses = shape = leaves = bend = stands = None
     if found["face"] is not None and len(found["marks"]) > 1:
         shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); worn_ = None if rim is None else spectacled(np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
@@ -2167,6 +2168,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     ok = (W.sum(1) > .5) & ~inner; some = np.flatnonzero(ok); some = some[np.random.default_rng(0).permutation(len(some))[:400000]]; inside = lambda j: -map_coordinates(sheet[order[j]].away, [put[j][0][some, 1]-.5, put[j][0][some, 0]-.5], order=1, mode="nearest")/np.exp(views[order[j]].v[3])
     glow = glowing([(np.stack([map_coordinates(lit[j][..., a], [put[j][0][some[m], 1]-.5, put[j][0][some[m], 0]-.5], order=1, mode="nearest") for a in range(3)], 1), shown[some[m]], deep[m]) for j, k in enumerate(order) if pictures[k].over is None for deep in [inside(j)] for m in [np.flatnonzero((put[j][1][some] > .8) & (deep > 0) & (deep < 2.5))] if len(m) > 2000]); tell("glow", None if glow is None else glow[:, 0].round(2))
     colour = np.where(ok[:, None], plain*((shown.sum(1)*dim)/np.maximum(plain.sum(1), 1e-4))[:, None], 0).astype("f4")
+    if plainly.needed(): colour = np.where(ok[:, None], shown, 0).astype("f4")      # there nothing else is drawn, and a mean of what lies around has the colour of a neighbour in it
     for k, what in [(k, a) for k in np.unique(piece) for a in np.unique(kind[piece == k])]:      # each piece by what is seen of that piece
         src = np.flatnonzero(ok & (piece == k) & (kind == what)); to = np.flatnonzero(~ok & (piece == k) & (kind == what)); src = src[np.random.default_rng(0).permutation(len(src))[:150000]]
         if not len(to) or len(src) < 12: continue
