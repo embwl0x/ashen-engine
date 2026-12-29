@@ -243,6 +243,22 @@ class CardFaces(CardHair):
             got = self.rows(r, stage)
         return got, [job["mesh"] for call in used.call_args_list for job in call.args[1]]
 
+    def test_which_parts_go_and_how_much_stays_can_be_set(self):
+        """Without settings only large parts with faces go to the card. ASHEN_CARD_FROM takes smaller ones too, and
+        ASHEN_CARD_KEEP says how many MiB of parts at rest stay there."""
+        from ashen_core import cardhair
+        from ashen_core.renderer import Renderer
+        for settings, expected, keeps in (({}, [], 2 << 30), ({"ASHEN_CARD_FROM": "100", "ASHEN_CARD_KEEP": "1"}, [0, 12], 1 << 20)):
+            with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1", "ASHEN_CARD_HAIR": "", **settings}):
+                r = Renderer(160, 120, 512, lifelike=True)
+            self.addCleanup(r.close)
+            if r._card is None:
+                self.skipTest("This OpenGL has no compute shaders")
+            self.assertEqual(r._card.keeps, keeps)
+            got, meshes = self.jobs(r, self.stage())
+            self.assertEqual(sorted(getattr(mesh, "alive", 0) for mesh in meshes), expected)
+        self.close(self.rows(self.renderer(False), self.stage()), got)
+
     def test_the_card_bends_what_has_faces_and_leaves_skin_and_eyes(self):
         _, meshes = self.jobs(self.renderer(True), self.stage())
         kinds = sorted(getattr(mesh, "alive", 0) for mesh in meshes)

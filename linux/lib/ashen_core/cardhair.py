@@ -1,7 +1,8 @@
 """Sculptures bent and laid out on the card, with compute shaders. See hair.glsl.
 
 On only with a context of OpenGL 4.3 or newer: ASHEN_CARD_HAIR=1 for hair and ASHEN_CARD_FACES=1 for large parts with
-faces, such as thick hair or clothes. Everything else goes the usual way, as it does when this is off. Skin and eyes stay
+faces, such as thick hair or clothes, of ASHEN_CARD_FROM points and more (2 million unless set). ASHEN_CARD_KEEP is
+how many MiB of parts at rest stay on the card (2048 unless set). Everything else goes the usual way, as it does when this is off. Skin and eyes stay
 on this side, for the lids are found on the posed skin. The pictures differ from the usual way only in the last bits of
 the numbers, and the same card gives the same picture every time."""
 from copy import copy
@@ -56,7 +57,7 @@ def takes(item, card):
     if alive == 11:
         if not card.hair:
             return False
-    elif alive not in (0, 12) or not card.faces or len(rest.positions) < FACES or not sculpted(rest) or not card.holds(rest):
+    elif alive not in (0, 12) or not card.faces or len(rest.positions) < card.smallest or not sculpted(rest) or not card.holds(rest):
         return False
     bones, bind = mesh.bones, mesh.bind
     if bones.shape[1:] != (18, 4) or len(bind) != len(rest.positions) or bind.dtype.itemsize != 36 or bind["bone"].max(initial=0) >= len(bones):
@@ -75,6 +76,8 @@ class CardHair:
     def __init__(self, ctx):
         self.ctx = ctx
         self.hair, self.faces = (os.environ.get(f"ASHEN_CARD_{kind}") == "1" for kind in ("HAIR", "FACES"))
+        self.smallest = int(os.environ.get("ASHEN_CARD_FROM") or FACES)
+        self.keeps = int(os.environ["ASHEN_CARD_KEEP"]) << 20 if os.environ.get("ASHEN_CARD_KEEP") else KEPT
         source = SOURCE.read_text()
         version, _, rest = source.partition("\n")
         build = lambda define: ctx.compute_shader(f"{version}\n#define {define}\n{rest}")
@@ -215,7 +218,7 @@ class CardHair:
         for newest in self.slots.values():              # shapes of earlier film frames
             while len(newest) > 2:
                 self._drop(newest.pop(0))
-        while self.held > KEPT and len(self.rest) > used:
+        while self.held > self.keeps and len(self.rest) > used:
             self._drop(next(iter(self.rest)))
 
     def _set(self, program, job, wide):
