@@ -4,7 +4,8 @@
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that."""
 from contextlib import suppress
-from hashlib import sha256
+from functools import lru_cache
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -100,6 +101,12 @@ def stamp(p):
 def same(source, more=False):
     """Whether a file and all that lay beside it are as they were when it was read. There may be `more` beside it now."""
     return all([stamp(p) == m for p, m in {source["path"]: source["mark"], **source.get("beside", {})}.items() if m or not more])
+
+
+@lru_cache(32)
+def contents(path, changed):
+    """A replacement can keep both size and modification time. Check once per change."""
+    with path.open("rb") as file: return file_digest(file, "sha256").hexdigest()
 
 
 def reader(path):
@@ -260,13 +267,17 @@ def taken_in(path, change, height, name, automatic):
     if height:
         own["height"] = height
     checked(own)
-    # A newer reader may find different extremes. Leave a saved shot in place until an explicit import.
-    keep = automatic and saved and all(own.get(k) == saved["own"].get(k) for k in ("height", "turn", "keep_origin"))
-    if saved and (automatic or saved.get("measured")) and same(saved["source"]) and current(saved) and saved["own"] == own and not change:
-        return name, saved
+    changed = path.stat().st_ctime_ns
+    source = saved and saved["source"]
+    unchanged = saved and source["path"] == str(path) and saved["own"] == own and same(source)
+    if unchanged and (automatic or saved.get("measured")) and current(saved) and not change:
+        if source.get("changed") == changed or contents(path, changed) == source.get("sha256"): return name, saved
     try:
         beside.asked.clear()
         data = path.read_bytes()
+        digest = sha256(data).hexdigest()
+        # Only a change of reader may leave the old measure in place.
+        keep = automatic and unchanged and source.get("reader", 1) != reader(path) and source.get("sha256") == digest
         options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
         meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
@@ -320,7 +331,7 @@ def taken_in(path, change, height, name, automatic):
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=size, polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, arrays=new["arrays.npz"], paints=packed, place=place, measured=not keep, report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, changed=changed, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=digest), own=own, meta=meta, arrays=new["arrays.npz"], paints=packed, place=place, measured=not keep, report=report)
     (fresh/"model.json").write_text(json.dumps({**saved, **{k: moved(saved[k], HERE, INSIDE) for k in ("source", "own")}}))
     placed(fresh, name)
     return name, saved
