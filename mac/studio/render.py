@@ -23,7 +23,7 @@ from .once import film as sharing, went
 from . import lean, sound
 from .direct import Script
 from .flatten import material_row, motion_ids, same_particles
-from .lens import walk
+from .lens import moments, walk
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
 from .scene import Shot, framing
@@ -64,6 +64,8 @@ def dimensions(data, size):
 def cast(poses):
     """The poses of one exposure with the same things in each. A named thing, or a copy with
     an id, that comes or goes in between holds still where it was seen."""
+    if any(camera.near != poses[0][1].near for _, camera in poses[1:]):
+        raise ValueError("the near plane moves during the exposure")
     lists = []
     for scene, _ in poses:
         plain, named = 0, {}
@@ -102,6 +104,8 @@ def cast(poses):
         if any(i is None for i in ids) or all(np.array_equal(ids[0], i) for i in ids[1:]):
             continue
         every = np.unique(np.concatenate(ids))
+        if every.dtype.names and np.any(every["copy"][1:] == every["copy"][:-1]):
+            raise ValueError("a copy starts over during the exposure")
         for one, part in zip(changed, joined(crowd, ids, every)):
             one[k] = part
     out = []
@@ -297,6 +301,7 @@ def drawn(o):
 def prepare(shot, plan):
     """Choose the cut of the pieces before planning any flight or sound."""
     shot.picture_height = plan["internal"][1]
+    shot.picture_aspect = plan["internal"][0]/shot.picture_height
     height = plan["internal"][1] if plan["geometry"]=="auto" else None
     if isinstance(shot, Script):
         if getattr(shot,"piece_detail",None)!=height:
@@ -541,11 +546,12 @@ class Drawing(Reader):
         first = lo if self.memory else t
         self.shot.sites.pop("lenses",None)
         # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
-        scene,_ = here = self.pose_at(first) if first==t else self.shot.frame(first,still=True)
-        self.next_pose = (lo,first,here) if first==t else None
+        ready = first==t and not self.shot.has_faces
+        here = self.pose_at(first) if ready else self.shot.frame(first,still=True)
+        self.next_pose = (lo,first,here) if ready else None
         self.paths[lo],self.lenses[lo] = [],{}
-        if self.memory or self.shot.sites.get("lenses"):
-            times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi}
+        if self.memory or self.shot.has_faces or self.shot.sites.get("lenses"):
+            times = moments(self.shot,lo,hi,self.keys)
             cameras,self.lenses[lo] = walk(self.shot,times)
             if self.memory:
                 path = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
@@ -652,7 +658,8 @@ class Drawing(Reader):
         step = 1/self.plan["fps"]
         near = self.pose_at(t), *self.halves((t-.5*step, t+.5*step), lo, hi)
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], self.size[1]) is not None
+        high = self.size[1]/3 if self.draft else self.size[1]
+        line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], high) is not None
         self.straights[round(t, 6)] = line
         return cast(near[1:]) if line else None
 
@@ -665,27 +672,17 @@ class Drawing(Reader):
         return self.straights[round(t, 6)]
 
     def follow(self, t, lo, hi, interval):
-        """A frame of a film that runs, with its motion blur, for one new pose. The poses stand halfway between the frames
-        and each serves the frame before it and the one after. A film that is to keep also looks at the middle of the frame,
-        so nothing quick slips by, and where that is a pixel off the line it takes the poses it needs. Where three poses in a
-        row are not on a line, a draft takes three of its own, and blends between them or, where something hops or spins
-        fast, shows each for a third of the time."""
+        """Share the half frames but always look at the middle. Even in a draft the near plane can move there alone."""
         step, total, high = 1/self.plan["fps"], self.plan["subframes"], self.size[1]
         within = min(1, interval/step)
-        if not self.draft:
-            ends = self.between(t, lo, hi)
+        ends = self.between(t, lo, hi)
+        if ends or not self.draft:
             return ends and self.renderer.sweep(*ends, t, within=within)
-        near = self.halves((t-1.5*step, t-.5*step, t+.5*step), lo, hi)
-        there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        # The oldest pose tells how the motion bends. Over twice the time a curve strays four times as far, so a draft is off by three pixels at most.
-        if there[0] == there[1] == there[2] and self.straight(near, high/12):
-            ends = cast(near[1:])                                             # without the oldest, which may hold what is gone by now
-        else:
-            near, within = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)], 1
-            line = self.straight(near, high/3)
-            ends = line and line[::2]
-        if ends:
-            return self.renderer.sweep(*ends, t, within=within)
+        near = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)]
+        # A replacement or a moving plane needs the actual shutter samples, even in a draft.
+        line = cast(near)
+        if not bend(*line, .5, high/3):
+            return self.renderer.sweep(line[0], line[2], t)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
 
 

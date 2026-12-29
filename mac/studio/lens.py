@@ -55,6 +55,60 @@ def view(lenses, key, eye, fov, pixels):
     return lenses.built.setdefault(key, old or lens) if isinstance(lenses, Way) else lens
 
 
+def faces(scene,camera):
+    """Who needs fine lids at this moment, after attachments, copies and flights have been placed."""
+    from .later import Later
+    fine = set()
+    step = pitch(camera.fov,scene.pixels)
+    for o in scene.objects:
+        if "face_key" not in vars(o): continue
+        mesh = o.mesh
+        if type(mesh) is Later and "mesh" not in vars(mesh):
+            call = mesh.call
+            head,scale = call[0](*call[1:],still="head")
+        else:
+            head,scale = mesh.joints["eyes"],mesh.head_scale
+        if hasattr(o,"records"):
+            rows = o.records[:,:12].reshape(-1,3,4)
+            turn,at = rows[:,:,:3],rows[:,:,3]
+        else: turn,at = o.transform,o.position
+        span = step*np.linalg.norm(turn@head+at-camera.eye,axis=-1)
+        # A 25 mm eye spans eighty pixels.
+        if np.any(span*3200 <= scale*np.linalg.norm(turn,ord=2,axis=(-2,-1))):
+            fine.add(o.face_key)
+    return fine
+
+
+def keep_faces(lenses,lo,fine):
+    # Every snapshot of the way shares this one set, including those before a close approach.
+    lenses.setdefault(("faces",lo),set()).update(fine)
+
+
+def moments(shot,lo,hi,keys):
+    times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in keys if lo<k<hi}
+    if shot.has_faces: times.add((lo+hi)/2)
+    return times
+
+
+def detail(shot,time,still):
+    """A single look can move freely. An animation read outside Drawing needs the same survey per cut."""
+    if still or not shot.has_faces: return ()
+    lenses = shot.sites.get("lenses",{})
+    if shot.data.get("look"): return faces(*shot.frame(time,still=True))
+    _,lo,hi = shot.interval(time)
+    if ("faces",lo) in lenses: return lenses["faces",lo]
+    held = shot.sites.setdefault("faces",{})
+    key = lo,hi,getattr(shot,"picture_height",None),getattr(shot,"piece_detail",None)
+    if key not in held:
+        keys = (t for track in shot.data.get("tracks",{}).values() for t,_ in track)
+        try:
+            walk(shot,moments(shot,lo,hi,keys))
+            held[key] = shot.sites["lenses"]["faces",lo]
+        finally:
+            shot.sites["lenses"] = lenses
+    return held[key]
+
+
 class Looks(Reader):
     """Where the camera of a shot is at one time after another, and what it asked of the lenses, while everything stands as it was
     cut for these. Nothing is made for it, so every core can take some."""
@@ -73,7 +127,9 @@ class Looks(Reader):
 
     def function(self, time):
         lenses = self.shot.sites["lenses"] = Asked(self.lenses)
-        return self.shot.frame(time, still=True)[1], lenses.asks
+        scene,camera = self.shot.frame(time, still=True)
+        if self.shot.has_faces: lenses.asks.append((keep_faces,self.shot.interval(time)[1],faces(scene,camera)))
+        return camera, lenses.asks
 
 
 class Places(Looks):

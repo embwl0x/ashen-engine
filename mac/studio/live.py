@@ -231,7 +231,14 @@ def shown(pixels):
         light = np.maximum(light @ np.array([[1.6605, -.1246, -.0182], [-.5876, 1.1329, -.1006], [-.0728, -.0083, 1.1187]]), 0)
         pixels = (np.clip(light/(1+light/4), 0, 1)**(1/2.2)*255).astype(np.uint8)
     if pixels.dtype == np.uint16:
-        image = Image.frombytes("RGB", pixels.shape[1::-1], np.ascontiguousarray(pixels), "raw", "RGB;16L")
+        size = pixels.shape[1::-1]
+        if max(size) > LONG:
+            small = tuple(max(1, round(n*LONG/max(size))) for n in size)
+            def channel(a):
+                plane = Image.fromarray(np.ascontiguousarray(a))
+                return (np.asarray(plane.resize(small, Image.Resampling.BOX)) >> 8).astype(np.uint8)
+            return Image.fromarray(np.stack([channel(a) for a in pixels.transpose(2,0,1)], -1))
+        image = Image.frombytes("RGB", size, np.ascontiguousarray(pixels), "raw", "RGB;16L")
     else:
         image = Image.fromarray(pixels)
     image = image.reduce(max(1, max(image.size)//LONG))

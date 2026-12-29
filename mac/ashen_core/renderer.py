@@ -959,6 +959,8 @@ class Renderer:
         `within` is the share of the way between them, around its middle, that is exposed.
         """
         (first, a), (last, b) = opening, closing
+        if a.near != b.near:
+            raise ValueError("the near plane moves during the exposure")
         def draw(away=False):
             if away: return "sweep", (opening, closing, frame_time), dict(within=within, shadows=shadows)
             shares = [.5+within*((i+.5)/self._subframes-.5) for i in range(self._subframes)]
@@ -996,7 +998,7 @@ class Renderer:
                     scene.focus_m = float(between(*focus))
                 lean = {"roll": float(between(a.roll, b.roll))} if hasattr(a, "roll") else {}
                 camera = replace(a, eye=tuple(between(a.eye, b.eye)), target=tuple(between(a.target, b.target)),
-                                 fov=float(between(a.fov, b.fov)), near=min(a.near,b.near), **lean)
+                                 fov=float(between(a.fov, b.fov)), near=a.near, **lean)
                 output = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total, shown=planes[2*i])
             return output
         return self._begin(draw)

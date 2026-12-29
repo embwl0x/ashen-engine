@@ -111,7 +111,7 @@ class Frame:
         if self.ids is None and len(self.R)==1: return self.first(one)
         many = Swarm.of(one,self.R,self.T)
         many.ids = self.ids
-        for k in ("known_as","owner","part","moving","studio_primitive","model"):
+        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key"):
             if k in vars(one): setattr(many,k,getattr(one,k))
         return many
 
