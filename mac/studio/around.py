@@ -22,7 +22,7 @@ from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import collar, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, torso, visage
+from . import collar, daylit, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, torso, visage
 from .bones import BIND, Bent, Binding, Limb, Skeleton, outer, told
 from .crew import each, hands, once
 from .match import View, seat
@@ -2313,7 +2313,7 @@ class Around(Skeleton):
 
     def __init__(self, made, height=1.7):
         k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); last = len(piece)-int(o.get("mane", 0)); piece[last-int(o["rings"][3]):last] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, {"on": l.on, "as": l.kind, "goes": l.goes}, l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
-        c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); c.swing = int(o.get("swing", 0)); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
+        c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); c.swing = int(o.get("swing", 0)); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8; face = np.zeros(len(p), bool); face[:o["skin"]] = (o["piece"] == 0) & (o["seen"]["own"][:o["skin"], 0, 1] > 0); s[:, 4] = daylit.told(o["p"], o["n"], o["colour"], face, (piece == 3) | (piece == 6))
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170) if o.get("does") else None; self.rest.looks = self.face.table if self.face else None
@@ -2463,7 +2463,7 @@ class Around(Skeleton):
         return b.bind(p, W, loose=loose, fall=fall, own=apart_)
 
     def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None):
-        """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures."""
+        """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures, or with `lit` stands in that of the scene."""
         if face and not self.face: raise Problem("face", "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
         moving = do or life or carry or wind is not None or isinstance(pose, (list, tuple))
         if self.loose and moving: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
@@ -2491,4 +2491,4 @@ class Around(Skeleton):
         still = np.ones(len(R), bool)
         for l in self.limbs:
             if l.name in self.stance["turns"] or l.kind in ("eye", "lid"): i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
-        swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; return out
+        swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; out.lit = lit; return out
