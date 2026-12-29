@@ -91,73 +91,40 @@ def all_steps(shot,seconds):
     from .act import Hands,together
     script = getattr(shot,"script",None)
     source = script or shot
-    edges = {0.,min(seconds,shot.data["duration"])}
-    if script:
-        edges.update(t for t in script.branches if t<seconds)
-        edges.update(c["at"] for c in script.data.get("cuts",()) if c["at"]<seconds)
-    times = sorted(edges)
-    for lo,hi in zip(times,times[1:]):
-        t = float(np.nextafter(hi,lo)) if script else hi
-        props,players = source.cast(t)
-        names = {o.face_key:k for k,o in props.items() if hasattr(o,"face_key")} if script else {}
-        steps = {}
-        together(source,t,props,players,Hands(),steps=steps)
-        for who,contacts in steps.items():
-            name = names.get(who,who)
-            settings,seed,pos,heading = players[who]
-            if script and name not in shot.data["objects"]:
-                shot.data["objects"][name] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
-            item = shot.data["objects"][name]
+    t = min(seconds,shot.data["duration"])
+    if script: t = float(np.nextafter(t,0.))
+    steps,hands = {},Hands()
+    together(source,t,*source.cast(t),hands,steps=steps)
+    names,places = {},{}
+    for (who,end,_),contacts in sorted(steps.items(),key=lambda item:item[0][2]):
+        props,players = hands.samples[end]
+        if script and end not in names:
+            names[end] = {o.face_key:k for k,o in props.items() if hasattr(o,"face_key")}
+        name = names[end][who] if script else who
+        settings,seed,pos,heading = players[who]
+        if script and name not in shot.data["objects"]:
+            shot.data["objects"][name] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
+        item = shot.data["objects"][name]
+        turn = rotate(z=heading)*np.asarray(item.get("scale",1))
+        for at,side,gain,point in contacts:
+            if at>=seconds: continue
+            local = np.linalg.solve(turn,point-pos)
             if script and not shot.joined:
-                # Sound places this local point in the frame recorded at zero, even if the cast has changed.
-                pos,heading = item["position"],item["rotation"][2]
-            turn = rotate(z=heading)*np.asarray(item.get("scale",1))
-            for at,side,gain,point in contacts:
-                if lo<=at<hi: yield name,at,side,gain,np.linalg.solve(turn,point-pos)
+                # Sound uses the frame recorded at zero. Move the print there from the frame of the landing.
+                if at not in places: places[at] = script.cast(at)[1]
+                _,_,base,angle = places[at][who]
+                spot = base+rotate(z=angle)@local
+                local = rotate(z=-item["rotation"][2])@(spot-item["position"])
+            yield name,at,side,gain,local
 
 
 def deed_steps(shot,name,seconds):
     return [(t,side,gain,point) for k,t,side,gain,point in all_steps(shot,seconds) if k==name]
 
 
-def footstep_cues(shot, seconds):
-    """A cue for every step of everyone who walks, heard from where the camera is."""
-    from .moves import steered
-    from .scene import pose
-    from .sound import heard
-    from .ways import went
-    contacts,landings = [],{}
-    if getattr(shot,"deeds",None) or hasattr(shot,"deed_seats"):
-        for name,*step in all_steps(shot,seconds): landings.setdefault(name,[]).append(step)
-    for name,item in shot.data["objects"].items():
-        steps = ()
-        if item["shape"]=="person":
-            opts = item.get("person",{})
-            if "rig" in opts: continue
-            if "do" in opts:
-                steps = landings.get(name,())
-            else:
-                steps = []
-                for t,side,gain,foot in treads(opts,seconds):
-                    if t>=seconds: continue
-                    p = pose(shot.data,min(t,shot.data["duration"]))
-                    now = p["objects"][name]
-                    gone = went(shot,name,now,t,rotate(*now.get("rotation",())),lambda kind,key: p[kind][key])
-                    _,facing,unit = travelled(opts,t)
-                    steps.append((t,side,gain,gone+facing@foot*unit))
-        elif item["shape"]=="measured" and isinstance(item.get("goal"),list):
-            from .body import sample,timed_steps
-            q,_ = sample(item.get("physique","athlete"))
-            steps = timed_steps(item["goal"],q,seconds)
-        elif item.get("do") and item["shape"] in ("figure","sculpture"):
-            bones = shot.meshes[name] if item["shape"]=="figure" else shot.sculptures[name].bones
-            if bones and bones.mover.walkers:
-                do,way = steered(item["do"],item.get("pose"))
-                steps = [(t,side,gain,rotate(0,0,way or 0)@foot) for t,side,gain,foot in footfalls(bones.mover,do,shot.headings.get(name),seconds)]
-        contacts += [(t,name,point,[dict(kind="footstep",count=1,pitch=.55*side,gain=gain)]) for t,side,gain,point in steps]
-    if not contacts:
-        raise Problem("footsteps","Include a walk, run, turn or stairs with a landing before the cut")
-    return heard(shot.data,shot.drops,seconds,contacts,shot.flights,shot)
+def footstep_cues(shot,seconds):
+    from .feet import cues
+    return cues(shot,seconds)
 
 
 def ease(t):

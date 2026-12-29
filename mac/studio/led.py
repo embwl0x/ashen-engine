@@ -5,7 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from . import doing, weight
 from .doing import align
-from .body import SIDE, close, frame
+from .body import SIDE, close, frame, goals
 from .sculpt import rotate
 from .steps import ease, spin
 
@@ -70,19 +70,42 @@ def told(b, track, u):
 def how(row): return tuple((k, row[k]) for k in ("bpm", "beat", "big", "side") if k in row)
 
 
-def landings(b, row, long, seed):
-    """Where the feet come down in one deed of a person, as doing.py tells it."""
+def support(rows, route, seat):
+    """What keeps the feet in place at each beat of a deed."""
+    if route or seat is not None: return 1.
+    return [dict(at=q["at"], fixed=stands(q)) for q in rows] if isinstance(rows, list) else stands(rows)
+
+
+def influence(t, long, pins, clock):
+    """The share of the pose led by the phrase, and how much of the lower body stays put."""
+    much = float(ease(0, .3, t)*(1-ease(long-.3, long, t)))
+    fixed = sum(w*r["fixed"] for w, r in goals(pins, clock)) if isinstance(pins, list) else pins
+    return much, fixed
+
+
+def share(much, fixed): return much*(1-fixed)
+
+
+def leads(much, fixed): return share(much, fixed) >= .5
+
+
+def landings(b, row, long, seed, pins, clock):
+    """A contact belongs to the dance only while it leads the feet."""
     if not hasattr(b, "sizes"): b.sizes = sizes(b)
-    return doing.landings(b.sizes, ((row["play"], 0., long, how(row)),), long, seed)
+    for t, side, gain, point in doing.landings(b.sizes, ((row["play"], 0., long, how(row)),), long, seed):
+        weights = influence(t, long, pins, clock(t))
+        if leads(*weights): yield t, side, gain*share(*weights), point
 
 
-def deed(b, row, t, long, seed, free=True):
-    """The same for one deed of a person that lasts some seconds: how much of the body it leads, and the pose, seen from where the hips and the chest are by then, so
-    what is held comes along. Who sits or walks a route is not `free` to go where a dance goes."""
-    q = moment(b, ((row["play"], 0., long, how(row)),), t, seed); much = float(ease(0, .3, t)*(1-ease(long-.3, long, t)))
-    if not free: return much, dict(q, home=(np.zeros(2), 0.))
-    off, (x, y) = q["at"]["pelvis"]*[much, much, 0], q["turn"]["chest"][:2, 1]; turned = much*np.degrees(np.arctan2(-x, y)); F = spin([0, 0, -turned]); way, h = q["home"]
-    return much, dict(q, at={k: F @ (v-off) for k, v in q["at"].items()}, turn={k: F @ v for k, v in q["turn"].items()}, home=(way+(spin([0, 0, h]) @ off)[:2], h+turned))
+def deed(b, row, t, long, seed, pins, clock):
+    """See the pose from the hips and chest so what is held comes along."""
+    much, fixed = influence(t, long, pins, clock)
+    q = moment(b, ((row["play"], 0., long, how(row)),), t, seed)
+    q["fixed"] = fixed
+    if fixed == 1: return much, dict(q, home=(np.zeros(2), 0.))
+    free = share(much, fixed)
+    off, (x, y) = q["at"]["pelvis"]*[free, free, 0], q["turn"]["chest"][:2, 1]; turned = free*np.degrees(np.arctan2(-x, y)); F = spin([0, 0, -turned]); way, h = q["home"]
+    return much, dict(q, at={k: F @ (v-off) for k, v in q["at"].items()}, turn={k: F @ v for k, v in q["turn"].items()}, home=(way*(1-fixed)+(spin([0, 0, h]) @ off)[:2], h*(1-fixed)+turned))
 
 
 def stands(row, sits=False):
@@ -90,16 +113,11 @@ def stands(row, sits=False):
     return max(row.get("_walks", 0), float("seat" in row and not sits or any(k in row or k in row.get("contacts", ()) for k in ("route", "foot_l", "foot_r")) or bool(row.get("travel"))))
 
 
-def free(rows, route, seat):
-    """Whether the hips and the feet are the phrase's for a whole deed of a person, so it may take them somewhere."""
-    return not route and seat is None and not any(map(stands, rows))
-
-
 def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
     """The bones M, T gone over to the pose q as far as `much`. The hands and the head stay where they were as far as `keep` says.
     So does the `body` that sits or walks: there the back only adds what the phrase does with it, and the arms go along with the chest."""
     j, names = b.joints, list(b.joints); at, W = q["at"], {k: world @ v for k, v in q["turn"].items()}; up = {n: names[h] for n, h in zip(names, b.parent) if h >= 0}
-    was, stood = dict(zip(names, M)), {n: M[i] @ j[n]+T[i] for i, n in enumerate(names)}; own = {n: was[h].T @ was[n] for n, h in up.items()}; fixed = keep["body"]; free = much*(1-fixed); G, P = {"Root": world}, {"Root": origin+world @ j["Root"]}
+    was, stood = dict(zip(names, M)), {n: M[i] @ j[n]+T[i] for i, n in enumerate(names)}; own = {n: was[h].T @ was[n] for n, h in up.items()}; fixed = keep["body"]; free = share(much, fixed); G, P = {"Root": world}, {"Root": origin+world @ j["Root"]}
     lift = np.array([0, 0, min(ground(*(origin+world @ at[s+"_foot"])[:2]) for s in ("left", "right"))-origin[2]]) if ground else np.zeros(3)
 
     def towards(n, goal, w):
