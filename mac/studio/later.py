@@ -43,14 +43,17 @@ class Later(Mesh):
         """The mesh, if that is made already."""
         return self.made() if here(name(self.call[1], self.call[2:]), self.call[1]) else self
 
+    def failed(self, wrong):
+        """Point to the line that asked for this mesh."""
+        if not self.line: raise wrong
+        exec(compile("\n"*(self.line[1]-1)+"raise wrong", self.line[0], "exec"), {"wrong": wrong})
+
     def made(self, *value):
         if "mesh" not in self.__dict__:
             try:
                 value, = value or several([self.call])
                 mesh = self.then(value) if self.then else value
-            except Exception as wrong:                           # it is a fault of the line that wrote it down
-                if not self.line: raise
-                exec(compile("\n"*(self.line[1]-1)+"raise wrong", self.line[0], "exec"), {"wrong": wrong})
+            except Exception as wrong: self.failed(wrong)
             mesh.__dict__.update(self.told)
             self.__dict__["mesh"] = mesh
         return self.__dict__["mesh"]
@@ -66,6 +69,13 @@ def finish(objects, meshes):
     new = [m for m in things if "mesh" not in m.__dict__]
     try:
         for m, value in zip(new, several([m.call for m in new])): m.made(value)
+    except MemoryError as wrong:                                 # never repeat the allocation just to locate it
+        for m in new:
+            if len(new) == 1 or m.call is getattr(wrong, "item", None):
+                owner = next((vars(o).get("owner") for o in objects if o.mesh is m), None)
+                if owner: wrong.path = f"$.objects.{owner}"
+                m.failed(wrong)
+        raise
     except Exception:
         for m in new: m.made()                                   # one after another the first that fails says where it was written
         raise

@@ -10,6 +10,7 @@ from scipy.spatial import ConvexHull, Delaunay, QhullError, Voronoi
 from ashen_core import Mesh
 from .crew import each
 from .flatten import motion_ids
+from .machine import fits
 from .once import whole
 from .schema import Problem
 from .swarm import turns
@@ -280,7 +281,11 @@ def times(build, breaks, path):
                 raise Problem(path+".build","Finish after the start")
             step = 60/spec["beat"] if "beat" in spec else (end-start)/min(12,max(1,round((end-start)*6)))
             # Count back from the last landing. Leave the first wave time to come into view.
-            seats = np.arange(end,start+min(.21,(end-start)*.3),-step)[::-1].tolist()
+            first = start+min(.21,(end-start)*.3)
+            count = (end-first)/step if step else float("inf")
+            if not np.isfinite(count) or not fits(128*np.ceil(count)):    # seconds also go into a set of moments to check
+                raise Problem(path+".build.beat", f"{spec.get('beat')} beats a minute over {end-start:g} seconds makes {count:.3g} cues. Lower the tempo or shorten the build.")
+            seats = np.arange(end,first,-step)[::-1].tolist()
         if not seats or seats[0]<=0 or any(b<=a for a,b in zip(seats,seats[1:])):
             raise Problem(path+".build.cues","List the landing seconds in increasing order, after zero")
     blow = breaks if isinstance(breaks,dict) else {"at":breaks}

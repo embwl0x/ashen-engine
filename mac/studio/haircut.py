@@ -38,6 +38,8 @@ def pointed(place, head):
 
 def lanes(kind, count, head, edge):
     """Lines over the head from the brow to the nape, and which of them takes up a root."""
+    from .schema import HAIR_ROWS, Problem
+    if not 1 <= count <= HAIR_ROWS: raise Problem("hair.rows", f"Choose from 1 to {HAIR_ROWS} rows")
     if not isinstance(kind, str): return [np.asarray(kind, float)], lambda r: np.zeros(len(r), int)
     from scipy.spatial import cKDTree
     o, t = head.o, np.linspace(0, np.pi, 160)[:, None]

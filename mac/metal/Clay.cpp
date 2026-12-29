@@ -417,14 +417,19 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             bool in = false, over = false; for (float v : b.d) (v < 0 ? in : over) = true;
             if (!in || !over) b.d.clear();
         });
-        std::vector<Leaf> next;
+        size_t full = 0, leaves = done.size(), children = 0;
+        for (const Leaf &b : done) full += !b.d.empty();
+        for (size_t i = 0; i < now.size(); ++i) {
+            if (what[i] == 1) { ++leaves; full += !now[i].d.empty(); }
+            if (what[i] == 2) children += 8;
+        }
+        if (int64_t(full+(leaves+children)/8) > sizes[0]) { sizes[0] = -1; return; }      // empty blocks weigh little
+        std::vector<Leaf> next; next.reserve(children);
         for (size_t i = 0; i < now.size(); ++i) {
             Leaf &b = now[i];
             if (what[i] == 1) done.push_back({level, b.x, b.y, b.z, std::move(own[i]), std::move(b.d)});
             if (what[i] == 2) for (int k = 0; k < 8; ++k) next.push_back({level+1, 2*b.x+(k&1), 2*b.y+(k>>1&1), 2*b.z+(k>>2), own[i], {}});
         }
-        size_t full = 0; for (const Leaf &b : done) full += !b.d.empty();
-        if (int64_t(full+(done.size()+next.size())/8) > sizes[0]) { sizes[0] = -1; return; }      // what holds none of the surface weighs little
         now = std::move(next);
     }
     std::unordered_map<uint64_t, int> here; here.reserve(done.size()*2); for (size_t i = 0; i < done.size(); ++i) here[key(done[i].level, done[i].x, done[i].y, done[i].z)] = int(i);

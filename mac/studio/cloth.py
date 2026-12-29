@@ -12,6 +12,7 @@ from ashen_core import Material
 from scipy import sparse
 
 from .crew import once
+from .native import linux_build, linux_library
 from .once import whole
 from .schema import Problem
 from .sculpt import Figure
@@ -40,25 +41,10 @@ class _Touch(ct.Structure):
                [("every", ct.c_int), ("left", ct.c_uint32)]
 
 
-def _linux_build(name):
-    """Resolve the same inputs and cache key for discovery and compilation."""
-    import hashlib
-    import platform
-    import shutil
-
-    root = LIBRARY.parents[1]
-    include = root / "linux/native"
-    sources, headers = ([root / k for k in some] for some in NATIVE[name])
-    key = hashlib.sha256(b"".join(k.read_bytes() for k in (*sources, *headers))).hexdigest()[:16]
-    target = LIBRARY.parent / f"{name}-{platform.machine()}-{key}.so"
-    compiler = shutil.which("g++") or shutil.which("clang++")
-    return sources, include, target, compiler
-
-
 def linux_status(name="cloth"):
     """Inspect prerequisites without compiling or loading native code."""
     try:
-        _, _, target, compiler = _linux_build(name)
+        _, _, target, compiler = linux_build(LIBRARY, name, NATIVE[name])
     except OSError:
         return {"status": "source_unavailable"}
     if target.is_file():
@@ -69,24 +55,7 @@ def linux_status(name="cloth"):
 
 
 def _linux_library(name="cloth"):
-    """Compile only when a shot first steps cloth, dresses a person or sculpts. Other Studio tools share LIBRARY."""
-    import subprocess
-    import tempfile
-
-    sources, include, target, compiler = _linux_build(name)
-    if not target.is_file():
-        if not compiler:
-            raise RuntimeError(f"Linux {name} needs a C++17 compiler. Install g++ or clang++ and retry")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Concurrent shots must never open a partially linked library.
-        with tempfile.TemporaryDirectory(dir=target.parent) as work:
-            output = Path(work) / f"{name}.so"
-            build = subprocess.run([compiler, "-std=c++17", "-O3", "-fPIC", "-shared", "-pthread",
-                                    "-I", include, "-x", "c++", *sources, "-o", output], capture_output=True, text=True)
-            if build.returncode:
-                raise RuntimeError(f"Could not build Linux {name} with {compiler}. {build.stderr.strip()}")
-            output.replace(target)
-    return target
+    return linux_library(LIBRARY, name, NATIVE[name])
 
 
 @cache
