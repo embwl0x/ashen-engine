@@ -114,7 +114,7 @@ In a dance with steps a foot lands on the beat and the body sinks into it just a
 - `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through up to 40 poses.
 - `life` from 0 to 1 sets the breathing and idle motion. At 0 the figure still follows `do` and `pose`.
 - Loose hair and a long coat on [a person from several pictures](#a-person-from-several-pictures) trail, swing and [feel the wind](SCULPTING.md#hair-and-clothes-that-move) by themselves.
-- `"lit":true` lights a single-picture figure with the scene. By default it keeps the picture’s light. A figure from several pictures always keeps it.
+- `"lit":true` puts the figure in the light of the scene: sun, sky, lamps, colour and shadow fall on it as on everything else there. By default it keeps the light of its pictures. What shines by itself, such as a gem or a hologram, goes on shining.
 - `inspect SCENE --at 1` returns joint positions, which a camera can follow.
 
 ## Pictures that work well

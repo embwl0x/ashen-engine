@@ -196,10 +196,10 @@ def _rays(item, mixed=None):
     return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*flags
 
 
-def _wear(renderer, handle, worn, turned, seen=None):
+def _wear(renderer, handle, worn, turned, seen=None, lit=False):
     """Lay the pictures of a figure on a mesh, or tell a pose of it how far head and trunk have turned."""
     more = getattr(worn.set, "raised", None)             # pictures it wears only as an arm goes up
-    error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures)+(0 if more is None else len(more.pictures)), getattr(worn.set, "swing", 0)], np.int32)
+    error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures)+(0 if more is None else len(more.pictures)), getattr(worn.set, "swing", 0), lit], np.int32)
     if turned.shape != (4, 4):
         raise ValueError("A figure that wears pictures needs the middle and the turn of its head and its trunk")
     if seen is not None:
@@ -287,7 +287,7 @@ class _Posed:
         if not self.handle:
             raise _failure(error)
         if getattr(mesh.rest, "worn", None) is not None:
-            _wear(renderer, self.handle, mesh.rest.worn, getattr(mesh, "turned", mesh.rest.worn.still))
+            _wear(renderer, self.handle, mesh.rest.worn, getattr(mesh, "turned", mesh.rest.worn.still), lit=getattr(mesh, "lit", False))
         # The light only needs to know how far the body reaches.
         self.reach = np.ascontiguousarray(mesh.reach, "f4")
         self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles

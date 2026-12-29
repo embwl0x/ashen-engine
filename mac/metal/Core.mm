@@ -148,7 +148,7 @@ struct Mesh {
     std::vector<Change> changes;
     const Paint *paint = nullptr;
     const Worn *worn = nullptr;
-    bool sheer = false;
+    bool sheer = false, stands = false; // stands: in the light of the scene, and not in that of its pictures
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
     Buffer marks;              // what blows have left on it, see CoreMarks in Core.metal
     const Mesh &shared() const { return rest ? *rest : *this; }
@@ -425,6 +425,7 @@ struct CoreRenderer {
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
     static constexpr int lamplit = 32768, many = 65536, dressed = 131072; // many: the picture has several samples a pixel, dressed: it wears pictures
+    static constexpr int relit = dressed | veil; // it wears pictures and stands in the light of the scene
     static constexpr int scenery = 262144; // a layer of a place, which what stands in it can shade
     static constexpr int glazed = 524288, beyond = 1048576; // there is glass, and behind it may be things that rays pass by
     static constexpr int listed = 2097152; // rays meet a list of objects
@@ -440,12 +441,12 @@ struct CoreRenderer {
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
     int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
-    int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
+    int special(const Object &o, const Paint *paint, const Worn *worn = nullptr, bool stands = false) const {
         const float tag = o.turn[11];
         return (o.marks ? struck : tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
              + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke() ? porous | smoky : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -13.5f ? living*int(-o.finish[2]-7.5f) : 0)
-             + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
+             + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? stands ? relit : dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
     }
 
@@ -471,7 +472,8 @@ struct CoreRenderer {
         macros[@"ASHEN_PAINT"] = @(kind & painted ? 1 : 0);
         macros[@"ASHEN_WORN"] = @(kind & dressed ? 1 : 0);
         macros[@"ASHEN_PLACE"] = @(kind & scenery ? 1 : 0);
-        macros[@"ASHEN_VEIL"] = @(kind & veil ? 1 : 0);
+        macros[@"ASHEN_VEIL"] = @((kind & relit) == veil ? 1 : 0);
+        macros[@"ASHEN_STANDS"] = @((kind & relit) == relit ? 1 : 0);
         macros[@"ASHEN_VEILED"] = @(veiled ? 1 : 0);
         macros[@"ASHEN_AMONG"] = @(kind & among ? 1 : 0);
         macros[@"ASHEN_GLASS"] = @(kind & glazed ? 1 : 0);
@@ -764,7 +766,7 @@ struct CoreRenderer {
         for (const Run &run : casting) {
             if (run.kind & growth) want(jobs, branchCaster, [=] { return pipeline(@"branchCaster", @"branchSlope", slopeFormat, 1, anyTag | growth); });
             const int kind = run.kind;
-            if (kind & veil) want(jobs, veilCaster, [=] { return pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, kind); });
+            if ((kind & relit) == veil) want(jobs, veilCaster, [=] { return pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, kind); });
         }
         if (autoExposure(view)) {
             want(jobs, meterSamples, [=] { return kernel(@"coreMeterSamples"); });
@@ -1243,6 +1245,7 @@ struct CoreRenderer {
                      bends && (rest.join || !mesh->changes.empty()) ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, 0, {}, {}};
         std::memcpy(wear.middle, turned, sizeof(wear.middle));
         std::memcpy(wear.kind, kind, sizeof(wear.kind));
+        mesh->stands = kind[4];
         mesh->wear = [device newBufferWithBytes:&wear length:sizeof(wear) options:MTLResourceStorageModeShared];
         check(mesh->wear, "Not enough memory for what this figure wears");
     }
@@ -1829,7 +1832,7 @@ struct CoreRenderer {
             const bool shines = casts[i] & Shines;
             // Traffic without daylight lays additive headlight pools on the road.
             const bool seen = !(casts[i] & Unseen) && !(flags & Paths && shines && pose[i].finish[2]==-20.f);
-            if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
+            if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr, order[i]->stands) + (shines ? shining : 0));
             if (seen && !shines && (glass || (daylight && pose[i].smoke())) && casts[i] & Untraced) extend(passing, i, drawn.back().kind & ~smoky);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
             if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
