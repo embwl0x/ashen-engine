@@ -736,15 +736,20 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     def fit(j,t,p,n):
         weave = threads(j,shared)
         deep = np.zeros(len(v),bool)
-        for parts,take in layers:
+        above = np.zeros(len(v),bool)
+        tri = t.reshape(-1,3)
+        for parts,take in reversed(layers):
             if pair and j==3:
                 # Leave the buttons, pockets and facings with the closer weave.
                 for _,end,*_,over in parts: deep[end:over] = True
                 parts = [(*part[:-1],part[1]) for part in parts]
             film,under = take(weave)
-            own,_,lie = drape.trimmed(parts,v,weave)
+            cover = tri[above[tri[:,0]]]
+            own,_,lie = drape.trimmed(parts,v,weave,(p,n,cover,height) if len(cover) else None)
             deep[own[:film.shape[1]]] = under
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
+            for a,end,q,*_ in parts:
+                if q.get("_lining") and not q.get("_over"): above[a:end] = True
         bound = any(q.get("_strap") for _,_,q,*_ in panels)
         close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height,bound)
         close(p,n)
