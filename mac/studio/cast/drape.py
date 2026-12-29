@@ -411,6 +411,26 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         p,n = carried(ids[met])
         p = (p-going).astype("f4")
         home[:,:,:3],home[:,:,3] = p,np.concatenate([part[3].ravel() for part in parts])[met]
+        # A binding follows a patch of skin. Following the single nearest vertex
+        # would put a kink in it each time two stitches cross a moving joint.
+        if any("_binding" in part[2] for part in parts):
+            bound = [np.broadcast_to(q.get("_binding",False),pin.shape).ravel() for _,_,q,pin,*_ in parts]
+            take = np.flatnonzero(np.concatenate(bound)[met])
+            x = held[take,:3]
+            d,i = nearby(b.points,x,24)
+            w = np.exp(-((d-d[:,:1])/.014)**2)
+            w /= w.sum(1,keepdims=True)
+            normals = norm((b.normals[i]*w[...,None]).sum(1))
+            offset = b.points[i]-x[:,None]
+            tangent = offset-(offset*normals[:,None]).sum(2,keepdims=True)*normals[:,None]
+            A = np.concatenate((np.ones((*d.shape,1)),tangent/.014),2)
+            fit = np.einsum("nki,nkj,nk->nij",A,A,w)+np.diag([0,.005,.005,.005])
+            weight = w*np.einsum("nki,ni->nk",A,np.linalg.inv(fit)[:,0])
+            at = csr_matrix((weight.ravel(),i.ravel(),np.arange(len(i)+1)*i.shape[1]),shape=(len(i),len(b.points)))
+            high = ((x-at@b.points)*normals).sum(1,keepdims=True)
+            # Leave room under the strap, drawing only the tight stitches into the skin's contact margin.
+            high = np.maximum(high,.006-.014*home[0,take,3:]**6)
+            home[:,take,:3] = np.stack([at@f.points+high*norm(at@f.normals) for f in bodies])-going
         ends = np.cumsum([part[3].size for part in parts])
         laid = np.zeros((len(ids),3),"f4")
         laid[met] = p[0]
