@@ -8,7 +8,7 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 The engine drafts the joints, measures how wide each limb is and works out what is in
 front. An agent only says where a joint is when the draft has it wrong."""
 from contextlib import suppress
-from functools import lru_cache, partial
+from functools import lru_cache, partial, reduce
 import json
 from pathlib import Path
 import re
@@ -223,7 +223,7 @@ def draft(rgba, kind):
 
 def cover(shape, parts):
     """How far each pixel is outside the circles of a reading, in pixels."""
-    y, x = np.mgrid[:shape[0], :shape[1]]; q = np.stack((x.ravel()+.5, y.ravel()+.5), 1); P, bones, _ = joined(parts); return np.min([_far(q, P[a, :2], P[b, :2], P[a, 2], P[b, 2]) for a, b in bones], 0).reshape(shape)
+    y, x = np.mgrid[:shape[0], :shape[1]]; q = np.stack((x.ravel()+.5, y.ravel()+.5), 1); P, bones, _ = joined(parts); return reduce(np.minimum, (_far(q, P[a, :2], P[b, :2], P[a, 2], P[b, 2]) for a, b in bones)).reshape(shape)      # one at a time, for a large picture with many bones fills the memory
 
 
 def missed(mask, parts, H, least=.012):
@@ -381,6 +381,7 @@ def load(name):
     folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
+        if "around" in reading and HERE: raise Problem("figure", f"{name} was made from several pictures and needs a Mac to be drawn. Export it there with ./run.sh agent export {name}, then bring the file in here")
         if "around" in reading: mended(here); return worn(str(here), tuple((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "mane.npz")))
         if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], **files(here)))
         return build(here, reading, *measure(reading, picture(here)))

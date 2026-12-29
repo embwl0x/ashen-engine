@@ -162,6 +162,38 @@ class FiguresFromAPicture(unittest.TestCase):
             self.bring(sides)
         self.assertEqual(self.kept(), [])
 
+    def test_a_figure_from_several_sides_is_refused_by_name(self):
+        """It may have been copied over from a Mac. Drawn here it would be wrong without a word."""
+        import json
+        from studio import figures
+        from studio.schema import Problem
+        (figures.HOME/"anna").mkdir(parents=True)
+        (figures.HOME/"anna/reading.json").write_text(json.dumps({"around": {}, "kind": "person"}))
+        with patch.object(figures, "HERE", True), self.assertRaisesRegex(Problem, "anna was made from several pictures and needs a Mac"):
+            figures.load("anna")
+
+    def test_a_part_inside_another_needs_a_colour_of_its_own(self):
+        """Nobody sees any of it. With a `back` colour the figure is built, and without one it says which part is missing."""
+        from studio import figures
+        from studio.schema import Problem
+        rgba = np.asarray(doll().convert("RGBA").resize((600, 690)), float)/255
+        reading = self.reading()
+        for q in reading["parts"].values():
+            q["points"] = [[3*x, 3*y] for x, y in q["points"]]
+        for back in ({"back": "#223344"}, {}):
+            full, mask = figures.measure(reading, rgba)
+            full["parts"]["gem"] = {"points": [[300, 345, 2.], [301, 346, 2.]], "on": "body", "near": 0, **back}
+            here = self.folder/("with" if back else "without")
+            here.mkdir()
+            Image.fromarray((rgba*255).round().astype("u1")).save(here/"picture.png")
+            if back:
+                figure = figures.build(here, reading, full, mask)
+                self.assertEqual([l.name for l in figure.limbs][-1], "gem")
+                self.assertGreater(len(figure.skins[0]["f"]), 1000)
+            else:
+                with self.assertRaisesRegex(Problem, "Nothing in the picture was found for gem"):
+                    figures.build(here, reading, full, mask)
+
     def test_too_little_memory_is_said_and_the_figure_stays(self):
         from moderngl import Error
         from studio import figures
