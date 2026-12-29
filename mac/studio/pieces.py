@@ -713,8 +713,6 @@ def apply(shot,scene,camera):
 def impacts(shot,seconds,actions,told):
     """One thump per wave, a little scatter of lighter hits as fragments land. Where they leave marks each sounds by its own weight and stuff."""
     from . import marks
-    from .sound import Made
-    out = []
     for key,(_,schedule) in actions.items():
         start,seats,at,_ = schedule
         for building in (True,False):
@@ -723,11 +721,12 @@ def impacts(shot,seconds,actions,told):
             plan = prepare(shot,key,schedule,building)
             last = -1
             own = {} if building else marks.voices(plan,told)
+            points = plan.center if building else marks.contacts(plan)
             for t in np.unique(plan.land):
                 if t>=seconds or t-last<.035:
                     continue
                 last = t
                 glass = plan.glass is not None
-                out.append(Made(dict(at=float(t),kind="tick" if glass else "impact",pitch=8 if glass else -3,
-                                     gain=1.25 if building else .49,duration=.12 if glass else .24)|own.get(t,{})))
-    return out
+                cue = dict(kind="tick" if glass else "impact",pitch=8 if glass else -3,
+                           gain=1.25 if building else .49,duration=.12 if glass else .24)|own.get(t,{})
+                yield float(t),None,points[plan.land==t].mean(0),[cue]

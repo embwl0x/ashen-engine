@@ -376,6 +376,8 @@ def instants(c):
 class Out:
     """A stage being filled, and what could not come along."""
 
+    seconds = None                                   # a still shot has a duration even without animation tracks
+
     def __init__(self, want, move=None, fit=None): self.fit = fit; self.stage, self.asked, self.want, self.move, self.left, self.whole, self.things = Stage(), want, want or WANT, move, [], 0, {}
 
     def say(self, text):
@@ -511,7 +513,7 @@ class Out:
         """Everything in a scene, moving as it does there, and its cameras."""
         from . import dynamics, joins
         from .scene import Shot, pose
-        shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]
+        shot = Shot(data); data = shot.data; stage = self.stage; self.seconds = long = data["duration"]
 
         carried = joins.links(data) if shot.joined else {}
 
@@ -602,7 +604,7 @@ class Out:
         """All that a Python shot draws, as it moves, and what it is seen with. Its calls are a program, so nothing of it goes back."""
         from .drawn import Drawn
         shot.piece_detail = 1080; shot.find_cuts(); stage = self.stage;      # what breaks falls into the pieces a film shows
-        long = float(shot.data["duration"]); top = stage.add(name); clip = Clip(name, long, loop=False); drawn = Drawn(self, shot, clip); f = drawn.f
+        self.seconds = long = float(shot.data["duration"]); top = stage.add(name); clip = Clip(name, long, loop=False); drawn = Drawn(self, shot, clip); f = drawn.f
         for key in dict.fromkeys((*drawn.things, *drawn.under)):
             parts = [q for q in drawn.things.get(key, ()) if q.o is not None]; chain = np.tile(np.eye(4), (len(f), 1, 1)); node = stage.add(key, top)
             if len(parts) == 1 and len(parts[0].k) == len(f) and key not in drawn.under:      # one thing in one piece carries its own way
@@ -877,7 +879,7 @@ def heard(what, long, way):
     if not file.is_file(): raise Problem("sound", f"No file at {file}")
     import media
     if not media.info(file)["sound"]: raise Problem("sound", f"{file.name} has no sound")
-    return glb.Sound(slug(file.stem, "sound"), sound.recorded(file, seconds=long), sound.RATE)
+    return glb.Sound(slug(file.stem, "sound"), sound.recorded(file, seconds=long or np.inf), sound.RATE)
 
 
 def export(what, format="glb", triangles=None, full=False, move=None, kind=None, sound=None, way="cli"):
@@ -927,7 +929,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         chosen = kind or next(iter(found)); take = found[chosen]
     if TAKES.is_symlink() or HOME.is_symlink(): raise Problem("name", "Use a local, unlinked takes/exports directory")
     take(out); stage = out.stage
-    if sound: stage.sounds.append(heard(sound, max((c.seconds for c in stage.clips), default=0) or None, way))
+    if sound: stage.sounds.append(heard(sound, out.seconds or max((c.seconds for c in stage.clips), default=0), way))
     elif chosen == "scene": out.say("No sound comes along. To take it, pass the take or the movie that has it with sound.")
     clips = {c.name: c for c in stage.clips}; plays = stage.clips
     if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show")

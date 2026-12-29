@@ -287,12 +287,16 @@ class Film:
                     raise Problem(f"film.shots[{i}].dialogue[{k}]"+exc.path.removeprefix("dialogue.0"), str(exc)) from None
             self.shots.append(one)
         self.frames, self.lasts, self.seconds = end, at, end/self.fps
+        self.spoken = []
         for i, s in enumerate(self.shots):
             for k, line in enumerate(s["dialogue"]):
-                if round(s["start"]/self.fps+line["at"]/s["speed"], 5) >= self.seconds:
+                when = round(s["start"]/self.fps+line["at"]/s["speed"], 5)
+                duration = line["duration"]/s["speed"]
+                if when >= self.seconds:
                     raise Problem(f"film.shots[{i}].dialogue[{k}].at", f"Start this line before {self.seconds:g}, the end of the film")
-                if s["start"]/self.fps+(line["at"]+line["duration"])/s["speed"] > self.seconds+1/24:
+                if when+duration > self.seconds+1/24:
                     raise Problem(f"film.shots[{i}].dialogue[{k}].duration", "This line runs past the end of the film. Start it sooner, or give the last shot more seconds")
+                self.spoken.append(sound.Made(line, at=when, duration=min(duration, self.seconds-when)))
         self.aspect = doc.get("aspect") or next((s["aspect"] for s in self.shots if s["aspect"]), "wide")
         self.size = doc.get("size", "full")
         self.wide, self.high = dimensions(dict(aspect=self.aspect), self.size)
@@ -648,16 +652,11 @@ def heard(film):
     return sorted(cues, key=lambda c: c["at"])
 
 
-def lines(film):
-    """What is spoken in every shot, in film time."""
-    return [sound.Made(c, at=round(c["at"]/s["speed"]+s["start"]/film.fps, 5), duration=c["duration"]/s["speed"]) for s in film.shots for c in s["dialogue"]]
-
-
 def planned(film, cues):
     """The film's sound, checked: the plan of a mix, a score(t), or None for a silent film."""
     film.audio = Home()
     for file in film.heard: film.audio.add(file)
-    want, spoken = film.doc.get("sound"), lines(film)
+    want, spoken = film.doc.get("sound"), film.spoken
     if want is False or (want is None and not (cues or spoken)):
         return None
     if isinstance(want, str) and Path(want).suffix.lower() == ".py":
@@ -691,7 +690,7 @@ def track(film, plan, cues, spool):
         return None
     if callable(plan):
         from .audio import scored
-        blocks, spoken = scored(plan, film.seconds), lines(film)
+        blocks, spoken = scored(plan, film.seconds), film.spoken
         if spoken:
             blocks = sound.duck(blocks, spoken, .72)
         if cues:

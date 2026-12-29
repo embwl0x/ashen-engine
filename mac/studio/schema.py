@@ -1301,13 +1301,29 @@ def check_grasps(entries, props, duration, path):
             spans[side].append((a-blend,b+blend))
 
 
+def ordered(keys, path, duration=math.inf):
+    last = -1
+    for i,event in enumerate(keys):
+        if not last < event["at"] <= duration:
+            raise Problem(f"{path}[{i}].at","Use increasing times within the shot")
+        last = event["at"]
+
+
+def check_speech(keys):
+    """A Python figure or sculpture can speak without going through a scene."""
+    validate(keys,EXPRESSION["properties"]["speech"],"face.speech")
+    ordered(keys,"face.speech")
+
+
 def check_performance(opts, duration, path):
     for field in ("speech","pushes"):
-        last = -1
-        for i,event in enumerate(opts.get(field,[])):
-            if not last < event["at"] <= duration:
-                raise Problem(f"{path}.{field}[{i}].at","Use increasing times within the shot")
-            last = event["at"]
+        ordered(opts.get(field,()),path+"."+field,duration)
+    for i,deed in enumerate(opts.get("do",())):
+        if isinstance(deed,dict) and "speech" in deed:
+            ordered(deed["speech"],f"{path}.do[{i}].speech")
+    for name,deed in opts.get("verbs",{}).items():
+        if "speech" in deed:
+            ordered(deed["speech"],f"{path}.verbs.{name}.speech")
     if "ground" in opts and (opts.get("incline") or opts.get("in_place") or
                              any("stairs" in cmd for cmd in opts.get("route",[]))):
         raise Problem(path+".ground","Choose terrain without incline, stairs or in_place")
