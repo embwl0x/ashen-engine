@@ -1,3 +1,4 @@
+from ..hairwords import restyled, sculpted
 from ..schema import FRICTION
 
 # Height, age, build, waist, skin, haircut in cm, clothes, things worn or carried.
@@ -137,10 +138,11 @@ def garment(value):
 def portrait(name):
     """Read the measures and parts of a person straight from the sculpture file."""
     from .. import sculpture
+    from ..haircut import FIELDS as HAIRY
     doc = sculpture.PERSON if name=="person" else sculpture.read(name)
     skin = sculpture.person(doc)
     if not skin: return
-    if "who" in doc: return dict(doc["who"],shift=doc.get("shift",{}))
+    if "who" in doc: return dict(doc["who"],shift=doc.get("shift",{}),hair=sculpted(doc))
     parts,m = doc["parts"],doc.get("measures",{})
     hair = next((p for p in parts.values() if p.get("grow")=="hair"),{})
     eyes = next((p for p in parts.values() if "eye" in p),{})
@@ -149,7 +151,7 @@ def portrait(name):
                 age=20+60*m.get("age",0),measures={k:v for k,v in m.items() if k not in ("male","build","age","waist")},
                 shift=doc.get("shift",{}),skin=parts[skin].get("color",sculpture.TONE),wear=wear,
                 face=dict(eyes=eyes.get("color","#50331e"),iris=eyes.get("iris",.6)),
-                hair={k:v for k,v in hair.items() if k in ("color","length","part","volume","sweep","wave","ponytail","bun","locks","loose","streaks")} or 0)
+                hair={k:v for k,v in hair.items() if k in HAIRY and k!="count"} or 0)
 
 
 def person(value,i):
@@ -173,8 +175,10 @@ def changed(base,q):
     if "age" in q and "height" not in q: base = {k:v for k,v in base.items() if k!="height"}
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
-    for k in ("hair","skin","face","body","shift","measures"):
-        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]: q[k] = {**base[k],**q[k]}
+    if base.get("hair") and q.get("hair") not in (None,0): q["hair"] = restyled(base["hair"],q["hair"])
+    for k in ("skin","face","body","shift","measures"):
+        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]:
+            q[k] = {**base[k],**q[k]}
     return {**base,**q}
 
 

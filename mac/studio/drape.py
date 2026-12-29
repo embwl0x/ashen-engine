@@ -127,14 +127,15 @@ class Drape:
 
         def carried(u): C, c = carry(u); return unscaled(C)[0], np.asarray(c)/size      # the cloth lives in the metres of the figure, and is drawn as large as the figure is
 
+        if goes and not frames: start, origin = carried(0.)
+
         def stands(k):
             R, T = s.standing(k/RATE, do, pose, life(k/RATE) if callable(life) else life, heading)
             felt = carry.wind(max(k, 0)/RATE).round(3) if carry else air or (0, 0, 0)
             if goes:
                 if k >= 0: C, c = carried(k/RATE)
-                else: (C, a), (_, b) = carried(0.), carried(-k/RATE); c = 2*a-b      # it was already on its way when the scene began
+                else: C, c = start, 2*origin-np.asarray(carry(-k/RATE)[1])/size      # only the scene's travel needs extending
                 return C @ R, T @ C.T+c, C @ felt
-            if k < 0: h = s.start[s.order[0]]; (_, a), (_, b) = (s.standing(j/RATE, do, pose, life(j/RATE) if callable(life) else life, heading) for j in (0, 1)); T = T+a[h]-T[h]+k*(b[h]-a[h])      # whoever walks as the scene begins was walking before it
             return R, T, felt
         # Everyone extends the same run in the same pieces, whichever frame came first.
         while len(frames) <= last:

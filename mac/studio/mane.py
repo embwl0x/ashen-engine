@@ -163,7 +163,9 @@ def outward(v, n, f):
 def locks(S, rng, wide=.46, lift=.17, dome=.34, points=28, across=9):
     """Broad locks that lie over one another, highest along their middle. They start on what the pictures show light."""
     n = len(S.p); order = np.argsort(-(S.light+rng.normal(0, .05, n))); w = np.exp(-3*np.arange(n)/n); some = order[np.sort(rng.choice(n, min(n, 12000), replace=False, p=w/w.sum()))]; line, long = S.along(S.p[some], 14., points); wide = np.clip(wide*np.exp(rng.normal(0, .5, len(some))), .1, .8)*(1-.45*smooth(.1, .6, -S.n[some, 1])*(1-smooth(2.5, 5.5, S.edge[some])))
-    keep, had = S.spread(line, np.flatnonzero(long > 2.2), wide, 5000, 1.5); line, long, wide = line[keep], long[keep], wide[keep]; R = len(line); t = np.linspace(0, 1, points); x = np.linspace(-1, 1, across); lift, dome = lift*S.full, dome*S.full; high = np.sqrt(1-x*x); line, m, j, w = S.under(line); edge = (S.edge[j]*w).sum(1).reshape(R, points); side = unit(np.cross(m, np.gradient(line, axis=1)))
+    keep, had = S.spread(line, np.flatnonzero(long > 2.2), wide, 5000, 1.5)
+    if not len(keep): return None, had
+    line, long, wide = line[keep], long[keep], wide[keep]; R = len(line); t = np.linspace(0, 1, points); x = np.linspace(-1, 1, across); lift, dome = lift*S.full, dome*S.full; high = np.sqrt(1-x*x); line, m, j, w = S.under(line); edge = (S.edge[j]*w).sum(1).reshape(R, points); side = unit(np.cross(m, np.gradient(line, axis=1)))
     ends = np.minimum(1, np.minimum(t, 1-t)*long[:, None]/np.minimum(2.2, .35*long)[:, None])**.7; W = np.minimum(wide[:, None]*(.06+.94*ends), soft(np.maximum(edge-.15, 0), 2., axis=1)+.002); up = lift*rng.uniform(.1, 1, R)[:, None]*np.sin(np.pi*np.clip(t, .02, .98))**.6
     base, m, j, w = S.under(line[:, :, None]+side[:, :, None]*(W[..., None]*x)[..., None]); v = base+m*(up[..., None]*(.35+.65*high)+dome*W[..., None]*high-.07)[..., None]; n = unit(np.cross(np.gradient(v, axis=1), np.gradient(v, axis=2))); n *= np.sign((n*m).sum(-1, keepdims=True)+1e-9)
     i = np.arange(R*points*across).reshape(R, points, across); a, b, c, d = (q.ravel() for q in (i[:, :-1, :-1], i[:, 1:, :-1], i[:, :-1, 1:], i[:, 1:, 1:])); v, n = v.reshape(-1, 3), n.reshape(-1, 3); f = outward(v, n, np.concatenate((np.stack((a, b, c), 1), np.stack((c, b, d), 1))))
@@ -191,7 +193,9 @@ def bundles(S, rng, where, count, each, wide, rise, thick, least, over, points=1
 
 def single(S, rng, count, off, points=20):
     """Hairs by themselves: most lie on the locks, and `off` of them stand off in long arcs."""
-    line, long = S.along(S.p[rng.integers(0, len(S.p), count)], 14., points); ok = long > 3; free = (np.arange(count) < off)[ok]; line, m, j, w = S.under(line[ok]); K, t = len(line), np.linspace(0, 1, points); edge = (S.edge[j]*w).sum(1).reshape(K, points); side = unit(np.cross(m, np.gradient(line, axis=1)))
+    line, long = S.along(S.p[rng.integers(0, len(S.p), count)], 14., points); ok = long > 3
+    if not ok.any(): return None
+    free = (np.arange(count) < off)[ok]; line, m, j, w = S.under(line[ok]); K, t = len(line), np.linspace(0, 1, points); edge = (S.edge[j]*w).sum(1).reshape(K, points); side = unit(np.cross(m, np.gradient(line, axis=1)))
     up = S.full*np.where(free, rng.uniform(.03, .08, K)*long[ok], rng.uniform(0, .16, K))[:, None]*np.sin(np.pi*t*rng.uniform(.75, 1, (K, 1)))+.15*smooth(0, .12, t)*smooth(0, .12, 1-t)*smooth(0, 1.2, edge); bow = (rng.normal(0, 1, K)*np.where(free, .035*long[ok], .12))[:, None]*np.sin(np.pi*t); mid = soft(line+m*up[..., None]+side*bow[..., None], 1.5, axis=1, mode="nearest")
     return threads(S, mid, m, side, np.tile(.013*np.sin(np.pi*(.06+.93*t))**.5+.002, (K, 1)), line, np.tile(rng.uniform(.85, 1.25, (K, 1)), (1, points)))
 
@@ -224,6 +228,7 @@ def grown(d, coats, face, seed=3):
     S = Scalp(d, coats, face)
     if S.many < 2000: return None
     rng = np.random.default_rng(seed); first, had = locks(S, rng); front = (S.n[:, 1] < -.17) & (S.edge < 5) & (S.p[:, 2] > S.brow-1); parts = [first, bundles(S, rng, front, 300, 34, .34, .7, .16, 3., 2.6), bundles(S, rng, ~front, 420, 20, .36, .22, .12, 4., 1.2), single(S, rng, 1500, int(160*S.full)), fringe(S, rng, 2600)]; parts = [q for q in parts if q]
+    if not parts: return None
     start = np.cumsum([0, *(len(q[0]) for q in parts)]); see = d["seen"]["see"][S.on]; see = np.round(see*(1-.58*smooth(0, 2, had)*smooth(.1, .9, S.edge))[:, None]).astype("u1")
     first, last = int(d["skin"]), len(d["p"])-int(d["rings"][3]); loose = np.arange(first, last); lock = None
     if len(loose):                                                     # the locks that stand off were seen against the backdrop, too pale: each hair of one is of the hair it comes out of
