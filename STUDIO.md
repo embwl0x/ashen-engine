@@ -66,7 +66,7 @@ Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add 
 - `--paths` goes from 2 to 16384 and is 128 unless you say so. What noise is left gets cleaned. Four times as many paths halve the noise and take four times as long. Try 32 for a look and 1024 or more for a still to keep. Rough glass and rooms lit only by small glowing things need the most.
 - At 1080p an M5 Max took 3.2 seconds a frame for a still life by a window and 2.2 for a room with two lamps. The picture was off by 2.7 and 1.0 of 255 from one with thousands of paths. For film, try a short shot at `--size hd` first.
 - `agent film` drafts use plain Film light. Only `--final` draws a shot in `photo`.
-- Hair, fur, smoke and water keep the light they have in Film. They still shade and colour what is around them. Light that solid glass would gather into a bright spot on the table stays an even shadow.
+- Hair, fur, smoke, ponds and the sea are not lit along paths yet and look as they do with `--lighting reflections`. They still shade and colour what is around them. Light that solid glass would gather into a bright spot on the table stays an even shadow.
 
 ### Automatic geometry
 
