@@ -307,7 +307,12 @@ def inputs(action, script=False, local=False, *, backend=None):
         required = ["take"]
     if action == "frame":
         required.append("subject")
-    return record(fields, *required)
+    spec = record(fields, *required)
+    if "paths" in fields:
+        spec["dependentSchemas"] = {"paths": {
+            "properties": {"lighting": choice("paths")},
+            "anyOf": [{"required": ["lighting"]}, {"required": ["quality"], "properties": {"quality": choice("photo")}}]}}
+    return spec
 
 
 def run(action, params, *args, **how):
@@ -942,15 +947,17 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
-        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        # Let the same schema as JSON explain a photo request on Linux.
+        parser.add_argument("--quality", metavar="{"+",".join(backend.options["quality"]["enum"])+"}")
         # A backend lists the film and lighting options it supports.
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
             if key in backend.options:
                 parser.add_argument("--"+key, type=int if key=="subframes" else float,
                                     help=backend.options[key].get("description"))
         if "lighting" in backend.options:
-            parser.add_argument("--lighting", choices=backend.options["lighting"]["enum"],
+            parser.add_argument("--lighting", metavar="{"+",".join(backend.options["lighting"]["enum"])+"}",
                                 help=backend.options["lighting"].get("description"))
+            parser.add_argument("--paths", help=argparse.SUPPRESS)
         if "gi_samples" in backend.options:
             parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         if "exposure" in backend.options:
