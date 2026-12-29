@@ -24,7 +24,7 @@ from .threads import batches, together
 
 FACE = ("eye", "lid", "face", "brow")              # bones a face has, that no body shares
 SPAN = 6                                         # samples between two joints
-BIND = np.dtype([("weight", "u2", 4), ("bone", "u1", 4), ("middle", "f4", 3), ("loose", "f4"), ("fall", "f2"), ("own", "u2")])      # CoreBind in Core.metal
+BIND = np.dtype([("weight", "u2", 4), ("bone", "u2", 4), ("middle", "f4", 3), ("loose", "f4"), ("fall", "f2"), ("own", "u2")])      # CoreBind in Core.metal
 MARK = 7777.                                     # what tells the GPU that the last of the bones is no bone, coreLean in Core.metal
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
 

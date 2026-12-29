@@ -82,7 +82,7 @@ struct Object {
 static_assert(sizeof(Object) == 240);
 constexpr NSUInteger recordFloats = 36;
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
-constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
+constexpr NSUInteger bindBytes = 36, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
 
 // Buffers outlive the mesh that filled them. A mesh rebuilt for each pose
 // takes back the memory of an earlier pose once the GPU has finished with it.

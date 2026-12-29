@@ -12,7 +12,7 @@ typedef simd_float3 V;
 
 struct Bind {
     uint16_t weight[4];
-    uint8_t bone[4];
+    uint16_t bone[4];
     float middle[3], loose;
     uint16_t fall, own;                                                 // half precision, and a number for each lock
 };
@@ -23,7 +23,7 @@ struct Bone {
     float late[3][3][4];
     float swell[4], air[4], round[2][4], shape[4];
 };
-static_assert(sizeof(Bind) == 32 && sizeof(Bone) == 288, "BIND and the bones of bones.py");
+static_assert(sizeof(Bind) == 36 && sizeof(Bone) == 288, "BIND and the bones of bones.py");
 
 namespace {
 inline float clamp1(float x) { return std::min(1.f, std::max(0.f, x)); }
