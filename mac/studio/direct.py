@@ -714,7 +714,7 @@ class Stage:
             if self.recording and "rig" not in settings:
                 from copy import copy
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
-                self.deed_props[actor] = {k:copy(v) for k,v in props.items()}
+                self.deed_props[actor] = seat,{k:copy(v) for k,v in props.items()}
             mesh = acted(self.past(actor),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
                          (self.script,seat) if self.script else None)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)

@@ -167,8 +167,9 @@ def check_links(p):
 
 
 class Frames:
-    def __init__(self, objects, links, roots=None, posed=None, make=None, time=0.):
+    def __init__(self, objects, links, roots=None, posed=None, make=None, time=0., moving=()):
         self.make,self.time = make,time
+        self.moving = moving
         self.objects,self.links,self.roots = objects,dict(links),dict(roots or {})
         self.outer,self.active = {},[]
         self.posed,self.parts = posed,{}
@@ -255,7 +256,7 @@ class Frames:
                 if opts.get("incline"): offset = offset*[1,1,0]
                 result = self.origin(key).then(Frame(turn,offset*unit))
                 return result if index is None else result.select(key,index)
-            if detail or item["shape"]=="person": one = self.object(key)
+            if detail or item["shape"]=="person" or key in self.moving: one = self.object(key)
         if detail and key+"."+detail in self.objects:
             result = self.single(key+"."+detail,"")
             return result if index is None else result.select(key,index)

@@ -89,23 +89,20 @@ def footfalls(mover, do, heading, seconds):
 def deed_steps(shot,name,seconds):
     """Read the same landings as the prints, in the actor's starting frame for sound."""
     from copy import copy
-    from types import SimpleNamespace
     from .act import act
     from .scene import pose,placed
     items = pose(shot.data,0)["objects"]
     item = items[name]
     if hasattr(shot,"deed_props"):
-        props = {k:copy(v) for k,v in shot.deed_props[name].items()}
+        seat,recorded = shot.deed_props[name]
+        props = {k:copy(v) for k,v in recorded.items()}
+        source = shot.script,seat
     else:
-        props = {}
-        for k,v in items.items():
-            mesh = shot.meshes.get(k)
-            if hasattr(mesh,"positions"):
-                at,turn = placed(v)
-                props[k] = SimpleNamespace(mesh=mesh,position=at,transform=turn,sites=v.get("sites",{}))
+        props,_,_,_ = shot.before(name,0)
+        source = shot,name
     pos,turn = placed(item)
     contacts = []
-    act(seconds,item["person"],item.get("seed",0),None,pos,item.get("rotation",[0,0,0])[2],props,landings=contacts)
+    act(seconds,item["person"],item.get("seed",0),None,pos,item.get("rotation",[0,0,0])[2],props,source=source,landings=contacts)
     return [(t,side,gain,np.linalg.solve(turn,point-pos)) for t,side,gain,point in contacts if t<seconds]
 
 
