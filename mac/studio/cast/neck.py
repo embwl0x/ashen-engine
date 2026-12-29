@@ -146,7 +146,7 @@ def neighbours(t,size):
 
 class Neck:
     """Fit once, keeping every original face index for speech and every stitch for clothing."""
-    def __init__(self,b,v,t,ids,throat,place):
+    def __init__(self,b,v,t,ids,throat,place,pressed=()):
         self.spine = spine = b.neck
         base,axis,r = spine.base,spine.axis,spine.radius
         scale = b.who["height"]/169
@@ -271,7 +271,32 @@ class Neck:
         self.around = u,tip*contact,turn*contact*.38
         self.close = np.r_[self.worn,self.loose[contact[:,0]>.15]]
         self.dress = spine.stations(self.cloth,False)
+        self.pressed = np.asarray(pressed,int)
+        self.inside = np.array([],int)
+        if len(pressed):
+            self.pressed = self.pressed[z[pressed]>-.05*scale]
+            chin = np.arange(self.start,int(place[5]))
+            self.inside = np.union1d(band,chin[z[chin]<axis[2]+.04*scale])
+            q = p[self.inside]-base
+            self.above = ease(.28,.67,q@spine.up)*ease(.65,1.7,-q[:,1]/r)
         self.v,self.t = v,t.ravel().astype("u4")
+
+    def tuck(self,p,C,T):
+        # Under the chin the skin can give upwards. Inside the stand it gives inwards.
+        ids = self.inside
+        d,j = cKDTree(p[self.pressed]).query(p[ids],12)
+        close = d[:,0]<9*self.room
+        ids = ids[close]
+        offset = p[self.pressed[j[close]]]-p[ids,None]
+        up = C[:,2]
+        inward = T+C@self.spine.base-p[ids]
+        inward = norm(inward-(inward@up)[:,None]*up)
+        w = self.above[close,None]
+        way = norm(inward*(1-w)+w*up)
+        depth = (offset*way[:,None]).sum(2)
+        across = (d[close]**2-depth**2).clip(0)
+        push = (depth+self.room-across/(7*self.room)).max(1).clip(0)
+        p[ids] += way*(push*ease(9,5,d[close,0]/self.room))[:,None]
 
     def clear(self,p,n):
         # Lift a band onto the slope of the shoulder or down from the chin.
@@ -347,7 +372,7 @@ class Neck:
         relief,muscle,side = self.relief
         return self.spine.move(self.home+relief+muscle*(1-.72*side*np.sin(yaw)),self.weights,bend,yaw)
 
-    def pose(self,p,n,C,T,H,delta=None):
+    def pose(self,p,n,C,T,H,delta=None,final=True):
         spine = self.spine
         bend,yaw = spine.bend(C.T@H)
         band = self.band
@@ -360,6 +385,7 @@ class Neck:
         p[band] += self.blend*(high@C.T+T-p[band])
         if delta is not None: p[band] += self.speech@(delta[self.jaw]@H.T)
         self.dress_at(p,n,C,T,bend,yaw)
+        if final and len(self.pressed): self.tuck(p,C,T)
         self.shade(p,n)
         self.clear(p,n)
 

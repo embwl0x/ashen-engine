@@ -357,6 +357,7 @@ class Awake:
         self.chest,self.neck = chest,neck
         neck.band,neck.worn,neck.loose = back[neck.band],back[neck.worn],back[neck.loose]
         neck.close = back[neck.close]
+        neck.pressed,neck.inside = back[neck.pressed],back[neck.inside]
         locks = np.arange(neck.size-len(bend),neck.size)
         self.locks = back[locks]
         self.follow = 1-bend
@@ -381,10 +382,10 @@ class Awake:
                 if when not in self.last: self.last = {when:play(*when)}
                 d,dn = self.last[when]
         neck = self.neck
+        B = self.chest[j]*(1-u)+self.chest[(j+1)%len(heads)]*u
+        C,H = B[:,:3]/self.place[3],A[:,:3]/self.place[3]
+        T = B[:,3]-C@self.place[:3]
         if turn is not None:
-            B = self.chest[j]*(1-u)+self.chest[(j+1)%len(heads)]*u
-            C,H = B[:,:3]/self.place[3],A[:,:3]/self.place[3]
-            T = B[:,3]-C@self.place[:3]
             new = turn@H
             spine = neck.spine
             bend,yaw = spine.bend(C.T@new)
@@ -414,6 +415,7 @@ class Awake:
                 a,r = d[src],dn[src]
                 p[start:start+len(a)] += (a@A[:,:3].T)*.01
                 if len(r): n[start:start+len(r)] += r@(A[:,:3].T/self.place[3])
+        if len(neck.pressed): neck.tuck(p,C,T)
         neck.shade(p,n)
         neck.clear(p,n)
         return A
@@ -743,7 +745,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         close(p,n)
         if panels:
             t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
-            t = drape.lining(p,n,t,panels,b,bodyids,height)
+            t = drape.lining(p,n,t,panels,b,bodyids,height,whole=not actions)
         if not shared: return t
         if j>=2:
             # Hair and fittings can go through the grid. Keep the sewn edges and closed face.
@@ -774,19 +776,20 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     if shared: return fit(j,t,p,n)
     t = fit(j,t,p,n)
     if panels:
-        some,back = seen(v,t,panels)
+        some,back,pressed = seen(v,t,panels)
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         throat = back[throat[0]],throat[1]
         if screen: screen = back[screen].tolist()
     p,n = filled(b,v,t,p,n,transforms,between,when)
-    neck = Neck(b,v,t,bodyids,throat[0],place)
+    neck = Neck(b,v,t,bodyids,throat[0],place,pressed if panels else ())
     v,t = neck.v,neck.t
     del neck.v,neck.t
+    awake = play or "look" in w
     def fit_neck(x,y,bones):
         C,H = bones[neck.spine.chest],bones[neck.spine.head]
         x,y = neck.extend(x,y)
-        neck.pose(x,y,C[:,:3],C[:,3],H[:,:3])
+        neck.pose(x,y,C[:,:3],C[:,3],H[:,:3],final=not awake)
         return x,y
     p,n = zip(*(fit_neck(x,y,bones) for x,y,bones in zip(p,n,between)))
     kinds = kind_of(v[:,12])
@@ -812,7 +815,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
             hair.nape = ground,back[neck.band[ground.take]],place[3]
     poses[0].parts = parts,hair,heads
     if actions: poses[0].travel = np.array(travel)
-    if play or "look" in w: poses[0].awake = Awake(person,play,chest,v,back,heads,place,neck,screen,head,weight)
+    if awake: poses[0].awake = Awake(person,play,chest,v,back,heads,place,neck,screen,head,weight)
     else:
         radii = np.sqrt(np.einsum("kij,kij->ki",p,p).max(1))
         for pose,r in zip(poses,np.maximum(radii,np.roll(radii,-1))): pose.radius = r

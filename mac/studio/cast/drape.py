@@ -19,7 +19,7 @@ from ..cloth import library
 from ..crew import hands
 from ..schema import FRICTION
 from ..sculpt import norm
-from .cut import cloth, rolled, at_neck, neckband, LEFT, RIGHT, DOWN, UP, LOOSE
+from .cut import cloth, rolled, at_neck, LEFT, RIGHT, DOWN, UP, LOOSE
 
 METAL = Path(__file__).parents[2]/"metal"
 SOURCE = (METAL/"Fall.h").read_bytes()
@@ -239,6 +239,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         film,state = fall(pieces,lines,home[:,at(pick)],mat,(body,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
         wide,used = back,every
     film = film[:keys]
+    if onto is not None: film[-1] = onto[-1]
     if not keep: return film,state
     off = film-flat
     size = np.abs(off).max()/32767
@@ -353,7 +354,7 @@ def stretch(b,v,panels,crown,stood,carried,wind,k,last,weave,come=None):
         bodies = [stood(i) for i in range(first,end+1)]
         if lead: bodies = dressing(b,bodies[0],lead)+bodies
         return dress(b,v,panels,crown,bodies,partial(carried,bodies),np.arange(first,end+2)/KEYS,wind(np.arange(first,end+1)),weave,lead=lead,**more)
-    if k<0: return run(max(0,-1-k-OVER),-1-k,7)
+    if k<0: return run(max(0,-1-k-OVER),-1-k,7,target=True)
     come = come or (lambda at:stretch(b,v,panels,crown,stood,carried,wind,-1-at,last,weave))
     first,end = k*LONG,min(last,(k+1)*LONG)
     return run(first,end,start=come(first),onto=come(end) if end<last else None)
@@ -365,7 +366,7 @@ def nearby(points,at,count):
     return cKDTree(points).query(at,[1] if k==1 else k,workers=hands())
 
 
-def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,start=None,onto=None):
+def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,start=None,onto=None,target=False):
     """Let all garments fall, one over the other. carried(ids) says where the skin takes stitches at every key. Gives for each
     layer its pieces, which points of their weave are always deep under another layer, all of them at every key and the state
     they were left in."""
@@ -400,8 +401,10 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         rest = rest+lift*up
         P += lift*N
     reach,skinned = (.025,.03,.04)[weave-1],(P[lead:],N[lead:])
+    bare = rest
     tree = None
     layers,done,sides = layered(panels),[],[]
+    targets = []
     for k,parts in enumerate(layers):
         ids,grids = laid_out(parts,v)
         # The threads that meet something. The others are nowhere.
@@ -485,6 +488,8 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
                 i = i[np.arange(len(loose)),(d+.08*((out[i]*looks[:,None]).sum(2)<0)).argmin(1)]
                 near[0][loose] = i
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
+        some = np.searchsorted(met,drawn)
+        p,n = p[:,some],n[:,some]
         def hang(parts,grids,home,near,met,follow):
             return settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                           start=start and start[k][-1],onto=follow,weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met)
@@ -497,30 +502,32 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             a,z = ends[roll-2],ends[roll]
             def loose(x): return x[:roll-1]+x[roll+1:]
             take = (met<a)|(met>=z)
-            if follow is not None: follow = follow[:,(drawn<a)|(drawn>=z)]
             film,state = hang(loose(parts),loose(grids),home[:,take],[np.r_[r[:a],r[z:]] for r in near],met[take]-(met[take]>=z)*(z-a),follow)
+        # The preceding stretch settles towards the loose stitches. Only press a target to fit the next layer.
+        if target:
+            targets.append([parts,None,film+going[lead:],state])
+            if k==len(layers)-1: return targets
+        if roll is not None:
             sizes = [part[3].shape if weave==1 else tuple(map(len,part[2]["_threads"][weave])) for part in parts]
             starts = np.r_[0,np.cumsum([h*w for h,w in sizes])]
-            across,high,scale,angles = parts[roll][2]["_roll"]
-            if weave>1: across = (parts[1][2]["_threads"][weave][1]>=parts[1][3].shape[1]-across).sum()
-            yoke = [film[:,starts[i]:starts[i+1]].reshape(len(film),*sizes[i],3) for i in (1,2,3)]
-            fit = None
-            if angles is not None:
-                if weave>1: angles = angles[parts[roll][2]["_threads"][weave][1]]
-                fit = neckband(b,bodies[lead:],angles,parts[roll][2]["_jaw"])-going[lead:,None]
+            across,high,scale,fitted = parts[roll][2]["_roll"]
+            pieces = {q["_yoke"]:i for i,(_,_,q,*_) in enumerate(parts) if q.get("_yoke")}
+            left,right,back = (pieces[name] for name in ("left","right","back"))
+            if weave>1:
+                part = parts[left]
+                across = (part[2]["_threads"][weave][1]>=part[3].shape[1]-across).sum()
             # Carry the pressed part of the yoke with the chest. Ease into the loose cloth below it.
-            chest = list(b.joints).index("spine_03")
-            spin = np.stack([f.frames[chest].T for f in bodies[lead:]])
-            center = np.stack([f.joints["neck_01"] for f in bodies[lead:]])-going[lead:,0]
-            front = sizes[1][1]-across-1
-            lines = (None,)*3 if fit is None else (fit[:,0,:front+1],fit[:,0,-front-1:],fit[:,0,front:-front])
-            for i,(g,line) in enumerate(zip(yoke,lines),1):
-                lo,hi = (0 if i==1 else across),g.shape[2]-(0 if i==2 else across)
-                cut = v[ids[drawn[starts[i]:starts[i+1]]],:3].reshape(g.shape[1:])
-                pressed = (cut-b.joints["neck_01"])@spin[:,None]+center[:,None,None]
+            def on_chest(i):
+                return p[lead:,starts[i]:starts[i+1]].reshape(len(film),*sizes[i],3)
+            fit = on_chest(roll-1)[:,[0,-1]] if fitted else None
+            yoke = []
+            for i in (left,right,back):
+                g = film[:,starts[i]:starts[i+1]].reshape(len(film),*sizes[i],3)
+                yoke.append(g)
+                lo,hi = (0 if i==left else across),g.shape[2]-(0 if i==right else across)
+                pressed = on_chest(i)
                 x = np.arange(g.shape[2])
                 column = x.clip(lo,hi-1)
-                if line is not None: pressed += (line-pressed[:,-1,lo:hi])[:,None,column-lo]
                 # Leave the seams into the sleeves and the chest where they settled.
                 down = np.arange(g.shape[1])[::-1,None]/min(g.shape[1]-1,18/weave)
                 weight = np.maximum(0,1-down**2-((x-column)/across)**2)**2
@@ -532,8 +539,6 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         done.append([parts,np.zeros(len(drawn),bool),film,state])
         own,seams,lie = trimmed(parts,v,weave)
         own,m = v[own],film.shape[1]
-        some = np.searchsorted(met,drawn)
-        p,n = p[:,some],n[:,some]
         # While it is put on it goes from where it was cut to where it hangs.
         on = p[:lead]+np.linspace(0,1,lead+1)[:-1,None,None]*(film[0]-p[lead])
         p,n = lie(np.concatenate((on,film)).astype("f4"),n)
@@ -567,12 +572,15 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         rest,up = np.concatenate((thicker(own[:,:3],rest,up),own[some,:3])),np.concatenate((up,own[some,3:6]))
     # From the outside in, so what gives way under a scarf takes along what is under it.
     for k in range(len(sides)-1,0,-1):
-        for i,(one,side) in enumerate(zip(done[:k],sides)): one[1] = one[1]|press(one[2],side,done[k][2],sides[k],.007*weave,*skinned,.002+.004*i)
+        for i,(one,side) in enumerate(zip(done[:k],sides)):
+            # Neighbours must agree on either side of a stretch, even if an arm has swung across the chest.
+            cut = v[picked(one[0],v,weave),:6] if onto or start and times[0]>0 else None
+            one[1] |= press(one[2],side,done[k][2],sides[k],.007*weave,*skinned,.002+.004*i,cut,bare)
     for _,_,film,_ in done: film += going[lead:]
     return done
 
 
-def lining(p,n,t,panels,body,ids,height):
+def lining(p,n,t,panels,body,ids,height,whole=True):
     """Fit the skin to the triangles of this weave. Even when the stitches clear the body, the spans can cut inside."""
     tri = t.reshape(-1,3)
     cloth = np.zeros(p.shape[1],bool)
@@ -614,6 +622,8 @@ def lining(p,n,t,panels,body,ids,height):
         np.minimum.at(gap,k[hit],d[hit])
         x[skin] -= np.maximum(.001*height-gap,0)[:,None]*out[skin]
         deep &= np.isfinite(gap)
+    # A stretch alone cannot tell what stays covered through the whole move.
+    if not whole: return t
     # Keep one row inside any opening, including one that shows at only one key.
     hidden = np.zeros(len(cloth),bool)
     hidden[skin] = deep
@@ -624,13 +634,14 @@ def lining(p,n,t,panels,body,ids,height):
     return tri[~hidden[tri].all(1)].ravel()
 
 
-def press(below,side,film,n,pitch,skin,out_of,room):
+def press(below,side,film,n,pitch,skin,out_of,room,cut,bare):
     """Lay cloth flat under what is worn over it, at every key. What is next to a covered place goes along with it, but leaves
     room over the skin for what is under it. Gives what is always covered, and so is all around it."""
-    d,near = cKDTree(own := np.hstack((below[0],.05*side[0]))).query(own,24,distance_upper_bound=.05,workers=hands())
+    x,y,body = (below[0],side[0],skin[0]) if cut is None else (cut[:,:3],cut[:,3:],bare)
+    d,near = cKDTree(own := np.hstack((x,.05*y))).query(own,24,distance_upper_bound=.05,workers=hands())
     near,along = np.where(d<.05,near,0),(1-d/.05).clip(0)
     # Cloth slides over the skin, but never to where that faces another way.
-    on = cKDTree(skin[0]).query(below[0],workers=hands())[1]
+    on = cKDTree(body).query(x,workers=hands())[1]
     deep = np.all([lowered(under,*lower,on,near,along,pitch,room) for under,lower in zip(below,zip(side,film,n,skin,out_of))],0)
     # In a crease a few of them look another way. An edge has as many on this side as on that.
     for share in (.7,.7,.85): deep = deep[near].mean(1)>share

@@ -483,15 +483,15 @@ def appearance(key,style,color,fine):
         place = place.copy()
         place[5] += shift
         throat = rim,throat[1]
-        drawn_panels = [(a+shift,c+shift) if a>=end else (a,c) for a,c,*_ in panels]
+        drawn_panels = [(a+shift,c+shift,q) if a>=end else (a,c,q) for a,c,q,*_ in panels]
         carry,_ = stitches(b,v)
         lies = np.r_[lies[:start],np.zeros(len(face),bool),lies[end:]]
-    some,back = seen(v,t,drawn_panels)
+    some,back,pressed = seen(v,t,drawn_panels)
     t = back[t].astype("u4")
     close = neckline(b,ids,t,([],throat[1]),height)
     local = place.copy()
     local[4:] = back[place[4:].astype(int)-1]+1
-    neck = Neck(b,v[some],t,ids,back[throat[0]],local)
+    neck = Neck(b,v[some],t,ids,back[throat[0]],local,pressed)
     visible,t = neck.v,neck.t
     del neck.v,neck.t
     ink = visible[:,[6,7,8,10,11,12]].copy()
@@ -730,7 +730,7 @@ def casting(settings,seed):
     # Close trousers that hang clean under a jacket, or under a long coat.
     length = 1 if isinstance(coat,str) else coat
     top = dict(like="work",length=58+40*length,ease=2.4,flare=7*length,folds=.6) if coat else \
-          "jacket" if get("tailored") else dict(like="work",ease=.75,sleeve=60,pockets=0,opening=.2,collar=1.5,folds=.5)
+          "jacket" if get("tailored") else dict(like="work",ease=.75,sleeve=60,pockets=0,opening=.2,collar=4.5,folds=.5)
     if isinstance(coat,str): top["color"] = coat
     style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),top,*(["boots"] if coat else [])])
     if load:
