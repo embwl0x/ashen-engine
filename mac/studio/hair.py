@@ -702,8 +702,8 @@ def comb(w,m,j):
     dice = np.random.default_rng(crc32(json.dumps([w["age"],round(w["height"],3),w["male"],h["length"],h.get("curl")]).encode())).random(5)
     old = float(np.clip((w["age"]-25)/45,0,1))
     fringe = dice[0]<.125 and not any(k in h for k in ("fringe","part","sweep","recession","hairline","rows","bun","ponytail")) and not h.get("braid") and h["length"]>5
-    own = dict(part=.4,sweep=.1,recession=-1.1) if fringe else dict(
-        part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=swept(h,.35+.6*float(dice[3])),
+    own = dict(loose_part=.4,sweep=.1,recession=-1.1) if fringe else dict(
+        loose_part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=swept(h,.35+.6*float(dice[3])),
         hairline=.55,recession=.45+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
     h = own|h
     if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
@@ -754,7 +754,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     """Hair on a head, near (j=0) as single hairs, further away (1) as fewer of the same, each for those around it, and from far (2, 3) as
     one closed body. What somebody drew by hand, as guides, sheets and locks, is taken as it is drawn."""
     o = np.asarray(o,float)
-    h = dict(length=8,part=-1.9,volume=1,sweep=swept(h,.45),clump=.55,blunt=0,loose=1,wet=0)|h
+    h = dict(length=8,loose_part=-1.9,volume=1,sweep=swept(h,.45),clump=.55,blunt=0,loose=1,wet=0)|h
     if h["length"]<0 or count and count*48>ROOM:
         from .schema import Problem
         raise Problem("who.hair",f"Give positive lengths and stay within {ROOM//48} hairs, for example {{length:30,curl:.6}}")
@@ -923,7 +923,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,fringed,back,body=None):
     look[:,5] = finish
     f = Figure((p*.01).astype("f4"),lie.astype("f4"),look,t.ravel().astype("u4"))
     f.fall = look[:,3:4].copy()         # the distant surface needs both columns for streaks
-    f.out,f.streak = bulk.out(p).astype("f4"),across(p,o,h["part"],back)
+    f.out,f.streak = bulk.out(p).astype("f4"),across(p,o,h.get("part",h["loose_part"]),back)
     return f
 
 
