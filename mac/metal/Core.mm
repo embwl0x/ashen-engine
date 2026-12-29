@@ -77,7 +77,7 @@ struct Object {
     float place[12], turn[12], albedo[4], finish[4], data[4];
     uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear, marks;
     uint32_t glows; float upto;
-    uint32_t name, spare[1];
+    uint32_t name, wrapped;
 };
 static_assert(sizeof(Object) == 240);
 constexpr NSUInteger recordFloats = 36;
@@ -1596,7 +1596,7 @@ struct CoreRenderer {
                 o.marks = m.marks ? m.marks.gpuAddress : 0;
                 o.glows = 0; o.upto = 0;
                 o.name = names[i % count];
-                std::memset(o.spare, 0, sizeof(o.spare));
+                o.wrapped = m.detail == 9 ? uint32_t(m.count) : 0;
             }
             if (!same) changed.store(true, std::memory_order_relaxed);
         });

@@ -25,7 +25,7 @@ from ashen_core import Material
 from .cloth import LIBRARY, _linux_library
 from .once import LIES
 from .machine import memory
-from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_surface, rotate
+from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_frame, eye_surface, rotate
 from .shared import drop, trim
 from .threads import Library
 from .wire import seen
@@ -569,6 +569,7 @@ class Skin(Figure):
     def __getattr__(self, k):
         if k == "positions": v = self.placed(self.raw)
         elif k == "surface": v = self.look if self.hair else coat(self.raw, self.look, self.cut)
+        elif k == "lying" and getattr(self, "alive", 0) == 10: v = eye_frame(self.surface, self.corners, self.normals)
         elif k == "bind" and "tie" in self.__dict__: v = self.tie(slice(None))
         else: raise AttributeError(k)
         v.setflags(write=False); self.__dict__[k] = v; return v
@@ -593,6 +594,7 @@ class Skin(Figure):
         out = Figure(*q[:4]); out.own = q[4]
         for a in q: a.setflags(write=False)
         if "alive" in self.__dict__: out.alive = self.alive
+        if getattr(out, "alive", 0) == 10: out.lying = eye_frame(out.surface, out.corners, out.normals)
         return out
 
 
