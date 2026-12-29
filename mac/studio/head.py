@@ -629,7 +629,7 @@ def marks(p):
     return out
 
 
-def join(top,bottom):
+def join(top,bottom,finish=None):
     """Keep the two neck rings in winding order. Walk around both, advancing the nearer end."""
     sides,loops = [],[]
     for (p,n,s,t),sign,z in ((top,1,143.5),(bottom,-1,141)):
@@ -649,7 +649,8 @@ def join(top,bottom):
         sides.append((p[ids],n[ids],s[ids],t.reshape(-1,3)))
     p,n,s = (np.vstack(pair) for pair in list(zip(*sides))[:3])
     # Never interpolate between two packed complexion seeds on a triangle.
-    s[:,3:5] += 4*(np.floor(s[0,3:5]/4)-np.floor(s[:,3:5]/4))
+    if finish is None: s[:,3:5] += 4*(np.floor(s[0,3:5]/4)-np.floor(s[:,3:5]/4))
+    else: s[:len(sides[0][0])] = finish
     offset = len(sides[0][0])
     a,b = loops[0],loops[1][::-1]+offset
     b = np.roll(b,-np.linalg.norm(p[b]-p[a[0]],axis=1).argmin())
@@ -674,7 +675,7 @@ def join(top,bottom):
     return p,n,s,t.ravel()
 
 
-def sculpt(doc,out,body):
+def sculpt(doc,out,body,finish=None):
     from .hairwords import sculpted
     from .whole import shows
     w = dict(doc["who"],lid=.074)
@@ -711,4 +712,5 @@ def sculpt(doc,out,body):
             take = slice(None,k) if left else slice(k,None)
             put(name,((a+d[len(p):len(p)+len(a)])[take],b[take],c[take],f[f<k] if left else f[f>=k]-k))
     a,b,c,f = subset(~eye)
-    put(body,join((a,b,human.complexion(c,a,b,m),f),out[body][:4]))
+    if finish is None: c = human.complexion(c,a,b,m)
+    put(body,join((a,b,c,f),out[body][:4],finish))

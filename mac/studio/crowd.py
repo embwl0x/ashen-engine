@@ -771,7 +771,8 @@ def imported(name,move):
                 part = f.seen(.008)
                 p,n,c = part.positions,part.normals,part.corners
                 own = part.own if part is not f else np.arange(len(p))
-            ink = f.look[own].copy()
+            ink = f.look[own]
+            if f.mixed: ink = f.mixed.inked(ink)
             if "eye" in kind: ink[:,:3] = np.where((np.linalg.norm(ink[:,3:5],axis=1)<1)[:,None],.018,.29)
             ink[:,3:] = [.74,0,0]
             for j,dot in enumerate(players.DOTS):

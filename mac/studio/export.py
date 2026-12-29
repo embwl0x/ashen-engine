@@ -69,12 +69,33 @@ def finish(s):
     return rough, np.where(k < 0, 0, metal)
 
 
+def surfaces(m, B, W, seen=None):
+    """One piece per material so even a reduced face samples only its own side of a cut."""
+    p, n, s, f = m.positions, m.normals, inked(m), m.corners
+    split = m.mixed and m.mixed.split
+    if seen is not None and seen.all(): seen = None
+    if not split and seen is None: return [(p, n, s, f, B, W)]
+    f = f.reshape(-1, 3)
+    if seen is not None: f = f[seen[f].any(1)]
+    if not len(f): return []
+    side = m.mixed.kind(m.surface[f[:, 0], 5]) if split else None
+    out = []
+    for k in np.unique(side) if split else (None,):
+        take, tri = np.unique(f[side == k] if split else f, return_inverse=True)
+        held = take >= len(p)-len(m.mixed.seam) if split and m.mixed.seam is not None else None
+        out.append((p[take], n[take], s[take], tri.ravel(), None if B is None else B[take], None if W is None else W[take], held))
+    return out
+
+
 def fewer(parts, want):
     """Surfaces as one, and about `want` triangles of it. `parts` are (positions, normals, looks, triangles, bones, weights)."""
     count = np.cumsum([0]+[len(q[0]) for q in parts]); p, n, s, B, W = (np.concatenate([np.asarray(q[k]) for q in parts]) if parts[0][k] is not None else None for k in (0, 1, 2, 4, 5)); f = np.concatenate([np.asarray(q[3]).reshape(-1, 3).astype(np.int64)+c for q, c in zip(parts, count)]); p = np.asarray(p, float)
     area = np.linalg.norm(facing(p, f), axis=1)/6; share = sum(np.bincount(f[:, k], area, len(p)) for k in range(3)); close = np.sqrt(np.maximum(share, 1e-14)); detail = 1/np.clip(close, np.median(close)*.35, np.median(close)*3); eyes = (s[:, 5] < -9.6) & (s[:, 5] > -10.5) | (s[:, 5] < -3.9) & (s[:, 5] > -4.6)
     detail[eyes] = detail.max()*3
-    return count, p, n, s, B, W, f, thin(p, f, want, weight=(detail/np.median(detail))**2) if len(f) > want else f, detail
+    held = None
+    if len(f) > want and any(len(q) > 6 and q[6] is not None for q in parts):
+        held = np.concatenate([q[6] if len(q) > 6 and q[6] is not None else np.zeros(len(q[0]), bool) for q in parts])
+    return count, p, n, s, B, W, f, thin(p, f, want, weight=(detail/np.median(detail))**2, held=held) if len(f) > want else f, detail
 
 
 def small(stage, surface, name, unlit=False, roots=None, coat=None):
@@ -84,7 +105,7 @@ def small(stage, surface, name, unlit=False, roots=None, coat=None):
     sheet = Sheet(p, g, size, detail); src, whole = sheet.source, np.arange(len(sheet.dot)); at, up = sheet.spread(whole, p[src], n[src]); up = unit(up); own = np.searchsorted(count, src[sheet.f[sheet.face][:, 0]], "right")-1; ink, shape = np.empty((len(at), 6), "f4"), np.empty((len(at), 3), "f4")
     def ask(k):
         i = np.flatnonzero(own == k); c = slice(count[k], count[k+1])
-        if len(i): ink[i], shape[i] = told(p[c], n[c], at[i], up[i], s[c], n[c]) if light else sheet.spread(i, s[src], n[src])
+        if len(i): ink[i], shape[i] = told(p[c], n[c], at[i], up[i], s[c], n[c], near=min(4, c.stop-c.start)) if light else sheet.spread(i, s[src], n[src])
     together(lambda job: job(), [lambda: sheet.near, *(partial(ask, k) for k in range(len(count)-1))])      # what lies beside every rim is found meanwhile
     if coat is not None: ink[:, :3] = told(coat[0], coat[1], at, up, coat[2])[0]
     look = (ink[:, 5] < -9.6) & (ink[:, 5] > -10.5) | (ink[:, 5] < -3.9) & (ink[:, 5] > -4.6); rough, metal = finish(ink); color = ink[:, :3].copy(); color[look] = iris(ink[look, 3:5], color[look]); q, dots = {}, {}
@@ -312,14 +333,11 @@ class Out:
         solid, hair = [], []; host = max((n for n in S.meshes if not S.doc["parts"].get(n, {}).get("grow")), key=lambda n: len(S.meshes[n].positions), default=None)
         for (n, m), (B, W) in zip(S.meshes.items(), together(lambda n: rig.held(tied[n]) if rig else (None, None), S.meshes)):
             if S.doc["parts"].get(n, {}).get("grow"): hair.append((m.positions, m.normals, m.surface, B, W, (S.meshes[host].positions, S.meshes[host].normals) if host else None))
-            else: solid.append((m.positions, m.normals, inked(m), m.corners, B, W))
+            else: solid.append((m, B, W))
         if self.asked != FULL and len(solid) > 1:
-            def left(job):
-                q, seen = job
-                if seen.all(): return q
-                p, n, s, f, B, W = q; f = np.asarray(f).reshape(-1, 3); f = f[seen[f].any(1)]; use, f = np.unique(f, return_inverse=True); return p[use], n[use], s[use], f.ravel(), B if B is None else B[use], W if W is None else W[use]
-            solid = together(left, zip(solid, outside([(*q[:2], q[3]) for q in solid])))
-            solid = [q for q in solid if len(q[3])]
+            seen = outside([(m.positions, m.normals, m.corners) for m, _, _ in solid])
+            solid = [q for group in together(lambda job: surfaces(*job), [(*part, use) for part, use in zip(solid, seen)]) for q in group]
+        else: solid = [q for part in solid for q in surfaces(*part)]
         many = sum(len(q[3])//3 for q in solid); locks = sum(len(S.meshes[n].corners)//3 for n in S.meshes if S.doc["parts"].get(n, {}).get("grow")); grown = [q for q in hair if len(q[0]) > 200000]; roots = tuple(np.concatenate([v[k] for v in [(q[0][::points(q[2])], q[2][::points(q[2]), :3]) for q in grown]]) for k in (0, 1)) if grown else None; full = self.asked == FULL; want = self.asked or WANT+(STRANDS if hair else 0); mine = FULL if full else min(locks, max(want//2, want-many)); jobs = []
         if solid: jobs.append(("", lambda own: taken(own, once(laid, solid, FULL if full else max(500, want-mine), roots), name)))
         if hair: jobs.append(("_hair", lambda own: tresses(own, hair, mine, name+"_hair")))

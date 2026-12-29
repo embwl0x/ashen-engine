@@ -200,24 +200,30 @@ def has(part, k):
     return k in part and not isinstance(part[k], dict)
 
 
-def named(doc):
-    """A sculpture whose strokes all have a name of their own. One from before parts were made of materials may be called `made`."""
-    late = {n for n, p in doc["parts"].items() if isinstance(p, dict) and isinstance(q := p.get("made"), dict) and any(v in q for v in (*VERBS, "open", "hold", "strokes"))}
-    return {**doc, "parts": {n: {"made_" if k == "made" else k: v for k, v in p.items()} if n in late else p for n, p in doc["parts"].items()}} if late else doc
+def named(doc, old=None):
+    """Before materials a stroke could be called made. Keep its place and remember its new name for edits."""
+    parts = dict(doc["parts"]); renamed = dict(doc.get("renamed", {}))
+    for n, p in parts.items():
+        if not isinstance(p, dict) or "made" not in p: continue
+        q, was = p["made"], (old or {}).get(n, {})
+        stroke = isinstance(q, dict) and any(v in q for v in (*VERBS, "open", "hold", "strokes"))
+        edit = old and n in renamed and "made" not in was
+        if not stroke and not (edit and (q is None or isinstance(q, dict) and not {"like", "piece"} & q.keys())): continue
+        name = renamed.get(n)
+        if not name:
+            name = "made_"
+            while name in p or name in was: name += "_"
+        if name in p: raise Problem(f"set.{n}", f"Use {name} alone for the stroke once called made")
+        if q is None: renamed.pop(n, None)
+        else: renamed[n] = name
+        parts[n] = {name if k == "made" else k: v for k, v in p.items()}
+    return {**doc, "parts": parts, "renamed": renamed} if renamed or "renamed" in doc else doc
 
 
 def material(where, those):
     """Say what is wrong with what a part and its strokes are made of, however deep in groups."""
     if those.get("made") is not None: validate(those["made"], MADE, where+".made")
     for k, v in [(k, v) for k, v in those.items() if isinstance(v, dict) and k != "made"]+[(f"strokes[{i}]", v) for i, v in enumerate(those["strokes"] if isinstance(those.get("strokes"), list) else ()) if isinstance(v, dict)]: material(f"{where}.{k}", v)
-
-
-def dressed(those):
-    """Whatever is made of something: parts and strokes, however deep in groups."""
-    for s in those:
-        if not isinstance(s, dict): continue
-        if "made" in s: yield s
-        yield from dressed([v for k, v in s.items() if k != "made"]); yield from dressed(s["strokes"] if isinstance(s.get("strokes"), list) else ())
 
 
 def plain(part): return PLAIN | haircut.FIELDS if part.get("grow") == "hair" else PLAIN
@@ -374,9 +380,9 @@ def shapes(parts, m):
     return full
 
 
-def clay(parts, m, fine=1.):
+def clay(parts, m, fine=1., materials=None):
     """The parts that have a shape of their own, ready to be meshed."""
-    try: return Clay(shapes(parts, m), fine)
+    try: return Clay(shapes(parts, m), fine, materials)
     except ValueError as e: raise Problem("set", str(e)) from None
 
 
@@ -397,10 +403,13 @@ def over(parts, n):
     return [host(parts, n), *(k for k, q in parts.items() if q.get("from") in ("shirt", "tank", "suit"))]
 
 
-def prints(doc, parts, m):
+def prints(doc, parts, m, materials):
     """A name for each part as it is to be made. It changes with anything the part is made from: its own strokes and settings,
     those of every part it is worn on, grows on or wraps, and so on down. Whatever is kept goes by these."""
-    full = shapes(parts, m); own = {n: json.dumps([n, p, full.get(n)], default=lambda v: np.asarray(v).tolist()) for n, p in parts.items()}
+    full = shapes(parts, m); own = {}
+    for n, p in parts.items():
+        numbers = [materials[k] for k in clay_.materials({n: p})] if materials else ()
+        own[n] = json.dumps([n, p, full.get(n), numbers], default=lambda v: np.asarray(v).tolist())
     def wraps(strokes): return [k for s in strokes for k in (*([s["of"]] if "of" in s else []), *wraps(s.get("strokes", ())))]
     def needs(n):
         p = parts[n]
@@ -455,7 +464,7 @@ def boned(doc):
     return out, human.stance(m) if person else None, human.palms(m) if person else None
 
 
-def bound(doc, made):
+def bound(doc, made, finishes):
     """Which bones move every point of every part. A part follows the bones that were found in it and what they grow
     on. One without bones goes with the part it sits on, and all that is worn or grown follows what is under it."""
     parts, m = expand(doc); bones, *_ = boned(doc); s = rig.skeleton(bones); c = clay(parts, m); own = [n for n in c.names if "/" not in n and not parts[n].get("worn") and parts[n].get("from") != "shoes"]
@@ -513,7 +522,11 @@ def bound(doc, made):
     def cover(name, below):
         """Cloth goes with what lies right under it, layer upon layer, so they never cross. Where it hangs free or
         spans a gap it evens out between the places that hold it."""
-        p, n, _, corners, _ = made[name]; piece = lumps(corners, len(p)); size = np.bincount(piece); small = (size <= .2*size.max())[piece]; cloth, hem = np.flatnonzero(~small), np.flatnonzero(small)
+        p, n, _, corners, _ = made[name]; mixed = finishes.get(name)
+        if mixed and mixed.seam is not None:
+            keep, back = mixed.joined(len(p))
+            p, n, corners = p[keep], n[keep], back[corners]
+        piece = lumps(corners, len(p)); size = np.bincount(piece); small = (size <= .2*size.max())[piece]; cloth, hem = np.flatnonzero(~small), np.flatnonzero(small)
         q, m, b = (np.concatenate([v[k] for v in below]) for k in range(3)); tree_ = cKDTree(q, balanced_tree=False); far, at_ = (np.concatenate(v) for v in zip(*together(lambda i: tree_.query(p[i], 6), batches(len(p), 5000)))); near = 1/(far+.05)**2*(np.einsum("nkj,nj->nk", m[at_], m[at_[:, 0]]) > .3); near = (near/near.sum(1, keepdims=True)).astype("f4")
         W, foot = np.zeros((len(p), s.start[-1]), "f4"), np.zeros((len(p), 3)); loose = np.maximum(.5*smooth(1.2, 7, far[:, 0]), (b["loose"][at_]*near).sum(1)); rows = np.arange(len(p))
         def held_(i):
@@ -534,7 +547,8 @@ def bound(doc, made):
         out_ = np.concatenate(together(even, batches(V.shape[1], 3)), 1)
         W[:, used], foot, high = out_[:, :-4], out_[:, -4:-1], out_[:, -1]; root = np.arange(len(p))
         if len(hem): root[hem] = cloth[cKDTree(p[cloth]).query(p[hem], workers=hands())[1]]      # a hem goes with the edge it is sewn to
-        return binding(below[0][3]).bind(p, W[root], loose=loose[root], middle=foot[root], fall=np.maximum(high-p[:, 2], 0)[root])
+        result = binding(below[0][3]).bind(p, W[root], loose=loose[root], middle=foot[root], fall=np.maximum(high-p[:, 2], 0)[root])
+        return result[back] if mixed and mixed.seam is not None else result
     over = {n: [k for k in under(parts[n]) if k in made and parts[k].get("from") != "shoes"] for n in made}
     for n in layers(parts, made):
         p, out_, look, corners, _ = made[n]
@@ -599,7 +613,8 @@ def flat(f): return f.positions*100, f.normals, f.surface, np.asarray(f.corners,
 @lru_cache(maxsize=2)
 def planned(text):
     """What a document says: its parts, their measures, who it is, the names they are kept by, and its clay once that is asked for."""
-    doc = json.loads(text); parts, m = expand(doc); return parts, m, doc.get("who", {}), prints(doc, parts, m), lru_cache(maxsize=None)(lambda: clay(parts, m))
+    doc = json.loads(text); parts, m = expand(doc); materials = clay_.materials(parts)
+    return parts, m, doc.get("who", {}), prints(doc, parts, m, materials), lru_cache(maxsize=None)(lambda: clay(parts, m, materials=materials)), materials
 
 
 def coiffed(p):
@@ -617,13 +632,13 @@ def part(text, n, sheets=()):
     try: q = shaped(text, n, sheets)
     except Problem: raise
     except ValueError as e: raise Problem(f"set.{n}", str(e)) from None
-    parts, _, _, called, _ = planned(text)
+    parts, _, _, called, _, _ = planned(text)
     if not cloths(parts, n): keep(held(called[n]), dict(zip("pqsic", q)))
     return q
 
 
 def shaped(text, n, sheets):
-    parts, m, who, _, whole = planned(text); p = parts[n]; o = np.array([0, 0, human.EYES]); roots = {k: v for k, v in who.get("hair", {}).items() if k in ("hairline", "recession")}
+    parts, m, who, _, whole, _ = planned(text); p = parts[n]; o = np.array([0, 0, human.EYES]); roots = {k: v for k, v in who.get("hair", {}).items() if k in ("hairline", "recession")}
     if "eye" in p:
         at = np.array(p["eye"], float); ink = np.asarray(Clay.tint(p.get("color", "#5a7078")), float); sides = (1, -1) if p.get("mirror") and abs(at[0]) > 1e-6 else (1,); balls = [eyeball(at*[k, 1, 1], p.get("size", 1.24), p.get("iris", p.get("size", 1.24)*.484), ink, np.array(p.get("gaze", (0, 0)))*[k, 1]) for k in sides]
         step = len(balls[0][0]); q = (*(np.concatenate([b[k] for b in balls]) for k in range(3)), np.concatenate([b[3]+step*k for k, b in enumerate(balls)]))
@@ -656,7 +671,7 @@ def shaped(text, n, sheets):
 @reads
 @lru_cache(maxsize=6)
 def _build(text, seen=()):
-    doc = json.loads(text); parts, m, who, called, whole = planned(text); out = {}; new = []
+    doc = json.loads(text); parts, m, who, called, whole, materials = planned(text); out = {}; new = []
     names = [n for n in layers(parts, parts) if not who or "eye" not in parts[n] and parts[n].get("grow") not in ("lashes", "brows", "hair")]
     for n in names:
         try: out[n] = sound(kept := held(called[n]), tuple(fetch(kept/f"{k}.npy") for k in "pqsic"))
@@ -671,10 +686,16 @@ def _build(text, seen=()):
         if below := [before[k][:2] for k in cloths(parts, n) if k in before]: out[n] = settled(out[n], below, parts[n].get("gap", .3)); keep(held(called[n]), dict(zip("pqsic", out[n])))
     out = {n: out[n] for n in names}
     if who:
-        body = person(doc); head.sculpt(doc,out,body)
-        if "made" in parts[body]: q = out[body]; out[body] = (*q[:2], np.broadcast_to(whole().bases[body], q[2].shape).astype("f4"), *q[3:])
-    out = {n: clay_.seamed(q) for n, q in out.items()}                   # here, before anything counts its points
-    key = hashlib.sha1(json.dumps([list(called.values()), doc.get("measures"), doc.get("bones"), doc.get("match") if who else None, CODE]).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
+        body = person(doc); head.sculpt(doc, out, body, whole().bases[body] if "made" in parts[body] else None)
+    finishes = {}
+    if materials:
+        for n, q in out.items():
+            s, mixed = clay_.made(q[2], materials)
+            if mixed:
+                finishes[n] = mixed
+                q = (*q[:2], s, *q[3:])
+                out[n] = clay_.seamed(q, mixed) if mixed.split else q
+    key = hashlib.sha1(json.dumps([list(called.values()), doc.get("measures"), doc.get("bones"), doc.get("match") if who else None, CODE]).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key, finishes) or Sculpture(doc, out, key, finishes); done.key = key; return done
 
 
 def along(bone, move):
@@ -685,7 +706,8 @@ def along(bone, move):
 class Sculpture:
     """Finished meshes in metres, standing on the floor."""
 
-    def __init__(self, doc, made, key="", known=()):
+    def __init__(self, doc, made, key, finishes, known=()):
+        self.finishes = finishes
         self.doc, self.made, self.known, m = doc, made, known, human.settled({**human.MEASURES, **doc.get("measures", {})}); shape, self.views, self.misses = matched(doc, made, m); self.shape = shape; made = tinted(doc, made, shape, self.views, known) if shape else made; self.push = match_.Mover(shape, sent(doc, made, m, shape, self.views), pushes(doc))      # bones are tied to the shape as it was before the pushes
         bones, stance, palms = boned(doc)
         if self.push:
@@ -714,8 +736,7 @@ class Sculpture:
                 q = (q[0], q[1].astype("f4"), *q[2:]); keep(kept, dict(p=q[0], n=q[1])); return q
             made = {n: final(n, q) for n, q in made.items()}
         ends = {n: (q[0].min(0), q[0].max(0)) for n, q in made.items()}; low, high = min(float(a[2]) for a, _ in ends.values()), max(float(b[2]) for _, b in ends.values()); self.low, self.height = low, (high-low)*.01; lift = np.array([0, 0, 0 if doc.get("floats") else -low], "f4")
-        for s in dressed(doc["parts"].values()): clay_.known(s["made"])      # what is read back brings numbers whose words are here
-        self.meshes = {n: Skin(p, q, s, i, cut, lift, bool(doc["parts"].get(n, {}).get("grow")), ends[n]) for n, (p, q, s, i, cut) in made.items()}; self.box = np.array([np.min([f.ends[0] for f in self.meshes.values()], 0), np.max([f.ends[1] for f in self.meshes.values()], 0)])*100-lift
+        self.meshes = {n: Skin(p, q, s, i, cut, lift, bool(doc["parts"].get(n, {}).get("grow")), ends[n], finishes.get(n, False)) for n, (p, q, s, i, cut) in made.items()}; self.box = np.array([np.min([f.ends[0] for f in self.meshes.values()], 0), np.max([f.ends[1] for f in self.meshes.values()], 0)])*100-lift
         self.triangles = sum(len(f.corners)//3 for f in self.meshes.values()); self.main = max((n for n in made if not doc["parts"].get(n, {}).get("grow")), key=lambda n: float(np.prod(ends[n][1]-ends[n][0])))
         self.lift, self.bones, self.last = float(lift[2]), None, (None, None)
         self.living = float(any(q.get("as") == "head" for q in bones.values()))
@@ -730,7 +751,7 @@ class Sculpture:
             if all(b.dtype == BIND and b.shape == (len(q[0]),) and b["bone"].max(initial=0) < count for b, q in zip(got.values(), self.made.values())): return got
             drop(kept)
         except (OSError, ValueError, EOFError): pass
-        got = bound(self.doc, self.made); keep(kept, got); return got
+        got = bound(self.doc, self.made, self.finishes); keep(kept, got); return got
 
     def hung(self):
         """Tell every part which bones move its points, and find the few points that show how far it reaches."""
@@ -779,13 +800,13 @@ class Sculpture:
         """The skin as the pictures shaped it, without hair, clothes or pushes: what a match is judged on."""
         if not hasattr(self, "bald"):
             doc = {k: v for k, v in self.doc.items() if k not in ("shift", "push", "pose", "proportions", "flesh")}; keep_ = {n: q for n, q in self.made.items() if n == main(doc, self.made) or "eye" in doc["parts"].get(n, {}) or doc["parts"].get(n, {}).get("grow") in ("brows", "lashes") or doc["parts"].get(n, {}).get("from") == "teeth" or n == "glasses" or not person(doc) and not doc["parts"].get(n, {}).get("grow")}
-            self.bald = Sculpture(doc, keep_, "", self.known).still()
+            self.bald = Sculpture(doc, keep_, "", self.finishes, self.known).still()
         return self.bald
 
     @property
     def seen(self):
         """All of it as the pictures shaped it: what is laid beside a picture."""
-        if not hasattr(self, "whole"): self.whole = Sculpture({k: v for k, v in self.doc.items() if k not in ("shift", "push", "pose", "proportions", "flesh")}, self.made, "", self.known).still()
+        if not hasattr(self, "whole"): self.whole = Sculpture({k: v for k, v in self.doc.items() if k not in ("shift", "push", "pose", "proportions", "flesh")}, self.made, "", self.finishes, self.known).still()
         return self.whole
 
     def still(self):
@@ -1085,11 +1106,14 @@ def merge(doc, change):
             if not isinstance(q, dict): raise Problem("set.measures", "Give an object such as {\"jaw\": 0.9}")
             doc["measures"] = {k: v for k, v in {**doc.get("measures", {}), **q}.items() if v is not None}; continue
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", n): raise Problem("set", f"Name parts with small letters, numbers, - and _, not {n!r}")
-        if q is None: doc["parts"].pop(n, None); continue
+        if q is None: doc["parts"].pop(n, None); doc.get("renamed", {}).pop(n, None); continue
         if n == "hair" and n not in doc["parts"] and person(doc): doc["parts"][n] = {"grow": "hair", "on": person(doc), "color": PERSON["parts"]["hair"]["color"]}      # somebody bald
         if isinstance(q, (str, int, float)) and doc["parts"].get(n, {}).get("grow") == "hair": q = {"like": q}
         if not isinstance(q, dict): raise Problem(f"set.{n}", "A part is an object of settings and named strokes")
-        q = named({"parts": {n: q}})["parts"][n]; material(f"set.{n}", q); looks = [q, *(s for s in q.values() if isinstance(s, dict))]
+        edit = named({"parts": {n: q}, "renamed": doc.get("renamed", {})}, doc["parts"])
+        if edit["renamed"]: doc["renamed"] = edit["renamed"]
+        else: doc.pop("renamed", None)
+        q = edit["parts"][n]; material(f"set.{n}", q); looks = [q, *(s for s in q.values() if isinstance(s, dict))]
         for s in looks:                                                  # and of every stroke, however deep in groups
             looks += [k for k in s.get("strokes") or () if isinstance(k, dict)] if isinstance(s.get("strokes"), list) else []
             if s.get("look") is not None and s["look"] not in SKINS: raise Problem(f"set.{n}.look", f"look is {', '.join(SKINS)}, not {json.dumps(s['look'])}. Nothing sculpted is see-through: set glass in the scene as an object of its own, with a material that has transmission")
@@ -1103,7 +1127,9 @@ def merge(doc, change):
             for a, b in (("look", "made"), ("made", "look")):
                 if new.get(a) is not None and b not in new: old.pop(b, None)
         for k, v in q.items():
-            if v is None: part.pop(k, None)
+            if v is None:
+                part.pop(k, None)
+                if doc.get("renamed", {}).get(n) == k: doc["renamed"].pop(n)
             elif isinstance(v, dict) and k not in plain(part | q): part[k] = {a: b for a, b in {**(part.get(k) or {}), **v}.items() if b is not None}; touched.append((n, k))
             else: part[k] = v
     if not doc["parts"]: raise Problem("set", "That removes every part. Keep one")

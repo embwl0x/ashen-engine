@@ -21,7 +21,8 @@ from weakref import finalize, ref
 import numpy as np
 
 from studio import crew
-from studio.flatten import mirror, motion_ids, packed_optics, same_particles
+from studio.matter import mirrors
+from studio.flatten import finishes, mirror, motion_ids, packed_optics, same_particles
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
@@ -186,12 +187,13 @@ def _flashes(a, b):
     return any(len(x) != len(y) or far(x, y) for x, y in zip(a[0], b[0])) or any(len(x) == len(y) and far(x, y) for x, y in zip(a[1], b[1]))
 
 
-def _rays(item):
+def _rays(item, mixed=None):
     """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet, bit 3 for
     light, and the next two for a material that mirrors."""
-    made = getattr(getattr(item, "material", None), "matter", 0)
-    if made: from studio.matter import mirrors
-    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*(mirrors(item.material) if made else 0)
+    mat = getattr(item, "material", None)
+    if mixed is None: mixed = finishes(item.mesh)
+    flags = mirrors(mat, mixed) if mixed or getattr(mat, "matter", 0) else 0
+    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*flags
 
 
 def _wear(renderer, handle, worn, turned, seen=None):
@@ -834,14 +836,18 @@ class Renderer:
         count = len(items)
         uploads = [self._mesh(item.mesh, getattr(item, "marks", None)) for item in items]
         handles[:] = [u.handle for u in uploads]
-        casts[:] = [_rays(item) for item in items]
         turns = np.asarray([item.transform for item in items], float)
         places = np.asarray([item.position for item in items], float)
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
         from studio.flatten import holds
-        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item), getattr(getattr(item.mesh, "rest", item.mesh), "mixed", False)) for item in items], "f4")
+        rows = []
+        for i, item in enumerate(items):
+            mixed = finishes(item.mesh)
+            casts[i] = _rays(item, mixed)
+            rows.append(_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item), bool(mixed)))
+        finish = np.array(rows, "f4")
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]

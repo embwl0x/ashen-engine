@@ -124,19 +124,57 @@ def _dyed(out, code, some):
     return out
 
 
+class Finishes:
+    """The recipes in one surface and the points shared by the two sides of their cuts."""
+    seam = None
+
+    @staticmethod
+    def kind(code): return np.where(code >= 32, code, 0)
+
+    def __init__(self, surface):
+        from .matter import recipes, reflected
+        code = surface[:, 5]
+        self.split = bool(np.any(code != code[0]))
+        self.rows, self.mirrors = {}, 0
+        for k in np.unique(self.kind(code)) if self.split else (code[0],):
+            use = slice(None) if not self.split else code == k if k else code < 32
+            rough, metal = surface[use, 3], surface[use, 4]
+            if k:
+                _, r, m = self.rows[k] = _mean_finish(recipes[int(k)-32][0])
+            else: r, m = .55, 0.
+            least = rough.min() if m > .3 else rough.min(where=metal > .3, initial=np.inf)
+            self.mirrors |= reflected(least+r-.55)
+
+    def inked(self, surface):
+        out = np.array(surface, "f4")
+        for k, (tint, rough, metal) in self.rows.items():
+            use = surface[:, 5] == k if self.split else slice(None)
+            out[use, :3] *= tint
+            out[use, 3] = np.clip(out[use, 3]+rough-.55, .05, 1)
+            out[use, 4] = np.maximum(out[use, 4], metal)
+            out[use, 5] = 0
+        return out
+
+    def joined(self, count):
+        """One geometric point for each set of copies, in the original order."""
+        first = count-len(self.seam)
+        same, back = np.unique(self.seam, return_inverse=True)
+        return np.r_[np.arange(first), same], np.r_[np.arange(first), first+back]
+
+
+def finishes(mesh):
+    return getattr(getattr(mesh, "rest", mesh), "mixed", False)
+
+
 def inked(mesh):
     """Colours and finish of a mesh. What parts and strokes of a sculpture are made of is there in its mean colour."""
-    if not getattr(getattr(mesh, "rest", mesh), "mixed", False):
-        return mesh.surface
-    return inks(mesh.surface)
+    mixed = finishes(mesh)
+    return mixed.inked(mesh.surface) if mixed else mesh.surface
 
 
 def inks(surface):
-    """The same for the rows of its points alone."""
-    out = np.array(surface, "f4")
-    code = out[:, 5].copy()
-    out[code >= 32, 5] = 0
-    return _dyed(out, code, code >= 32)
+    """The same for rows away from their mesh."""
+    return Finishes(surface).inked(surface) if len(surface) and surface[:, 5].max() >= 32 else surface
 
 
 def plain_finish(mat):
