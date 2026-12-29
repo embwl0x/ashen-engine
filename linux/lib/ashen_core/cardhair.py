@@ -13,8 +13,9 @@ import moderngl
 import numpy as np
 
 SOURCE = Path(__file__).with_name("hair.glsl")
-REST = np.dtype([("point", "f4", 3), ("open", "f4"), ("normal", "f4", 3), ("pad", "f4"), ("bind", "u4", 9),
-                 ("surface", "f4", 6), ("still", "f4", 3), ("spare", "f4", 2)])     # Rest in hair.glsl
+# Moving and Look in hair.glsl. Shapes and folds give a part new points; the rest of each row stays on the card.
+MOVING = np.dtype([("point", "f4", 3), ("open", "f4"), ("normal", "f4", 3), ("pad", "f4")])
+LOOK = np.dtype([("bind", "u4", 9), ("surface", "f4", 6), ("still", "f4", 3), ("spare", "f4", 2)])
 PIECE = 1 << 20          # rows that one dispatch takes, fewer where the card allows only smaller blocks
 KEPT = 2 << 30           # bytes of rows and points at rest that stay on the card
 FACES = 2_000_000        # points from which a part with faces is worth bending on the card; small ones cost little here
@@ -31,6 +32,7 @@ def wanted():
 def proxy(mesh):
     """A posed mesh of hair that stays at rest on this side. The card bends it while the rows are laid out."""
     rest = mesh.rest
+    rest.positions, rest.normals        # a shaped part makes them on first use: on itself, so that every pose shares them
     out = copy(rest)
     out.still = getattr(rest, "still", rest.positions)
     out.card = rest, np.ascontiguousarray(mesh.bones, "f4"), mesh.bind
@@ -79,15 +81,15 @@ class CardHair:
         self.program = ctx.compute_shader(source)
         self.bend, self.rows = (build("BEND_POINTS"), build("FACE_ROWS")) if self.faces else (None, None)
         self.limit = ctx.info.get("GL_MAX_SHADER_STORAGE_BLOCK_SIZE", 16 << 20)      # what OpenGL 4.3 guarantees
-        self.piece = max(64, min(PIECE, self.limit//REST.itemsize//64*64))
-        self.rest, self.held, self.pool = {}, 0, {}
+        self.piece = max(64, min(PIECE, self.limit//LOOK.itemsize//64*64))
+        self.rest, self.held, self.pool, self.prints, self.slots = {}, 0, {}, {}, {}
         self.ends = ctx.buffer(ENDS.tobytes())
         self.token = 0
 
     def holds(self, rest):
         """Whether the points of a part with faces and what meets where fit into blocks of this card."""
         points, corners = len(rest.positions), len(rest.corners)
-        return max(points*REST.itemsize, (2*corners+points+1+max(points, corners))*4) <= self.limit
+        return max(points*LOOK.itemsize, (2*corners+points+1+max(points, corners))*4) <= self.limit
 
     def release(self):
         for _, buffers, _, _ in self.rest.values():
@@ -95,7 +97,7 @@ class CardHair:
                 buffer.release()
         for buffer in self.pool.values():
             buffer.release()
-        self.rest, self.pool, self.held = {}, {}, 0
+        self.rest, self.pool, self.held, self.prints, self.slots = {}, {}, 0, {}, {}
         self.ends.release()
         for program in (self.program, self.bend, self.rows):
             if program:
@@ -109,41 +111,80 @@ class CardHair:
             buffer = self.pool[name] = self.ctx.buffer(reserve=size)
         return buffer
 
-    def _kept(self, make, parts, *numbers):
-        """What `make` uploads of some arrays. It stays on the card as long as the same arrays and numbers come. Holding
-        the arrays keeps another from taking their place in memory, so who is who is enough to tell them apart."""
-        key = make.__name__, *map(id, parts), *numbers
+    def _kept(self, make, parts, *numbers, told=None, slot=None):
+        """What `make` uploads of some arrays. It stays on the card as long as the same arrays and numbers come, or with
+        `told` the same contents it names. Holding the arrays keeps another from taking their place in memory, so who is
+        who is enough to tell them apart. Of what comes to one `slot`, the points of one part, only the two newest stay."""
+        key = make.__name__, *(map(id, parts) if told is None else told), *numbers
         if (found := self.rest.pop(key, None)) is None:
             content, buffers = make(*parts, *numbers)
             size = sum(buffer.size for buffer in buffers)
             found = content, buffers, size, parts
             self.held += size
         self.rest[key] = found                          # the newest last
+        if slot is not None:
+            newest = self.slots.setdefault(slot, [])
+            if key in newest:
+                newest.remove(key)
+            newest.append(key)
         return found[0]
 
-    def _points(self, positions, normals, bind, surface, still, at, share):
-        """The rows at rest of the points `at`, open as `share` says or else all the way."""
-        positions, normals, still = (np.asarray(a, "f4") for a in (positions, normals, still))
-        surface = np.ascontiguousarray(surface, "f4").reshape(len(positions), 6)
-        bound = np.ascontiguousarray(bind).view("u4").reshape(len(positions), 9)
-        rows = np.zeros(len(positions[at]), REST)
-        rows["point"], rows["normal"], rows["bind"] = positions[at], normals[at], bound[at]
-        rows["surface"], rows["still"] = surface[at], still[at]
-        rows["open"] = 1 if share is None else np.asarray(share, "f4")[at]
+    def _print(self, array):
+        """What an array holds. It is worked out once for each array, so a shape that makes the same bytes anew each time
+        costs a reading of them and no upload."""
+        from studio.clay import _at, _native
+        found = self.prints.pop(id(array), None)
+        if found is None:
+            library = _native()
+            library.ashen_print.restype = ct.c_uint64
+            data = np.ascontiguousarray(array)
+            found = array, (data.nbytes, library.ashen_print(_at(data), ct.c_int64(data.nbytes)))
+        self.prints[id(array)] = found
+        while len(self.prints) > 64:
+            del self.prints[next(iter(self.prints))]
+        return found[1]
+
+    @staticmethod
+    def _moving(positions, normals, at, share):
+        """The points and normals of the rows `at`, open as `share` says or else all the way."""
+        rows = np.empty((len(positions) if at is None else len(at), 8), "f4")
+        pick = (lambda a: a) if at is None else (lambda a: a.take(at, axis=0))
+        rows[:, 0:3], rows[:, 4:7], rows[:, 7] = pick(np.asarray(positions, "f4")), pick(np.asarray(normals, "f4")), 0
+        rows[:, 3] = 1 if share is None else pick(np.asarray(share, "f4"))
         return rows
 
-    def _hair(self, positions, normals, bind, surface, still, corners, first, share):
-        """The rows of hair at rest, in pieces on the card."""
-        points = corners if first is None else np.asarray(corners)[first]
+    @staticmethod
+    def _look(bind, surface, still, at):
+        """What the rows `at` keep while the points move."""
+        points = len(still)
+        surface = np.ascontiguousarray(surface, "f4").reshape(points, 6)
+        bound = np.ascontiguousarray(bind).view("u4").reshape(points, 9)
+        pick = (lambda a: a) if at is None else (lambda a: a.take(at, axis=0))
+        rows = np.zeros(points if at is None else len(at), LOOK)
+        rows["bind"], rows["surface"], rows["still"] = pick(bound), pick(surface), pick(np.asarray(still, "f4"))
+        return rows
+
+    def _pieces(self, rows_of, corners, first):
+        """What `rows_of` gives for the point of each row, in pieces on the card."""
+        points = np.asarray(corners) if first is None else np.asarray(corners)[first]
         pieces = []
         for a in range(0, len(points), self.piece):
             k = points[a:a+self.piece]
-            pieces.append((len(k), self.ctx.buffer(self._points(positions, normals, bind, surface, still, k, share).tobytes())))
+            pieces.append((len(k), self.ctx.buffer(rows_of(k))))
         return pieces, [buffer for _, buffer in pieces]
 
-    def _whole(self, positions, normals, bind, surface, still, share):
-        """The points of a part with faces at rest."""
-        buffer = self.ctx.buffer(self._points(positions, normals, bind, surface, still, slice(None), share).tobytes())
+    def _hair_moving(self, positions, normals, share, corners, first):
+        return self._pieces(lambda k: self._moving(positions, normals, k, share), corners, first)
+
+    def _hair_look(self, bind, surface, still, corners, first):
+        return self._pieces(lambda k: self._look(bind, surface, still, k), corners, first)
+
+    def _whole_moving(self, positions, normals, share):
+        buffer = self.ctx.buffer(self._moving(positions, normals, None, share))
+        return buffer, [buffer]
+
+    def _whole_look(self, bind, surface, still):
+        buffer = self.ctx.buffer(self._look(bind, surface, still, None))
         return buffer, [buffer]
 
     def _meeting(self, corners, first, points):
@@ -164,12 +205,18 @@ class CardHair:
             offset += part.nbytes
         return (topology, offsets), [topology]
 
-    def _forget(self, used):
-        while self.held > KEPT and len(self.rest) > used:
-            _, buffers, size, _ = self.rest.pop(next(iter(self.rest)))
-            self.held -= size
-            for buffer in buffers:
+    def _drop(self, key):
+        if found := self.rest.pop(key, None):
+            self.held -= found[2]
+            for buffer in found[1]:
                 buffer.release()
+
+    def _forget(self, used):
+        for newest in self.slots.values():              # shapes of earlier film frames
+            while len(newest) > 2:
+                self._drop(newest.pop(0))
+        while self.held > KEPT and len(self.rest) > used:
+            self._drop(next(iter(self.rest)))
 
     def _set(self, program, job, wide):
         """The uniforms of a program that writes rows."""
@@ -188,11 +235,15 @@ class CardHair:
             mesh, first, share = job["mesh"], job["first"], job["share"]
             hair = getattr(mesh, "alive", 0) == 11
             points = len(mesh.positions)
-            look = mesh.positions, mesh.normals, job["bind"], mesh.surface, mesh.still
+            moving = mesh.positions, mesh.normals, share
+            look = job["bind"], mesh.surface, mesh.still
+            told = tuple(map(self._print, look))
             if hair:
-                content = self._kept(self._hair, (*look, mesh.corners, first, share))
+                content = self._kept(self._hair_moving, (*moving, mesh.corners, first), slot=(id(mesh.corners), id(first)))
+                looks = self._kept(self._hair_look, (*look, mesh.corners, first), told=(*told, id(mesh.corners), id(first)))
             else:
-                rest = self._kept(self._whole, (*look, share))
+                rest = self._kept(self._whole_moving, moving, slot=(id(mesh.corners), points))
+                looks = self._kept(self._whole_look, look, told=told)
                 topology, offsets = self._kept(self._meeting, (mesh.corners, first), points)
             bones = self._buffer(("bones", j), job["bones"].nbytes)
             bones.write(job["bones"])
@@ -209,6 +260,7 @@ class CardHair:
             else:
                 bent = self._buffer(("bent", j), points*24)
                 rest.bind_to_storage_buffer(0)
+                looks.bind_to_storage_buffer(7)
                 bent.bind_to_storage_buffer(5)
                 self.bend["bone_count"].value = len(job["bones"])
                 for base in range(0, points, self.piece):
@@ -226,6 +278,7 @@ class CardHair:
                 rows, still = self._buffer(("rows", j, i), n*wide*4), self._buffer(("still", j, i), n*16)
                 if hair:
                     content[i][1].bind_to_storage_buffer(0)
+                    looks[i][1].bind_to_storage_buffer(7)
                 else:
                     program["base"].value = a
                 rows.bind_to_storage_buffer(2)
@@ -244,7 +297,7 @@ class CardHair:
             keys = np.frombuffer(ends.read(), "i4")
             keys = np.where(keys < 0, keys ^ 0x7fffffff, keys).astype("i4")
             out.append(keys.view("f4").reshape(2, 3).copy())
-        self._forget(2*len(jobs))               # at most two for each job of this pose
+        self._forget(3*len(jobs))               # at most three for each job of this pose
         return out
 
     def put(self, jobs, wide, vertices, still):
