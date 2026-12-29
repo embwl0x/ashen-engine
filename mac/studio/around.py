@@ -1235,7 +1235,7 @@ class Solid:
         mid = np.mean([[np.interp(-Z, -l.joints[:, 2], l.joints[:, i]) for i in (0, 1)] for l in legs], 0).T; xy = mid[:, None, None]+to[None, :, None]*far[None, None, :, None]; at = np.concatenate((xy, np.broadcast_to(Z[:, None, None, None], (*xy.shape[:3], 1))), 3).reshape(-1, 3); on, all_ = (np.concatenate(together(lambda i: f(at[i]) < 0, batches(len(at), 400000))).reshape(xy.shape[:3]) for f in (hang, self))
         some = on.any(2); R = np.where(some, far[len(far)-1-on[..., ::-1].argmax(2)], np.nan); rows = np.flatnonzero(some.sum(1) > 40/step)
         if len(rows) < 12: return
-        round_ = some[rows][:, np.abs(np.degrees(T)) > 150].mean() > .5; K = np.zeros(R.shape); deg = np.degrees(T)      # a skirt goes all the way round, a coat ends where it stands out most at either side
+        round_ = some[rows[:len(rows)//3]][:, np.abs(np.degrees(T)) > 150].mean() > .5; K = np.zeros(R.shape); deg = np.degrees(T)      # a skirt goes all the way round, and shows it by its hem, for higher up a knee may touch it. A coat ends where it stands out most at either side
         for a in rows:
             i = np.flatnonzero(some[a]); K[a] = 1; R[a] = np.interp(deg, deg[i], R[a][i], period=360)
             if not round_: x = np.abs(R[a]*np.sin(T))*some[a]; lo, hi = (np.where(m, x, -1).argmax() for m in (T < 0, T > 0)); K[a] = (np.arange(len(T)) >= lo) & (np.arange(len(T)) <= hi)
@@ -1252,6 +1252,7 @@ class Solid:
         C = np.stack([np.interp(deg, deg[ok], C[ok, i], period=360) for i in range(3)], 1); R = np.maximum(gaussian_filter(X @ C.T, (0, 2), mode=("nearest", "wrap")), 4); out = gaussian_filter(np.where(np.arange(len(Z))[:, None] > a, whole, 0)-R, (2, 1.5), mode=("nearest", "wrap")); R += np.clip(out, -2, 2)*smooth(self.hip-8, self.hip, Z)[:, None]      # and comes out of the figure without a step
         if round_:                                                     # few pictures hold too much in front of the legs. A coat shows its front edge from both sides, at the same place
             some, tilts = np.arange(40, 165), np.arange(-15, 16, 2.5); each = [self.fringe(w, some, tilts, deg, Z, R, mid, hem, pictures, views) for w in (-1, 1)]; a_, b_ = (some[s.max(1).argmax()] for s in each); score = sum(each); best = np.unravel_index(score.argmax(), score.shape); opens = min(s.max() for s in each) > 5 and abs(a_-b_) < 8 and score[best] > 10
+            if opens: opens = all([self.parts(w, some[best[0]], tilts[best[1]], deg, Z, R, mid, hem, pictures, views) for w in (-1, 1)])      # stripes on a skirt run down it too, with the same cloth on both sides of them
             if opens: round_ = False; self.edge = (float(some[best[0]]), float(tilts[best[1]]), float(score[best]))
         else: opens = False
         self.gown = bool(round_ and hem < .1*TALL)
@@ -1301,6 +1302,13 @@ class Solid:
         size = np.exp(v.v[3]); grey = q.rgb.mean(2); grey = gaussian_filter(grey, .12*size)-gaussian_filter(grey, .5*size); grey = grey*(q.away < -3.5*size); z = np.arange(hem+1, hem+22, .25); c = np.stack([np.interp(z, Z, mid[:, i]) for i in (0, 1)], 1)
         def one(d, t): a = way*(d+t*(z-hem)/20); r = map_coordinates(R, [(z-Z[0])/.5, (a-deg[0])/(deg[1]-deg[0])], order=1, mode="nearest"); a = np.radians(a); u = q.on(v(np.c_[c+r[:, None]*np.stack((np.sin(a), np.cos(a)), 1), z])); return np.clip(map_coordinates(grey, [u[:, 1]-.5, u[:, 0]-.5], order=1), -.03, .03).mean()
         score = np.array([[one(d, t) for t in tilts] for d in some]); return gaussian_filter(maximum_filter((score-np.median(score))/max(score.std(), 1e-3), (7, 3)), (1, .5))
+
+    def parts(self, way, d, t, deg, Z, R, mid, hem, pictures, views):
+        """Whether a line down the picture from one side has something else before it than behind it, as the edge of a coat has a leg."""
+        k = max((k for k in pictures if not pictures[k].close and pictures[k].over is None), key=lambda k: -(views[k].turn[1][:2] @ [way, 0])); q, v = pictures[k], views[k]; size = np.exp(v.v[3]); z = np.arange(hem+1.5, hem+22, .25); c = np.stack([np.interp(z, Z, mid[:, i]) for i in (0, 1)], 1); soft = [gaussian_filter(q.rgb[..., i], .15*size) for i in range(3)]
+        def row(off):
+            a = way*(d+t*(z-hem)/20); r = map_coordinates(R, [(z-Z[0])/.5, (a-deg[0])/(deg[1]-deg[0])], order=1, mode="nearest"); a = np.radians(a); u = q.on(v(np.c_[c+r[:, None]*np.stack((np.sin(a), np.cos(a)), 1), z]))+[off*size, 0]; at = [u[:, 1]-.5, u[:, 0]-.5]; own = map_coordinates(q.away, at, order=1) < -.3*size; return np.stack([map_coordinates(m, at, order=1) for m in soft], 1), own
+        cols = {o: row(o) for o in np.r_[np.arange(-4, -.9, .5), np.arange(1, 4.1, .5)]}; tone = {o: np.median(c[m], 0) if m.sum() > 12 else np.full(3, np.nan) for o, (c, m) in cols.items()}; a, b = (np.nanmedian([tone[o] for o in tone if (o < 0) == s], 0) for s in (True, False)); within = np.nanmean([np.abs(tone[o]-(a if o < 0 else b)).sum() for o in tone]); return bool(np.abs(a-b).sum() > max(.10, 1.5*within))
 
     def lies(self, p, edge=False):
         """How far out the cloth lies at the height and the side of some places, and how far in from its edges."""
