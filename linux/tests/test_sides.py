@@ -207,6 +207,20 @@ class FigureFromSeveralSides(unittest.TestCase):
         self.assertLess(arm(0), -2); self.assertLess(arm(5), 0); self.assertGreater(arm(14), 0)
         slab = left([f"{n}.png" for n in SIDES], near(0, 4)); self.assertLess(slab(0), -2); self.assertGreater(slab(9), 0); self.assertGreater(slab(-9), 0)
 
+    def test_a_head_has_no_corners(self):
+        """From the front and the side alone it has, and there the face would stand beside its profile. Pictures from halfway cut them off by themselves."""
+        from studio import around, plainly
+        some = self.pictures(); front = some["front-0.png"]
+        for side in (45, -45): q = some[f"{side}.png"] = copy(front); q.side = side
+        grid = around.Grid([-14, -14, 140], [14, 14, 174], .7); box = np.maximum(np.abs(grid.at[:, :2]).max(1)-10, 0*grid.at[:, 2]-1).reshape(grid.n).astype("f4")
+        def left(names):
+            pictures = {n: some[n] for n in names}; field = SimpleNamespace(body=(grid, box.copy()), top=None); plainly.rounded(field, dict(joints={"neck_1_joint": np.array(JOINTS["neck_1"], float)}, views={n: plainly.camera(q) for n, q in pictures.items()}), pictures); return field.body[1]
+        four = left([f"{n}.png" for n in SIDES]); at = lambda *p: float(grid.sample(four, np.array([p], float))[0])
+        for x, y in ((8.5, 8.5), (-8.5, 8.5), (8.5, -8.5), (-8.5, -8.5)): self.assertGreater(at(x, y, 160), .5)
+        for x, y in ((8.5, 0), (-8.5, 0), (0, 8.5), (0, -8.5), (5, 5)): self.assertLess(at(x, y, 160), 0)
+        low = grid.at[:, 2] < 143; np.testing.assert_array_equal(four.ravel()[low], box.ravel()[low])
+        np.testing.assert_array_equal(left(some), box)
+
     def test_how_far_along_an_arm_something_lies(self):
         """A Mac asks the same of the same code, which is with that for sculptures here."""
         from studio.around import Hand
