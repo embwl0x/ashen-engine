@@ -772,7 +772,7 @@ fragment float2 coreSlope(CoreSlanted p [[stage_in]]) {
 // The share of everything around that a surface mirrors, over the whole lobe.
 // Light that meets two or more grains of a rough metal takes a little of its colour each time, and is not lost. `lost` is
 // what the first meeting does not send out. Whatever is no metal has a body that takes it up already.
-inline float3 coreAgain(float3 face, float metal, float lost) { return 1.f+face*(metal*lost/(1.f-lost)); }
+inline float3 coreAgain(float3 face, float metal, float lost) { return 1.f+saturate(face)*(metal*lost/(1.f-lost)); }
 
 inline float3 coreMirrored(float3 face, float rough, float nv, float metal=0.f) {
     float4 r = rough*float4(-1.f,-.0275f,-.572f,.022f)+float4(1.f,.0425f,1.04f,-.04f);
@@ -1099,13 +1099,19 @@ inline CoreLook coreStruck(const device CoreObject &o, uint triangle, float2 at,
 #endif
 
 // How a real surface shines: the light one lobe sends to the eye, for light of strength one.
+// How much one meeting of the lobe below loses, by its width and the slant of the eye.
+inline float coreLost(float wide, float nv) {
+    float a = sqrt(wide), k = .328f*a;
+    return wide*(2.68f-a*(3.323f-1.335f*a))*nv*(1.f+k)/(nv+k);
+}
+
 inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face, float metal=0.f) {
     float3 h = normalize(l+v);
     float nl = saturate(dot(n,l)), nv = max(abs(dot(n,v)),.002f), nh = saturate(dot(n,h));
     float d = nh*nh*(wide-1.f)+1.f;
     float seen = .5f/max(1e-5f,nl*sqrt(nv*nv*(1.f-wide)+wide)+nv*sqrt(nl*nl*(1.f-wide)+wide));
     return (face+(1.f-face)*pow(1.f-saturate(dot(v,h)),5.f))*(wide/max(1e-9f,d*d)*seen*nl)
-          *coreAgain(face,metal,.69f*smoothstep(0.f,1.f,sqrt(wide))*1.25f*nv/(nv+.25f));
+          *coreAgain(face,metal,coreLost(wide,min(nv,1.f)));
 }
 
 #if ASHEN_PAINT && ASHEN_VEIL
@@ -3932,28 +3938,43 @@ inline Grain curved(PIECES, Grain g, float4 spec, float px) {
 
 // What lies between the dots of a piece: small things, each with a place, a size and a height in real millimetres. They
 // lie in rows along the grain, and every row begins somewhere else. Where two meet the nearer one counts, so there is a
-// crease. Gives the height from -1 to 1, its slope along and across, and a shade of its own.
-inline float4 smallThing(float2 at, float2 size, float share, float lean, float edge, uint seed) {
-    float2 p = at/size;
-    float row = floor(p.y-.5f), near = 9.f, full = step(1.f,share);          // where they cover all there is no gap between two
+// crease. A hole is a bowl. Anything else rises towards one end, as flakes, fibres and leaves do. Gives the height from
+// -1 to 1, its slope along and across, and a shade of its own. Below 1, `thin` is how wide a long one is that lies its own way. That of a hole says how little light gets into it.
+inline float4 smallThing(float2 at, float2 size, float share, float lean, float thin, bool bowl, uint seed) {
+    // None is quite straight. This bend stays with the thing, whatever else of it is seen.
+    float2 p = at/size, a = p.yx*4.7f+float(seed)*.01f, b = p.yx*11.3f+float(seed)*.03f, bent = .235f*cos(a)+.226f*cos(b);
+    p += .05f*sin(a)+.02f*sin(b);
+    float row = floor(p.y-.5f), near = 9.f, full = saturate(10.f*share-9.f);  // where they cover all there is no gap between two
     float4 found = float4(0.f);
     for (int k=0;k<4;++k) {
         float line = row+float(k/2);
-        uint key = 12582917u*uint(int(line))+seed;
+        uint key = 12582917u*uint(int(line))+seed*7368787u;
         float x = p.x-stoneHash(uint4(key)).x, cell = floor(x-.5f)+float(k%2);
         float4 dice = stoneHash(uint4(key+uint(int(cell)))+uint4(11u,1319u,7927u,31337u));
+        // Where there are fewer, one shrinks to nothing. None reaches past the four that are asked.
         float there = saturate((share-.5f-dice.w)/max(1e-6f,min(.1667f,2.f*share))+.5f);
-        // None reaches past the four that are asked.
-        float reach = .4f+.42f*dice.z;
+        float reach = (thin<1.f ? 1.3f : 1.f)*(.4f+.42f*dice.z)*sqrt(max(there,1e-6f)), shear = .6f*fract(dice.x*64.f)-.3f;
         float2 to = (float2(x-cell,p.y-line)-.5f-.6f*dice.xy)/reach;
-        to += (.6f*fract(dice.x*64.f)-.3f)*to.yx;                                 // one is longer this way, one that way
+        to += shear*to.yx;                                                      // one is longer this way, one that way
+        float2 own = float2(1.f,0.f);
+        if (thin<1.f) {
+            float angle = 6.2831853f*fract(dice.x*4096.f);
+            own = float2(cos(angle),sin(angle));
+            to = float2(dot(own,to),(own.x*to.y-own.y*to.x)/thin);
+        }
         float r = dot(to,to);
         if (r<near && there>0.f && share>0.f) {
             near = r;
-            float t = saturate((1.f-r)*edge), h = 2.5f*reach*there*(lean+(1.f-abs(lean))*(2.f*fract(dice.w*64.f)-1.f));
-            found = float4(h*t*t*(3.f-2.f*t),-12.f*edge*h*t*(1.f-t)*to/(reach*size),(2.f*fract(dice.z*64.f)-1.f)*max(full,t));
+            float u = saturate(1.f-r), t = saturate(1.2f*u), h = 2.5f*reach*there*(lean+(1.f-abs(lean))*(2.f*fract(dice.w*64.f)-1.f));
+            float f = bowl ? (u<.2f ? u*u/.36f : (u-.1f)/.9f) : t*t*(3.f-2.f*t), df = bowl ? min(u/.18f,1.f/.9f) : 7.2f*t*(1.f-t);
+            float2 tip = bowl ? float2(0.f) : float2(fract(dice.y*64.f)>.5f ? .7f : -.7f,1.4f*fract(dice.y*4096.f)-.7f);
+            float up = 1.f+dot(tip,to);
+            float2 g = h*(f*tip-2.f*df*up*to);
+            if (thin<1.f) g = float2(own.x*g.x-own.y*g.y/thin,own.y*g.x+own.x*g.y/thin);
+            found = float4(h*f*up,(g+shear*g.yx)/reach,bowl ? -there*saturate(3.f*u) : (2.f*fract(dice.z*64.f)-1.f)*there*max(full,t));
         }
     }
+    found.yz = (found.yz+found.zy*bent.yx)/size;
     return found;
 }
 // All of them: what a recipe states in the first two bands, and four that carry on what the piece itself is like. A band
@@ -3963,33 +3984,34 @@ WHOLE Fine finer(float4 said, float4 like, float4 kind, float2 uv, float2 dx, fl
     Fine sum;
     sum.tilt = float2(0.f); sum.lift = 0.f; sum.own = 0.f; sum.dark = 0.f; sum.shown = float2(0.f);
     float per = px/max(1e-12f,sqrt(max(dot(dx,dx),dot(dy,dy)))), blur = 4e-7f*length(uv);
-    // The finest first. Each pushes the coarser ones about a little, so that none has a smooth rim.
-    float2 push = float2(0.f);
     float rest = 1.f-.8f*said.z;                                                // what is stated takes the place of what is guessed
     for (int i=5;i>=0;--i) {
         bool named = i<2;
         if (named && said.z<=0.f) continue;
         float2 size = named ? said.yx*(i==0 || kind.w>0.f ? 1.f : .57f) : float2(abs(like.y),1.f)*dot_*pow(like.z,float(2-i));
+        // Long things on what has no grain lie every way.
+        const float thin = kind.w<0.f ? min(size.y/size.x,.99f) : 1.f;
         // Where the piece lies turned, so do they. The stated ones thin out one way as they come the other way.
         bool across = named ? kind.w>0.f && i==1 : turned*kind.w>.2f+.1f*float(i);
         float angle = like.w*(named ? float(i)*(1.f-kind.w) : float(i))+((like.y<0.f)!=across ? 1.570796f : 0.f);
         float2 way = float2(cos(angle),sin(angle)), side = float2(-way.y,way.x);
         float2 wide = float2(max(abs(dot(dx,way)),abs(dot(dy,way))),max(abs(dot(dx,side)),abs(dot(dy,side))))*per+blur;
-        float show = fades(1.5f*max(wide.x/size.x,wide.y/size.y));
+        float show = fades(1.5f*(thin<1.f ? max(wide.x,wide.y)/size.y : max(wide.x/size.x,wide.y/size.y)));
         if (show<=0.f) continue;
+        if (thin<1.f) size = float2(size.x);
         float share = named ? said.z*clamp(1.f+kind.y*tone,.1f,1.9f) : .99f;
         if (named && kind.w>0.f) share *= i==0 ? 1.f-smoothstep(.2f,.8f,turned) : smoothstep(.2f,.8f,turned);
-        float edge = named && said.w>0.f ? 3.f : 1.2f, lean = named ? -sign(said.w) : kind.x;
-        float2 at = uv+push*min(1.f,.2f*size.y/max(1e-9f,length(push)));
-        float4 one = smallThing(float2(dot(at,way),dot(at,side)),size,share,lean,edge,uint(i)*7368787u);
+        bool bowl = named && said.w>0.f;
+        float lean = named ? -sign(said.w) : kind.x;
+        float4 one = smallThing(float2(dot(uv,way),dot(uv,side)),size,share,lean,thin,bowl,uint(i));
         float there = min(1.f,share);
-        float high = one.x-lean*there*(edge>2.f ? .59f : .43f), power = rest*pow(.78f,float(5-i));
-        float square = lean*lean+(1.f-abs(lean))*(1.f-abs(lean))*.4f, long_ = 1.f+size.y*size.y/(size.x*size.x);
-        float height = named ? abs(said.w)*size.y/said.x : like.x*rest*pow(.85f,float(5-i))*size.y/sqrt(5.1f*square*long_);
+        float high = one.x-lean*there*(bowl ? .28f : thin<1.f ? .79f*thin : .36f), power = rest*pow(.78f,float(5-i));
+        float square = lean*lean+(1.f-abs(lean))*(1.f-abs(lean))*.4f, steep = bowl ? 3.2f : thin<1.f ? 5.75f*(thin+1.f/thin) : 6.6f, long_ = 1.f+size.y*size.y/(size.x*size.x);
+        float height = named ? abs(said.w)*(i==0 || kind.w>0.f ? 1.f : .57f) : like.x*rest*pow(.85f,float(5-i))*size.y/sqrt(steep*square*long_);
         sum.tilt += show*height*(one.y*way+one.z*side);
-        push += show*.1f*(one.y*size.x*size.y*way+one.z*size.y*size.y*side);
-        sum.shown += show*show*height*height*(edge>2.f ? 11.f : 5.1f)*square*there*(way*way/(size.x*size.x)+side*side/(size.y*size.y));
-        if (named) { sum.dark += show*kind.z*high; sum.own += show*one.w; }
+        sum.shown += show*show*height*height*steep*square*there*(way*way/(size.x*size.x)+side*side/(size.y*size.y));
+        if (bowl) sum.dark += show*kind.z*(one.w+.43f*there);
+        else if (named) sum.own += show*one.w;
         else { sum.lift += show*power*high; sum.own += show*power*one.w; }
     }
     return sum;
@@ -3998,6 +4020,8 @@ WHOLE Fine finer(float4 said, float4 like, float4 kind, float2 uv, float2 dx, fl
 inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed, Step along) {
     // Water from 0 to 1 says how much of it reaches a wall that sheds its paint by itself. Below zero nobody knows.
     // What is painted another color says by how much. Rust keeps its own under any paint, and dust is never brighter than itself.
+    // Far from the origin the numbers themselves come in steps, and nothing finer than those is there to see.
+    px = max(px,2.4e-7f*max(abs(q.x),max(abs(q.y),abs(q.z))));
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
@@ -4011,7 +4035,9 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float2 offset = float2(0.f);
     if (tile>=0.f) { unit.w = 0.f; offset = spec.y*fract(tile*float2(17.f,61.f)); }
     // The most detailed visible decade stays anchored while another comes into focus.
-    float band = spec.w*log2(max(.000001f,px*275.f/spec.y))*.30103f;
+    // The finest is a hand wide or less. What is smaller than its dots are small things of their own.
+    float least = spec.w>0.f ? min(0.f,ceil(log2(.0125f/spec.y)*.30103f)) : 0.f, finest = spec.y*pow(10.f,least);
+    float band = max(least,spec.w*log2(max(.000001f,px*275.f/spec.y))*.30103f);
     float size = spec.y*pow(10.f,floor(band));
     float blend = smoothstep(.28f,.72f,fract(band));
     if (blend==1.f) { size *= 10.f; blend = 0.f; }
@@ -4019,11 +4045,15 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     g.ink = g.grain = wider.ink = wider.grain = float4(0.f);
     g.turned = wider.turned = 0.f;
     // On a slope the piece comes from two or three sides. Like the corners of one side their squares sum to one, or it pales.
-    float even = 1.f/sqrt(max(1e-22f,dot(weight,weight)));
+    // Where two of them show the same place of it they are one picture, and just add up.
+    float3 apart_ = (q-q.yzx)*(q-q.yzx);
+    float3 twin = 2.f*weight*weight.yzx*exp(-min(float3(50.f),float3(apart_.xy,apart_.x+apart_.y)/(.0006f*size*size)));
+    float even = 1.f/sqrt(max(1e-22f,dot(weight,weight)+twin.x+twin.y+twin.z));
     float2 tilt = float2(0.f);
     float2 bumps = float2(0.f);
     float3 shade = float3(1.f);
     float2 shown = float2(0.f);
+    float dull = 0.f;
     // How far the piece is stretched. It begins to run out when two dots of the picture share one of its own.
     float close = 1.f-smoothstep(.15f,.45f,px*256.f/(size*pow(10.f,blend)));
 #ifdef __METAL_VERSION__
@@ -4122,14 +4152,15 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
             float2 slant = b.grain.yz*axis.x+float2(b.grain.z,-b.grain.y)*axis.y;
             tilt += part*(1.f-gap)*blend*float2(dot(slant,dx),dot(slant,dy));
         }
-        if (close>0.f) {
-            // Mortar has small things of its own.
-            int of = gap>.5f ? int(finish.x) : id;
+        // Mortar has small things of its own.
+        int of = gap>.5f ? int(finish.x) : id;
+        if (close>0.f && ROW(of,19).z>0.f) {
             float much = part*close*abs(1.f-2.f*gap);
             float2 ex = (dx*axis.x+float2(-dx.y,dx.x)*axis.y)*flip, ey = (dy*axis.x+float2(-dy.y,dy.x)*axis.y)*flip;
-            Fine f = finer(ROW(of,18),ROW(of,19),ROW(of,21),uv,ex,ey,px,ROW(of,0).y/256.f,a.turned,curved(pieces,curves,a,spec,px/size).ink.z);
+            Fine f = finer(ROW(of,18),ROW(of,19),ROW(of,21),uv,ex,ey,px,(of==id ? finest : ROW(of,0).y)/256.f,a.turned,curved(pieces,curves,a,spec,px/size).ink.z);
             bumps += much*float2(dot(f.tilt,ex),dot(f.tilt,ey));
             shade += much*(ROW(of,20).xyz*f.lift+ROW(of,20).w*f.own+f.dark);
+            dull += much*max(0.f,-f.dark);
             shown += much*much*f.shown;
         }
         a.grain.yz *= flip;
@@ -4174,8 +4205,9 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float snow = weather.z*smoothstep(.27f,.75f,up+.42f*pit);
     float salt = saturate(coat2.z*(.8f+pit+.31f*up));
     float patina = max(coat2.y,age.x*age.z);
-    float scale = 0.f, tuft = 0.f;
+    float scale = 0.f, tuft = 0.f, stands = 0.f;
     float3 cushion = float3(0.f);
+    float2 leaves = float2(0.f);
     color *= max(.08f,1.f+.76f*die*min(1.f,2.5f*dye.w)-.24f*rim-.61f*crack-.24f*max(depth,0.f));
     color *= max(float3(.2f),1.f+warm*float3(1.f,.1f,-.9f));
     color = mix(color,mortar.xyz*(.68f+.47f*field-.23f*depth),gap)*(1.f-.62f*local.z*deep)*max(float3(.12f),shade);
@@ -4200,13 +4232,28 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     color = mix(color,float3(.28f,.061f,.014f)/max(float3(.02f),dyed),rust);
     color = mix(color,sand,dust);
     if (moss>0.f) {
-        tuft = bed(q*53.f,px*53.f)+.59f*bed(q*224.f,px*224.f);
+        // Turned off the axes, or its edges run along them in steps.
+        float3 turned_ = float3(dot(q,float3(.7071f,.4082f,.5774f)),dot(q,float3(-.7071f,.4082f,.5774f)),dot(q,float3(0.f,-.8165f,.5774f)));
+        tuft = bed(turned_*53.f,px*53.f)+.59f*bed(turned_*224.f,px*224.f);
         moss *= (1.f-age.x)*smoothstep(.76f,1.07f,field+.19f*depth+.63f*gap+age.z+.48f*up+.22f*wet+.32f*tuft+1.12f*bed(q*9.f,px*9.f));
         // Moss stands on what it covers: cushions a centimetre across, dark between and yellow at their tips.
-        float4 broad = bedSlope(q*83.f,px*83.f), small = bedSlope(q*197.f,px*197.f);
+        float4 broad = bedSlope(q*83.f,px*83.f), small = bedSlope(turned_*197.f,px*197.f);
+        small.yzw = float3(dot(small.yzw,float3(.7071f,-.7071f,0.f)),.4082f*(small.y+small.z)-.8165f*small.w,.5774f*(small.y+small.z+small.w));
         float clump = broad.x+.5f*small.x;
-        cushion = (broad.yzw*(.0065f*83.f)+small.yzw*(.0065f*.5f*197.f))*moss;
         float3 green = mix(float3(.052f,.081f,.012f),float3(.115f,.14f,.021f),smoothstep(.05f,.45f,clump));
+        // Close up it is leaves as thin as threads. They lie over one another in every direction and rise to their tips.
+        float by = moss>.02f ? 1.f-smoothstep(.0002f,.0006f,px) : 0.f;
+        if (by>0.f) {
+            int plane = face.z>max(face.x,face.y) ? 2 : face.y>face.x ? 1 : 0;
+            float2 dx = plane==2 ? qx.xy : plane==1 ? qx.xz : qx.yz, dy = plane==2 ? qy.xy : plane==1 ? qy.xz : qy.yz;
+            Fine f = finer(float4(.0006f,.0019f,1.f,-.0004f),float4(.7f,4.f,2.f,1.1f),float4(.35f,0.f,0.f,-1.f),plane==2 ? q.xy : plane==1 ? q.xz : q.yz,dx,dy,px,.0009f,0.f,0.f);
+            green *= max(.15f,1.f+by*(.8f*f.lift+.35f*f.own));
+            // Where it ends single leaves reach out over the bare stone.
+            moss = saturate(moss+3.f*by*moss*(1.f-moss)*(f.lift+2.f*moss-1.f));
+            leaves = by*moss*moss*float2(dot(f.tilt,dx),dot(f.tilt,dy));
+        }
+        stands = moss*mix(1.f,moss*moss,by);
+        cushion = (broad.yzw*(.0065f*83.f)+small.yzw*(.0065f*.5f*197.f))*stands;
         color = mix(color,green*max(.12f,.91f+field+1.12f*tuft+.9f*min(clump,0.f)),moss);
     }
     color = mix(color*(1.f-.52f*wet)*(1.f-.53f*age.x*age.z),float3(.184f,.46f,.398f)*(.89f+field+.27f*depth),patina);
@@ -4216,11 +4263,11 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float rough = mortar.w+(g.grain.x-finish.y)*min(1.f,2.f*mortar.w);
     // Seen from afar their slopes are part of the shine. What shows as slope is taken out of it again, as far as it goes
     // both ways: the shine is as wide along a scratch as across it.
-    if (close>0.f) { float whole = rough*rough*rough*rough; rough = sqrt(sqrt(max(.5f*whole,whole-2.f*min(shown.x,shown.y)))); }
+    if (close>0.f) { float whole = rough*rough*rough*rough; rough = sqrt(sqrt(max(.5f*whole,whole-2.f*min(shown.x,shown.y)))); rough += dull; }
     m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
     m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
-    m.slope = (tilt*2.f*mean.w+swell+bumps)*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+along.whole*slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
+    m.slope = (tilt*2.f*mean.w+swell)*(1.f-.7f*moss)+bumps*(1.f-moss)+leaves+float2(dot(cushion,qx),dot(cushion,qy))+along.whole*slope(.0045f*stands-.009f*scale-unit.z*(.23f*rim+.07f*gap));
     return m;
 }
 inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed) {
@@ -5076,7 +5123,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     float3 here = ROW(in.recipe-32,0).z>1.f ? photograph(in.metres,in.radial) : in.metres;
-    Matter rock = strata(pieces,curves,here,span,in.recipe,base,n.z,edge,climate);
+    // A dot is as wide as it is on the thing at rest, however far that is stretched or bent now.
+    const Step along = stepOf(here);
+    Matter rock = strata(pieces,curves,here,.76f*max(length(along.x),length(along.y)),in.recipe,base,n.z,edge,climate,along);
     if (in.deposit.w>=5.f) {
         const float depth = in.deposit.w-6.f, time = view.zenithAndTime.w;
         const float3 run = streaming(p,depth,in.grainRadius,span,time,abs(dot(n,v)));

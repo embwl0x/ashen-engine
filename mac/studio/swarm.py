@@ -81,7 +81,7 @@ class Swarm:
         r[:, 24:27] = rgb
         optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
         r[:, 27] = optics if shadow else -optics-1
-        r[:, 28:32] = roughness, metallic, look.matter or grain, holds(self)
+        r[:, 28:32] = roughness, metallic, look.matter or (32 if getattr(getattr(mesh, "rest", mesh), "mixed", False) else grain), holds(self)      # 32: each place brings its own
         own = np.asarray(data, "f4")
         own = own[:, None] if own.ndim == 1 else own
         if own.ndim and (own.ndim != 2 or len(own) != n or not 1 <= own.shape[1] <= 4) or not np.isfinite(own).all():
@@ -107,8 +107,6 @@ class Swarm:
             many.records[:, 30] = look.matter
         elif getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive
-        elif getattr(getattr(one.mesh, "rest", one.mesh), "mixed", False):
-            many.records[:, 30] = 32
         # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.
         p = one.mesh.positions
         low, high = p.min(0), p.max(0)

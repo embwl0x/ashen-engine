@@ -227,7 +227,9 @@ float field(const Scene &c, const Tape &t, int group, V p, float *look) {
         case CUT:
             if (look && s.tint) { tinge(look, s.look, melt > 0 ? clamp1(.5f-.5f*(d+v)/melt) : -v > d); tinted = true; }
             d = -meet(-d, v, s.blend, turned(by)); break;
-        case KEEP: d = -meet(-d, -v, s.blend, turned(by)); break;
+        case KEEP:
+            if (look && s.tint) { tinge(look, s.look, melt > 0 ? clamp1(.5f-.5f*(d-v)/melt) : v > d); tinted = true; }
+            d = -meet(-d, -v, s.blend, turned(by)); break;
         case HOLLOW:                                                     // all there is so far keeps only a wall
             if (look && s.tint && d < -.5f*s.amount) { tinge(look, s.look, 1); tinted = true; }
             if (t.sure && d < 0) {                                       // how far the inside of the wall is at least, from what is really there and how much that overstates
@@ -248,7 +250,9 @@ float field(const Scene &c, const Tape &t, int group, V p, float *look) {
             d -= s.amount*gain*n*(1-x*x)*(1-x*x); break;
         }
         default:
-            if (look) for (float *w : {look, plain}) { float u = gain*s.amount*soft(.5f-v/s.width); if (s.look[5] >= 32 || (w[5] >= 32 && s.look[5] != w[5])) u = u > .5f; for (int k = 0; k < 6; ++k) w[k] = k < 5 ? mixf(w[k], s.look[k], u) : u > .5f && (s.look[5] <= 0 || s.look[5] >= 32) ? s.look[k] : w[k]; }
+            if (look) for (float *w : {look, plain}) { float u = gain*s.amount*soft(.5f-v/s.width);
+                if (s.tint == 3 && std::max(s.look[5], w[5]) >= 32) { for (int k = 0; k < 3; ++k) w[k] = mixf(w[k], s.look[k], clamp1(u)); continue; }      // a colour alone lies on any material and leaves it what it is
+                if (s.look[5] >= 32 || (w[5] >= 32 && s.look[5] != w[5])) u = u > .5f; for (int k = 0; k < 6; ++k) w[k] = k < 5 ? mixf(w[k], s.look[k], u) : u > .5f && (s.look[5] <= 0 || s.look[5] >= 32) ? s.look[k] : w[k]; }
         }
     }
     return d;

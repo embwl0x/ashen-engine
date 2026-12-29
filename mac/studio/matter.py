@@ -61,7 +61,7 @@ ROWS = dict(
     rock=row("bed",4,"#917e68","along",relief=2.8,range=1,cracks=.32),
     stone=row("split",.75,"#aca08a","laid",unit=[.59,.275],joint=.015,contrast=.49,stain=.57),
     earth=row("soil",1.2,"#704b31",relief=2,drinks=.25), sand=row("sand",.65,"#dcb784",relief=.45,drinks=1),
-    grass=row("litter",1.4,"#607136",drinks=1), moss=row("litter",.45,"#54602b",relief=2,drinks=1),
+    grass=row("litter",1.4,"#607136",drinks=1), moss=row("litter",.45,"#54602b",relief=2,drinks=1,cells=[.5,2],deep=-.3),
     snow=row("snow",2.5,"#ecf2fb",roughness=.79,drinks=1), ice=row("split",1.2,"#82b4cc",roughness=.16,relief=.25),
     bark=row("furrow",.58,"#694834","along",relief=4,cracks=.46,drinks=.5),
     wood=row("grain",.47,"#b37a4d","laid",unit=[2.7,.15],joint=.003,roughness=.43,mortar="#362418",drinks=.3,cells=[.12,3],dense=.3,deep=.04),
@@ -287,9 +287,13 @@ inner = set()
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 
+def seen(k):
+    """When a picture was last changed, for a piece that is one or is mixed from some."""
+    return tuple(map(seen,k)) if isinstance(k,tuple) else hangs(stamp,k) if isinstance(k,str) and Path(k).suffix else None
+
+
 def source(key):
     """The patch of a piece, or of a picture as it is now."""
-    def seen(k): return tuple(map(seen,k)) if isinstance(k,tuple) else hangs(stamp,k) if isinstance(k,str) and Path(k).suffix else None
     return once(_source,key,seen(key))
 
 
@@ -413,15 +417,19 @@ def nature(g,t):
     ink /= np.maximum(t[18,3,:3],.002)
     size = max(1e-9,h.std())
     follows = (ink*h[:,:,None]).mean((0,1))/size
-    return dict(slope=np.sqrt(xx+yy),lay=(yy-xx)/max(1e-12,xx+yy),lean=(h**3).mean()/size**3,
-                follows=follows,own=(ink-follows*h[:,:,None]/size).mean(2).std(),
+    r,green,b = t[18,3,:3]
+    own = (ink-follows*h[:,:,None]/size).mean(2).std()
+    return dict(slope=np.sqrt(xx+yy),grows=green>=.95*r and green>1.6*b and own>.1,      # green, and no two dots alike: moss, grass or leaves
+                lay=(yy-xx)/max(1e-12,xx+yy),lean=(h**3).mean()/size**3,
+                follows=follows,own=own,
                 dark=-2*np.sign(t[18,2,:3].sum())/max(1e-6,abs(t[0,41,2]-t[0,21,2])))
 
 
 def smalls(d,like,rough):
     """What goes on below the last dot of a piece. The shine says how steep it can be, since from afar it is the shine."""
+    if like["grows"] and Path(str(d["piece"])).suffix and not d["dense"]: d = d|{k:ROWS["moss"][k] for k in ("cells","dense","deep")}
     scale = d.get("scale",1)
-    dot = d["across"]*scale/256
+    dot = d["across"]*scale*(10**min(0,np.ceil(np.log10(.0125/d["across"]/scale))) if d["range"] else 1)/256     # the finest that is drawn of it
     wide,long = np.array(d["cells"])*.00125*scale       # with the gap to the next
     lay = like["lay"]
     stray = np.radians(d["stray"] if "stray" in d else 67*(1-abs(lay))**3)
@@ -429,10 +437,12 @@ def smalls(d,like,rough):
     deep = d["deep"]*.001*scale
     # What covers the face is its finish and no steeper than that. What lies here and there is as deep as it is.
     most = .24*rough*rough*wide/max(.05,d["dense"])**2
+    every = "stray" not in d and abs(lay)<.3 and long>2*wide      # where nothing runs one way, long things lie every way
+    shows = slope>0 or d["dense"]>0 or d["contrast"]>0      # polished chrome has none, and asks for none
     return [[wide,long,d["dense"],np.clip(deep,-most,most)],
-            [slope,min(16,(1+abs(lay))/max(.06,1-abs(lay)))*(1 if lay>=0 else -1),np.clip((dot/6e-5)**(1/3),1.8,5),stray],
+            [slope,min(16,(1+abs(lay))/max(.06,1-abs(lay)))*(1 if lay>=0 else -1),np.clip((dot/6e-5)**(1/3),1.8,5)*shows,stray],
             [*2.5*like["follows"]*d["contrast"],2*np.hypot(like["own"],.5*like["follows"].mean())*d["contrast"]],
-            [min(.7,abs(like["lean"])/2),abs(lay)*(1-d["dense"])*like["dark"],max(0,deep)/max(1e-9,deep+.5*wide),d["lay"]=="free" and abs(lay)>.7]]
+            [min(.7,abs(like["lean"])/2),abs(lay)*(1-d["dense"])*like["dark"],max(0,deep)/max(1e-9,deep+.5*wide),-1 if every else d["lay"]=="free" and abs(lay)>.7]]
 
 
 def palette(numbers):
@@ -441,7 +451,8 @@ def palette(numbers):
     while todo:
         i = todo.pop()
         if i in rows: continue
-        d,cover,_ = rows[i] = recipes[i]
+        d,cover,_ = recipes[i]
+        rows[i] = *recipes[i],seen(d["piece"])                           # a picture changed in its place is another piece
         if cover: todo.append(cover)
         if d["lay"] in ("laid","heap"): todo.append(list(ROWS).index(d["grout"])+1)
     return rows
@@ -463,7 +474,7 @@ def layers(rows):
     pieces,atlas,curves,likes = {},[],[],[]
     table = np.zeros((max(rows)+1,64,4),"f4")
     for i in sorted(rows):
-        d,cover,wear = rows[i]
+        d,cover,wear,_ = rows[i]
         key = d["piece"]
         if key not in pieces:
             g,t = source(key)

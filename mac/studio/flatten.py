@@ -128,7 +128,12 @@ def inked(mesh):
     """Colours and finish of a mesh. What parts and strokes of a sculpture are made of is there in its mean colour."""
     if not getattr(getattr(mesh, "rest", mesh), "mixed", False):
         return mesh.surface
-    out = np.array(mesh.surface, "f4")
+    return inks(mesh.surface)
+
+
+def inks(surface):
+    """The same for the rows of its points alone."""
+    out = np.array(surface, "f4")
     code = out[:, 5].copy()
     out[code >= 32, 5] = 0
     return _dyed(out, code, code >= 32)

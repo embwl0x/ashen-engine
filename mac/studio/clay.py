@@ -273,11 +273,12 @@ class Clay:
             if "look" in q: raise ValueError("Give look or made, not both")
             return [q.get("roughness", .55), q.get("metalness", 0.), known(q["made"])]
         if look in LOOKS: return [0, 0, LOOKS[look]]
-        return [q.get("roughness", {"matte": .75, "metal": .3, "gloss": .2}.get(look, .6)), q.get("metalness", float(look == "metal")), q.get("grain", 0.)]
+        return [q.get("roughness", {"matte": .75, "metal": .3, "gloss": .2}.get(look, .6)), q.get("metalness", float(look == "metal")), q.get("grain", 0.) if q.get("grain", 0.) < 32 else 1.]       # from 32 on it is a material
 
     def dress(self, part, s, color=None):
         """What a stroke puts on: its own colour and finish, and those of its part where it has none."""
         own = "look" in s or "made" in s; base = self.bases[part]
+        if base[5] >= 32 and s.get("look") in LOOKS: raise ValueError(f"{part} is made of something. Give what is lit as a living thing a part of its own")
         if "made" in s and base[5] < 0: raise ValueError(f"{part} is lit as a living thing. Give what is made of something else a part of its own")
         return [*(self.tint(color) if color is not None else (1, 1, 1) if "made" in s else base[:3]), *(self.finish(s) if own else base[3:])]
 
@@ -290,6 +291,7 @@ class Clay:
             row = np.zeros((), STROKE); row["mode"], row["shape"], row["group"], row["other"] = 6, SHAPES.index("plane"), self.names.index(part), -1; row["m"] = np.eye(3, 4).ravel(); row["amount"], row["detail"] = float(s[verb]), float(s[verb])/1.6/self.fine
             if {"color", "look", "made"} & set(s): row["tint"] = 1; row["look"] = self.dress(part, s, s.get("color"))
             self.rows.append(row); return
+        if "made" in s and verb in ("swell", "crease", "rough"): raise ValueError(f"{verb} moves the surface and leaves what it is made of. Paint the material on with a stroke of its own")
         mirror = s.get("mirror", False); R, at = frame(s.get("turn")), np.asarray(s.get("at", (0, 0, 0)), float); mode = VERBS[verb]
         shape = s[verb] if mode < 3 else s.get("shape") or ("limb" if "path" in s else "plate" if "outline" in s else "web" if "paths" in s else "wrap" if "of" in s else "ball" if "size" in s or "at" in s else "ball")
         if shape not in SHAPES: raise ValueError(f"No shape called {shape}. Shapes: "+", ".join(SHAPES))
@@ -381,7 +383,7 @@ class Clay:
             if not soft > 0: raise ValueError("Give soft with edge. It is how wide the edge is in cm")
             row["noise"][0] = EDGES[s["edge"]]; row["detail"] = min(row["detail"], soft/2.5/fine/self.fine)
         if {"color", "look", "made"} & set(s) or mode == 5:
-            row["tint"] = 1; row["look"] = self.dress(part, s, s.get("color", s["paint"] if mode == 5 and isinstance(s["paint"], str) else None))
+            row["tint"] = 1 if "look" in s or "made" in s else 3; row["look"] = self.dress(part, s, s.get("color", s["paint"] if mode == 5 and isinstance(s["paint"], str) else None))
         if s.get("own"): row["tint"] = 2; row["look"] = self.bases[part]
         row["start"], row["count"] = self.size, count if shape == "rail" else len(data)
         if mode == 2 and mirror:                                        # two sides that never meet would leave nothing between them, so what is in either one stays
@@ -548,7 +550,8 @@ def subdivide(p, s, t):
     a, b = u//n, u % n; tips = np.stack([np.bincount(k, p[far, c], len(u)) for c in range(3)], 1); rim = count == 1; mid = np.where(rim[:, None], (p[a]+p[b])/2, .375*(p[a]+p[b])+.25*tips/count[:, None])
     around = np.stack([np.bincount(np.r_[a, b], np.r_[p[b, c], p[a, c]], n) for c in range(3)], 1); many = np.bincount(np.r_[a, b], minlength=n)[:, None]; w = .625/np.maximum(many, 1); new = p*(1-many*w)+around*w
     ends = np.r_[a[rim], b[rim]]; other = np.r_[b[rim], a[rim]]; on = np.bincount(ends, minlength=n) > 0; line = np.stack([np.bincount(ends, p[other, c], n) for c in range(3)], 1); new[on] = .75*p[on]+.125*line[on]
-    m = k.reshape(3, -1).T+n; return np.vstack((new, mid)).astype("f4"), np.vstack((s, (s[a]+s[b])/2)), np.concatenate((np.stack((t[:, 0], m[:, 0], m[:, 2]), 1), np.stack((t[:, 1], m[:, 1], m[:, 0]), 1), np.stack((t[:, 2], m[:, 2], m[:, 1]), 1), m))
+    m = k.reshape(3, -1).T+n; half = (s[a]+s[b])/2; apart = (s[a, 5] != s[b, 5]) & (np.maximum(s[a, 5], s[b, 5]) >= 32); half[apart, :6] = s[a[apart], :6]      # between two materials there is no third
+    return np.vstack((new, mid)).astype("f4"), np.vstack((s, half)), np.concatenate((np.stack((t[:, 0], m[:, 0], m[:, 2]), 1), np.stack((t[:, 1], m[:, 1], m[:, 0]), 1), np.stack((t[:, 2], m[:, 2], m[:, 1]), 1), m))
 
 
 def told(pores=.35, lines=.25, *, oil=1., size=1., freckles=0., age=0., seed=0):
@@ -572,14 +575,39 @@ FINEST = 6e-4                                                            # metre
 
 
 def seamed(q):
-    """A part whose every triangle is of one material. Where two meet, the triangles between them get corners of their own."""
-    p, n, s, corners, cut = q
-    if not (s[:, 5] >= 32).any(): return q
-    c = np.array(corners, "u4").reshape(-1, 3); kinds = s[c, 5]; some = np.flatnonzero((kinds != kinds[:, :1]).any(1) & (kinds >= 32).any(1))
-    if not len(some): return q
-    k = kinds[some]; lead = c[some, np.where(k[:, 1] == k[:, 2], 1, 0)]; row, col = np.nonzero(k != s[lead, 5][:, None]); old = c[some[row], col]
-    _, first, new = np.unique(np.stack((old, s[lead[row], 5])), axis=1, return_index=True, return_inverse=True); c[some[row], col] = len(p)+new.ravel(); own = old[first]
-    return np.concatenate((p, p[own])), np.concatenate((n, n[own])), np.concatenate((s, s[lead[row[first]]])), c.ravel(), np.concatenate((cut, cut[own])) if len(cut) else cut
+    """A part whose every triangle is of one material. Where two meet, the triangles between them are cut along a smooth line, with
+    points of its own for either side."""
+    p, n, s, corners, cut = q; kind = np.where(s[:, 5] >= 32, s[:, 5], 0)
+    if not kind.any(): return q
+    c = np.array(corners, "u4").reshape(-1, 3).astype("i8"); k = kind[c]; some = (k != k[:, :1]).any(1)
+    if not some.any(): return q
+    t, k = c[some], k[some]; N = len(p); place = np.unique(p[t.ravel()], axis=0, return_inverse=True)[1].reshape(-1, 3)      # points on a sharp edge are there twice, and both are cut alike
+    a, b = (np.concatenate([v[:, i] for i in w]) for v, w in ((t, (0, 1, 2)), (t, (1, 2, 0)))); A, B = (np.concatenate([place[:, i] for i in w]) for w in ((0, 1, 2), (1, 2, 0))); split = kind[a] != kind[b]
+    a, b = np.where(A < B, (a, b), (b, a)); low, high = np.minimum(A, B), np.maximum(A, B); edge, first, own = np.unique(low*(int(place.max())+1)+high, return_index=True, return_inverse=True); own = own.reshape(3, -1); split = split.reshape(3, -1)
+    start, way = p[a[first]].astype(float), (p[b[first]]-p[a[first]]).astype(float); size = np.maximum((way*way).sum(1), 1e-18); at = np.full(len(edge), .5); two = split.sum(0) == 2
+    i = np.sort(np.where(split, own, -1)[:, two], 0)[1:]; many = np.bincount(i.ravel(), minlength=len(edge))      # the line crosses a triangle from one edge to another
+    for _ in range(12):
+        x = start+way*at[:, None]; near = np.stack([np.bincount(i.ravel(), x[i[::-1].ravel(), d], len(edge)) for d in range(3)], 1); go = many > 1
+        at[go] = np.clip(.5*at[go]+.5*((near[go]/many[go, None]-start[go])*way[go]).sum(1)/size[go], .12, .88)
+    P, G, L, C = [p], [n], [s], [cut]; count = N
+    def add(rows, share, look):
+        """New points between others, in the look of one of them."""
+        nonlocal count
+        mean = lambda v: (v[rows]*share[..., None]).sum(1); g = mean(n); P.append(mean(p).astype(p.dtype)); G.append((g/np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)).astype(n.dtype)); L.append(s[look])
+        if len(cut): C.append(mean(cut).astype(cut.dtype))
+        count += len(rows); return np.arange(count-len(rows), count)
+    flat = own.ravel(); on = np.flatnonzero(split.ravel()); ends = np.stack((a[on], b[on]), 1); share = np.stack((1-at[flat[on]], at[flat[on]]), 1); _, one, back = np.unique(ends, axis=0, return_index=True, return_inverse=True); back = back.ravel()
+    sides = np.stack([add(ends[one], share[one], ends[one, j]) for j in (0, 1)], 1)[back]; new = np.full((2, flat.size), -1); new[:, on] = sides.T; m = len(t)
+    def by(j, v, rows):                                                  # the new point on edge j of these triangles, on the side of their corner v
+        e = j*m+rows; return np.where(a[e] == t[rows, v], new[0, e], new[1, e])
+    out = [c[~some]]; lone = np.where(k[:, 1] == k[:, 2], 0, np.where(k[:, 0] == k[:, 2], 1, 2))
+    for v in range(3):
+        r = np.flatnonzero(two & (lone == v)); w, u = (v+1) % 3, (v+2) % 3; x, y = by(v, w, r), by(u, u, r)
+        out += [np.stack((t[r, v], by(v, v, r), by(u, v, r)), 1), np.stack((x, t[r, w], t[r, u]), 1), np.stack((x, t[r, u], y), 1)]
+    r = np.flatnonzero(~two)
+    if len(r):                                                           # three meet in the middle
+        for v in range(3): u = (v+2) % 3; mid = add(t[r], np.full((len(r), 3), 1/3), t[r, v]); x, y = by(v, v, r), by(u, v, r); out += [np.stack((t[r, v], x, mid), 1), np.stack((t[r, v], mid, y), 1)]
+    return np.concatenate(P), np.concatenate(G), np.concatenate(L), np.concatenate(out).astype("u4").ravel(), np.concatenate(C) if len(cut) else cut
 
 
 def made(s):
