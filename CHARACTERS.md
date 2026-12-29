@@ -307,7 +307,7 @@ Read `routes.hero` from validation before setting camera keys. Recheck after cha
 | `{"wait":0.6}` | Hold for 0.01 to 60 seconds, seated or standing. |
 | `{"stand":true}` | Rise from a seat before walking, turning or sitting again. |
 
-The route controls stepping. Keep `phase` and `incline` at zero and `in_place` false. `run` cannot follow a route. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
+The route controls stepping. Keep `phase` and `incline` at zero and `in_place` false. `motion="run"` runs the walks of a route. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
 
 ### Inspect a hand
 

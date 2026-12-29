@@ -13,7 +13,7 @@ from . import clay, ways
 from .crew import every, once
 from .once import lasting
 from .schema import Problem
-from . import cast as players
+from . import cast as players, moves, steps
 from .sculpt import Figure, norm, rotate
 from .swarm import Swarm
 
@@ -22,7 +22,7 @@ COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e526
            "37343a 252a36 403831 3c5269 252527 817266 262d33 434748",
            "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
            "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
-CODE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
+CODE = hashlib.sha1(b"".join(Path(m).read_bytes() for m in (__file__,moves.__file__,steps.__file__))).hexdigest()
 outside = WeakKeyDictionary()                # the people of each town
 
 
@@ -347,7 +347,10 @@ class Crowd:
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
             if style in styles:
                 w = who["dressed"]
-                frames = players.Loop(styles[style],move,paces[styles[style],move])
+                beat_,period,step = paces[styles[style],move]
+                # They step as fast as they go, to a twentieth of a second, so that many share a loop.
+                if rate and step and not w.get("moves"): period = round(20*step/rate)/20
+                frames = players.Loop(styles[style],move,(beat_,period,step))
                 period,step = frames.period,frames.step
                 if step:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()

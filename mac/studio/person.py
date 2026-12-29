@@ -10,10 +10,10 @@ from .act import ALONE, Shown, casting, costume, player
 from .later import Later
 from .once import once
 from .body import SIDE, sample
-from .locomotion import Pose, cycle_seconds, plan_route, travelled
+from .locomotion import Pose, going, plan_route, travelled
 from .portrait import mouth_at
 from .sculpt import norm,rotate
-from .steps import RUN,WALK,tread
+from .steps import tread
 
 
 def hinge(a, b, pole, upper, lower):
@@ -32,7 +32,7 @@ def step(phase, gait, side, hips, stride):
     """Roll over the rendered sole with a fixed ground reference in stance."""
     if not gait: return np.array([side*121*hips,side*39,0]),side*10,0,True
     pitch,lift,swung,passed = tread(gait,phase,1750)
-    return np.array([side*76*hips,stride*(passed-swung),lift]),side*4,pitch,phase<=gait.duty
+    return np.array([side*76*hips,stride*(passed-swung),lift]),side*4,pitch,bool(phase<=gait.duty)
 
 
 def soft_min(a, b, width):
@@ -127,19 +127,20 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     origin,facing,unit = travelled(opts,time)
     motion = get("motion","idle")
     run = motion=="run"
-    period = cycle_seconds(motion,get("tempo",1))
+    moving = motion!="idle"
+    way,stride,period = going(opts if moving else dict(opts,motion="walk"))
     phase = time/period+get("phase",0)
-    stride = (1820 if run else 1160)*get("stride",1)*get("leg_length",1)
     breath = sin(2.4*time+.71*seed)
     if route:
         path = route.pose(time,hips)
         gait = dict(route.summary,motion=path.move.kind,segment=path.index,heading_now=round(path.heading,4),seated=round(path.seated,4))
     else:
-        moving = motion!="idle"
-        way = (RUN if run else WALK).at(stride*unit/period/np.sqrt(h/1.75)) if moving else None
-        feet = {s:step((phase+.5*(s<0))%1,way,s,hips,stride) for k,s in SIDE}
+        way = way if moving else None
+        # The feet stand on the slope, and the body goes along it.
+        level = stride*cos(np.radians(get("incline",0)))
+        feet = {s:step((phase+.5*(s<0))%1,way,s,hips,level) for k,s in SIDE}
         path = Pose(None,0,origin,0,feet,sin(2*pi*phase),cos(2*pi*phase-.45)*moving*get("stride",1),float(moving),
-                    gait=way,rounds={1:phase%1,-1:(phase+.5)%1},seconds=period,stride=stride)
+                    gait=way,rounds={1:phase%1,-1:(phase+.5)%1},seconds=period,stride=level)
         gait = dict(motion=motion)
         if moving:
             first = get("phase",0)

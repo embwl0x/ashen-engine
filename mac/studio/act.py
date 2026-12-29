@@ -23,7 +23,7 @@ ALONE = "in no shot"                           # the past of what stands in no s
 HERE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
 
 VERBS = {
-    "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9,speed=1.8),
+    "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9),
     "limp":dict(approach=.38,limp=.85,speed=.75),
     "sit":dict(sitting=True,seconds=.83), "stand up":dict(sitting=False,seconds=.74),
     "wait":dict(seconds=1),
@@ -240,6 +240,7 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
     steps = [path.pose(t*path.starts[-1],1+.42*np.clip((q["bmi"]-22)/18,0,1)) for t in u]
     feet = np.array([[p.feet[s][0][:2] for _,s in SIDE] for p in steps])*h/1750
     planted = np.array([[p.feet[s][-1] for _,s in SIDE] for p in steps],float)
+    planted[planted.sum(1)==0] = 1          # in the air between two steps
     planted[:,1] *= 1-.86*limp
     support = (feet*planted[:,:,None]).sum(1)/planted.sum(1)[:,None]
     # During double support it costs less to stay near the middle of the stride.
@@ -675,7 +676,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             if distance>.001: route = route+[dict(walk=distance)]
             if name and abs(finish)>.01: route.append(dict(turn=finish))
         burden = kg/(kg+.14*b.who["weight"])
-        path = plan_route(dict(route=route,height=h,stride=1-.41*burden)) if route else None
+        plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+        path = plan_route(plan) if route else None
         beats = row.get("beats")
         if row.get("rungs"):
             if not name or "rungs" not in spec: raise ValueError("Give the ladder sites with rungs, a list of local XYZ centres from the bottom up")
@@ -718,6 +720,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
+        if path:
+            # The steps go as fast as the deed takes them, so the gait and the landings are those of that speed.
+            plan["tempo"] = step/(end-start)*((approach+row.get("seconds",span))/approach if approach else 1)
+            path = plan_route(plan)
+            step = path.starts[-1]
         u = np.clip((t-start)/(end-start),0,1)
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)
@@ -733,9 +740,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
                 u = max(0,(u-f)/(1-f))
             seat = (P+M@spec["seat"] if name else place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
         if path:
-            for time,_,_,foot in treads(dict(route=route,height=h,stride=1-.41*burden),walked):
+            for time,_,_,foot in treads(plan,walked):
                 if time>walked: break
-                landing = path.pose(time,1)
+                landing = path.pose(time,plan["hips"])
                 planted.append(place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
         if t<=end or i==len(rows)-1: break
         if beats: place = np.asarray(beats[-1].get("to",place))
@@ -758,7 +765,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         start = end
 
     course = path or plan_route(dict(route=[dict(wait=1)],height=h))
-    path = course.pose(walked,1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+    path = course.pose(walked,plan["hips"])
     travel = facing@(path.origin*size*.001)
     place = place+travel
     heading += path.heading
