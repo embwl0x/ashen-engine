@@ -130,6 +130,9 @@ inline float opens(const device CoreObject &o, CoreMet hit, float cone) {
 #if ASHEN_AMONG
     if (o.paint && o.paint->light.w>0.f) return 1.f-saturate(coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,cone).opacity);
 #endif
+#if ASHEN_SHEER
+    if (o.wear && o.wear->sheer) return coreClothOpen(o,hit);
+#endif
     return 0.f;
 }
 
@@ -233,6 +236,9 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
         at.thin = ROW(int(o.finish.z)-32,7).z;
         at.n = faced(reliefNormal(dot(at.n,dir)>0.f ? -at.n : at.n,x,y,m.slope),-dir);
     } else if (soil.z<=-32.f) at.rough = .9f, at.metal = 0.f;
+#endif
+#if ASHEN_RELIGHT
+    if (o.wear && o.wear->stands) glow = coreRelit(o,met,dir,cone,s,view,at.base);
 #endif
     at.base = saturate(at.base);
     at.own = glow;

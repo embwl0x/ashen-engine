@@ -114,7 +114,7 @@ static_assert(sizeof(PaintRecord) == 112);
 constexpr int wornMost = 44, wornSteps = 12;
 struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; bool glows = false; }; // reach: how wide the light along its outline is, in metres of its own
 struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+3)*wornSteps][4]; int rings[4]; };
-struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
+struct Wear { uint64_t set, seen, bind, bones, tone; uint32_t stands, sheer; float middle[2][4]; int kind[4]; };
 static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96);
 
 // One stretch of what glows in a mesh: the box round it with its whole sides, and how much of that box is surface.
@@ -291,13 +291,14 @@ struct CoreRenderer {
     id<MTLCommandQueue> queue;
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], depthOver[2], depthFound;
-    std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
+    using Kind = long long;
+    std::unordered_map<Kind, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, facing, skinned, shaped, acted, combed;
     float lastWind = -1;
-    Pipeline caster, branchCaster, veilCaster, sky, mirrorSky;
+    Pipeline caster, branchCaster, veilCaster, clothCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
-    std::unordered_map<int, Pipeline> surfaces[2];
-    std::unordered_map<int, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
+    std::unordered_map<Kind, Pipeline> surfaces[2];
+    std::unordered_map<Kind, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
     bool tagged; // the shot's hooks can read the tag
     bool veiled; // the shot's hooks can let light through
     Texture pieces, curves;
@@ -350,7 +351,7 @@ struct CoreRenderer {
     Look ring[9];
     id<MTLComputePipelineState> memory, reaching, spreading, stranding;
     Texture reach, reached, strands, level, direct;
-    std::map<int, id<MTLComputePipelineState>> walk;   // what carries light along paths, and what it goes by
+    std::map<Kind, id<MTLComputePipelineState>> walk;   // what carries light along paths, and what it goes by
     id<MTLComputePipelineState> settle, strider, empty;
     std::vector<std::unique_ptr<Mesh>> strides;        // who walks, as he stands now
     Texture facts[5], sums, even[2], filled;
@@ -420,7 +421,7 @@ struct CoreRenderer {
     // code has no such line, so it lights only what the camera sees.
     static constexpr int anyTag = 64, struck = 65, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
     static constexpr int smoky = 2048; // smoke mixes itself over what is behind it, late, and hides nothing from depth
-    static constexpr int nature = std::numeric_limits<int>::min(); // the air holds fire, smoke or weather, or there is open water
+    static constexpr Kind nature = 1LL<<31; // the air holds fire, smoke or weather, or there is open water
     // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
@@ -432,15 +433,17 @@ struct CoreRenderer {
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
     // Where light outshines what is behind it, a film follows the light from frame to frame and not what is behind.
-    bool leads(int kind) const { return kind & shining && kind & day && !(kind & porous) && samples == 1; }
+    bool leads(Kind kind) const { return kind & shining && kind & day && !(kind & porous) && samples == 1; }
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
     static constexpr int holed = growth | matter | folk;     // their code can drop pixels, see coreHoles
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
-    static constexpr int alive(int kind) { return (kind & (smoky - 1))/living; }
-    int added = 0;            // what this frame adds to every kind
-    int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
-    int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
+    static constexpr int alive(Kind kind) { return (kind & (smoky - 1))/living; }
+    static constexpr Kind cloth = 1LL<<32, portraits = 1LL<<33; // rays can meet thin cloth or a figure in scene light
+    Kind wornRays = 0;
+    Kind added = 0;            // what this frame adds to every kind
+    Kind grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
+    Kind adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr, bool stands = false) const {
         const float tag = o.turn[11];
         return (o.marks ? struck : tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
@@ -451,7 +454,7 @@ struct CoreRenderer {
     }
 
     // What goes into the code of a kind.
-    MTLCompileOptions *recipe(int kind, bool depthOnly, bool compute = false) const {
+    MTLCompileOptions *recipe(Kind kind, bool depthOnly, bool compute = false) const {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
             @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
@@ -471,6 +474,8 @@ struct CoreRenderer {
         macros[@"ASHEN_LIFE"] = @(alive(kind));
         macros[@"ASHEN_PAINT"] = @(kind & painted ? 1 : 0);
         macros[@"ASHEN_WORN"] = @(kind & dressed ? 1 : 0);
+        if (kind & cloth) macros[@"ASHEN_SHEER"] = @1;
+        if (kind & portraits) macros[@"ASHEN_RELIGHT"] = @1;
         macros[@"ASHEN_PLACE"] = @(kind & scenery ? 1 : 0);
         macros[@"ASHEN_VEIL"] = @((kind & relit) == veil ? 1 : 0);
         macros[@"ASHEN_STANDS"] = @((kind & relit) == relit ? 1 : 0);
@@ -547,8 +552,8 @@ struct CoreRenderer {
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; id<MTLBinaryArchive> fresh; };
     // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name,
     // and the first that is asked for looks there. People get through with one search for all rays.
-    static int firstWay(int kind, bool compute) { return kind & solar && kind & folk && !compute ? 8 : 0; }
-    Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0, bool compute = false) {
+    static int firstWay(Kind kind, bool compute) { return kind & solar && kind & folk && !compute ? 8 : 0; }
+    Kept kept(NSString *functions, Kind kind, bool depthOnly, int way = 0, bool compute = false) {
         auto options = recipe(kind, depthOnly, compute);
         NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
         for (NSString *name in [options.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)])
@@ -597,7 +602,7 @@ struct CoreRenderer {
     // The largest shaders are close to what Apple's compiler can take, and which form of one is too much for it differs from
     // chip to chip. The first gets through for nearly all. If it does not, three others are asked for at once. The first in
     // the list that was built counts and is kept, whichever came first, so every process draws with the same.
-    template <class Make> auto formed(int kind, bool compute, const char *trouble, Make make) -> decltype(make(0).first) {
+    template <class Make> auto formed(Kind kind, bool compute, const char *trouble, Make make) -> decltype(make(0).first) {
         const std::vector<std::vector<int>> asks = !(kind & solar) ? std::vector<std::vector<int>>{{0}}
             : firstWay(kind, compute) ? std::vector<std::vector<int>>{{firstWay(kind, compute)}, {0, 4, 12}, {1, 9, 13}, {2, 3, 5}}
             : compute ? std::vector<std::vector<int>>{{0}, {8, 2, 10}}
@@ -637,9 +642,9 @@ struct CoreRenderer {
     }
 
     Pipeline pipeline(NSString *vertex, NSString *fragment, MTLPixelFormat format, NSUInteger count,
-                      int kind = anyTag, bool depthOnly = false) {
+                      Kind kind = anyTag, bool depthOnly = false) {
         auto desc = [MTLRenderPipelineDescriptor new];
-        desc.label = kind == anyTag || !fragment ? fragment ?: vertex : [fragment stringByAppendingFormat:@" kind %d", kind];
+        desc.label = kind == anyTag || !fragment ? fragment ?: vertex : [fragment stringByAppendingFormat:@" kind %lld", kind];
         desc.colorAttachments[0].pixelFormat = format;
         if (depthOnly) desc.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
         if (kind & shining) {
@@ -697,7 +702,7 @@ struct CoreRenderer {
     // What wears pictures may be thin cloth, which covers only some of the samples.
     bool depthFirst(int kind) const { return !(kind & (dressed | shining | smoky)) && (alive(kind) || (!veiled && !(kind & (porous | veil)))); }
     // Snow and waves move a surface, so its depth has to know of the weather too.
-    int depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & (add & porous ? holed | city : holed)) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
+    Kind depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & (add & porous ? holed | city : holed)) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
     // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
     using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
@@ -727,19 +732,19 @@ struct CoreRenderer {
     void wantSurfaces(Jobs &jobs, bool reflected, const std::vector<Run> &runs) {
         const NSUInteger count = reflected ? 1 : samples;
         for (const auto &run : runs) {
-            const int kind = run.kind | adds(run.kind, reflected) | (reflected ? porous : 0);
+            const Kind kind = run.kind | adds(run.kind, reflected) | (reflected ? porous : 0);
             want(jobs, surfaces[reflected][kind], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kind); });
             if (!depthFirst(run.kind)) continue;
-            const int under = depthKind(run, reflected ? porous : 0);
+            const Kind under = depthKind(run, reflected ? porous : 0);
             want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & (holed | porous) ? @"coreHoles" : nil, colorFormat, count, under, true); });
         }
     }
 
     int natural(bool mirrored) const { return mirrored ? 1 : daylight ? 2 : 0; }
-    int lightKind(bool lit) const { return anyTag | (lit ? day | solar : added & nature ? added & (nature | solar) : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0); }
+    Kind lightKind(bool lit) const { return anyTag | (lit ? day | solar : added & nature ? added & (nature | solar) : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage | cloth | (lit ? portraits : 0))) : 0); }
 
     // What a path can meet decides the code that carries the light.
-    int pathKind() const { return anyTag | (added & (solar | lamplit | among | glazed | listed | foliage)) | (recipes ? matter : 0); }
+    Kind pathKind() const { return anyTag | (added & (solar | lamplit | among | glazed | listed | foliage | cloth | portraits)) | (recipes ? matter : 0); }
 
     // Everything one frame draws with, once it is known what is in it and how it is lit.
     void prepare(const float *view, bool reflected) {
@@ -748,7 +753,7 @@ struct CoreRenderer {
         if (daylight) {
             want(jobs, daySky, [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day); });
             if (integrate && !(flags & Trace)) want(jobs, memory, [=] { return kernel(@"coreMemory"); }), want(jobs, reaching, [=] { return kernel(@"coreReach"); }), want(jobs, spreading, [=] { return kernel(@"coreSpread"); }), want(jobs, stranding, [=] { return kernel(@"coreStrand"); });
-            const int kind = lightKind(true);
+            const Kind kind = lightKind(true);
             if (built) want(jobs, air[kind], [=] { return kernel(@"coreIndirect", kind); });        // nothing stands in an empty view
             if (built) want(jobs, air[~kind], [=] { return kernel(@"coreGather", kind); });
         }
@@ -760,12 +765,13 @@ struct CoreRenderer {
             want(jobs, settle, [=] { return kernel(@"coreSettle"); });
         }
         if (view[22*4+1] > 0 || added & nature) {
-            const int kind = lightKind(false);
+            const Kind kind = lightKind(false);
             want(jobs, air[kind], [=] { return kernel(@"coreAir", kind); });
         }
         for (const Run &run : casting) {
             if (run.kind & growth) want(jobs, branchCaster, [=] { return pipeline(@"branchCaster", @"branchSlope", slopeFormat, 1, anyTag | growth); });
             const int kind = run.kind;
+            if (kind & dressed) want(jobs, clothCaster, [=] { return pipeline(@"coreClothCaster", @"coreClothSlope", slopeFormat, 1, anyTag | cloth); });
             if ((kind & relit) == veil) want(jobs, veilCaster, [=] { return pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, kind); });
         }
         if (autoExposure(view)) {
@@ -1067,7 +1073,7 @@ struct CoreRenderer {
         return key;
     }
 
-    id<MTLComputePipelineState> kernel(NSString *name, int kind=anyTag) {
+    id<MTLComputePipelineState> kernel(NSString *name, Kind kind=anyTag) {
         return formed(kind, true, "Could not create compute pipeline", [&](int way, NSError **error = nullptr) {
             auto d = [MTLComputePipelineDescriptor new];
             Kept from = kept(name, kind, false, way, true);
@@ -1242,7 +1248,7 @@ struct CoreRenderer {
         const bool bends = mesh->rest && rest.bind;
         Wear wear = {rest.worn->record.gpuAddress, rest.spots.gpuAddress, bends ? rest.bind.gpuAddress : 0,
                      bends ? mesh->memory.data.gpuAddress + mesh->boneOffset : 0,
-                     bends && (rest.join || !mesh->changes.empty()) ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, 0, {}, {}};
+                     bends && (rest.join || !mesh->changes.empty()) ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, uint32_t(kind[4]), rest.sheer, {}, {}};
         std::memcpy(wear.middle, turned, sizeof(wear.middle));
         std::memcpy(wear.kind, kind, sizeof(wear.kind));
         mesh->stands = kind[4];
@@ -1825,17 +1831,20 @@ struct CoreRenderer {
             else
                 runs.push_back({i, 1, order[i], kind});
         };
+        wornRays = 0;
         pictures = false;
         for (NSUInteger i = 0; i < count && !pictures; ++i) pictures = order[i]->shared().paint;
         for (NSUInteger i = 0; i < count; ++i) {
             const Paint *paint = order[i]->shared().paint;
+            const bool sheer = order[i]->wear && order[i]->shared().sheer;
+            if (order[i]->wear && !(casts[i] & Untraced)) wornRays |= (sheer ? cloth : 0) | (order[i]->stands ? portraits : 0);
             const bool shines = casts[i] & Shines;
             // Traffic without daylight lays additive headlight pools on the road.
             const bool seen = !(casts[i] & Unseen) && !(flags & Paths && shines && pose[i].finish[2]==-20.f);
             if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr, order[i]->stands) + (shines ? shining : 0));
             if (seen && !shines && (glass || (daylight && pose[i].smoke())) && casts[i] & Untraced) extend(passing, i, drawn.back().kind & ~smoky);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
-            if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
+            if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : sheer ? anyTag | dressed : anyTag);
         }
         bool palette = false;
         for (NSUInteger i = 0; i < total; ++i) {
@@ -1862,7 +1871,7 @@ struct CoreRenderer {
     }
 
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
-                  const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0,
+                  const std::unordered_map<Kind, Pipeline> *byKind = nullptr, int add = 0,
                   const uint8_t *within = nullptr, uint8_t bit = 0,
                   Pipeline behind = nil) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
@@ -1913,7 +1922,7 @@ struct CoreRenderer {
         for (const auto &run : runs) {
             if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
-            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
+            Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : run.kind & dressed ? clothCaster : caster;
             if (laid && !late) {
                 // Where several surfaces share a depth the first one is seen. It marks its place, and the others leave that
                 // alone. What laid no depth looks for places it shares as well, and then goes before all that is farther.
@@ -2106,7 +2115,7 @@ struct CoreRenderer {
     }
 
     void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false, Texture soft = nil) {
-        const int kind = lightKind(grid);
+        const Kind kind = lightKind(grid);
         auto &with = air[join ? ~kind : kind];
         auto e = [cmd computeCommandEncoder];
         check(e, "Could not encode light transport");
@@ -2255,7 +2264,7 @@ struct CoreRenderer {
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.clearDepth = added & solar ? 0 : 1;
             pass.depthAttachment.storeAction = MTLStoreActionStore;
-            std::unordered_map<int, Pipeline> with;
+            std::unordered_map<Kind, Pipeline> with;
             for (const Run &run : figures) with[run.kind | adds(run.kind, false)] = under ? uncovered : standing;
             Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
             check(e, "Could not encode the outline of a figure");
@@ -2510,6 +2519,7 @@ struct CoreRenderer {
         }
         built = trace;
         grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed : 0) | (trace && !passing.empty() && !(flags & Paths) && (glass || (daylight && (metal || coated))) ? beyond : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
+        if (trace) grounded |= wornRays;
         added = flags & Trace || rays ? grounded : 0;
         if (view[91]>0) added |= solar;
         if (daylight) added |= day;

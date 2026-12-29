@@ -2466,7 +2466,7 @@ void main() {
         if (chance > 0.0) direct += drawn * (total / chance) * lampSeen(target, vCameraPoint, facet, turn, 6);
     }
 #if ASHEN_CITY
-    if (view.daylight.x>0.0) aglow *= mix(.24,1.0,smoothstep(.17,.85,max(aglow.r,max(aglow.g,aglow.b))));
+    if (view.daylight.x>0.0 && crease>0.0) aglow *= mix(.24,1.0,smoothstep(.17,.85,max(aglow.r,max(aglow.g,aglow.b))));
 #endif
     if (!unlit) direct += townLamps(p, n) * (smoke ? base * .23 : saturate(base) * (1.0 - metalness) * (1.0 - transmission));
     direct += emission * base + aglow;
