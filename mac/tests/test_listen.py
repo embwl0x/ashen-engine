@@ -3,6 +3,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import random
 import signal
 import tempfile
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from unittest.mock import patch
 
 from studio import listen, who
 with patch("studio.native.arrays", return_value=(None, None, lambda: None)):
-    from studio import agent, film, live, update
+    from studio import agent, film, live, shared, update
 
 
 class Notes(unittest.TestCase):
@@ -59,6 +60,19 @@ class Notes(unittest.TestCase):
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
         self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
         self.assertEqual([n["says"] for n, _ in listen.wait(0)], ["here","also"])
+
+    def test_nested_elsewhere(self):
+        other = self.root/"tree/takes/.live"
+        picture = self.root/"still.png"
+        picture.touch()
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "two"
+        with patch.object(who, "FOLDER", other):
+            who.seen()
+            who.made(picture)
+            self.assertFalse((other/"around").exists())
+            self.assertEqual(listen.boxes(), [listen.SAID])
+            self.assertEqual(len(json.loads((other/"made"/who.digest(str(picture))).read_text())["who"]), 2)
+        self.assertTrue((self.live/"around"/self.one[0]["id"]).exists())
 
     def test_dead_claimer_and_hand_on(self):
         self.file.rename(self.file.with_suffix(".2147483647"))
@@ -111,6 +125,20 @@ class Notes(unittest.TestCase):
         self.file.rename(own/self.file.name)
         self.assertEqual(listen.heard(), [{"says":"here"}])
 
+    def test_same_name(self):
+        who.seen(name="Ivy")
+        os.environ["CODEX_THREAD_ID"] = "two"
+        who.seen(name="Ivy")
+        second, = who.current()
+        self.assertEqual(second["number"], 2)
+        for kind in ("around", "names"):
+            (self.live/kind/self.one[0]["id"]).unlink()       # the first still has a waiting note
+        who.seen()
+        self.assertEqual(json.loads((self.live/"names"/second["id"]).read_text())["number"], 2)
+        os.environ["CODEX_THREAD_ID"] = "three"
+        who.seen(name="Ivy")
+        self.assertEqual(who.current()[0]["number"], 3)
+
     def test_live_piece_and_past(self):
         with live.Live(doing="piece", folder=str(self.root)) as drawing:
             self.assertEqual(json.loads(drawing.file.read_text())["who"], self.one)
@@ -137,10 +165,37 @@ class Notes(unittest.TestCase):
         records = (json.loads(f.read_text()) for f in (self.live/"made").iterdir())
         made = {Path(d["path"]): d["who"] for d in records}
         self.assertEqual(made, {draft:self.one, final:who.HERE})
-        draft.unlink()
-        with film.watch_folder(final, []) as folder: pass
-        self.assertFalse((self.live/"made"/who.digest(str(draft))).exists())
-        self.assertTrue((self.live/"made"/who.digest(str(folder))).exists())
+        s = final.stat()
+        stamp = json.loads((self.live/"made"/who.digest(str(final))).read_text())["stamp"]
+        self.assertEqual(stamp, [s.st_size, s.st_mtime_ns, s.st_ino])
+        draft.replace(final)
+        os.utime(final, ns=(s.st_atime_ns, s.st_mtime_ns))
+        self.assertNotEqual(final.stat().st_ino, stamp[2])
+        with film.watch_folder(final, []) as folder:
+            look = folder/"look.jpg"
+            look.touch()
+        self.assertTrue((self.live/"made"/who.digest(str(look))).exists())
+
+    def test_sheet(self):
+        sheet = self.root/"sheet.png"
+        shared.put(sheet, agent.Image.new("RGB", (1, 1)))
+        record = json.loads((self.live/"made"/who.digest(str(sheet))).read_text())
+        self.assertEqual(record["who"], self.one)
+        self.assertEqual(record["stamp"][2], sheet.stat().st_ino)
+
+    def test_sweep(self):
+        picture = self.root/"look.jpg"
+        picture.touch()
+        before = random.getstate()
+        with patch.object(os, "listdir", side_effect=AssertionError) as listing:
+            who.made(picture)
+        listing.assert_not_called()
+        self.assertEqual(before, random.getstate())
+        record = self.live/"made"/who.digest(str(picture))
+        self.assertTrue(record.exists())
+        picture.unlink()
+        live.sweep()
+        self.assertFalse(record.exists())
 
     def test_failed_write(self):
         with self.assertRaises(TypeError): who.write(self.box/"new", object())

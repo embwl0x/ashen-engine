@@ -145,7 +145,7 @@ final class Room: NSView, NSMenuItemValidation {
         library.taken = { [weak self] in self?.taken() }
         looks.addressed = library.taken ?? {}
         looks.chooseTo = { [weak self] person, now in
-            guard let self, var note = self.looks.note else { return }
+            guard let self, var note = self.looks.note, !Note.going.contains(note.id) else { return }
             note.makers = person.map { [$0] } ?? []; note.keep()
             self.looks.note = note
             self.looks.missing = nil
@@ -1196,6 +1196,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Escape in the field takes the note back.
     private func drop() {
+        if let note = looks.note, Note.going.contains(note.id) { return }
         bench?.callOff()
         if let note = looks.note { note.forget(); toss(note) }
         finish()
@@ -1208,7 +1209,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func toss(_ note: Note) { notes.async { for file in [note.frame, note.seen] { try? FileManager.default.removeItem(atPath: file) } } }
 
     private func write(_ words: String) {
-        guard var note = looks.note ?? take.map({ Note($0) }) else { return }
+        guard var note = looks.note ?? take.map({ Note($0) }), !Note.going.contains(note.id) else { return }
         let first = note.isEmpty
         note.says = words
         looks.note = words.isEmpty && pointed == nil ? nil : note
@@ -1280,9 +1281,13 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Send what was written. On the bench it may still have to be settled what that is about.
     private func send(wait: Bool = false) {
-        guard let note = looks.note, !note.isEmpty else { return }
-        guard let bench else { taken(send: true, wait: wait); return }
-        bench.ready(seen: true) { [weak self] in if self?.looks.note?.id == note.id { self?.taken(send: true, wait: wait) } }
+        guard let note = looks.note, !note.isEmpty, Note.going.insert(note.id).inserted else { return }
+        Writing.begin()
+        guard let bench else { taken(sending: note, wait: wait); return }
+        bench.ready(seen: true, always: true) {
+            let settled = self.looks.note.flatMap { $0.id == note.id ? $0 : nil }
+            self.taken(sending: settled ?? note, wait: wait)
+        }
     }
 
     /// Leave the note, away from the main thread. The words are kept until they lie on the disk.
@@ -1302,8 +1307,6 @@ final class Room: NSView, NSMenuItemValidation {
         if addressed { out["line"] = line; out["recipient"] = to?.name }
         if note.isDrawn { out["drawing"] = take.path } else { own["file"] = (take.media as NSString).lastPathComponent }
         out["pixel"] = [Int((note.spot.x*Double(take.width)).rounded()), Int((note.spot.y*Double(take.height)).rounded())]
-        Note.going.insert(note.id)
-        Writing.begin()
         notes.async { [weak self] in
             let home = to?.root ?? note.home
             out["file"] = take.media
@@ -1315,7 +1318,10 @@ final class Room: NSView, NSMenuItemValidation {
             let pictures = addressed ? home+"/takes/.live/pictures" : folder
             let file = Folder.isEngine(home) ? Room.leave(out, folder+"/"+name, pictures+"/"+name, note) : nil
             let well = file != nil || to == nil && home.isEmpty && Reader.keep(own, take)          // without an Ashen it only lies beside the take
-            DispatchQueue.main.async { self?.left(note, file, to, well) }
+            DispatchQueue.main.async {
+                if let file, !addressed { self?.looks.lines[file] = line }
+                self?.left(note, file, to, well)
+            }
             if file != nil { _ = Reader.keep(own, take) }
             DispatchQueue.main.async {
                 Writing.end()
@@ -1323,7 +1329,7 @@ final class Room: NSView, NSMenuItemValidation {
                 if let take = self.take { self.library.look(at: take) }
             }
         }
-        finish()
+        if looks.note?.id == note.id { finish() }
     }
 
     /// Put a note where the engine finds it, with a picture of what the person saw, or leave nothing at all.
@@ -1386,39 +1392,48 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
-    private func taken(send: Bool = false, wait: Bool = false) {
+    private func taken(sending: Note? = nil, wait: Bool = false) {
         checkNotes?.invalidate()
-        let draft = looks.note, home = Folder.watched ?? draft?.home ?? ""
+        let draft = sending ?? looks.note, home = sending?.home ?? Folder.watched ?? draft?.home ?? ""
         let sent = posted
-        notes.async { [weak self] in
+        notes.async {
             let main = home.isEmpty ? "" : Folder.main(of: home)
             let roots = main.isEmpty ? [] : [main]+Folder.worktrees(of: main)
             let mail = Mail(roots), old = draft?.isOld ?? false
             var addressed = draft
             addressed?.locate(mail.supports)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+            DispatchQueue.main.async { [self] in
                 let face = self.looks
                 if mail.waiting.contains(where: { $0.away && !face.kept.contains($0.file) && !face.mail.waiting.contains($0) }) { self.chrome(true, for: 7) }
                 if let sent, sent == self.posted, !mail.pending.contains(sent) {
                     self.posted = nil
                     self.say("Your agent has it")
                 }
+                for id in face.mail.pending.subtracting(mail.pending) where face.mail.supports == mail.supports {
+                    face.lines = face.lines.filter { !$0.key.hasSuffix("/"+id+".json") }
+                    if !face.kept.isEmpty { face.kept = face.kept.filter { !$0.hasSuffix("/"+id+".json") } }
+                }
                 face.mail = mail
                 self.checkNotes?.invalidate()
                 if face.note != nil || !mail.pending.isEmpty {
                     self.checkNotes = .scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in self?.taken() }
                 }
-                guard var note = face.note, let addressed, note.id == addressed.id else { return }
-                if note.makers == nil {
-                    note.home = addressed.home; note.makers = addressed.makers; note.keep()
-                    face.note = note
+                guard let addressed else { return }
+                if var note = face.note, note.id == addressed.id {
+                    if note.makers == nil {
+                        note.home = addressed.home; note.makers = addressed.makers; note.keep()
+                        face.note = note
+                    }
+                    self.age(old)
                 }
-                self.age(old)
-                guard send, !note.isEmpty, note.says == addressed.says, note.makers == addressed.makers else { return }
-                let to = mail.recipient(note)
-                if !wait, to?.here == false { face.missing = note.id }
-                else { self.post(note, to: to, old: old) }
+                guard sending != nil else { return }
+                let to = mail.recipient(addressed)
+                if !wait, to?.here == false {
+                    Note.going.remove(addressed.id)
+                    addressed.keep()
+                    if face.note?.id == addressed.id { face.missing = addressed.id; self.settle() }
+                    Writing.end()
+                } else { self.post(addressed, to: to, old: old) }
             }
         }
     }

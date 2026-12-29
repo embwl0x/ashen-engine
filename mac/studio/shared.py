@@ -16,6 +16,7 @@ import threading
 import time
 import unicodedata
 
+from . import who
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +55,7 @@ def put(path, what, **how):
                 how["pnginfo"] = PngInfo()
                 how["pnginfo"].add_text("cells", json.dumps(what.info["cells"]))
             what.save(new, **how)
+    if Path(path).name == "sheet.png": who.made(path)
 
 
 def copy(path, to):

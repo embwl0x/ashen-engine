@@ -1397,7 +1397,8 @@ def watch_folder(movie, before):
     try:
         write(folder/"source.json", dict(movie=str(movie), stamp=before))
         yield folder
-        who.made(folder)
+        for file in folder.iterdir():
+            if file.suffix in (".jpg", ".mp4"): who.made(file)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

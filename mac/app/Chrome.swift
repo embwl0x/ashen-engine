@@ -24,7 +24,10 @@ final class Looks: ObservableObject {
     @Published var said: String?                      // a word that goes away again
     @Published var making: String?                    // the scene that gets its first picture
     @Published var mail = Mail()
-    @Published var kept = Set<String>()
+    var lines = [String: String]()                    // older mailboxes carry only the note
+    @Published var kept = Set(UserDefaults.standard.stringArray(forKey: "waiting") ?? []) {
+        didSet { UserDefaults.standard.set(Array(kept), forKey: "waiting") }
+    }
     @Published var missing: String?
     var chooseTo: (Session?, Bool) -> Void = { _, _ in }
     var pass: (Delivery, Session?) -> Void = { _, _ in }
@@ -116,7 +119,7 @@ struct Status: View {
                                 }
                             }
                             if one.to != nil { Button("Whoever is free") { face.pass(one, nil) } }
-                            Button("Copy the line") { Room.copy(one.line) }
+                            Button("Copy the line") { Room.copy(face.lines[one.file] ?? one.line) }
                         }
                     }
                 } label: {

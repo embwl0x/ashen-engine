@@ -21,13 +21,13 @@ struct Note: Codable {
     mutating func locate(_ supports: Set<String>) {
         guard makers == nil else { return }
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
-        let parent = (take.media as NSString).deletingLastPathComponent
-        for path in [take.media, take.path, take.movie, take.from, take.isCheck ? parent : nil].compactMap({ $0 }) {
+        for path in [take.media, take.from == nil ? nil : take.movie].compactMap({ $0 }) {
             let key = SHA256.hash(data: Data(Folder.real(path).precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
             let suffix = "/takes/.live/made/"+key
             if let root = supports.max(by: { (Reader.stamp($0+suffix) ?? 0) < (Reader.stamp($1+suffix) ?? 0) }),
-               let who = Reader.json(root+suffix)?["who"] {
-                home = root; makers = Session.read(who, root); return
+               let record = Reader.json(root+suffix) {
+                guard let stamp = Reader.movieStamp(path), record["stamp"] as? [Int64] == Array(stamp.prefix(3)) else { break }
+                home = root; makers = Session.read(record["who"], root); return
             }
         }
         makers = []
@@ -58,30 +58,41 @@ struct Note: Codable {
 struct Session: Codable, Equatable {
     let id: String
     var name: String, root: String
-    var born = 0.0, last = 0.0, named = 0.0, seen = 0.0
+    var last = 0.0, named = 0.0, seen = 0.0
     var here = false, listening = false, outer = false
 
     mutating func include(_ other: Session) {
-        born = min(born, other.born); last = max(last, other.last)
+        last = max(last, other.last)
+        if other.named > named || other.named == named && other.seen > seen { name = other.name; named = other.named }
+        if here == other.here ? other.seen > seen : other.here { root = other.root; seen = other.seen }
         here = here || other.here
         listening = listening || other.listening
-        if other.named > named || other.named == named && other.seen > seen { name = other.name; named = other.named }
-        if other.seen > seen { root = other.root; seen = other.seen }
     }
 
     static func read(_ value: Any?, _ root: String) -> [Session] {
         (value as? [[String: Any]] ?? []).compactMap { d in
             guard let id = d["id"] as? String, id.utf8.count == 64, id.allSatisfy(\.isHexDigit),
-                  let name = (d["alias"] ?? d["name"]) as? String else { return nil }
-            return Session(id: id, name: String(name.prefix(64)), root: root, born: d["born"] as? Double ?? 0,
+                  let name = (d["word"] ?? d["alias"] ?? d["name"]) as? String else { return nil }
+            let n = d["number"] as? Int ?? 1
+            return Session(id: id, name: String(name.prefix(64))+(n > 1 ? " \(n)" : ""), root: root,
                            last: d["last"] as? Double ?? 0, named: d["named"] as? Double ?? 0, outer: d["outer"] as? Bool ?? false)
         }
     }
 }
 
 struct Delivery: Equatable {
-    let file: String, root: String, line: String, words: String, to: Session?
+    let file: String, root: String, saved: String?, words: String, to: Session?
     var away: Bool { to?.here == false }
+
+    var line: String {
+        if let saved { return saved }
+        guard let d = Reader.json(file), let path = d["file"] as? String,
+              let spot = d["spot"] as? [Double], spot.count == 2, spot.allSatisfy({ (0...1).contains($0) }) else { return words }
+        guard var take = Reader.alone(path) else { return "About \(path): \(words)" }
+        if let drawing = d["drawing"] as? String { take.path = drawing }
+        return Words.note(words, take, CGPoint(x: spot[0], y: spot[1]), at: d["at"] as? Double,
+                          drawn: d["drawing"] != nil, old: d["changed"] != nil, thing: d["thing"] as? String)
+    }
 
     static func folder(_ root: String, _ to: Session?) -> String {
         (to?.root ?? root)+"/takes/.live/"+(to.map { "for/"+$0.id } ?? "said")
@@ -103,7 +114,10 @@ struct Mail {
     func recipient(_ note: Note) -> Session? {
         let makers = note.makers ?? []
         let all = makers.map { maker -> Session in
-            if let one = sessions[maker.id] { return one }
+            if var one = sessions[maker.id] {
+                if !one.here { one.root = maker.root }
+                return one
+            }
             var away = maker
             away.here = false; away.listening = false
             return away
@@ -126,19 +140,15 @@ struct Mail {
                     let pid = listening ? Int32(file) : d["pid"] as? Int32
                     let alive = pid.map { $0 > 1 && Library.lives($0, since: d["began"] as? Double ?? stamp, exact: around) }
                     if !around && alive != true { continue }
+                    if kind.isEmpty && d["reads"] as? Bool != true { continue }
                     for var one in Session.read(around ? [d] : d["who"], root) {
-                        one.here = alive ?? (Date().timeIntervalSince1970-stamp < 600)
+                        one.here = alive ?? (Date().timeIntervalSince1970-stamp < 630)
                         one.listening = listening; one.seen = stamp
                         if let old = sessions[one.id] { one.include(old) }
                         sessions[one.id] = one
                     }
                 }
             }
-        }
-        var counts = [String: Int]()
-        for one in people.sorted(by: { ($0.born, $0.id) < ($1.born, $1.id) }) {
-            counts[one.name, default: 0] += 1
-            if let n = counts[one.name], n > 1 { sessions[one.id]?.name += " \(n)" }
         }
         for root in roots {
             let base = root+"/takes/.live/"
@@ -157,7 +167,7 @@ struct Mail {
                     guard let d = Reader.json(file), let words = d["says"] as? String else { continue }
                     let id = String(box.dropFirst(4))
                     let to = box == "said" ? nil : sessions[id] ?? Session(id: id, name: d["recipient"] as? String ?? "the maker", root: root)
-                    waiting.append(Delivery(file: file, root: root, line: d["line"] as? String ?? words, words: words, to: to))
+                    waiting.append(Delivery(file: file, root: root, saved: d["line"] as? String, words: words, to: to))
                 }
             }
         }

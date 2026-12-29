@@ -62,9 +62,21 @@ def alive(pid):
 
 def boxes(listening=False):
     people = who.current()
-    if not listening and (len(people) != 1 or people[0].get("pid") and not people[0].get("client")):
+    if not listening and not who.reads(people):
         return [SAID]
     return [SAID, *(SAID.parent/"for"/one["id"] for one in people)]
+
+
+def mailboxes(roots):
+    for root in roots:
+        yield root/SAID
+        folder = root/SAID.parent/"for"
+        if not folder.is_dir():
+            with suppress(OSError):
+                if root == ROOT or b"takes/.live/for/" in (root/"mac/studio/listen.py").read_bytes():
+                    folder.mkdir(parents=True, exist_ok=True)
+            if not folder.is_dir(): continue
+        for box in boxes(True)[1:]: yield root/box
 
 
 def waiting(folders=None):
@@ -200,7 +212,7 @@ def wait(seconds=None):
     end = time.monotonic()+seconds if seconds is not None else None
     while True:
         all, books = checkouts()
-        folders = [root/box for root in all for box in boxes(True)]
+        folders = list(mailboxes(all))
         watch = Watch(folders+books)      # before the look, so that nothing slips through
         try:
             left = None if end is None else max(0, end-time.monotonic())

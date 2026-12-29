@@ -21,7 +21,7 @@ from encode import stream
 from .audio import soundtrack
 from .crew import flow
 from .once import film as sharing, went
-from . import sound
+from . import sound, who
 from .direct import Script
 from .flatten import holds, material_row, motion_ids, packed_optics, same_particles
 from .lens import moments, walk
@@ -1040,6 +1040,7 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
             if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.
+                who.made(dest)
                 report.update(file=str(dest), machine=machine.told(), elapsed=round(perf_counter()-start, 3))
                 (directory/"receipt.json").write_text(json.dumps(report, indent=2)+"\n")
                 live.say(doing="sound", left=None)
@@ -1070,6 +1071,7 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
                 word = f"{t:.4f}".rstrip("0").rstrip(".")
                 file = directory/f"at-{word}.png"
                 save_png(file, pixels)
+                who.made(file)
                 stills.append({"at": t, "file": str(file), "luma_5_50_95": levels(pixels)})
                 picture = Image.fromarray(pixels)
                 picture.thumbnail((1920, 1920))
@@ -1085,6 +1087,7 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
             report["framing"] = draw.framed[at]
             report["at"] = at
             report["luma_5_50_95"] = levels(pixels)
+    who.made(dest)
     if isinstance(shot, Script) and shot.file and not aside:
         from .reel import Home, along
         if Home.now and (ran := along(shot.file, dict(Home.now.read()), directory)): moved(directory/"shot.py", ran)

@@ -52,6 +52,7 @@ class NotAsked(ValueError):
 
 def sweep():
     """Clear away what a killed render left."""
+    who.sweep()
     try:
         shutil.rmtree(FOLDER/"ran", ignore_errors=True)            # what an older Ashen noted here says too little
         for file in FOLDER.iterdir():
@@ -266,11 +267,12 @@ class Live:
         if self.outer:
             self.about.update({k: self.outer.about[k] for k in ("doing", "name") if k in self.outer.about})
         try:
-            (FOLDER/"said").mkdir(parents=True, exist_ok=True)      # who listens watches this one, and not every picture that passes
+            for box in ("said", "for"):                 # watch these, not every picture that passes
+                (FOLDER/box).mkdir(parents=True, exist_ok=True)
             sweep()
             if maker := who.current():
                 self.about["who"] = maker
-                if self.about.get("doing") != "piece": who.made(self.about.get("folder"))
+                self.about["reads"] = who.reads(maker)
             self.write()
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()

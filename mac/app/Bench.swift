@@ -237,7 +237,7 @@ final class Bench: ObservableObject {
     private var known = false { didSet { settled() } }     // the engine has said what there is at this second
     private var looked = -1 { didSet { settled() } }       // for which picture it has said where everything is
     private(set) var click: Click? { didSet { settled() } }          // what somebody clicked is not known yet
-    private var after: [(seen: Bool, then: () -> Void)] = []
+    private var after: [(seen: Bool, always: Bool, then: () -> Void)] = []
     private var asking = false                             // the person was asked whether a program may run, and has not said yes
 
     init(_ take: Take, at: Double, engine: Closer, in root: String?) { self.take = take; self.at = at; self.engine = engine; self.root = root }
@@ -267,9 +267,13 @@ final class Bench: ObservableObject {
 
     /// `then` comes when the engine has said which shot this is, what is in it and what was clicked, or that it cannot. It is
     /// about this moment, so it does not come when the film moves on, the bench closes or somebody calls it off. With `seen`
-    /// it also waits until the engine has looked at the last change.
-    func ready(seen: Bool = false, _ then: @escaping () -> Void) { after.append((seen, then)); settled() }
-    func callOff() { after = [] }
+    /// it also waits until the engine has looked at the last change. A submitted note goes even if the bench closes.
+    func ready(seen: Bool = false, always: Bool = false, _ then: @escaping () -> Void) { after.append((seen, always, then)); settled() }
+    func callOff() {
+        let due = after.filter(\.always)
+        after = []
+        due.forEach { $0.then() }
+    }
     private func settled() {
         let none = trouble != nil || draft == nil
         guard known && click == nil || none else { return }
