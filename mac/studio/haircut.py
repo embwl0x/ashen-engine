@@ -27,6 +27,7 @@ KNOTS = dict(tail={}, bun=dict(end="wind"), braid=dict(lay="braid"), twist=dict(
 # Where one sits, in degrees round the head from the back to the left, and up from the level of the eyes.
 PLACES = dict(high=(0,50), crown=(0,62), top=(180,84), middle=(0,24), low=(0,-6), nape=(0,-20), left=(75,20), right=(-75,20), front=(180,58))
 OVER = ("back","middle","sides","round")
+CLEAR = .16                                         # cm of bare skin either side of a part
 
 
 def pointed(place, head):
@@ -38,16 +39,21 @@ def pointed(place, head):
 
 def lanes(kind, count, head, edge):
     """Lines over the head from the brow to the nape, and which of them takes up a root."""
-    from .schema import HAIR_ROWS, Problem
-    if not 1 <= count <= HAIR_ROWS: raise Problem("hair.rows", f"Choose from 1 to {HAIR_ROWS} rows")
     if not isinstance(kind, str): return [np.asarray(kind, float)], lambda r: np.zeros(len(r), int)
     from scipy.spatial import cKDTree
-    o, t = head.o, np.linspace(0, np.pi, 160)[:, None]
+    t = np.linspace(0, np.pi, 160)[:, None]
     if kind == "round":
         a = np.linspace(-np.pi*.97, np.pi*.97, 160)
         up = np.radians(np.interp(np.abs(a), [0, 1.2, np.pi], [50, 30, 6]))
         return [head.reach(xyz(np.sin(a)*np.cos(up), -np.cos(a)*np.cos(up), np.sin(up)))], lambda r: np.zeros(len(r), int)
-    turn = np.zeros(1) if kind == "middle" else np.radians([-27, 27]) if kind == "sides" else np.linspace(-1, 1, count)*np.pi*.5*(1-.6/count)
+    if kind == "middle": turn = np.zeros(1)
+    elif kind == "sides": turn = np.radians([-27, 27])
+    else:
+        # Across the crown leave room for hair as well as the part between rows.
+        crown = head.reach(xyz(np.cos(t[:, 0]), 0, np.sin(t[:, 0])))
+        span = np.linalg.norm(np.diff(crown, axis=0), axis=1).sum()
+        count = max(1, min(count, len(t), int(span/(3*CLEAR))))
+        turn = np.linspace(-1, 1, count)*np.pi*.5*(1-.6/count)
     lines, sink = [], -np.radians(30)*(t/np.pi)**2                # they end at the nape, below where a half circle would
     for a in turn:
         x, y, z = (-np.cos(t)*[0, 1, 0]+np.sin(t)*[np.sin(a), 0, np.cos(a)]).T[..., None]
@@ -57,7 +63,7 @@ def lanes(kind, count, head, edge):
     return lines, lambda r: np.stack([cKDTree(q).query(r)[0] for q in lines]).argmin(0)
 
 
-def parted(r, lines, own, clear=.16):
+def parted(r, lines, own, clear=CLEAR):
     """Roots that stand off the lines where one stretch of scalp ends and the next begins, where skin shows."""
     from scipy.spatial import cKDTree
     far, at = (np.stack(k) for k in zip(*(cKDTree(q).query(r) for q in lines)))

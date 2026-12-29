@@ -154,7 +154,7 @@ Repeat `--cue seconds:kind[:gain]` for simple placements. The 21 cue kinds take 
 - `at` marks the start, except for `rise` (end), `flyby` and `whoosh` (center). A `reveal` builds up, dips the generated mix, then hits at `at`. A `hush` briefly dips that mix. These dips leave recordings and the input film's audio alone.
 - Shape sounds with `duration` (0.02–12), `gain` (0–3), `attack`, `release`, `pan` and `end_pan` (−1 left to 1 right). Use `pitch` in semitones (−24 to 24) for pitched components. Sounds that reach past the start or the end of the film fade there.
 - For `tone` and `laser`, use `wave` (`sine`, `triangle`, `square`, `saw`), `hz` and `end_hz` (20–12000) to sweep the pitch. On `noise`, the frequencies set the filter band.
-- Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats, besides the footsteps and impacts the engine adds. Every placement must precede the end.
+- Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats, besides the footsteps and impacts the engine adds. Ashen skips repeats past the end and rejects a cue only if none of it can be heard.
 
 ### Land on the sound
 

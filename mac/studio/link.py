@@ -46,7 +46,7 @@ SIDES = {"Blender": (ROOT/"connect"/"blender"/"ashen.py", "In Blender install th
 
 
 PLACED = {"objects": ("position", "rotation", "scale"), "lamps": ("position", "aim", "power", "color"), "materials": ("color", "roughness", "metallic"), "views": ("eye", "target", "fov", "roll"), "camera": ("eye", "target", "fov", "roll")}      # what an edit can say
-
+POSE = {"objects": ways.PLACED, "lamps": ("position", "aim", "to"), "camera": ("eye", "target", "roll"), "views": ("eye", "target", "roll")}
 
 SUN = "time", "sun", "direction", "power", "color"            # what an edit of the sun can change
 
@@ -75,14 +75,16 @@ def unplaced(change, own):
     out = deepcopy(change); tracks = [*(change.get("tracks") or {})]
     if isinstance(out.get("light"), dict) and not {f"light.{k}" for k in SUN} & {*tracks, *(own.get("tracks") or {})}: out["light"] = {k: v for k, v in out["light"].items() if k not in SUN}
 
-    def bare(q, path, words):
+    def bare(q, path):
         if not isinstance(q, dict) or any(t.startswith(path+".") for t in tracks): return q
-        return {k: v for k, w in q.items() if (k not in words or k == "scale" and "size" in q) and (v := some(w, path, words) if k == "objects" and isinstance(w, dict) else w) != {}}      # letters that became a model have their size in the scale
+        kind = path.partition(".")[0]; words = PLACED[kind]
+        if "on" in q and q["on"] is None: words = set(words).difference(POSE[kind])  # now in world coordinates
+        return {k: v for k, w in q.items() if (k not in words or k == "scale" and "size" in q) and (v := some(w, path) if k == "objects" and isinstance(w, dict) else w) != {}}      # letters that became a model have their size in the scale
 
-    def some(rows, path, words, there=None): return {n: v for n, q in rows.items() if (v := bare(q, f"{path}.{n}", words) if there is None or n in there else q) != {} or q == {}}
-    if isinstance(out.get("camera"), dict): out["camera"] = bare(out["camera"], "camera", PLACED["camera"])
+    def some(rows, path, there=None): return {n: v for n, q in rows.items() if (v := bare(q, f"{path}.{n}") if there is None or n in there else q) != {} or q == {}}
+    if isinstance(out.get("camera"), dict): out["camera"] = bare(out["camera"], "camera")
     for kind in ("objects", "lamps", "views", "materials"):
-        if isinstance(out.get(kind), dict): out[kind] = some(out[kind], kind, PLACED[kind], own.get(kind) or {})
+        if isinstance(out.get(kind), dict): out[kind] = some(out[kind], kind, own.get(kind) or {})
     return {k: v for k, v in out.items() if v != {}}
 
 
@@ -153,18 +155,17 @@ def bent(was, now):
 
 def mounted(change, data):
     """A local edit cannot move baked parents or the other copies of a node."""
-    fields = {"objects": ways.PLACED, "lamps": ("position", "aim", "to"), "camera": ("eye", "target", "roll"), "views": ("eye", "target", "roll")}
     moved = set()
     def walk(kind, path, q):
         if not isinstance(q, dict): return
-        if any(k in q for k in fields[kind]): moved.add(path)
+        if any(k in q for k in POSE[kind]): moved.add(path)
         for k, v in (q.get("objects") or {}).items(): walk(kind, path+"."+k, v)
     walk("camera", "camera", change.get("camera"))
     for kind in ("objects", "lamps", "views"):
         for k, v in (change.get(kind) or {}).items(): walk(kind, kind+"."+k, v)
     for name in change.get("tracks") or {}:
         path, _, field = name.rpartition(".")
-        if field in fields.get(name.partition(".")[0], ()): moved.add(path)
+        if field in POSE.get(name.partition(".")[0], ()): moved.add(path)
     if not moved: return False
     # A reference can be to a part, a numbered copy or a joint. Each group above it moves it too.
     hosts = {p.partition(".")[2] for p in moved if p.startswith(("objects.", "lamps."))}
@@ -281,22 +282,24 @@ class Link:
 
     def take(self):
         """What the other sides changed since. Gives what to say of it."""
-        said, pending = [], []; sides = self.others(); last = self.state["last"]
+        said, pending = [], []; sides = self.others(); last = self.state["last"]; there = None
         for side, q in sides.items():
             seen = self.state["taken"].get(side) or {"n": 0, "world": 0}; fresh = q["world"] not in (0, seen["world"])
             if fresh and q["file"] is None or not fresh and (q["n"], q["world"]) == (seen["n"], seen["world"]): continue
             since = seen["n"] if q["n"] >= seen["n"] else 0; self.state["taken"][side] = {"n": q["n"], "world": q["world"]}; self.fresh = True; self.state["shown"] = {**self.state.get("shown", {}), **{k: q[k] for k in ("at", "eye") if k in q}}
             if fresh or not q["world"]: self.state["wrong"].pop(side, None)
             if not q["world"]: last.pop(side, None)
-            first = q["published"]
+            if fresh: pending.append((q["published"], side, False, None, None, None))
+            if fresh and q["edits"]:
+                if there is None: there = home.values(self.state["scene"])
+                known = there.keys() | self.names(last.get(side, {})).keys()
             for key, fields in q["edits"].items():
                 for word, e in fields.items():
                     if e[0] <= since: continue
                     at = e[2] if len(e) == 3 and type(e[2]) in (int, float) and 0 < e[2] < float("inf") else q["published"]
+                    if fresh and key not in known: at = max(at, q["published"])
                     pending.append((at, side, True, key, word, e[1]))
-                    first = min(first, at)
-            if fresh: pending.append((first, side, False, None, None, None))
-        # Open each world before its edits. Apply consecutive edits from one side together.
+        # Only a new thing must wait for its world. Apply consecutive edits from one side together.
         pending.sort(key=lambda e: (e[0], sides[e[1]]["published"], e[1], e[2]))
         for (side, edits), rows in groupby(pending, lambda e: e[1:3]):
             q = sides[side]
