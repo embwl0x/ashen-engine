@@ -382,19 +382,20 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
             lean += min(32.,140*strain/scale)*max(0,-norm(d)[1])
             shift[2] -= min(.18*scale,strain)*max(0,-norm(d)[2])
     yaw = 6*swing*pace+11*dance
-    R = dict(pelvis=rotate(y=3*rock,z=-yaw),spine_01=rotate(.38*lean,-2*rock),
-             spine_03=rotate(.62*lean,-3*rock,2*yaw),neck_01=rotate(-.84*lean,rock,-.7*yaw))
+    # The hip over the leg that carries stands high, the other one drops, and the back bends the other way.
+    R = dict(pelvis=rotate(y=-3*rock,z=-yaw),spine_01=rotate(.38*lean,2*rock),
+             spine_03=rotate(.62*lean,3*rock,2*yaw),neck_01=rotate(-.84*lean,-rock,-.7*yaw))
     if direct:
         twist = get("_twist")
-        R["pelvis"] = rotate(y=3*rock,z=.34*twist-yaw)
-        R["spine_03"] = rotate(.62*lean,-3*rock,2*yaw+.66*twist)
-        R["neck_01"] = rotate(-.93*lean,rock,-yaw)
+        R["pelvis"] = rotate(y=-3*rock,z=.34*twist-yaw)
+        R["spine_03"] = rotate(.62*lean,3*rock,2*yaw+.66*twist)
+        R["neck_01"] = rotate(-.93*lean,-rock,-yaw)
     if deed:
         breath = get("breath")
         yaw += 6*(twist-swing*pace)
-        R["spine_01"] = rotate(.32*lean,-rock+.28*roll,.54*yaw)
-        R["spine_02"] = rotate(.38*lean,-2*rock+.4*roll,.78*yaw)
-        R["spine_03"] = rotate(.30*lean-breath,-2*rock+.32*roll,.68*yaw)
+        R["spine_01"] = rotate(.32*lean,rock+.28*roll,.54*yaw)
+        R["spine_02"] = rotate(.38*lean,2*rock+.4*roll,.78*yaw)
+        R["spine_03"] = rotate(.30*lean-breath,2*rock+.32*roll,.68*yaw)
     if any("gaze" in r for _,r in rows):
         for bone,share,lag in (("neck_01",.74,0),("spine_03",.26,.14)):
             keys = goals(track,u-lag) if isinstance(track,list) else rows
@@ -878,8 +879,8 @@ def walkers(people):
         t = 2*np.pi*u
         sway,swing = np.sin(t),np.cos(t-.28)
         M = np.broadcast_to(np.eye(3),(count,23,3,3)).copy()
-        M[:,1] = rot(0,3*sway,-6*swing)
-        M[:,2] = rot(1+8*old,-2*sway,12*swing)
+        M[:,1] = rot(0,-3*sway,-6*swing)
+        M[:,2] = rot(1+8*old,2*sway,12*swing)
         M[:,15] = rot(-7*old,0,-5*swing)
         shift = np.zeros_like(j[:,0])
         shift[:,0] = (.024+.015*child)*scale*sway
