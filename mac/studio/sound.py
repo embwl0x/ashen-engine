@@ -210,12 +210,16 @@ def quiet(track):
     return isinstance(track,str) and track.strip().lower() in ("none","no","no music","no score","nothing","silence","silent","without music")
 
 
-def plan(args, seconds, default="auto", original=False, *, weather=False):
+def plan(args, seconds, default="auto", original=False, *, weather=False, shot=None):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     own = any(data.get(k) for k in ("parts","cues","clips","dialogue"))
     data.setdefault("soundtrack","effects" if own else default)
     # No music leaves what else there is to hear, and the weather may still add some. With neither the film is silent.
     if none:=quiet(data["soundtrack"]): data["soundtrack"] = "effects" if own or weather and len(data)>1 else "off"
+    if shot is not None and "soundtrack" in args and data["soundtrack"]!="off":
+        from .soundstage import cues
+        asked = data.get("cues",[])
+        if heard:=cues(shot,seconds,asked): data["cues"] = [*asked,*heard]
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
     asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
     validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
