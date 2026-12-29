@@ -15,7 +15,8 @@ def anchored(at,turn,pivot):
 
 
 def place(item):
-    turn = rotate(*item.get("rotation", ())) * np.asarray(item.get("scale", 1))
+    rot = item.get("rotation", ())
+    turn = (np.asarray(rot,float) if np.shape(rot)==(3,3) else rotate(*rot)) * np.asarray(item.get("scale", 1))
     if item.get("shape")=="text": turn *= item.get("size",1)
     at = np.asarray(item.get("position", (0,0,0)), float)
     if "pivot" in item: at = anchored(at,turn,item["pivot"])
@@ -52,6 +53,12 @@ def births(outer,inner):
     return np.column_stack((outer,inner))
 
 
+def nested(outer,inner):
+    from .ways import MOST
+    if len(outer)*len(inner)>MOST: fail("copies",f"Use at most {MOST} nested copies")
+    return (outer[:,None]*MOST+inner).ravel()
+
+
 class Frame:
     chosen = False
     party = None
@@ -67,9 +74,7 @@ class Frame:
         ids = self.ids if other.ids is None else other.ids
         if self.ids is not None and other.ids is not None and not self.chosen:
             # Row numbers in nested copies are local to their outer copy.
-            from .ways import MOST
-            if len(self.ids)*len(other.ids)>MOST: fail("copies",f"Use at most {MOST} nested copies")
-            ids = (self.ids[:,None]*MOST+other.ids).ravel()
+            ids = nested(self.ids,other.ids)
         outer,inner = self.born,other.born
         if outer is not None and len(other.R)!=1: outer = np.repeat(outer,len(other.R),axis=0)
         if inner is not None and len(self.R)!=1: inner = np.tile(inner,(len(self.R),)+(1,)*(inner.ndim-1))
@@ -235,8 +240,13 @@ class Frames:
                 for k in many:
                     f = self.single(k,detail)
                     rows.append(f)
-                    ids.extend(f.ids if f.ids is not None else self.posed["origins"][k][1][-1])
-                return Frame(np.concatenate([f.R for f in rows]),np.concatenate([f.T for f in rows]),np.asarray(ids))
+                    # A split outer copy no longer has a row number in its frame.
+                    order = self.posed["origins"][k][1]
+                    numbers = np.asarray(order[0])
+                    for inner in order[1:]: numbers = nested(numbers,inner)
+                    ids.extend(numbers if len(numbers)==len(f.R) else f.ids)
+                rank = np.argsort(ids)
+                return Frame(np.concatenate([f.R for f in rows])[rank],np.concatenate([f.T for f in rows])[rank],np.asarray(ids)[rank])
         key = name
         while key and key not in self.objects and key not in self.roots and not (self.posed and (key in self.posed["objects"] or key in self.posed.get("groups",{}))):
             key = key.rpartition(".")[0]

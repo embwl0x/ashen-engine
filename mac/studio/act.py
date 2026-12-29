@@ -1265,16 +1265,19 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     def deadlines(kg):
         # Count back from each by. Before a change of load or an unknown distance keep the old timing.
         limits,latest = {},None
+        first = next((j for j,q in enumerate(rows) if "thing" in q),len(rows))
         for j in reversed(range(len(rows))):
             q = rows[j]
             waits = sum(step.get("wait",0) for step in q.get("route",()))
             if "by" in q: latest = q["by"]-max(waits,q.get("release",0))
             elif latest is not None:
                 if "seconds" not in q and q.get("play") in SHORT: limits[j] = latest
-                if latest<=0 or q.keys() & {"thing","flight","release","rungs"} or q.get("speed",1)<=0:
+                inherited = q.get("sitting") and j>first
+                if latest<=0 or inherited or q.keys() & {"thing","flight","release","rungs"} or q.get("speed",1)<=0:
                     latest = -np.inf
                     continue
-                route = q.get("route",[]) + ([dict(walk=h)] if "approach" in q else [])
+                route = list(q.get("route",()))
+                if "approach" in q: route.append(dict(walk=h))
                 _,_,path = journey(q,route,kg)
                 span = q["beats"][-1]["at"] if q.get("beats") else path.starts[-1] if path else SHORT.get(q.get("play"),1.35)
                 latest -= duration(q,q.get("seconds",span),waits,kg)
@@ -1335,7 +1338,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 turn = (angle-heading+180)%360-180
                 finish = (np.degrees(np.arctan2(M[1,0],M[0,0]))-angle+180)%360-180 if sitting else 0
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
-            if distance>.001: route = route+[dict(walk=distance)]
+            if distance>.001: route = [*route,dict(walk=distance)]
             if abs(finish)>.01: route.append(dict(turn=finish))
         if held and "approach" in row and not sitting:
             name,grip = held.name,held

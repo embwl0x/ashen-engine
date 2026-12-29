@@ -934,8 +934,8 @@ class Shot:
         items = (posed or self.data)["objects"]
         def raw(k):
             item = items[k] if posed else ways.standing(self.data,"objects",k,t)
+            if not posed and k in self.drops: item["position"] = self.drops[k].state(t)[0]
             at,M = placed(item)
-            if not posed and k in self.drops: at = np.asarray(self.drops[k].state(t)[0])
             mesh = self.meshes[k]
             if k in self.models and k in self.hands:
                 from .model import vertices
