@@ -241,7 +241,7 @@ def film(waits=None):
     said = False
     try:
         while not films:
-            try: file = room()
+            try: file = largest()
             except OSError: break                                # where no file can be locked each goes by itself, as spare() says
             if file is not None: break
             began = began or monotonic()
