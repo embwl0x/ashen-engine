@@ -281,9 +281,21 @@ def moment(shot, skip, known, t):
     for o in scene.objects:
         if getattr(o, "body", None):
             M = np.c_[o.transform, o.position].astype(float); one = bodies.setdefault(o.body["key"], [M, np.array(o.mesh.bones, "f4"), False]); one[2] |= bool(np.abs(M-one[0]).max() > 1e-6)
+    origins, counts = {}, {}
+    if "objects" in shot.data:
+        graph = shot.sample(float(t))
+        for key in shot.data["objects"]:
+            if key in skip: continue
+            a = graph.origin(key)
+            origins[key], counts[key] = np.column_stack((a.R[0], a.T[0])), len(a.T)
     for own, series, piece, ids, o in things(shot, scene, skip):
-        r = np.asarray(rows(o), "f4"); m = mark(r); out.append((own, series, piece, None if ids is None else np.asarray(ids), m, None if m in known else r, shape(o.mesh)))
-    return out, view, float(getattr(scene, "surface_time", t)), bodies
+        r = np.asarray(rows(o), "f4"); count = counts.get(own, 1)
+        if count > 1:
+            # The node removes the first outer frame. Its rows come first, whatever their motion ids.
+            r = r[:max(1, len(r)//count)].copy()
+            if ids is not None: ids = ids[:len(r)].copy()
+        m = mark(r); out.append((own, series, piece, None if ids is None else np.asarray(ids), m, None if m in known else r, shape(o.mesh)))
+    return out, view, float(getattr(scene, "surface_time", t)), bodies, origins
 
 
 def copies(ids, n):
@@ -309,6 +321,7 @@ class Reel:
         self.shot, self.skip, long = shot, frozenset(skip), float(shot.data["duration"]); self.times = np.linspace(0, long, max(2, int(np.ceil(long*rate))+1)).astype("f4").astype(float); self.times[-1] = min(self.times[-1], long)
         first = moment(shot, self.skip, (), 0.); self.held = {m: r for *_, m, r, _ in first[0]}; seen = [first, *each(partial(moment, shot, self.skip, frozenset(self.held)), self.times[1:])]
         self.bodies = [q[3] for q in seen]; self.views = [q[1] for q in seen]; self.lens = Lens(self.views[::max(1, len(seen)//24)]); self.own, self.track = {}, {}
+        self.chains = {key: square(np.stack([q[4][key] for q in seen])) for key in first[4]}
         for k, (what, *_) in enumerate(seen):
             for own, series, piece, ids, m, r, form in what:
                 self.held.setdefault(m, r)
@@ -668,13 +681,9 @@ class Drawn:
             sets = {}; [sets.setdefault(int(k), []).append(q) for q, k in zip(far, own)]; [sets.setdefault(tuple(np.round(q.ink, 3)), []).append(q) for q in some if q.size*q.tall >= 200]
             for q in sets.values(): yield sorted(q, key=lambda q: -q.size)
 
-    def lay(self, key, node, chain, which=0, count=1):
+    def lay(self, key, node, chain, count=1):
         """Everything that goes by a name, under its node. `chain` is where that node is over time. Of a thing in many places in a group only one is laid."""
         parts = [q for q in self.things.get(key, ()) if q.o is not None and not getattr(q.o, "light", False)]; back = np.linalg.inv(chain); fixed, whole = [], 0
-        if count > 1:
-            def number(q): return q.id[0] if isinstance(q.id, tuple) else q.id
-            most = Counter(s for s, i in {(q.series, number(q)) for q in parts if not q.piece})
-            parts = [q for q in parts if (number(q)//max(1, most[q.series]//count)) % count == which]
         far = float(max((np.abs(q.W[:, :, 3]).max() for q in parts), default=1)); say = self.out.say
         if any(getattr(q.o, "light", False) for q in self.things.get(key, ())): say(f"The beams and streaks of light of {key} are Ashen's own. They stay here.")
         if key in self.off: say(f"{key} moves in finer ways than bones can follow. In places it is {100*self.off[key]:.0f} cm off, as in the folds of cloth or a splash.")
@@ -694,7 +703,7 @@ class Drawn:
             if moving:
                 mesh = self.stage.put(key, [self.piece(m) for m in made])
                 for q in moving: self.track(self.stage.add(f"{key}_{q.piece or 'copy'}", node, mesh=mesh), q.k, q.L)
-        for o in self.under.get(key, ()): whole += self.plants(key, node, o, back[0], which, count, fixed)
+        for o in self.under.get(key, ()): whole += self.plants(key, node, o, back[0], count, fixed)
         if fixed: self.stage.nodes[node].mesh = self.stage.put(key, fixed)
         return whole
 
@@ -760,9 +769,9 @@ class Drawn:
         """A shape of a face, for the points a piece was given."""
         P, N = np.zeros((2, many, 3), "f4"); P[row["at"]], N[row["at"]] = row["p"], row["n"]; P, N = P[s] @ TURN.T.astype("f4"), N[s] @ TURN.T.astype("f4"); at = np.flatnonzero((P != 0).any(1) | (N != 0).any(1)); return at, P[at], N[at]
 
-    def plants(self, key, node, o, back, which, count, fixed):
+    def plants(self, key, node, o, back, count, fixed):
         """What grows, each kind cut as finely as its nearest copy needs it."""
-        r = o.records.astype(float); r = r[np.arange(len(r))//max(1, len(r)//count) % count == which] if count > 1 else r; mesh = o.mesh; whole = 0
+        r = o.records[:max(1, len(o.records)//count)].astype(float); mesh = o.mesh; whole = 0
         if not len(r): return 0
         size = self.reel.lens.dots(r[:, 3:12:4])[0]*np.linalg.norm(r[:, 2:12:4], axis=1); leafy = hasattr(mesh, "rule"); c = getattr(mesh, "corners", None); c = np.arange(len(mesh.positions)) if c is None else np.asarray(c)
         for i, a, b in ranges(r, len(c)//3) if leafy else ((np.arange(len(r)), 0, len(c)//3),):
