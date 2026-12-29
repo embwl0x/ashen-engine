@@ -4927,7 +4927,7 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
 }
 
 // Slide a window over fixed world octaves. A drift becomes a fleck long before it disappears.
-inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp) {
+inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, float radius, float tide, float time, float damp, float3 eye, float2 wind) {
     float3 x = dfdx(p), y = dfdy(p);
     if (area<=0.f && radius<=0.f) return m;
     float3 axis = float3(.424264f,.565685f,.707107f);
@@ -4963,7 +4963,12 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         m.slope += float2(dfdx(ridge),dfdy(ridge))*radius*.038f;
         return m;
     }
-    float lod = .5f*log2(max(radius*.53f,span)), fade = smoothstep(0.f,1.f,fract(lod));
+    // The whole number says in eighths how much of it stands, like grass, and does not lie there in pieces. What stands hides
+    // what is behind it, so seen low its spots are not drawn out sideways.
+    const float stands = floor(radius)*.125f;
+    radius = fract(radius);
+    span = mix(span,.76f*sqrt(length(cross(x,y))),stands);
+    float lod = .5f*log2(max(radius*.53f*(1.f-stands),span)), fade = smoothstep(0.f,1.f,fract(lod));
     float freq = .33f*exp2(-2.f*floor(lod));
     float4 field = float4(0.f);
     for (int i=0; i<5; ++i) {
@@ -4971,9 +4976,11 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         freq *= .25f;
     }
     float3 g = field.yzw-2.f*axis*dot(field.yzw,axis);
-    float grit = mix(bed(q*freq*1024.f,0.f),bed(q*freq*256.f,0.f),fade);
+    float grit = mix(bed(q*freq*1024.f,0.f),bed(q*freq*256.f,0.f),fade)*mix(1.f,.3f+.7f*eye.z,stands);
     float pile = saturate(area*(1.f+field.x));
     // Resolve the nearest piece, then leave its share of light and shade in the bank.
+    const float sward = stands*saturate(area*(1.1f+.4f*field.x));
+    pile *= 1.f-stands;
     if (span<2.2f*radius && pile>0.f) {
         float2 site = p.xy/(2.15f*radius)+.22f*g.xy, nearest = float2(2.f);
         for (int i=0; i<4; ++i) {
@@ -4987,9 +4994,15 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         pile = mix(pile,1.f-smoothstep(-blur,blur,edge),visible);
         g.xy -= 6.f*visible*nearest;
     }
+    // From above the eye reaches the dark between the blades. Low it meets their sides, and they face it.
+    dye *= mix(float3(1.f),.36f+.44f*dye/max(dye.g,.001f),.75f*sward*eye.z)
+         * (1.f+sward*(.03f*min(length(wind),4.f)*sin(dot(p.xy,float2(.28f,.17f))-1.7f*time+4.f*field.x)+.9f*grit-.37f));
+    dye = mix(dye,float3(dye.g),.08f*sward);
+    const float bumps = .08f+.31f*pile;
+    pile = max(pile,sward);
     m.color = mix(m.color,dye*(.68f+.88f*grit),pile)*clamp(1.f+.4f*field.x+.32f*grit,.3f,1.65f);
-    m.slope += (.08f+.31f*pile)*float2(dot(g,x),dot(g,y));
-    m.rough = mix(m.rough,.72f+.19f*grit,pile);
+    m.slope += bumps*float2(dot(g,x),dot(g,y))-.35f*sward*eye.xy;
+    m.rough = mix(m.rough,.72f+.19f*grit+.5f*stands,pile);
     if (tide<.17f) {
         // Run up the bank quickly. The dark sand behind the retreating lip dries more slowly.
         float phase = time*2.7f+bed(p*1.7f,span*1.7f)*1.8f+.31f*sin(time*4.7f+p.y);
@@ -5722,7 +5735,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             rock.color *= 1.f-.49f*wet;
             rock.rough -= .27f*wet*smoothstep(-.5f,0.f,p.z-view.eyeAndPlane.w);   // under the water nothing gleams
         }
-    } else rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
+    } else rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f),
+                           float3(dot(v,px),dot(v,py),abs(dot(n,v))),view.climate.xy);
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55f,.05f,1.f);
     metalness = max(metalness,rock.metal);

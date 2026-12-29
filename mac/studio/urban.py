@@ -3270,7 +3270,7 @@ class Survey:
 
     def scatter(self,lens):
         """Plants along the banks, finest near the eye."""
-        from .grow import plant, scatter
+        from .grow import plant, ranks, scatter
         bank,points,water,seed = self.banks
         eye,pixel = lens[:2] if lens else ((0,0,0),.001)
         # A bank thins to nothing with distance. Sow only the faces that any of its plants can still reach.
@@ -3282,12 +3282,14 @@ class Survey:
         for j,piece in enumerate(bank["pieces"]):
             opts = dict(density=1,seed=seed+j,slope=(0,89),height=(-np.inf if water is None else water,np.inf)) | piece
             model = plant(opts.pop("plant","grass"))
+            if model.rule[2].get("fill"): opts["stand"] = model.rule[2]
             if "shore" in opts: opts["height"] = np.asarray(opts.pop("shore"))+(water or 0)
-            try: p,turn,tint,_ = scatter(ground,[],0,eye=eye,detail=detail,**opts)
+            try: p,turn,tint,ids = scatter(ground,[],0,eye=eye,detail=detail,**opts)
             except TypeError as exc: raise ValueError(f"{exc}. Use bank for plants or ground for a whole layer") from None
             if len(p):
                 group = Swarm(model,p,turn,color=tint,traced=False)
                 group.covered,group.view = True,{}
+                group.broad = ranks(model.rule[2],opts,np.linalg.norm(p-eye,axis=1)/detail,ids)
                 out.append((f"bank{j}",group))
         return out
 
