@@ -37,7 +37,7 @@ def native():
             ("open", out, text, whole, *error),
             ("seek", whole, out, real, *error),
             ("next", whole, out, out, out, *error),
-            ("draw", None, out, whole, whole, out),
+            ("draw", None, out, whole, whole, whole, whole, whole, whole, out),
             ("colour", None, out, whole, whole, out),
             ("close", None, out),
             ("sound", out, text, real, real, out, *error),
@@ -109,11 +109,17 @@ def info(path):
 
 
 @anything
-def frames(path, width, height, *, at=None, fps=None, gray=False, also=None, deep=False):
+def frames(path, width, height, *, at=None, fps=None, gray=False, also=None, deep=False, crop=None):
     """Yield uint8 pictures or uint16 RGB for ProRes: every frame, one per `fps` step, or those on screen at the seconds in `at`.
     While every frame goes by in gray, `also` can keep a few in colour: (width, height, {second: None}) is filled in."""
     found = look(path)
-    w,h = (height,width) if found.turn%2 else (width,height)
+    x,y,w,h = (0,0,width,height) if crop is None else crop
+    if not (0 <= x < x+w <= width and 0 <= y < y+h <= height):
+        raise ValueError("Crop must lie inside the scaled frame.")
+    # Undo the display rotation on the rectangle before sampling the stored picture.
+    for _ in range(found.turn):
+        x,y,w,h = y,width-x-w,h,w
+        width,height = height,width
     start,end = ct.c_double(), ct.c_double()
     movie = call("open", os.fsencode(path), 1 if gray else 2 if deep else 0, bad=lambda handle: not handle)
 
@@ -125,7 +131,7 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, also=None, dee
 
     def draw():
         image = np.empty((h,w) if gray else (h,w,3), np.uint16 if deep and not gray else np.uint8)
-        native().ashen_media_draw(movie, w, h, image.ctypes.data)
+        native().ashen_media_draw(movie, width, height, x, y, w, h, image.ctypes.data)
         return upright(image)
 
     def colour(width, height):

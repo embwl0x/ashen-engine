@@ -727,9 +727,10 @@ def survey(key,seed,n,center,heights,picture):
             rush = scipy.ndimage.gaussian_filter(np.clip(2.6*slope-.11,0,1),1.8)
             froth = np.maximum.reduce((rush,scipy.ndimage.gaussian_filter(np.minimum(slope,3),5)*.83,.42*np.exp(-12*abs(deep))))
             dye = pigment(r["rock"])*(.7+.28*fault[...,None])
-            if r["clear"]!=1:
+            clear = max(r["clear"],1e-9)
+            if clear!=1:
                 # Water takes the red out of what lies under it first, then the green, and gives back its own blue.
-                fade = np.exp(-2*np.maximum(0,deep)[...,None]*(np.array([.31,.04,.03])+.4/r["clear"]))
+                fade = np.exp(-2*np.maximum(0,deep)[...,None]*(np.array([.31,.04,.03])+.4/clear))
                 dye += (pigment(r["sand"])-dye)*sand[...,None] if r.get("sand") else 0
                 dye = dye*fade+np.array([.006,.21,.24])*(1-fade)
             # Give each lip its own cross-stream coordinate and drop. Carry both down to the pool.
@@ -779,7 +780,7 @@ def survey(key,seed,n,center,heights,picture):
                 impact = scipy.ndimage.gaussian_filter(np.clip(drop,0,3),8)
                 froth = (froth+3*impact)*scipy.ndimage.gaussian_filter(calm,2)
                 mesh.surface[:z.size,3] = np.maximum(mesh.surface[:z.size,3],.64*np.minimum(1,impact.ravel()*3))
-            paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+(deep/r["clear"]).clip(0,4).ravel(),-32-np.minimum(.86,froth).ravel())).astype("f4")
+            paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+(deep/clear).clip(0,4).ravel(),-32-np.minimum(.86,froth).ravel())).astype("f4")
             points,normal = points.reshape(-1,3),normal.reshape(-1,3)
             for face,edge,over,pool in held:
                 points,normal,paint,more = sliced(points,normal,paint,face,pool-points[:,2])

@@ -12,6 +12,7 @@ from .crew import each
 from .once import whole
 from .motor import motor, row
 from .swarm import Swarm, turns
+from .joins import Frame
 from .world import settle
 
 
@@ -24,17 +25,19 @@ def ring(n, radius, angle=0, square=0):
 PAINTS = "#171820","#f7f5ed","#a2abb6","#575864","#14264d","#a41e19","#5d6b57","#1c4743"
 STREET = ["car","hatch","suv","estate","saloon","sports"]          # what drives by when nobody says
 LANES = [*STREET,"taxi"],["van"],["bus"]                           # what drives the lanes of a grid
-FINE = .03,.08,.22                                                # metres a step of the skin is wide, near and far
+FINE = .03,.08,.22,.32                                            # metres a step of the skin is wide, near and far
 
 
 def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,shadow=True,traced=True):
     """Cars at these places, each cut as finely as it is seen, on wheels that have rolled as far as it went.
     Gives where each part lies among the scene's objects and which of the cars it belongs to."""
     out,which = [],np.asarray(which)
-    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*2*np.tan(np.radians(fov)/2)/getattr(scene,"pixels",1080)
-    level = np.searchsorted([.005,.02],seen)
+    from .lens import pitch
     size = np.cbrt(np.abs(np.linalg.det(turn)))
+    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*pitch(fov,getattr(scene,"pixels",1080))/size
+    level = np.searchsorted([.005,.02,.09],seen)
     turn = turn/size[:,None,None]
+    stretched = not np.allclose(turn.transpose(0,2,1)@turn,np.eye(3),atol=1e-5)
     for k in np.unique(which):
         for fine in np.unique(level[which==k]):
             rows = np.flatnonzero((which==k)&(level==fine))
@@ -42,9 +45,10 @@ def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,s
             for j,(mesh,axle) in enumerate([(body,None),(rest,None),*wheels]):
                 pos,rot = at[rows],turn[rows]
                 if axle:
-                    pos = pos+size[rows,None]*(rot@axle)
+                    pos = Frame(rot*size[rows,None,None],pos).point(axle)
                     rot = rot@turns([1,0,0],-travel[rows]/(size[rows]*axle[-1]))
                 part = Swarm(mesh,pos,rot,scale=size[rows],color=paint[rows] if not j else "#ffffff",ids=ids[rows],tag=tag,shadow=shadow,traced=traced)
+                if stretched: part.placed(rot*size[rows,None,None],np.eye(4))
                 part.records[:,30] = -20
                 part.owner,part.known_as = owner,f"{label}.{k}.{fine}.{j}"
                 out.append((len(scene.objects),rows))
@@ -64,6 +68,7 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
     """Put the car that stands at place i on its wheels. Cars point up the avenue (+Y) and a thing of a scene looks to -Y."""
     one = scene.objects[i]
     car = one if hasattr(one,"records") else Swarm.of(one,np.eye(3)[None],np.zeros((1,3)))
+    if not car.count: return car
     car.records[:,:24].reshape(-1,6,4)[:,:,:2] *= -1
     car.records[:,32:35] = lights(kind)[0],metres,1
     car.known_as = getattr(one,"known_as",None)
@@ -71,7 +76,7 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
     place = car.records[:,:12].reshape(-1,3,4)
     first = len(scene.objects)
     parts = drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
-          car.records[:,24:27],np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
+          car.records[:,24:27],car.ids if car.ids is not None else np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     scene.drivers.append((car,path))
@@ -89,14 +94,15 @@ def beams(scene,lamps,at,turn):
     from .urban import dusk
     if not len(at) or not (night:=dusk(scene)): return
     front,back,wide0,high0,wide1,high1 = np.broadcast_to(np.asarray(lamps,float),(len(at),6)).T
+    frame = Frame(turn,at)
     rows = np.zeros((len(at),2,4,4))
     narrow = np.where(wide0<.1,.06,1.)                                     # a single small lamp is a scooter's
     for k,(sign,long,high,wide,color,aim,cone) in enumerate(((1,front,high0,wide0,(26,22,16),(0,1,-.07),46),(-1,back,high1,wide1,(1.5,.03,.01),(0,-1,-.6),150))):
         for j,e in enumerate((-1,1)):
-            rows[:,k,j,:3] = at+(turn@np.stack((e*wide,sign*(long+.1),high),1)[:,:,None])[:,:,0]
+            rows[:,k,j,:3] = frame.point(np.stack((e*wide,sign*(long+.1),high),1))
         rows[:,k,0,3] = .07
         rows[:,k,2,:3] = night*np.array(color)*(.3+.7*narrow[:,None])
-        rows[:,k,3,:3] = turn@norm(np.array(aim,float))
+        rows[:,k,3,:3] = norm(turn@np.array(aim,float))
         rows[:,k,3,3] = np.cos(np.radians(cone)/2)
     scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
 
@@ -389,8 +395,7 @@ def full(hour,opens,lasts):
 
 def blocks(b):
     """The middle of each block of a grid, and how far apart they are."""
-    centres = next(group for k,group in b.street if k=="posts").records[::4,3:12:4]
-    return centres,round((b.size-16)/np.sqrt(len(centres)),5)
+    return b.blocks
 
 
 def frontage(b):
@@ -792,7 +797,7 @@ def shop_staff(host,folk):
 def on_foot(scene,host,name,seed):
     state = getattr(scene,"world",{})
     share,guests = state.get("people",1),state.get("guests",state.get("people",1))
-    if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+    if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not len(blocks(host.mesh)[0]): return
     weather = state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))
     many = np.ceil(max(share,guests))
     town,hour = host.mesh,state.get("hour",19)
@@ -850,7 +855,7 @@ def grid(mesh,east,way,fixed,start,t):
     along = (travel+loop/2)%loop-loop/2
     p = np.stack(np.broadcast_arrays(np.where(east,along,fixed),np.where(east,fixed,along),.015),-1)
     if mesh.street_z: p[...,2] += mesh.street_z(p.reshape(-1,3)[:,:2]).reshape(along.shape)
-    return p,travel,np.floor((travel+loop/2)/loop).astype(int)
+    return p,travel*way,np.floor((travel+loop/2)/loop).astype(int)
 
 
 def clear_grid(mesh,rows,group):
@@ -941,7 +946,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             keep = clear_lane(host,group)[own]
             if not keep.any(): continue
             at,turn,paint,ids,travel,which,fixed,east = (a[keep] for a in (at,turn,paint,ids,travel,which,fixed,east))
-        parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,abs(travel),eye,fov,host.material.tag,host.casts_shadow,daylight)
+        parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight)
         if lost: continue
         lit = len(getattr(scene,"glows",()))
         town.traffic.append((parts,fixed,east,lit))

@@ -417,11 +417,12 @@ class Crowd:
         return start
 
     def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+        from .lens import pitch
         start = self.travelled(start,turn,t)
         # A close camera can see a face long after the coat has left the frame.
         scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
-        focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
+        focal = np.linalg.norm(up,axis=1)/pitch(fov,pixels)
         def dots(z,r):
             delta = start+up*z-eye
             dist = np.maximum(.001,np.linalg.norm(delta,axis=1))
@@ -435,9 +436,24 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
+    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if check:
+            # A whole cycle of clothes per face would cost as much as the film. Keep the actual paths and focus points.
+            from ashen_core import box
+            for _, path, period in self.routes:
+                check.times.update((*path[1],period))
+            yield []
+            start = self.travelled(start,turn,t)
+            keep = np.tile(self.present,len(R))
+            height = np.tile(self.stature,len(R))
+            main = Swarm(box(.34,.22,1.8),start[keep],turn[keep],height[keep])
+            main.outline = True
+            check.crowd += main.count
+            self.locate(main,start,turn)
+            yield [main]
+            return
         if city and self.lanes:
             # In a town they walk round the camera as round anybody who stands in the way.
             far = np.asarray(eye)-start
@@ -623,14 +639,16 @@ class Crowd:
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
                 start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
-            main = out[0]
-            feet = start.reshape(len(R),-1,3)
-            rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
-            main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
-            main.position = main.whole.mean(0)
-            foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
-            main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
+            self.locate(out[0],start,turn)
         yield out
+
+    def locate(self,main,start,turn):
+        feet = start.reshape(-1,self.count,3)
+        rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
+        main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
+        main.position = main.whole.mean(0)
+        foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
+        main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
 
 
 @lasting
@@ -684,10 +702,8 @@ BROAD = 1.85                                 # metres of a pavement round a bloc
 
 
 def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
-    posts = next(group for k,group in mesh.street if k=="posts")
-    centres = posts.records[::4,3:12:4]
-    pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
+    """Stay between the trees and the shop fronts. Blocks gives the block of each person."""
+    centres,pitch = mesh.blocks
     rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)

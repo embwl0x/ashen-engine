@@ -858,20 +858,22 @@ class Model:
 
     def points(self, t=0., clip=None, most=60000):
         """Many points of the whole model in metres, where the GPU will draw them."""
-        out = []
+        return np.concatenate(list(self.clouds(t, clip, most)))
+
+    def clouds(self, t, clip, most=None):
+        """Points in pieces, all of them for placement and a sample for framing."""
         parts, _ = self.at(t, clip)
-        for (_, mesh, M), q in zip(parts, self.parts):
+        for _, mesh, M in parts:
             rest = getattr(mesh, "rest", mesh)
-            pick = slice(None, None, max(1, len(rest.positions)*len(parts)//most))
-            p = rest.positions[pick]
-            if isinstance(mesh, Moved):
-                if mesh.amounts:
-                    whole = rest.positions.copy()
-                    for first, count, w in mesh.amounts:
-                        row = mesh.shapes[first:first+count]
-                        whole[row["at"]] += w*row["p"]
-                    p = whole[pick]
-                if mesh.bones is not None:
-                    p = bent(p, mesh.skin[pick], mesh.bones)
-            out.append(p @ M[:3, :3].T+M[:3, 3])
-        return np.concatenate(out)
+            p = rest.positions
+            if isinstance(mesh, Moved) and mesh.amounts:
+                p = p.copy()
+                for first, count, w in mesh.amounts:
+                    row = mesh.shapes[first:first+count]
+                    p[row["at"]] += w*row["p"]
+            pieces = batches(len(p), 60000) if most is None else [slice(None, None, max(1, len(p)*len(parts)//most))]
+            for pick in pieces:
+                points = p[pick]
+                if isinstance(mesh, Moved) and mesh.bones is not None:
+                    points = bent(points, mesh.skin[pick], mesh.bones)
+                yield points @ M[:3, :3].T+M[:3, 3]

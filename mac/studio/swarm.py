@@ -5,7 +5,7 @@ from weakref import ref
 import numpy as np
 
 from ashen_core import Material
-from .flatten import holds
+from .flatten import holds, packed_optics
 from .scene import Surface
 from .schema import Problem
 
@@ -49,14 +49,26 @@ class Swarm:
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
                  roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
-                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0, light=False, made=None, top=None, wear=0, drinks=None):
+                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0, light=False, made=None, top=None, wear=0, drinks=None, born=None):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
+        if isinstance(born, Swarm):
+            if born.count != n:
+                raise Problem("s.swarm.born", "Give the parent swarm with the same rows as its parts")
+            if ids is None: ids = born.ids
+            born = born.born
         self.ids = None if ids is None else np.asarray(ids).reshape(-1)
         if ids is not None and not len(self.ids):
             self.ids = np.empty(0, int)                        # [] before the first copy arrives has no type of its own
         if ids is not None and (len(self.ids) != n or not np.issubdtype(self.ids.dtype, np.integer) or len(np.unique(self.ids)) != n):
             raise Problem("s.swarm.ids", f"Give each of the {n} copies a whole number of its own")
+        self.born = None
+        if born is not None:
+            birth = np.asarray(born)
+            if birth.dtype.kind not in "iuf" or birth.shape not in ((), (n,)) or not np.isfinite(birth).all():
+                raise Problem("s.swarm.born", f"Give a finite birth time or round number for all, or one for each of the {n} copies")
+            self.born = np.broadcast_to(birth.astype(float), (n,))
+            if self.ids is None: self.ids = np.arange(n)
         size = np.asarray(scale, "f4")
         whole = isinstance(scale, tuple) and size.shape == (3,)            # for three copies only the tuple tells the sides of all from a size for each
         try:
@@ -79,8 +91,7 @@ class Swarm:
         normal[:, 1, 3] = emission
         normal[:, 2, 3] = tag
         r[:, 24:27] = rgb
-        optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
-        r[:, 27] = optics if shadow else -optics-1
+        r[:, 27] = packed_optics(look, shadow)
         r[:, 28:32] = roughness, metallic, look.matter or grain, holds(self)
         own = np.asarray(data, "f4")
         own = own[:, None] if own.ndim == 1 else own
@@ -107,6 +118,7 @@ class Swarm:
             many.records[:, 30] = look.matter
         elif getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive
+        if not many.count: return many
         # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.
         p = one.mesh.positions
         low, high = p.min(0), p.max(0)
@@ -139,6 +151,7 @@ class Swarm:
             part.balls = self.balls[keep]
         if getattr(self, "ids", None) is not None:
             part.ids = self.ids[keep]
+            if self.born is not None: part.born = self.born[keep]
         elif hasattr(self, "rows"):
             part.rows = self.rows[keep]
         elif type(keep) is np.ndarray and keep.ndim == 1 and keep.dtype == bool:

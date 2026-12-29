@@ -105,9 +105,9 @@ AVAssetReader *reader(AVAsset *asset, AVAssetReaderTrackOutput *output, CMTime s
 struct Cover {
     std::vector<int> first;
     std::vector<std::vector<float>> weight;
-    Cover(int from, int to) {
+    Cover(int from, int to, int start, int count) {
         const double step = double(from) / to, half = std::max(step, 1.) / 2;
-        for (int i = 0; i < to; ++i) {
+        for (int i = start; i < start + count; ++i) {
             const double middle = (i + .5) * step, a = middle - half, b = middle + half;
             const int lo = std::max(0, int(std::floor(a + 1e-9))), hi = std::min(from, int(std::ceil(b - 1e-9)));
             std::vector<float> w;
@@ -238,19 +238,21 @@ extern "C" int ashen_media_next(Frames *f, double *start, double *end, char *err
     }
 }
 
-template<class Channel> static void resize(Frames *f, int width, int height, Channel *out) {
+template<class Channel> static void resize(Frames *f, int fullWidth, int fullHeight, int left, int top, int width, int height, Channel *out) {
     auto pixels = CMSampleBufferGetImageBuffer(f->frame);
     CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
     const int in = f->gray ? 1 : 4, to = f->gray ? 1 : 3, w = int(CVPixelBufferGetWidth(pixels));
     const auto *base = static_cast<const unsigned char *>(f->gray ? CVPixelBufferGetBaseAddressOfPlane(pixels, 0)
                                                                  : CVPixelBufferGetBaseAddress(pixels));
     const size_t stride = f->gray ? CVPixelBufferGetBytesPerRowOfPlane(pixels, 0) : CVPixelBufferGetBytesPerRow(pixels);
-    const Cover across(w, width), down(int(CVPixelBufferGetHeight(pixels)), height);
+    const Cover across(w, fullWidth, left, width), down(int(CVPixelBufferGetHeight(pixels)), fullHeight, top, height);
+    const int first = across.first.front();
+    const size_t span = across.first.back() - first + across.weight.back().size();
     const Cover *cx = &across, *cy = &down;
     dispatch_apply(height, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t y) {
-        std::vector<float> row(size_t(w) * in);
+        std::vector<float> row(span * in);
         for (size_t k = 0; k < cy->weight[y].size(); ++k) {
-            const auto *src = reinterpret_cast<const Channel *>(base + (cy->first[y] + k) * stride);
+            const auto *src = reinterpret_cast<const Channel *>(base + (cy->first[y] + k) * stride) + first * in;
             const float weight = cy->weight[y][k];
             for (size_t x = 0; x < row.size(); ++x)
                 row[x] += weight * (sizeof(Channel) == 2 ? CFSwapInt16BigToHost(src[x]) : src[x]);
@@ -258,7 +260,7 @@ template<class Channel> static void resize(Frames *f, int width, int height, Cha
         auto *dst = out + y * width * to;
         for (int x = 0; x < width; ++x) {
             for (int c = 0; c < to; ++c) {
-                const float *src = &row[size_t(cx->first[x]) * in + (sizeof(Channel) == 2 ? 1 + c : to == 3 ? 2 - c : 0)];
+                const float *src = &row[size_t(cx->first[x] - first) * in + (sizeof(Channel) == 2 ? 1 + c : to == 3 ? 2 - c : 0)];
                 float sum = .5f;
                 for (float weight : cx->weight[x]) { sum += weight * *src; src += in; }
                 *dst++ = Channel(std::min(sum, sizeof(Channel) == 2 ? 65535.f : 255.f));
@@ -268,9 +270,9 @@ template<class Channel> static void resize(Frames *f, int width, int height, Cha
     CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
 }
 
-extern "C" void ashen_media_draw(Frames *f, int width, int height, unsigned char *out) {
-    if (f->deep) resize(f, width, height, reinterpret_cast<uint16_t *>(out));
-    else resize(f, width, height, out);
+extern "C" void ashen_media_draw(Frames *f, int fullWidth, int fullHeight, int left, int top, int width, int height, unsigned char *out) {
+    if (f->deep) resize(f, fullWidth, fullHeight, left, top, width, height, reinterpret_cast<uint16_t *>(out));
+    else resize(f, fullWidth, fullHeight, left, top, width, height, out);
 }
 
 // The same frame of a movie opened in grey, small and in colour.
@@ -282,8 +284,8 @@ extern "C" void ashen_media_colour(Frames *f, int width, int height, unsigned ch
         const int parts = plane + 1;
         const auto *base = static_cast<const unsigned char *>(CVPixelBufferGetBaseAddressOfPlane(pixels, plane));
         const size_t stride = CVPixelBufferGetBytesPerRowOfPlane(pixels, plane);
-        const Cover across(int(CVPixelBufferGetWidthOfPlane(pixels, plane)), width);
-        const Cover down(int(CVPixelBufferGetHeightOfPlane(pixels, plane)), height);
+        const Cover across(int(CVPixelBufferGetWidthOfPlane(pixels, plane)), width, 0, width);
+        const Cover down(int(CVPixelBufferGetHeightOfPlane(pixels, plane)), height, 0, height);
         small[plane].resize(size_t(width) * height * parts);
         float *to = small[plane].data();
         const Cover *cx = &across, *cy = &down;

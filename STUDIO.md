@@ -249,13 +249,14 @@ A still takes 32 looks inside one shutter, or 8 at draft size. The receipt gives
 
 With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
-A crowd that changes from frame to frame stays fast when every copy has a number of its own. Pass the same number for the same copy each time, and a new number when it starts over somewhere else.
+A crowd that changes from frame to frame stays fast when every copy has a number of its own. Give `ids` when rows can move or disappear. Otherwise the row number will do. For copies that start over somewhere else, give `born` the second each one began or its round number. Keep that value fixed until the next start. One number works if all start together. Pass the swarm itself to parts or trails with the same rows.
 
 ```python
 near = np.flatnonzero(np.linalg.norm(places-eye, axis=1) < 300)
 s.swarm("box", places[near], name="houses", ids=near, shadow=False, traced=False)
-lap = np.floor(way/300).astype(int)                        # cars that drive round and round
-s.swarm("box", road(way % 300), name="cars", ids=np.arange(len(way))+len(way)*lap, shadow=False)
+p = road(way % 300)
+cars = s.swarm("box", p, name="cars", born=np.floor(way/300), shadow=False)
+s.swarm("sphere", p+[0,0,1], scale=.08, name="lights", born=cars, emission=3)
 ```
 
 When one thing breaks into many, give the pieces a different name. In [Sunburst](examples/sunburst.py), `name="sun"` gives way to `name="spray"` at half a second. Only the frame of the swap needs a pose per sample. The droplets keep their `ids` as they fall away.
@@ -327,7 +328,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `DURATION`, `ASPECT` | Defaults are 4 seconds and wide. Give more than 0 and at most 3,600 seconds. Portrait and square are available as `"portrait"` and `"square"`. |
 | `CUTS` | Seldom needed. A movie finds where the camera hops to another view and draws each frame from its own side of the cut. Name the seconds yourself, as in `[2, 4.5]`, when the scene changes and the camera stays, or for a view shorter than a quarter of a second. |
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
-| `s.camera(eye,target=(0,0,0),fov=45,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, `"auto"` for the target, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. The default `far` extends for large scenes. Set `far` to a value other than 250 to cut it off there. |
+| `s.camera(eye,target=(0,0,0),fov=45,near=None,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, `"auto"` for the target, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. In Python and JSON the near plane starts at 3% of the target distance up to 8 cm and comes closer for nearby objects. Set `near` in metres to hold it there. The default `far` extends for large scenes. Set `far` to a value other than 250 to cut it off there. |
 | `s.fly(eye,to,subject,*,via=(),at=None,clearance=None,bank=1,fov=45,focus=None)` | [Fly around obstacles](DIRECTING.md#camera-flight) keeping a name or point in view. Give waypoints in `via` and their seconds in `at`. |
 | `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,ground,aurora,water,exposure,panels)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Give the sun and sky linear RGB values (0 to 8 in JSON) or hex colors in Python. Stars and cloud cover run from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is the sun’s radius in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
 | `s.add(shape,color="#ffffff",pos=(0,0,0),scale=1,rot=(0,0,0),*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
@@ -544,7 +545,7 @@ All six module-level strings are optional. Keep scene-specific code in the shot 
 | --- | --- |
 | `COMMON` | Shared Metal Shading Language helpers. `coreGrain(float3)` and `studioHash(float3)` are available. |
 | `SKY` | Write `sky` using the world-space `ray` and time `t`. |
-| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. Read `local` (the mesh's own coordinates), `tag`, `data`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. What throws a shadow is also lit and shaded as if it had not moved, so give something that travels far `shadow=False` or a new position in `build`. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
+| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. On Metal use `worldPoint(local)`, `worldDirection(delta)` for a scaled offset without translation and `worldNormal(n)` for a unit normal. Read `local` (the mesh’s own coordinates), `tag`, `data`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. What throws a shadow is also lit and shaded as if it had not moved, so give something that travels far `shadow=False` or a new position in `build`. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
 | `MATERIAL` | Change a surface before light falls on it: `base` (linear color), `n`, `roughness`, `metalness` and `emission`. Set `clear` from 0 to 1 to let that share of the light behind come through. Set `unlit = true` to show `base` as it is and trace nothing, which suits glows, screens and holograms. Read `p`, `v`, `in.local`, `tag`, `data` and `t`. The surface then glows with `emission` times `base` on top, also when it is `unlit`, so set `emission = 0.f` where `base` is all it should show. Traced secondary hits use the material passed to `s.add`. |
 | `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag`, `data` and `t`. `in.local` is the position in the mesh's own coordinates, for detail that moves with an object. Set `clear` here too when it depends on the light. Set `mark` from 0 to 1 to hand `POST` a clean mask of the surface. It runs in the raster mirror pass. Traced secondary hits use Core materials. |
 | `POST` | Write `color` in the final Metal pass with top-left `uv`, pixel `xy`, `t` and read-only `image`. `mark` holds the mask written in `SURFACE`, and `1.f-image.read(at).a` reads it at a neighbor. Clamp neighboring coordinates. Enhanced modes supply linear light in `image` and display-encoded values in `color`. HDR values may exceed one before PQ conversion. |
@@ -828,6 +829,30 @@ s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), cl
 Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room at the foot. Crowns can overlap. Separate covers can meet.
 
 Keep close to a path with `near={"path":3}` or clear of a house with `away={"house":2}`. Distances are metres from the box seen from above. A name alone means 5 m for `near` and no extra margin for `away`. Ashen skips ground below the water plane and keeps clear of things called `road`, `roads` or `water`. Run `./run.sh agent describe s.plant,s.cover` for framed shots.
+
+### Riding on something
+
+Give `on` a name in Python or JSON. The parent can come later. At each sample the child uses its parent's current axes, scale and origin. Its own position, rotation and scale are local. A light on a lantern rides with the hand that carries it. Name a part (`plane.door`), a joint (`pilot.head`) or a point in `sites` (`book.spine`). The child's `pivot` is the point on its unscaled mesh that lands at its position. A box runs from −½ to ½ across and from 0 to 1 up.
+
+Each line assumes the named parent is in the shot. For the wings use a swarm of 100 birds and `from math import sin`.
+
+```python
+s.lamp((0,0,-.12), name="lantern", on="walker.right_palm", radius=.065, show=True)
+for x in (-.65,.65): s.lamp((x,-2,.6), on="car", aim=(x,-12,.1), spread=32, show=True)
+s.add("box", on="book.spine", pivot=(-.5,0,0), scale=(1,1.4,.03), rot=(0,-105*s.u,0))
+for side in (-1,1): s.add("box", on="birds", pivot=(-side*.5,0,0), scale=(.38,.12,.025), rot=(0,side*35*sin(18*t),0))
+s.camera((0,-.2,.08), (0,-2,.08), on="helmet")
+```
+
+For a bump, give `s.car` a `rot=(pitch,roll,yaw)` in degrees. Heading adds to yaw. Both ends of a lamp, its aim and the camera's eye, target and up direction follow the parent. A round light has one radius, scaled by the geometric mean of the three stretches. Use `s.group(name="helmet", on="pilot.head")` as a context manager for several parts. Python resolves names at the end of `build`.
+
+In JSON give the cover a track on `objects.cover.rotation` and write this in `objects`.
+
+```json
+"cover": {"shape":"box", "material":"cloth", "on":"book.spine", "pivot":[-0.5,0,0], "scale":[1,1.4,0.03]}
+```
+
+Use `birds.7` for a single copy. With Python `ids`, 7 is the ID, otherwise it is the zero-based row number. A camera needs a single parent. A mesh on `birds` becomes one swarm sharing the parents' IDs. For different wing beats give `s.swarm(..., on="birds")` one local pose per bird in current row order. A chain must end at a free object.
 
 ### Copies and groups
 

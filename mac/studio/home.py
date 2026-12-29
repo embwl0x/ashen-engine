@@ -5,6 +5,7 @@ which everything is new."""
 from base64 import b64decode, b64encode
 from copy import deepcopy
 from functools import lru_cache
+from hashlib import sha256
 from itertools import count
 import json
 import os
@@ -82,10 +83,14 @@ def values(data, t=0.):
 
 
 # ---- what a thing is like ----------------------------------------------------------------------------------
-def measure(stage, node, own, clips=(), skip=()):
+DIRECTIONS = np.array([[1., 0, 0], [0, 1., 0], [0, 0, 1.], [1., 1, 1], [1., 1, -1], [1., -1, 1], [-1., 1, 1]])
+
+
+def measure(stage, node, own, clips=(), skip=(), legacy=False):
     """What stays the same of a shape at its first moment however a program cuts its corners: its surface, and where that lies and
     how wide. Programs keep what hangs on bones in poses and places of their own, so that counts as it shows, wherever it lies."""
     area, first, second, looks = 0., np.zeros(3), 0., set()
+    moment = np.zeros((3, 3)); low = np.full(len(DIRECTIONS), np.inf); high = -low
     for i in stage.under(node):
         n = stage.nodes[i]
         if i != node and i in own or n.mesh is None or i in skip: continue
@@ -99,34 +104,52 @@ def measure(stage, node, own, clips=(), skip=()):
             for c in C:
                 p = at @ (M @ c)[:3, :3].T+(M @ c)[:3, 3]; a, b, c_ = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]; full = np.linalg.norm(np.cross(b-a, c_-a), axis=1)/2; mid = (a+b+c_)/3
                 if n.skin is not None: a, b, c_ = (v-full @ mid/max(full.sum(), 1e-12) for v in (a, b, c_)); mid = mid*0
-                area += full.sum(); first += full @ mid; second += float(full @ (a*a+b*b+c_*c_).sum(1))
-    return [float(f"{v:.7g}") for v in (area, *first, second)], sorted(looks)
+                area += full.sum(); first += full @ mid
+                if legacy:
+                    second += float(full @ (a*a+b*b+c_*c_).sum(1))
+                    continue
+                # The integral of x x.T on a triangle is its area times this sum divided by twelve.
+                for v in (a, b, c_, a+b+c_): moment += v.T @ (full[:, None]*v)
+                # The outer profile distinguishes shapes with the same moments, even after retriangulation.
+                for v in (a, b, c_):
+                    reach = v @ DIRECTIONS.T
+                    low = np.minimum(low, reach.min(0, initial=np.inf)); high = np.maximum(high, reach.max(0, initial=-np.inf))
+    profile = [second] if legacy or not area else [*moment[np.triu_indices(3)], *low, *high]
+    return [float(f"{v:.7g}") for v in (area, *first, *profile)], sorted(looks)
 
 
 _middles = {}
 
 
-def middle(picture):
+def middle(picture, alpha=False):
     """A picture as 8 by 8 wide dots, worked out once, which tell it from others however it was packed."""
     if picture is None: return None
     if id(picture) not in _middles or _middles[id(picture)][0] is not picture:
         from PIL import Image
         if len(_middles) > 500: _middles.clear()
-        a = np.asarray(picture); a = a.reshape(*a.shape[:2], -1); a = a[..., :3] if a.shape[2] > 2 else a[..., :1].repeat(3, 2)
-        _middles[id(picture)] = picture, b64encode(np.asarray(Image.fromarray(np.ascontiguousarray(a, "u1")).resize((8, 8), Image.Resampling.BOX)).tobytes()).decode()
-    return _middles[id(picture)][1]
+        a = np.asarray(picture); a = a.reshape(*a.shape[:2], -1)
+        mask = None
+        if a.shape[2] == 4 and a[..., 3].min() < 255:
+            mask = [*a.shape[:2], sha256(a[..., 3].tobytes()).hexdigest()]
+        a = a[..., :3] if a.shape[2] > 2 else a[..., :1].repeat(3, 2)
+        _middles[id(picture)] = picture, b64encode(np.asarray(Image.fromarray(np.ascontiguousarray(a, "u1")).resize((8, 8), Image.Resampling.BOX)).tobytes()).decode(), mask
+    return _middles[id(picture)][2 if alpha else 1]
 
 
 def worn(q):
     """A look as few numbers, with a small likeness of each of its pictures."""
-    mean = middle
-    return {"color": rounded(q.color, 4), "rough": round(float(q.rough), 4), "metal": round(float(q.metal), 4), "glow": rounded(q.glow, 4), "clear": round(float(q.clear), 4), "pictures": [mean(a) for a in (q.base, q.finish, q.shine, q.normal, q.shade)]}
+    veil = min(q.veil, 2)                                  # both kinds of translucent paint leave as BLEND
+    return {"color": rounded(q.color, 4), "rough": round(float(q.rough), 4), "metal": round(float(q.metal), 4), "glow": rounded(q.glow, 4), "clear": round(float(q.clear), 4),
+            "veil": veil, "cutoff": round(float(q.cutoff), 4) if veil == 1 else None, "alpha": [round(float(q.color[3]), 4), middle(q.base, True)] if veil else None,
+            "pictures": [middle(a) for a in (q.base, q.finish, q.shine, q.normal, q.shade)]}
 
 
 def alike(a, b):
     near = lambda x, y, by: x is None and y is None or x is not None and y is not None and np.abs(np.subtract(x, y)).max(initial=0) <= by
     def same(x, y, by): return x is None and y is None or None not in (x, y) and np.abs(np.subtract(*(np.frombuffer(b64decode(v), "u1").astype(int) for v in (x, y)))).max() <= by
-    return [k for k in ("color", "rough", "metal", "glow", "clear") if not near(a[k], b[k], 3e-3*max(1, np.abs(np.max(a[k]))))]+["pictures"]*(not all(same(x, y, by) for x, y, by in zip(a["pictures"], b["pictures"], (8, 8, 8, 14, 8))))
+    changed = [k for k in ("color", "rough", "metal", "glow", "clear") if not near(a[k], b[k], 3e-3*max(1, np.abs(np.max(a[k]))))]
+    if any(a[k] != b[k] for k in ("veil", "cutoff", "alpha") if k in a) or not all(same(x, y, by) for x, y, by in zip(a["pictures"], b["pictures"], (8, 8, 8, 14, 8))): changed.append("pictures")
+    return changed
 
 
 def mark(out, top, shot):
@@ -261,8 +284,11 @@ class Back:
         views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}; rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts) if k in views]
         while rows and rows[0][1] == "camera" and rows[0][0] <= .001: rows.pop(0)
         new = [{"at": t, "view": v} for t, v in rows if t < self.data["duration"]]; old = [{"at": round(float(c["at"]), 4), "view": c["view"]} for c in self.data.get("cuts", ())]
-        if not new or len(new) == len(old) and all(a["view"] == b["view"] and abs(a["at"]-b["at"]) < .03 for a, b in zip(new, old)): return
-        self.data["cuts"] = new; self.foreign or self.changed.append("the cuts are others")
+        if len(new) == len(old) and all(a["view"] == b["view"] and abs(a["at"]-b["at"]) < .03 for a, b in zip(new, old)): return
+        if new: self.data["cuts"] = new
+        elif (self.stage.cuts_given or self.stage.cuts) and not rows and all(k in views for _, k in self.stage.cuts): self.data.pop("cuts", None)
+        else: return
+        self.foreign or self.changed.append("the cuts are others")
 
     def inside(self, i, some):
         some = set(some)
@@ -306,11 +332,17 @@ class Back:
 
     def shaped(self, path, i, own, copy=None):
         """A thing whose surface is another one now comes back as a model in its place. So does a `copy` of it that is like it no more."""
-        was = self.said["sent"][path]; path = copy or path; key = path.partition(".")[2]; shape, looks = measure(self.stage, i, own, self.clips); base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
-        if was["shape"][0] <= 0: return
-        def fits(shape): size = max(was["shape"][0], 1e-12); wide = np.sqrt(size); return (np.abs(np.subtract(shape, was["shape"]))/[size, *[size*wide]*3, size*wide*wide]).max() < (4e-3 if bent else 2e-4)
+        was = self.said["sent"][path]; path = copy or path; key = path.partition(".")[2]; base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
+        old = was["shape"]
+        if old[0] <= 0: return
+        legacy = len(old) == 5                              # earlier files kept only the sum over all axes
+        shape, looks = measure(self.stage, i, own, self.clips, legacy=legacy)
+        def fits(shape):
+            size = max(old[0], 1e-12); wide = np.sqrt(size)
+            scale = [size, *[size*wide]*3, size**2] if legacy else [size, *[size*wide]*3, *[size**2]*6, *[wide]*(2*len(DIRECTIONS))]
+            return len(shape) == len(old) and (np.abs(np.subtract(shape, old))/scale).max() < (4e-3 if bent else 2e-4)
         under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same = fits(shape); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
-        if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
+        if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests, legacy))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
         else: self.whole.add(i)
         other = {base(n) for n in looks}-{base(n) for n in was["looks"]}
         whose = lambda n: (self.said["looks"].get(n) or self.said["looks"].get(base(n)) or {}).get("of")
@@ -471,10 +503,10 @@ class Back:
         if "own" not in self.data["materials"]: self.data["materials"]["own"] = {"color": "#b0aca4", "roughness": .7}
         return "own"
 
-    def model(self, nodes, name):
+    def model(self, nodes, name, whole=False):
         """Some nodes as a model that is kept here."""
         from . import models
-        part = self.stage.only(nodes, slug(name, "thing")); CAME.mkdir(parents=True, exist_ok=True)
+        part = self.stage.only(nodes, slug(name, "thing"), self.top if whole else None); CAME.mkdir(parents=True, exist_ok=True)
         for n in part.nodes: n.more = n.lamp = n.eye = n.sound = None
         for c in part.clips: c.tracks = [t for t in c.tracks if t[1] not in ("fov", "power", "hue")]
         part.clips = [c for c in part.clips if c.tracks]; new = CAME/f".{os.urandom(6).hex()}.new"
@@ -506,10 +538,9 @@ class Back:
         if len(rows) > room: rest = [i for _, some in rows[room-1:] for i in some]; rows = rows[:room-1]+[(None, rest)]
         for lead, some in rows:
             name = self.free(stage.nodes[lead].name if lead is not None else "rest", self.data["objects"]); whole = lead is None or len(some) > 1 or lead not in some; item = {"shape": "model", "material": self.neutral()}; self.data["objects"][name] = item
-            item["model"] = self.model(some, name)
-            if whole:                                        # several nodes keep the places they have in the file
-                if self.top >= 0 or any(stage.nodes[i].up >= 0 for i in some): R, T = self.frames(stage.nodes[some[0]].up, np.zeros(1)) if stage.nodes[some[0]].up not in (-1, self.top) else (np.eye(3)[None], np.zeros((1, 3))); item["position"], item["rotation"], item["scale"] = rounded(T[0]), rounded(Rotation.from_matrix(unit(R[0].T).T).as_euler("xyz", degrees=True), 3), rounded(np.linalg.norm(R[0], axis=0))
-            else: item["position"] = [0, 0, 0]; before = len(self.changed); self.placed("objects."+name, lead, times, [item]*len(times)); del self.changed[before:]
+            item["model"] = self.model(some, name, whole)
+            if not whole:
+                item["position"] = [0, 0, 0]; before = len(self.changed); self.placed("objects."+name, lead, times, [item]*len(times)); del self.changed[before:]
             from . import models
             if (made := models.load(item["model"])).clips and made.moving: item["clip"] = [{"clip": made.clips[0].name, "loop": False}]
             elif made.clips: item["clip"] = "none"

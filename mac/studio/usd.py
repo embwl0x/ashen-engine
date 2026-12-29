@@ -167,7 +167,7 @@ def write(stage, path, clip=None, say=lambda text: None):
     names = [free(plain(n.name)) for n in stage.nodes]
     N = len(stage.nodes); above = [n.up for n in stage.nodes]; under = [[] for _ in range(N)]
     for i, u in enumerate(above): u >= 0 and under[u].append(i)
-    ends = [i for i in range(N) if above[i] < 0]; many = len(ends) > 1; line = list(ends)      # all in an order in which those above come first
+    ends = [i for i in range(N) if above[i] < 0]; many = len(ends) > 1 or bool(stage.skins); line = list(ends)  # the skeleton already includes the root transform
     for i in line: line += under[i]
     skinned = bool(stage.skins); top = Prim(free("World") if many else names[ends[0]], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
     for node, what, t, v in played(stage, clip) if clip else ():
@@ -198,7 +198,7 @@ def write(stage, path, clip=None, say=lambda text: None):
         while name.lower() in taken_: name += "_"
         m = Prim(name, "Material", looks); s = Prim("surface", "Shader", m).set("info:id", "token", "UsdPreviewSurface", uniform=True).set("outputs:surface", "token"); m.set("outputs:surface", "token", to=s.path+".outputs:surface"); places = {}
         def shown(word, kind, a, out, scale, shift=(0, 0, 0, 0), color=False):
-            role = {"roughness": 1, "occlusion": 1, "normal": 2}.get(word, 3 if a is q.shine else 0); at = "st1" if dyed and not role else "st"; wrap = [{33071: "clamp", 33648: "mirror"}.get(v, "repeat") for v in q.ways[role][:2]]
+            role = {"roughness": 1, "occlusion": 4 if len(q.ways) > 4 else 1, "normal": 2}.get(word, 3 if a is q.shine else 0); at = "st1" if dyed and not role else "st"; wrap = [{33071: "clamp", 33648: "mirror"}.get(v, "repeat") for v in q.ways[role][:2]]
             if at not in places: places[at] = Prim(at, "Shader", m).set("info:id", "token", "UsdPrimvarReader_float2", uniform=True).set("inputs:varname", "string", at).set("outputs:result", "float2")
             if q.ways[role][3] == 9728: say("A .usdz smooths pictures that are meant to show their dots. A .glb keeps the dots sharp.")
             word_ = f"picture_{len(m.under)}"; t = Prim(word_, "Shader", m).set("info:id", "token", "UsdUVTexture", uniform=True).set("inputs:file", "asset", picture(a, word in ("normal", "opacity"))).set("inputs:st", "float2", to=places[at].path+".outputs:result").set("inputs:sourceColorSpace", "token", "sRGB" if color else "raw").set("inputs:wrapS", "token", wrap[0]).set("inputs:wrapT", "token", wrap[1]).set("inputs:scale", "float4", scale).set("inputs:bias", "float4", shift).set("outputs:"+out, "float3" if out == "rgb" else "float"); s.set("inputs:"+word, kind, to=t.path+".outputs:"+out); return t

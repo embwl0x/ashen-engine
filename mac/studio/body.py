@@ -1691,7 +1691,7 @@ def hide(text,color,detail,px):
     return rest,skin,outer(rest.positions,skin[:,0],first),13 if (rest.surface[:,5]<-12.5).any() else 21
 
 
-def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
+def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0),check=None):
     from .person import hinge
     from .later import Later
     base,parts,feet,centre,h = once(jointed,text)
@@ -1705,6 +1705,10 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         duration = row.get("seconds",row["beats"][-1]["at"] if row.get("beats") else max(1,abs(travel)/np.sqrt(g*h)*2.6))/row.get("speed",1)
         end = row.get("by",start+duration)
         if end<=start: raise ValueError("End each deed after the previous one")
+        if check:
+            check.times.update((start,end))
+            for beat in row.get("beats",()):
+                check.times.add(start+beat["at"]*(end-start)/row["beats"][-1]["at"])
         if t<=end or row is rows[-1]: break
         origin = origin-world[:,1]*travel
         start = end
@@ -1810,7 +1814,7 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         near = np.linalg.norm(eye-np.vstack([r["p"] for r in parts.values()])@world.T,axis=1).min()
         px = float(2**(np.round(2*np.log2(2*max(.02,near)*np.tan(np.radians(fov*.5))/pixels))/2))
     return Later((once,hide,text,color,detail,px),partial(coated,np.concatenate((M,shift[:,:,None]),2).astype("f4")),
-                 joints=joints,grasps={},deed=dict(start=start,end=end,planted=planted))
+                 origin_frame=(world,origin),joints=joints,frames=dict(zip(parts,M[edges])),grasps={},deed=dict(start=start,end=end,planted=planted))
 
 
 def coated(bones,cut):

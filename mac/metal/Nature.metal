@@ -111,7 +111,7 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1), w1 = natRow(view, 2);
     float hs = hdr.x, chop = w0.x, z0 = w0.y, grav = max(w0.z, .2f), foamScale = w0.w;
     float2 flow = w1.xy; float chanHW = w1.z, clarity = w1.w;
-    bool hasChan = chanHW>.5f;
+    bool hasChan = chanHW>0.f;
     int nWakes = min(int(hdr.y+.5f), 8);
     float fl = length(flow);
     float2 ahead = fl>1e-4f ? flow/fl : float2(0.f, -1.f);
@@ -174,7 +174,7 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
     // Bathymetry shoaling, sectional plunging/spilling wave-group breaking, and smooth swash run-up on wet sand.
     float shoal = 1.f, curl = 0.f, bankFoam = 0.f, shoreTap = 1.f;
     if (hasChan) {
-        float hw = max(chanHW, 1.5f), edge = abs(p0.y)/hw;
+        float edge = abs(p0.y)/chanHW;
         shoal = 1.f-.45f*smoothstep(.65f, 1.f, edge);
         outDepth = 2.2f*(1.f-.82f*edge*edge);
         bankFoam = .48f*smoothstep(.88f, .995f, edge);
@@ -424,6 +424,13 @@ inline float natSnowLift(float3 at, float3 n, constant CoreView &view) {
     // Subtle 3D snow thickness on terrain, ledges and branches (elevated roofs also get subdivided sagging caps).
     return (.034f+.036f*drift)*min(snow, 1.45f)*smoothstep(.08f, .52f, n.z)*keep;
 }
+
+WHOLE inline bool natUnderWater(constant CoreView &view) {
+    float halfWidth = natRow(view, 2).z;
+    return view.viewportAndFlags.w>=0.f && natRow(view, 0).x>0.f && view.eyeAndPlane.z<natRow(view, 1).y-.005f
+        && (halfWidth<=0.f || abs(view.eyeAndPlane.y)<=halfWidth);
+}
+
 // END NATURE_COMMON
 
 // BEGIN NATURE_SKY
@@ -459,9 +466,9 @@ inline float3 natLightningBolt(float3 ray, constant CoreView &view) {
 
 WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under) {
     under = false;
-    float4 hdr = natRow(view, 0), w0 = natRow(view, 1);
+    float4 w0 = natRow(view, 1);
     // Submerged camera looking horizontally/downward sees deep Beer-Lambert ocean scatter, never dry sky.
-    if (view.viewportAndFlags.w>=0.f && hdr.x>0.f && view.eyeAndPlane.z<w0.y-.005f) {
+    if (natUnderWater(view)) {
         float depth = w0.y-view.eyeAndPlane.z;
         float3 sunTint = view.sunlightAndAmbient.xyz*min(1.5f, view.directionAndPower.w*.42f)+view.sunlightAndAmbient.w*.55f;
         float3 deepCol = float3(.009f,.062f,.098f)*sunTint*exp(-float3(.32f,.085f,.052f)*min(depth,18.f))*(.35f+.65f*saturate(ray.z+.55f));
@@ -1029,25 +1036,23 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(away, 2500.f);
     float2 wind = view.climate.xy;
-    int plumeIds[16], nPlumes = 0, slabIds[16], nSlabs = 0, fallIds[16], nFalls = 0;
-    float pT0[16], pT1[16], sT0[16], sT1[16], fT0[16], fT1[16];
+    int plumeIds[16], nPlumes = 0, fallIds[16], nFalls = 0;
+    float pT0[16], pT1[16], fT0[16], fT1[16];
     for (int i=0; i<count; ++i) {
         float t0, t1;
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
-        if (v3.w<0.f) {
-            if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1)) {
-                slabIds[nSlabs] = i; sT0[nSlabs] = t0; sT1[nSlabs] = min(t1, t0+140.f); ++nSlabs;
-            }
-        } else if (v3.w>=65536.f) {
+        if (v3.w>=65536.f) {
             // Unclipped AABB so natFallsCross solves the true sheet crossing before clipping against foreground rock/water.
             if (natVolumeHit(eye, way, 2500.f, wind, v0, v1, v2, v3, t0, t1) && t0<away) {
                 fallIds[nFalls] = i; fT0[nFalls] = t0; fT1[nFalls] = t1; ++nFalls;
             }
-        } else if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1) && natVolumeRefine(eye, way, wind, v0, v1, v2, v3, t0, t1)) {
+        } else if (natVolumeHit(eye, way, cap, wind, v0, v1, v2, v3, t0, t1) &&
+                   (v3.w<0.f || natVolumeRefine(eye, way, wind, v0, v1, v2, v3, t0, t1))) {
+            if (v3.w<0.f) t1 = min(t1, t0+140.f);
             plumeIds[nPlumes] = i; pT0[nPlumes] = t0; pT1[nPlumes] = t1; ++nPlumes;
         }
     }
-    if (nPlumes==0 && nSlabs==0 && nFalls==0) return;
+    if (nPlumes==0 && nFalls==0) return;
     for (int a=0; a<nPlumes-1; ++a) for (int b=a+1; b<nPlumes; ++b) if (pT0[b]<pT0[a]) {
         int ti = plumeIds[a]; plumeIds[a] = plumeIds[b]; plumeIds[b] = ti;
         float f0 = pT0[a]; pT0[a] = pT0[b]; pT0[b] = f0; float f1 = pT1[a]; pT1[a] = pT1[b]; pT1[b] = f1;
@@ -1234,8 +1239,10 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
     }
 
     int grpStart = 0;
-    while (grpStart<nPlumes && trans>.035f) {
-        float seg0 = pT0[grpStart], seg1 = pT1[grpStart];
+    float cursor = 0.f;
+    while (grpStart<nPlumes && trans>.02f) {
+        float seg0 = max(cursor, pT0[grpStart]), seg1 = pT1[grpStart];
+        bool fog = natRow(view, vStart+4*plumeIds[grpStart]+3).w<0.f;
         float4 fv0 = natRow(view, vStart+4*plumeIds[grpStart]);
         float4 fv1 = natRow(view, vStart+4*plumeIds[grpStart]+1);
         float minR = fv0.w, maxH = max(fv1.w, .2f);
@@ -1244,10 +1251,22 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
             seg1 = max(seg1, pT1[grpEnd]);
             float4 ov0 = natRow(view, vStart+4*plumeIds[grpEnd]);
             float4 ov1 = natRow(view, vStart+4*plumeIds[grpEnd]+1);
+            fog = fog || natRow(view, vStart+4*plumeIds[grpEnd]+3).w<0.f;
             minR = min(minR, ov0.w);
             maxH = max(maxH, ov1.w);
             ++grpEnd;
         }
+        // Split at the edges inside fog so even a short flame in a long bank gets its own samples.
+        bool plume = !fog;
+        if (fog && grpEnd>grpStart+1) {
+            for (int m=grpStart; m<grpEnd; ++m) {
+                if (pT0[m]>seg0) { seg1 = min(seg1,pT0[m]); break; }
+                if (pT1[m]<=seg0) continue;
+                seg1 = min(seg1,pT1[m]);
+                plume = plume || natRow(view, vStart+4*plumeIds[m]+3).w>=0.f;
+            }
+        }
+        float cutoff = plume ? .035f : .02f;
         float span = seg1-seg0;
         if (span>1e-4f) {
             // Scale step count to the volume's projected pixel height on screen: far small volumes use far fewer steps.
@@ -1257,7 +1276,7 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
             int minSteps = mirrored ? 6 : (multiSub ? int(mix(10.f, 20.f, sizeK)) : int(mix(14.f, 26.f, sizeK)));
             int maxSteps = mirrored ? 10 : (multiSub ? int(mix(16.f, 28.f, sizeK)) : int(mix(20.f, 38.f, sizeK)));
             float targetDt = max(.06f, mix(.34f, .15f, sizeK)*max(minR, .22f));
-            int steps = clamp(int(ceil(span/targetDt)), minSteps, maxSteps);
+            int steps = plume ? clamp(int(ceil(span/targetDt)), minSteps, maxSteps) : (mirrored ? 6 : (multiSub ? 14 : 20));
             float dt = span/float(steps);
 
             // Hoist slowly varying ambient sky and directional emitter once per segment instead of per step.
@@ -1282,12 +1301,12 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                 slRow = hasLedges ? natRow(view, ledgeBase+idx0) : float4(0.f);
             }
 
-            for (int s=0; s<steps && trans>.035f; ++s) {
+            for (int s=0; s<steps && trans>cutoff; ++s) {
                 float cur = seg0+(float(s)+jitter)*dt;
                 float3 p = eye+way*cur;
-                float sigTot = 0.f; float3 scatterStep = float3(0.f), emitTot = float3(0.f);
+                float sigTot = 0.f, fogSig = 0.f; float3 scatterStep = float3(0.f), emitTot = float3(0.f);
                 for (int m=grpStart; m<grpEnd; ++m) {
-                    if (!singleVol && (cur<pT0[m] || cur>pT1[m])) continue;
+                    if (!singleVol && (cur<pT0[m] || cur>=pT1[m])) continue;
                     float4 v0, v1, v2, v3, lRow;
                     if (singleVol) { v0 = sv0; v1 = sv1; v2 = sv2; v3 = sv3; lRow = slRow; }
                     else {
@@ -1298,6 +1317,31 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                     }
                     float3 emit, alb; float g, airS;
                     float sig = natVolumeField(p, t, wind, dt, v0, v1, v2, v3, lRow, emit, alb, g, airS);
+                    if (v3.w<0.f) {
+                        if (sig<=1e-5f) continue;
+                        float3 inLight = natAmbientLight(p, view)*.9f;
+#if ASHEN_GL
+                        CoreEmitter src = coreEmitter(p-view.cameraOrigin.xyz);
+                        float vis = corePlainSun(p-view.cameraOrigin.xyz);
+#else
+                        CoreEmitter src = coreEmitter(p, view);
+                        float vis = corePlainSun(p, view, shadow);
+#endif
+                        if (vis>0.f && max(src.energy.r, max(src.energy.g, src.energy.b))>1e-4f) {
+                            float hg = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, src.direction), 1e-3f), 1.5f);
+                            inLight += src.energy*(vis*(1.15f*hg+.12f));
+                        }
+                        for (int li=0; li<min(nLamps, 4); ++li) {
+                            CoreLamp L = view.lamps[li];
+                            float3 q = .5f*(L.from.xyz+L.to.xyz), dl = q-p;
+                            float d2 = max(dot(dl,dl), .05f); float3 ldir = dl*rsqrt(d2);
+                            inLight += lampLight(L, ldir, d2)*(.5f+.9f*saturate(dot(way, ldir)*.5f+.5f));
+                        }
+                        fogSig += sig;
+                        sigTot += sig;
+                        scatterStep += sig*(alb*inLight);
+                        continue;
+                    }
                     if (sig<=1e-4f && max(emit.r, max(emit.g, emit.b))<=1e-4f) continue;
                     emitTot += emit;
                     if (sig>1e-4f) {
@@ -1374,51 +1418,18 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                         scatterStep += sig*(alb*inLight);
                     }
                 }
-                if (sigTot>1e-4f) {
+                if (sigTot>0.f) {
                     float stepT = exp(-sigTot*dt);
-                    scatter += trans*((scatterStep/sigTot)*(1.f-stepT)+emitTot*dt);
+                    float emitLength = fogSig>0.f && sigTot*dt>.001f ? (1.f-stepT)/sigTot : dt;
+                    scatter += trans*((scatterStep/sigTot)*(1.f-stepT)+emitTot*emitLength);
                     trans *= stepT;
                 } else if (max(emitTot.r, max(emitTot.g, emitTot.b))>1e-4f) {
                     scatter += trans*emitTot*dt;
                 }
             }
         }
-        grpStart = grpEnd;
-    }
-
-    // Ground fog slabs.
-    for (int m=0; m<nSlabs && trans>.02f; ++m) {
-        int idx = slabIds[m];
-        float4 v0 = natRow(view, vStart+4*idx), v1 = natRow(view, vStart+4*idx+1), v2 = natRow(view, vStart+4*idx+2), v3 = natRow(view, vStart+4*idx+3);
-        int steps = mirrored ? 6 : (view.shutter.w>2.f ? 14 : 20);
-        float dt = (sT1[m]-sT0[m])/float(steps);
-        for (int s=0; s<steps && trans>.02f; ++s) {
-            float3 p = eye+way*(sT0[m]+(float(s)+jitter)*dt);
-            float3 emit, alb; float g, airS;
-            float sig = natVolumeField(p, t, wind, dt, v0, v1, v2, v3, float4(0.f), emit, alb, g, airS);
-            if (sig<=1e-5f) continue;
-            float3 inLight = natAmbientLight(p, view)*.9f;
-#if ASHEN_GL
-            CoreEmitter src = coreEmitter(p-view.cameraOrigin.xyz);
-            float vis = corePlainSun(p-view.cameraOrigin.xyz);
-#else
-            CoreEmitter src = coreEmitter(p, view);
-            float vis = corePlainSun(p, view, shadow);
-#endif
-            if (vis>0.f && max(src.energy.r, max(src.energy.g, src.energy.b))>1e-4f) {
-                float hg = .079577f*(1.f-g*g)/pow(max(1.f+g*g-2.f*g*dot(way, src.direction), 1e-3f), 1.5f);
-                inLight += src.energy*(vis*(1.15f*hg+.12f));
-            }
-            for (int li=0; li<min(nLamps, 4); ++li) {
-                CoreLamp L = view.lamps[li];
-                float3 q = .5f*(L.from.xyz+L.to.xyz), dl = q-p;
-                float d2 = max(dot(dl,dl), .05f); float3 ldir = dl*rsqrt(d2);
-                inLight += lampLight(L, ldir, d2)*(.5f+.9f*saturate(dot(way, ldir)*.5f+.5f));
-            }
-            float stepT = exp(-sig*dt);
-            scatter += trans*(alb*inLight)*(1.f-stepT);
-            trans *= stepT;
-        }
+        cursor = seg1;
+        while (grpStart<grpEnd && pT1[grpStart]<=cursor) ++grpStart;
     }
 }
 
@@ -1959,7 +1970,7 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     if (holds>2.5f) holds = 0.f;
     oceanFoam = 0.f; oceanCrest = 0.f;
     float oceanDepth = 30.f;
-    bool underWater = view.viewportAndFlags.w>=0.f && hdr.x>0.f && view.eyeAndPlane.z<w0.y-.005f;
+    bool underWater = natUnderWater(view);
 
 #if NAT_SEA
     if (isOcean) {

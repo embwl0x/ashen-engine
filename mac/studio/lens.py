@@ -6,7 +6,7 @@ from .crew import each, within
 from .once import whole
 from .reel import Reader
 
-LEAP = 16                                    # metres a camera may move before what is near it is cut anew
+LEAP = 16                                    # spacing of samples along a camera move
 
 
 class Way(dict):
@@ -41,13 +41,17 @@ def hold(lenses, key, eye, fov, pixels):
     return lenses.setdefault(key, (eye, pixels, fov))
 
 
+def pitch(fov, pixels):
+    """Metres across one pixel at a metre from the eye."""
+    return 2*np.tan(np.radians(fov*.5))/pixels
+
+
 def view(lenses, key, eye, fov, pixels):
     if isinstance(lenses, Asked): lenses.asks.append((view, key, eye, fov, pixels))
-    # Recut after a move big enough to bring a different block into the foreground.
-    lens = tuple(eye), 2*np.tan(np.radians(fov*.5))/pixels
+    lens = tuple(eye), pitch(fov,pixels)
     old = lenses.get(key)
-    if old and (lenses.get("still") or np.linalg.norm(eye-old[0]) < max(LEAP, .42*abs(eye[2])) and .78 < lens[1]/old[1] < 1.28): lens = old
-    else: lenses[key] = lens
+    # Survey.cut shares unchanged houses. Holding the eye here misses a close approach or a slow zoom.
+    if old != lens: lenses[key] = lens
     return lenses.built.setdefault(key, old or lens) if isinstance(lenses, Way) else lens
 
 
@@ -63,8 +67,9 @@ class Looks(Reader):
         return type(self), (self.shot, self.lenses)
 
     def sample(self, times):
-        # Inside a frame a plain call can go on the crew's list of work to lend a hand with.
-        return each(self.function if within() else self, times)
+        from .scene import Shot
+        # Only data can be lent inside another shot's Home. A script needs the Reader and its own imports.
+        return each(self.function if within() and isinstance(self.shot, Shot) else self, times)
 
     def function(self, time):
         lenses = self.shot.sites["lenses"] = Asked(self.lenses)

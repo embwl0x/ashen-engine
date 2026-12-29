@@ -13,7 +13,7 @@ from .view import Camera
 
 
 def sample(shot,t):
-    if hasattr(shot,"build"):
+    if hasattr(shot,"build") or getattr(shot,"joined",False):
         scene,camera = shot.frame(t,still=True)
         drivers = [(car.records[:,3:12:4],path) for car,path in getattr(scene,"drivers",())]
         # Keep no picture meshes between samples.

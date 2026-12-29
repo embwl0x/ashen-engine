@@ -78,7 +78,7 @@ class Made(dict):
     """A cue the engine worked out from a scene, or one that was checked before with the shot it is from. There can be as many as it takes."""
 
 
-def heard(data, drops, seconds, contacts, flights={}):
+def heard(data, drops, seconds, contacts, flights={}, shot=None):
     """The cues of steps and landings as the camera of that moment hears them.
 
     Each contact is (second, object, point on it in metres before the scene places it, cues). In a shot of a whole
@@ -91,19 +91,27 @@ def heard(data, drops, seconds, contacts, flights={}):
     out,taken = [],set()
     for t,name,point,cues in sorted(contacts,key=lambda c:c[0]):
         now = min(t,data["duration"])
-        p = pose(data,now)
-        apply_drops(drops,p,now)
-        item = p["objects"][name]
-        turn,shift = ways.frames(data,name,p)
-        at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
-        spots = turn@at+shift
-        shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
-        view = p["camera"] if shown=="camera" else p["views"][shown]
-        if shown in flights:
-            roll = view.get("roll",0) if "fly" in view else 0
-            view = dict(view,**flights[shown](now))
-            view["roll"] += roll
-        camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
+        camera = frame = None
+        if getattr(shot,"joined",False):
+            scene,camera = shot.frame(now,still=True)
+            frame = getattr(scene,"origins",{}).get(name)
+        if frame is not None:
+            spots = frame.point(point)
+        else:
+            p = pose(data,now)
+            apply_drops(drops,p,now)
+            item = p["objects"][name]
+            turn,shift = ways.frames(data,name,p)
+            at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
+            spots = turn@at+shift
+        if camera is None:
+            shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
+            view = p["camera"] if shown=="camera" else p["views"][shown]
+            if shown in flights:
+                roll = view.get("roll",0) if "fly" in view else 0
+                view = dict(view,**flights[shown](now))
+                view["roll"] += roll
+            camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
         x,_,_,depth = camera.matrix(aspect)@np.column_stack((spots,np.ones(len(spots)))).T
         # x equals the depth at the edge of the picture. Beside or behind the camera only the side counts.
         pan = .9*x/np.maximum(1e-9,np.hypot(x,depth))
@@ -210,6 +218,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False):
     if "duck" in data and not data.get("dialogue"):
         raise Problem("duck","Include dialogue to lower the music during a phrase")
     for i,line in enumerate(data.get("dialogue",[])):
+        if line["at"]>=seconds:
+            raise Problem(f"dialogue.{i}.at",f"Start this line before {seconds:g} seconds")
         text = line["text"]
         if not text.strip() or not text.isprintable() or len(text)>320 or "[" in text or "]" in text:
             raise Problem(f"dialogue.{i}.text","Use 1 to 320 printable characters without square brackets")
@@ -283,7 +293,7 @@ def plan(args, seconds, default="auto", original=False, *, weather=False):
 
 
 def prepare(spec, points, strongest=None):
-    reveals = [c for c in placements(spec) if c["kind"]=="reveal"]
+    reveals = [c for c in placements(spec) if c["kind"]=="reveal" and c.get("gain",1)]
     spec["score_cuts"] = points
     spec["score"] = score.resolve(spec,points,reveals,strongest)
 
@@ -468,12 +478,17 @@ def container(movie):
     return ".mkv" if end in (".mkv",".webm",".avi") else ".mov" if end==".mov" else ".mp4"
 
 
+def resolved(spec):
+    """What the mix placed, including the accents it added on cuts."""
+    return sorted([*placements(spec), *spec.get("automatic_cues", [])],key=lambda c:c["at"])
+
+
 def cues(movie):
     """The sounds that were timed for a movie, as its receipt has them."""
     try: receipt = json.loads(Path(movie).with_name("receipt.json").read_text())
     except (OSError, ValueError): return []
     spec = receipt.get("sound") or (receipt.get("plan") or {}).get("sound") if Path(movie).stem in ("film", "scored") else None      # of a score, or of a render
-    return [*placements(spec), *spec.get("automatic_cues", [])] if isinstance(spec, dict) else []
+    return resolved(spec) if isinstance(spec, dict) else []
 
 
 def keep(takes, movie, earlier):

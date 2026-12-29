@@ -21,7 +21,7 @@ from weakref import finalize, ref
 import numpy as np
 
 from studio import crew
-from studio.flatten import mirror
+from studio.flatten import mirror, motion_ids, packed_optics, same_particles
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
@@ -142,11 +142,8 @@ def _store():
 @lru_cache(maxsize=4096)
 def _finish(mat, casts, alive=0, holds=0.):
     """Material fields in record order, colour in linear light."""
-    packed = (round(getattr(mat, 'transmission', 0)*255)
-              + 256*round(getattr(mat, 'brush', 0)*255)
-              + 65536*round(getattr(mat, 'thickness', 0)*1000))
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
-            *mat.linear_rgb(), packed if casts else -packed-1,
+            *mat.linear_rgb(), packed_optics(mat, casts),
             mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), holds,
             0,0,0,0)
 
@@ -406,7 +403,7 @@ class _Sun:
 
 def _rows(item):
     """What each copy goes by however many others come, go or are left out, or None for a single thing."""
-    ids = getattr(item, "ids", None)
+    ids = motion_ids(item)
     return getattr(item, "rows", None) if ids is None else ids
 
 
@@ -423,7 +420,8 @@ def _close(size, *moments):
                     wide = np.linalg.norm(view[:2, :3]-off[:, None]*ahead, axis=1)                    # half the picture for a metre at a depth of one
                     corner = 1/np.sqrt(1+(((1+abs(off))/wide)**2).sum())
                 M = item.records[:, :12].reshape(-1, 3, 4) if hasattr(item, "records") else np.column_stack((item.transform, item.position))[None]
-                grown = np.linalg.norm(M[:, :, 2], axis=1)*np.linalg.norm(getattr(item.mesh, "turned", {}).get(j, (np.eye(3),))[0][:, 2])
+                turn = getattr(item.mesh, "turned", {}).get(j, (np.eye(3),))[0]
+                grown = np.linalg.norm(M[:, :, :3] @ turn, ord=2, axis=(1, 2))
                 p = M[:, :, :3] @ at+M[:, :, 3]
                 # What is in the picture lies no less deep than its corner. Whoever stands behind the lens may still be seen in a mirror.
                 deep = np.maximum(p @ ahead+view[3, 3], np.linalg.norm(p-camera.eye, axis=1)*corner)-.42*grown      # the nearest of it is before its middle
@@ -473,6 +471,10 @@ def _names(items):
         own = int.from_bytes(blake2b(str(getattr(item, "known_as", None) or i).encode(), digest_size=4).digest(), "little")
         rows = _rows(item)
         rows = np.arange(getattr(item, "count", 1)) if rows is None else rows
+        if rows.dtype.names:
+            # Only the short name in the picture is hashed. Motion itself matches the full pair.
+            stamp = rows["born"].view(np.uint64)*0x9e3779b97f4a7c15
+            rows = rows["copy"].astype(np.uint64) ^ (stamp >> 32)
         out.append((own+rows.astype(np.uint64)*2654435761 & 0xffffffff)*40503 >> 16)
     return (np.concatenate(out) % 30720).astype(np.uint32)
 
@@ -994,7 +996,7 @@ class Renderer:
                     scene.focus_m = float(between(*focus))
                 lean = {"roll": float(between(a.roll, b.roll))} if hasattr(a, "roll") else {}
                 camera = replace(a, eye=tuple(between(a.eye, b.eye)), target=tuple(between(a.target, b.target)),
-                                 fov=float(between(a.fov, b.fov)), **lean)
+                                 fov=float(between(a.fov, b.fov)), near=min(a.near,b.near), **lean)
                 output = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total, shown=planes[2*i])
             return output
         return self._begin(draw)
@@ -1029,7 +1031,7 @@ class Renderer:
         if motion:
             # A new mesh has no velocity. The rest of the cast can still move.
             named = {(getattr(y,"known_as",None) or i):y for i,y in enumerate(ends)}
-            ends = [named.get(getattr(x,"known_as",None) or i,x) for i,x in enumerate(starts)]
+            ends = [same_particles(x,named.get(getattr(x,"known_as",None) or i,x)) for i,x in enumerate(starts)]
         if len(starts) != len(ends):
             raise ValueError("Objects may not appear or leave during a swept exposure")
         # Open water comes along with the camera in steps. The water itself goes nowhere by that.
@@ -1041,7 +1043,9 @@ class Renderer:
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
             here, there = _rows(x), _rows(y)
-            if motion and here is not None and there is not None and not np.array_equal(here,there):
+            if motion and here is not None and there is not None and here.dtype.names != there.dtype.names:
+                ends[i] = y = x
+            elif motion and here is not None and there is not None and not np.array_equal(here,there):
                 _, before, after = np.intersect1d(here,there,assume_unique=True,return_indices=True)
                 part = copy(x)
                 if _layout(x.mesh)==_layout(y.mesh): part.mesh = y.mesh

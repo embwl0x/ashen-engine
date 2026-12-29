@@ -498,4 +498,4 @@ def rooms(b,rents,p,lengths,counts,low,h,deep,inner,seed,pixel,seen):
         b.baked.append((len(b.faces),ink,light+facing(v),np.full(len(q),glow(t)[1])))
         b.faces.append((np.dstack((place(q[...,0],q[...,1]),low+.02+q[...,2])),2,"#808080",b.dice))
         people = tuple((*place(np.array(x),np.array(y)).tolist(),float(low+.02),float(np.degrees(np.arctan2(u[1],u[0]))+turn)) for x,y,turn in run.people())
-        if people and pixel<.02: b.folk.append((f"{b.marks[-1][2]}.shop{i}.{j}",people))      # by its house, side and window
+        if people: b.folk.append((f"{b.marks[-1][2]}.shop{i}.{j}",people))      # by its house, side and window
