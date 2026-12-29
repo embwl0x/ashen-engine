@@ -139,10 +139,10 @@ class Stage:
         self._seats += 1
         return name or self._seats
 
-    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
+    def camera(self, eye, target=(0, 0, 0), fov=45, near=None, far=250, *, focus=None, roll=0):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
         such as "hero" or "hero.left_hand", "auto" for the target, a point, or metres. A name also tells inspect who matters. False keeps everything sharp.
-        `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
+        `near` follows nearby things unless set in metres. `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         self.flight = None
         if focus is False: focus = None
         self.sharp = focus if isinstance(focus, str) else None
@@ -157,10 +157,11 @@ class Stage:
             if np.shape(point) != (3,):
                 raise ValueError('Focus on what s.add, s.bring or s.person returned, on a name such as "hero.left_hand", on a point (x, y, z) or give metres')
             ahead = np.subtract(target, eye)/np.linalg.norm(np.subtract(target, eye))
-            self.scene.focus_m = max(.02, float((point-np.asarray(eye, float)) @ ahead))
+            self.scene.focus_m = max(.001, float((point-np.asarray(eye, float)) @ ahead))
         elif not .001<=focus<=10000:
             raise ValueError("Choose a positive focus distance in metres")
-        self.view = Camera(tuple(eye), tuple(target), fov, near, far, roll)
+        self.near = near
+        self.view = Camera.aimed(tuple(eye), tuple(target), fov, near, far, roll)
         if self.scene.focus_m:
             from .focus import opened
             self.scene.aperture_mm = opened(self.view, self.scene.focus_m)
@@ -184,7 +185,7 @@ class Stage:
         words, near = self.sharp.split("."), None
         view = self.view
         if self.sharp=="auto" and "auto" not in self.meshes:
-            return self.camera(view.eye,view.target,view.fov,view.near,view.far,roll=view.roll,focus=view.target)
+            return self.camera(view.eye,view.target,view.fov,self.near,view.far,roll=view.roll,focus=view.target)
         for n in range(1, len(words)+1):
             name, detail = ".".join(words[:n]), ".".join(words[n:])
             mine = [o for k,o in zip(self.meshes,self.scene.objects) if k==name or k.startswith(name+".")]
@@ -195,7 +196,7 @@ class Stage:
                     if not any(getattr(o,"count",1) for o in mine): return
                     one = np.mean(bounds(Several(mine)),0)
                 self.scene.focused_on = self.sharp
-                return self.camera(view.eye, view.target, view.fov, view.near, view.far, roll=getattr(view, "roll", 0), focus=point(joints, detail) if detail else one)
+                return self.camera(view.eye, view.target, view.fov, self.near, view.far, roll=getattr(view, "roll", 0), focus=point(joints, detail) if detail else one)
             near = (name, joints, detail) if one is not None else near
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
@@ -507,7 +508,9 @@ class Stage:
         """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
         scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy. Pass made="bark" as in s.add.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
-        When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
+        When copies come and go, `ids` with a whole number for each tells which is which. For copies that start over,
+        give `born` their birth seconds or round numbers, one for each or one for all. Pass the swarm itself as `born`
+        to its parts and trails in the same order."""
         key = name or self.unnamed()
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -1326,7 +1329,7 @@ class Script:
                     apply(self,stage.scene,stage.view)
                 own = stage.sharp or getattr(stage.scene, "focus_m", None) is not None
                 if "focus" in self.data and not self.data.get("look") and not (own and getattr(self, "lent", False)):
-                    stage.camera(**vars(stage.view), focus=self.data["focus"])
+                    stage.camera(**dict(vars(stage.view), near=stage.near), focus=self.data["focus"])
                 stage.focused()
         except Exception as problem:
             if not (stage.counted or self.counts):          # it may have asked for something by a name that is only counted
@@ -1338,4 +1341,5 @@ class Script:
         self.meshes = stage.meshes
         self.triangles = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in stage.scene.objects)
         # A far that somebody chose stays. The usual one makes room for a large scene.
-        return stage.scene, whole_view(stage.scene, stage.view, b"MOVE" in self.text) if stage.view.far == Camera.far else stage.view
+        return stage.scene, whole_view(stage.scene, stage.view, b"MOVE" in self.text,
+                                       automatic=stage.near is None, extend=stage.view.far == Camera.far)

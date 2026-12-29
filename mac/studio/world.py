@@ -70,7 +70,9 @@ class Sparks:
         xyz = self.velocity * age
         xyz[:, 2] -= 2 * age[:, 0]**2
         p = xyz[:, None, :] + self.tips * self.size * (1 - age[:, None, :])
-        return Mesh(np.take(p.astype("f4"), self.order, axis=1).reshape(-1, 3), self.normals)
+        mesh = Mesh(np.take(p.astype("f4"), self.order, axis=1).reshape(-1, 3), self.normals)
+        mesh.born = np.floor(time+self.phase[:,0])
+        return mesh
 
 
 def vessel(wide):

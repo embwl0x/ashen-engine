@@ -163,6 +163,7 @@ FLY = {**record({
     "bank": {**number(0,2),"description":"How far to lean into turns. 1 is usual, 0 keeps the horizon level."}
 }, "to"), "description":'Fly from eye to this end, watching target and dodging obstacles, including arriving parts and fragments. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
 CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
+          "near": {**number(.000001,249.999),"description":"Near clipping plane in metres. Leave out to follow nearby things."},
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
@@ -227,7 +228,7 @@ MATERIAL = {"color": HEX,
             "stuff":{"anyOf":[NAMED,record(dict(STUFF,like=NAMED))],"description":'What a blow finds. Without it that follows from made, or from metallic, transmission and roughness. Try "oak" or {"like":"steel","skin":0.1}.'},
             "drinks":{**UNIT,"description":"How much rain soaks in. A solid sheds its rain unless this is given: 0 lets water stand on a flat top, as on a roof with no drain."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
-            "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
+            "thickness":{**number(0,.255),"description":"Glass absorption depth in metres. Steps of 1/128 mm below 1 mm, then whole millimetres. Zero uses traced distance."},
             "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
             "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
             "emission": {**number(0,16),"description":"With daylight in Metal Film a glowing solid lights nearby surfaces in its color. Try 4."}}
