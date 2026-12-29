@@ -1,6 +1,6 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
 and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
-from contextlib import closing, redirect_stdout, suppress
+from contextlib import redirect_stdout, suppress
 from functools import cache, partial
 from hashlib import file_digest, sha256
 import json
@@ -338,12 +338,8 @@ class Layer:
             while True:
                 yield min(self.first+i/self.fps, about["seconds"])
                 i += 1
-        if index is not None:
-            yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h), lookahead=True)
-            return
-        with closing(media.frames(self.file, *full, at=times(), deep=self.deep)) as frames:
-            for image in frames:
-                yield np.ascontiguousarray(image[y:y+h, x:x+w])
+        options = dict(index=index, lookahead=True) if index is not None else dict(deep=self.deep)
+        yield from media.frames(self.file, *full, at=times(), crop=(x, y, w, h), **options)
 
 
 class Reel(Work):
