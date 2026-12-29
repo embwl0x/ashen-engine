@@ -23,7 +23,7 @@ HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a c
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
 FREE, LOOSE = .22, .9                             # the same for a gown, which swings as far as it likes
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
-TUCKED = .22                                      # how far down a gown the skin under it goes with it
+TUCKED = .12                                      # how far down a gown the skin under it goes with it
 DEEP = .034                                       # metres its folds go in and out at the hem
 
 
