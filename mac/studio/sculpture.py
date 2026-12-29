@@ -22,7 +22,7 @@ from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
-from . import bones as bones_, clay as clay_, faces, human, match as match_, rig, shapes as shapes_, hair as strands, whole as whole_
+from . import bones as bones_, clay as clay_, faces, human, match as match_, rig, shapes as shapes_, hair as strands, whole as whole_, haircut, hairwords, tress
 from .bones import BIND, FACE, Bent, Binding, lumps, outer, smooth, told
 from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, creased, held, keep, normals, pieces, sound, read as fetch
 from .crew import each, hands
@@ -41,7 +41,7 @@ HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
 NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
 READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "tank": human.tank, "jeans": human.jeans, "shorts": human.shorts, "shoes": human.shoes, "teeth": human.teeth}
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
-CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, head.__file__, *(m.__file__ for m in (bones_, clay_, faces, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
+CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, head.__file__, *(m.__file__ for m in (bones_, clay_, faces, human, rig, strands, haircut, tress, hairwords)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
 PLAIN = {"look", "made", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "vane", "spread", "curl", "bun", "ponytail", "locks", "guides", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
@@ -220,7 +220,10 @@ def dressed(those):
         yield from dressed([v for k, v in s.items() if k != "made"]); yield from dressed(s["strokes"] if isinstance(s.get("strokes"), list) else ())
 
 
-def strokes(part): return {k: v for k, v in part.items() if isinstance(v, dict) and k not in PLAIN}
+def plain(part): return PLAIN | haircut.FIELDS if part.get("grow") == "hair" else PLAIN
+
+
+def strokes(part): return {k: v for k, v in part.items() if isinstance(v, dict) and k not in plain(part)}
 
 
 def fits(v, *shapes):
@@ -231,7 +234,7 @@ def fits(v, *shapes):
 
 
 # What a setting of a part takes: the least it can be, or how many numbers.
-LEAST = {"length": 0, "lips": 0, "teeth": 0, "curve": -1, "count": 1, "size": .01, "iris": .01, "width": 0, "spread": 0, "vane": 0, "slack": .1, "stiff": .001, "gap": 0, "finest": 0, "coarse": .001, **dict.fromkeys(("lids", "part", "wave", "sweep", "volume", "curl", "loose", "streaks", "roughness", "metalness", "grain"), -1e9)}
+LEAST = {"length": 0, "lips": 0, "teeth": 0, "curve": -1, "count": 1, "size": .01, "iris": .01, "width": 0, "spread": 0, "vane": 0, "slack": .1, "stiff": .001, "gap": 0, "finest": 0, "coarse": .001, **dict.fromkeys(("lids", "part", "wave", "sweep", "volume", "curl", "loose", "streaks", "roughness", "metalness", "grain", "pitch", "hairline", "recession", "lift"), -1e9), **dict.fromkeys(("wet", "clump", "blunt", "grey", "density", "thickness", "shaved", "fade", "strip", "layers", "rows"), 0)}
 MANY = {"eye": (3, "[x, y, z]"), "brow": (3, "the middle of the brow as [x, y, z]"), "gaze": (2, "[right, up] in degrees"), "lie": (3, "the way it falls as [x, y, z]"), "ponytail": (3, "where it is tied as [x, y, z]")}
 
 
@@ -250,7 +253,7 @@ def settings(n, p):
     for i, v in enumerate(p.get("guides") or ()):
         if not isinstance(v, list) or len(v) < 2 or not all(fits(q, (3,)) for q in v) or any(a == b for a, b in zip(v, v[1:])): raise Problem(f"set.{n}.guides[{i}]", "A guide is a line of two or more points [x, y, z] from root to tip")
     if "made" in p and not solid(p): raise Problem(f"set.{n}.made", "Only a part with a shape of its own is made of something. Eyes, mouths, hair and fur take a color")
-    if p.get("grow") == "hair" and p.get("length", 1) == 0 and not any(p.get(k) for k in ("bun", "ponytail", "locks", "guides", "drawn")): raise Problem(f"set.{n}.length", "Hair of no length is no hair. Give it a length, or take the part away with null")
+    if p.get("grow") == "hair" and p.get("length", 1) == 0 and not any(p.get(k) for k in ("bun", "ponytail", "tie", "like", "locks", "guides", "drawn")): raise Problem(f"set.{n}.length", "Hair of no length is no hair. Give it a length, or take the part away with null")
 
 
 def expand(doc):
@@ -276,9 +279,9 @@ def expand(doc):
         m["open"] = 0.                                                   # the mouth is shut until it speaks, and brings its own teeth
     if people and human.parted(m): parts.setdefault("teeth", {"from": "teeth", "look": "gloss", "color": "#e8e2d6"})
     for n, p in parts.items():
-        odd = [k for k, v in p.items() if k not in PLAIN and k not in FEATURES and not isinstance(v, dict)]
-        if odd: raise Problem(f"set.{n}.{odd[0]}", "A stroke is an object such as {\"add\": \"ball\", \"at\": [0,0,10], \"size\": 4}. Settings of a part are "+", ".join(sorted(PLAIN | FEATURES)))
-        taken = [k for k in p if k in PLAIN and k != "made" and isinstance(p[k], dict)]
+        odd = [k for k, v in p.items() if k not in plain(p) and k not in FEATURES and not isinstance(v, dict)]
+        if odd: raise Problem(f"set.{n}.{odd[0]}", "A stroke is an object such as {\"add\": \"ball\", \"at\": [0,0,10], \"size\": 4}. Settings of a part are "+", ".join(sorted(plain(p) | FEATURES)))
+        taken = [k for k in p if k in PLAIN and k != "made" and isinstance(p[k], dict) and not (p.get("grow") == "hair" and k in ("tie", "fringe"))]
         if taken: raise Problem(f"set.{n}.{taken[0]}", f"{taken[0]} is a setting of the part. Give that stroke another name")
         if p.get("from") and p["from"] not in READY: raise Problem(f"set.{n}.from", "Choose "+", ".join(READY))
         if "grow" in p and p["grow"] not in GROWN: raise Problem(f"set.{n}.grow", "Choose "+", ".join(GROWN))
@@ -360,7 +363,7 @@ def shapes(parts, m):
         ready = cut_for(READY[p["from"]](m), body) if p.get("from") else []
         if "made" in p: ready = bare(ready)
         elif p.get("from") == "body": ready = toned(ready, (np.asarray(Clay.tint(p.get("color", TONE)))/np.asarray(Clay.tint(TONE)))**.8)
-        full[n] = {**{k: v for k, v in p.items() if k in PLAIN}, "strokes": ready+[dict(s, name=k) for k, s in strokes(p).items()]}
+        full[n] = {**{k: v for k, v in p.items() if k in plain(p)}, "strokes": ready+[dict(s, name=k) for k, s in strokes(p).items()]}
         if p.get("from") == "body": full[n].setdefault("finest", .03)
         if p.get("from") == "shoes": full[n].setdefault("finest", .05)
     for n, p in parts.items():
@@ -541,10 +544,11 @@ def bound(doc, made):
             if grown in ("brows", "lashes", "beard"): W0, mid = with_lids(W0, root)
             if on in faced and grown != "hair": W0, mid = with_face(on, W0, root, np.full((len(root), 3), np.nan, "f4") if mid is None else mid)
             if grown != "hair": b = to.bind(root, W0, middle=mid); b = np.repeat(b, step); b["middle"] = b["middle"]; out[n] = b; continue
-            rows = []; tie = np.array(q["ponytail"][:3], float) if q.get("ponytail") else None; buns = np.reshape(q["bun"], (-1, 4)).astype(float) if q.get("bun") else np.zeros((0, 4)); wave = (root @ np.array([[.9, .35, -.5], [-.4, 1.1, .3], [.3, -.6, .8]])) @ [1, 1.7, 2.3]; own = .5+.3*np.sin(wave)+.2*np.sin(2.3*wave+1)      # locks two centimetres wide
+            rows = []; h = coiffed(q); o = np.array([0, 0, human.EYES]); top = made[on][0][:, 2] > human.EYES-12; ties = haircut.holds(h, tress.Head(made[on][0][top], made[on][1][top], o), lambda x: strands.line(x-o, h)) if top.sum() > 50 else []; wave = (root @ np.array([[.9, .35, -.5], [-.4, 1.1, .3], [.3, -.6, .8]])) @ [1, 1.7, 2.3]; own = .5+.3*np.sin(wave)+.2*np.sin(2.3*wave+1)      # locks two centimetres wide
+            if ties and count: ends = p.reshape(count, step, 3)[:, 0::2]; near = np.any([cKDTree(at).query(ends)[0].min(1) < size for at, size, _ in ties], 0); own[near] = .5
             for i in range(0, count, 8000):
                 v = p[i*step:(i+8000)*step].reshape(-1, step, 3); line = v.reshape(-1, step//2, 2, 3).mean(2); run = np.r_['1', np.zeros((len(line), 1)), np.cumsum(np.linalg.norm(np.diff(line, axis=1), axis=2), 1)]; f = smooth(5, 20, run)[..., None]
-                W = to.weights(line.reshape(-1, 3).astype("f4")).reshape(*run.shape, -1)*f*.8+W0[i:i+8000, None]*(1-f*.8); rows.append(np.repeat(to.bind(line.reshape(-1, 3).astype("f4"), W.reshape(-1, W.shape[-1]).astype("f4"), **swings(line, run, tie, buns), own=np.repeat(own[i:i+8000], step//2)), 2))
+                W = to.weights(line.reshape(-1, 3).astype("f4")).reshape(*run.shape, -1)*f*.8+W0[i:i+8000, None]*(1-f*.8); rows.append(np.repeat(to.bind(line.reshape(-1, 3).astype("f4"), W.reshape(-1, W.shape[-1]).astype("f4"), **swings(line, run, ties), own=np.repeat(own[i:i+8000], step//2)), 2))
             out[n] = np.concatenate(rows); continue
         if "eye" in q: sides = [k for k in s.named if s.limbs[s.named[k]].kind == "eye" and k in (n, "left_"+n, "right_"+n)]; W = np.zeros((len(p), s.start[-1]), "f4"); near = np.argmin([np.linalg.norm(p-s.limbs[s.named[k]].joints[0], axis=1) for k in sides], 0); W[np.arange(len(p)), np.array([at(k) for k in sides])[near]] = 1; out[n] = to.bind(p, W); continue
         if has(q, "mouth"): W = np.zeros((len(p), s.start[-1]), "f4"); W[np.arange(len(p)), np.array([s.start[s.up[s.named[n+"_jaw"]]]+s.grown[s.named[n+"_jaw"]], at(n+"_jaw"), at(n+"_tongue")])[mouth(parts, n, m).inside()[1]]] = 1; out[n] = to.bind(p, W); continue
@@ -574,12 +578,18 @@ def bound(doc, made):
     return out
 
 
-def swings(line, run, tie, buns):
-    """How freely strands swing, and how far below the place that holds them. Hair that goes into a bun is tied, a ponytail
-    begins at its tie, and all other hair lies on the head for its first stretch."""
-    n = np.arange(len(line)); long = run[:, -1:]; begin = (run < np.minimum(7, .3*long)).sum(1).clip(0, run.shape[1]-1) if tie is None else np.linalg.norm(line-tie, axis=2).argmin(1); past = np.maximum(run-run[n, begin][:, None], 0); fall = np.where(past > 0, np.maximum(line[n, begin, 2][:, None]-line[..., 2], .25*past), 0)
-    held = np.zeros(len(line), bool)
-    for *at, r in buns: held |= (np.linalg.norm(line[:, -1]-at, axis=1) < 1.15*r) & (np.linalg.norm(line[:, line.shape[1]//2]-at, axis=1) < 1.4*r)
+def swings(line, run, ties):
+    """How freely strands swing, and how far below the place that holds them. Hair wound into a bun or a crown is held to its
+    end, a tail begins at its tie, and all other hair lies on the head for its first stretch."""
+    n = np.arange(len(line)); long = run[:, -1:]; begin = (run < np.minimum(7, .3*long)).sum(1).clip(0, run.shape[1]-1); held = np.zeros(len(line), bool)
+    for at, size, whole in ties:
+        far = cKDTree(at).query(line)[0]; near = far.min(1) < size
+        if whole: held |= (far[:, -1] < size) & (far[:, line.shape[1]//2] < 1.6*size)
+        else: begin = np.where(near, np.maximum(begin, far.argmin(1)), begin)
+    past = np.maximum(run-run[n, begin][:, None], 0)
+    for at, size, whole in ties:                                             # a rope swings as one, whichever way each hair winds in it
+        if not whole: near = cKDTree(at).query(line[n, begin])[0] < size; past[near] = np.where(past[near] > 0, np.linalg.norm(line[near]-line[near, begin[near]][:, None], axis=2), 0)
+    fall = np.where(past > 0, np.maximum(line[n, begin, 2][:, None]-line[..., 2], .25*past), 0)
     return dict(loose=(np.where(held, 0, .85)[:, None]*smooth(0, 1, past/np.minimum(20, .7*long+.01))).ravel(), fall=fall.ravel())
 
 
@@ -590,6 +600,13 @@ def flat(f): return f.positions*100, f.normals, f.surface, np.asarray(f.corners,
 def planned(text):
     """What a document says: its parts, their measures, who it is, the names they are kept by, and its clay once that is asked for."""
     doc = json.loads(text); parts, m = expand(doc); return parts, m, doc.get("who", {}), prints(doc, parts, m), lru_cache(maxsize=None)(lambda: clay(parts, m))
+
+
+def coiffed(p):
+    """The hair of a part as fields, whatever words say it."""
+    h = hairwords.styled({k: v for k, v in p.items() if k in haircut.FIELDS and k != "color"})
+    if "curl" in h and abs(h.get("wave", 0)-1.38*h["curl"]) < 1e-6: del h["wave"]      # older files wrote down how wide that curl was
+    return {k: v for k, v in h.items() if k != "color"}
 
 
 def cloths(parts, n): return [k for k in under(parts[n]) if k in parts and parts[k].get("worn")]
@@ -619,9 +636,10 @@ def shaped(text, n, sheets):
         if p["grow"] == "fur": f = strands.fur(c, c.raw(on, finest=max(size/500, .1)), on, ink, bare=bare, **pick, **{k: p[k] for k in ("lie", "width", "vane", "spread", "curl") if k in p})
         elif p["grow"] == "beard": f = strands.beard(c, c.raw(on), ink, o, **pick)
         elif p["grow"] == "hair":
-            if who: pick.update(roots,seed=who["seed"],pitch=14/(1+3*max(0,who["hair"]["curl"])**3))
-            f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **pick, **{k: p[k] for k in ("part", "wave", "sweep", "volume", "bun", "ponytail", "locks", "guides", "loose", "streaks", "width") if k in p})
+            if who: pick.update(roots,seed=who["seed"])
+            h = coiffed(p); f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **{**h, **pick, "length": h.get("length", 8)}, **({"width": p["width"]} if "width" in p else {}))
         else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(p.get("count", 600*p.get("volume", 1.))), "width": p.get("width", .0098)} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
+        if f is None: raise Problem(f"set.{n}", f"Nothing came of {n}. Give it more, or take it away with null")
         q = flat(f)
     else:
         c = whole(); q = c.worn(n, p["worn"], **{k: p[k] for k in ("slack", "stiff", "gap") if k in p}) if p.get("worn") else creased(c.raw(n)) if c.edged(n) else c.raw(n)
@@ -1017,8 +1035,8 @@ def merge(doc, change):
                         dye = hair["color"]
                         ink = Clay.tint(dye[0] if isinstance(dye,list) else dye)
                         ink += (np.array([.38,.36,.33])-ink)*hair["grey"]
-                        doc["parts"][key] = dict(grow="hair",on=person(doc),**{k:v for k,v in hair.items() if k in PLAIN})
-                        doc["parts"][key].update(color="#%02x%02x%02x"%tuple((255*ink**(1/2.2)).astype(int)),wave=hair.get("wave",1.38*hair["curl"]))
+                        doc["parts"][key] = dict(grow="hair",on=person(doc),**{k:v for k,v in hair.items() if k in haircut.FIELDS and k!="grey"})
+                        doc["parts"][key].update(color="#%02x%02x%02x"%tuple((255*ink**(1/2.2)).astype(int)))
             continue
         if n == "shift":
             if q is not None and (not isinstance(q, dict) or not all(v is None or np.shape(v) == (3,) and np.isfinite(np.asarray(v, float)).all() for v in q.values())): raise Problem("set.shift", SHIFT)
@@ -1060,18 +1078,25 @@ def merge(doc, change):
             doc["measures"] = {k: v for k, v in {**doc.get("measures", {}), **q}.items() if v is not None}; continue
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", n): raise Problem("set", f"Name parts with small letters, numbers, - and _, not {n!r}")
         if q is None: doc["parts"].pop(n, None); continue
+        if n == "hair" and n not in doc["parts"] and person(doc): doc["parts"][n] = {"grow": "hair", "on": person(doc), "color": PERSON["parts"]["hair"]["color"]}      # somebody bald
+        if isinstance(q, (str, int, float)) and doc["parts"].get(n, {}).get("grow") == "hair": q = {"like": q}
         if not isinstance(q, dict): raise Problem(f"set.{n}", "A part is an object of settings and named strokes")
         q = named({"parts": {n: q}})["parts"][n]; material(f"set.{n}", q); looks = [q, *(s for s in q.values() if isinstance(s, dict))]
         for s in looks:                                                  # and of every stroke, however deep in groups
             looks += [k for k in s.get("strokes") or () if isinstance(k, dict)] if isinstance(s.get("strokes"), list) else []
             if s.get("look") is not None and s["look"] not in SKINS: raise Problem(f"set.{n}.look", f"look is {', '.join(SKINS)}, not {json.dumps(s['look'])}. Nothing sculpted is see-through: set glass in the scene as an object of its own, with a material that has transmission")
         part = doc["parts"].setdefault(n, {})
+        if part.get("grow", q.get("grow")) == "hair" and haircut.FIELDS & q.keys():
+            hair = hairwords.restyled({k: v for k, v in part.items() if k in haircut.FIELDS}, {k: v for k, v in q.items() if k in haircut.FIELDS})
+            if not hair.get("length", 1) and not any(hair.get(k) for k in ("bun", "ponytail", "tie", "braid", "rows", "locks", "guides")) and not part.get("drawn"): del doc["parts"][n]; continue      # bald
+            for k in haircut.FIELDS: part.pop(k, None)
+            q = {**{k: v for k, v in q.items() if k not in haircut.FIELDS}, **hair}
         for old, new in ((part, q), *((part[k], v) for k, v in q.items() if k != "made" and isinstance(v, dict) and isinstance(part.get(k), dict))):      # what it is made of and its look take each other's place
             for a, b in (("look", "made"), ("made", "look")):
                 if new.get(a) is not None and b not in new: old.pop(b, None)
         for k, v in q.items():
             if v is None: part.pop(k, None)
-            elif isinstance(v, dict) and k not in PLAIN: part[k] = {a: b for a, b in {**(part.get(k) or {}), **v}.items() if b is not None}; touched.append((n, k))
+            elif isinstance(v, dict) and k not in plain(part | q): part[k] = {a: b for a, b in {**(part.get(k) or {}), **v}.items() if b is not None}; touched.append((n, k))
             else: part[k] = v
     if not doc["parts"]: raise Problem("set", "That removes every part. Keep one")
     return doc, touched

@@ -14,6 +14,7 @@ from .crew import every, once
 from .once import lasting
 from .schema import Problem
 from . import cast as players
+from .hairwords import restyled, styled
 from .sculpt import Figure, norm, rotate
 from .swarm import Swarm
 
@@ -33,7 +34,8 @@ def actor(q):
     row["body"]["legs"] = q.get("leg_length",1)
     row["hair"] = dict(length=0 if q.get("cut")=="none" else 6+28*q.get("locks",0))
     if q.get("cut")=="bun": row["hair"]["like"] = "knot"
-    if "hair" in q: row["hair"]["color"] = q["hair"]
+    elif q.get("cut","swept") not in ("swept","none"): row["hair"] = styled(q["cut"])
+    if "hair" in q: row["hair"] = restyled(row["hair"],q["hair"])
     row["face"] = dict(jaw=1+.15*q.get("jaw",0),eyes=q.get("eyes","#473526"))
     row["feel"] = {k:q[k] for k in ("smile","blink") if k in q}
     if "brow" in q: row["feel"]["brows"] = q["brow"]
@@ -597,6 +599,7 @@ class Crowd:
                 if hair is not None:
                     piece = group.subset(slice(None))
                     piece.records = group.records.copy()
+                    piece.records[:,28] = -1                  # only here does data carry the motion of the hair
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     piece.mesh = hair

@@ -410,18 +410,43 @@ def _rows(item):
     return getattr(item, "rows", None) if ids is None else ids
 
 
-def _pieces(scene, known=None):
-    """The scene with everybody whose skin, eyes and hair have a drawing of their own taken apart. The first piece takes the
-    place of the whole and the others come after all else, so everything keeps its number. `known` gives the same for the same object."""
+def _close(size, *moments):
+    """The pieces with a finer cut that are seen large enough for it, at either end of an exposure, so that both ends take the same."""
+    near, (width, height) = set(), size
+    for scene, camera in moments:
+        view = None
+        for i, item in enumerate(scene.objects):
+            for j, (at, dots, _) in getattr(item.mesh, "closer", {}).items():
+                if view is None:
+                    view = np.asarray(camera.matrix(width/height), float)
+                    ahead, off = view[3, :3], view[:2, :3] @ view[3, :3]
+                    wide = np.linalg.norm(view[:2, :3]-off[:, None]*ahead, axis=1)                    # half the picture for a metre at a depth of one
+                    corner = 1/np.sqrt(1+(((1+abs(off))/wide)**2).sum())
+                M = item.records[:, :12].reshape(-1, 3, 4) if hasattr(item, "records") else np.column_stack((item.transform, item.position))[None]
+                grown = np.linalg.norm(M[:, :, 2], axis=1)*np.linalg.norm(getattr(item.mesh, "turned", {}).get(j, (np.eye(3),))[0][:, 2])
+                p = M[:, :, :3] @ at+M[:, :, 3]
+                # What is in the picture lies no less deep than its corner. Whoever stands behind the lens may still be seen in a mirror.
+                deep = np.maximum(p @ ahead+view[3, 3], np.linalg.norm(p-camera.eye, axis=1)*corner)-.42*grown      # the nearest of it is before its middle
+                if (height/2*wide[1]*grown > dots*deep).any(): near.add((getattr(item, "known_as", None) or i, j))
+    return near
+
+
+def _pieces(scene, near=(), known=None):
+    """The scene with everybody whose skin, eyes and hair have a drawing of their own taken apart, and those `near` in their finer
+    cut. The first piece takes the place of the whole and the others come after all else, so everything keeps its number. `known`
+    gives the same for the same object."""
     whole = [(i, item) for i, item in enumerate(scene.objects) if getattr(item.mesh, "pieces", None)]
     if not whole: return scene
     known, objects = {} if known is None else known, list(scene.objects)
+    finer = {(i, j): cut for i, item in whole if id(item) not in known for j, (*_, cut) in getattr(item.mesh, "closer", {}).items() if (getattr(item, "known_as", None) or i, j) in near}
+    finer = dict(zip(finer, crew.several(list(finer.values()))))
     for i, item in whole:
         if id(item) not in known:
             name = getattr(item, "known_as", None) or i
             known[id(item)] = made = []
             for j, mesh in enumerate(item.mesh.pieces):
                 piece = copy(item)
+                mesh = finer.get((i, j), mesh)
                 piece.mesh, piece.known_as = mesh, f"{name}/{j}" if j else name
                 turn, shift = getattr(item.mesh, "turned", {}).get(j, (None, None))
                 if hasattr(item, "records"):
@@ -498,6 +523,8 @@ def _redraw(item):
 
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
+
+    draws_pieces = True
 
     @staticmethod
     def remembers(source=None):
@@ -697,7 +724,6 @@ class Renderer:
         return self._paints[key][0]
 
     def _place(self, scene, shadows, *, names=True):
-        scene = _pieces(scene)
         faded = []
         while self._gone:
             key, entry = self._gone.pop()
@@ -812,14 +838,15 @@ class Renderer:
             return _Sun(low, np.max([s.high for s in suns],axis=0), np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
         return None
 
-    def _prepare(self,scene,shadows):
+    def _prepare(self,scene,shadows,camera):
         # Only immutable Studio geometry gets a token. Any moving pose,
         # material change or sun direction change invalidates reuse.
         stamp = getattr(scene,"_static_token",None)
-        key = (stamp,shadows,tuple(scene.sun.direction))
+        near = _close(self._internal,(scene,camera))
+        key = (stamp,shadows,tuple(scene.sun.direction),near)
         if stamp is not None and self._geometry_key == key:
             return self._packed
-        packed = self._place(scene,shadows)
+        packed = self._place(_pieces(scene,near),shadows)
         self._device["geometry_packs"] += 1
         self._geometry_key = key
         self._packed = packed if stamp is not None else None
@@ -835,7 +862,7 @@ class Renderer:
         def draw(away=False):
             if away: return "still", (scene, camera), dict(shadows=shadows)
             plane = _mirror(scene, camera.eye)
-            geometry = self._prepare(self._framed(scene,camera,plane),shadows)
+            geometry = self._prepare(self._framed(scene,camera,plane),shadows,camera)
             for i in range(self._subframes):
                 output = self._sample(scene, camera, shadows, i, scene.surface_time, geometry, shown=plane)
             return output
@@ -863,7 +890,7 @@ class Renderer:
                 if pose is not last:                  # one that stays for several samples goes up once
                     (scene, camera), last = pose, pose
                     plane = _mirror(scene, camera.eye)
-                    geometry = self._prepare(self._framed(scene,camera,plane),shadows)
+                    geometry = self._prepare(self._framed(scene,camera,plane),shadows,camera)
                 output = self._sample(scene,camera,shadows,i,frame_time,geometry,shown=plane)
             return output
         return self._begin(draw)
@@ -904,7 +931,7 @@ class Renderer:
         end, view = later
         plane = _mirror(scene, camera.eye)
         if now is later or scene.objects is end.objects:
-            geometry = self._prepare(self._framed(scene,camera,plane),True)
+            geometry = self._prepare(self._framed(scene,camera,plane),True,camera)
         else:
             geometry = self._pair(scene,end,camera,view,True,plane,motion=True)
         lens = self._opening(scene)
@@ -992,8 +1019,8 @@ class Renderer:
         return parts
 
     def _pair(self, first, last, a, b, shadows, plane, motion=False):
-        known = {}
-        first, last = _pieces(first, known), _pieces(last, known)
+        known, near = {}, _close(self._internal, (first, a), (last, b))
+        first, last = _pieces(first, near, known), _pieces(last, near, known)
         starts, ends = list(first.objects), list(last.objects)
         if motion:
             # A new mesh has no velocity. The rest of the cast can still move.

@@ -551,7 +551,7 @@ def books():
     from .grow import GROUNDS, SEASONS
     from .matter import ROWS
     from .act import VERBS
-    from .hair import HAIR
+    from .haircut import HAIR
     def presets(base, rows):
         return {name:{k:v for k,v in {**base,**row}.items() if v is not None} for name,row in rows.items()}
     return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
@@ -634,7 +634,7 @@ def ask(question, most=4):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
     dotted = re.fullmatch(r"[\w-]+(\.[\w-]+)+", question.strip())      # a path to a field, not words
-    where,_,key = question.lower().replace("."," ").partition(" ")
+    where,_,key = re.sub(r"(?<!\d)\.|\.(?!\d)"," ",question.lower()).partition(" ")
     if where=="room" and not key:
         return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
     if where=="town" and not key:
@@ -672,10 +672,13 @@ def ask(question, most=4):
         if label in book and (where==title or title not in ("ware","laid") and "goods" not in book[label]):      # a shop for music is not music
             return {"name":label,"use":{"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(title,title),"row":book[label]}
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
-    from . import hair
-    HAIR = hair.HAIR
+    from . import hair,haircut,hairwords
+    HAIR = haircut.HAIR
     if question in hair.COATS: return dict(use=hair.fur.__doc__,rig=f'coat="{question}" or coat=dict(like="{question}",length=3) on a rig or a segment',row=hair.COATS[question])
-    if where=="hair" and not key: return dict(use=hair.__doc__,rows=HAIR)
+    if where=="hair" and not key: return dict(use=hair.__doc__,cuts=list(HAIR)+[k for k in hairwords.CUTS if k not in HAIR],more="describe hair tie, describe hair <any words>")
+    if where=="hair" and key in ("tie","ties","fringe","fringes"):
+        return dict(tie=dict(rows=haircut.KNOTS,at=haircut.PLACES,over=haircut.OVER,take="all top back front left right sides"),fringe=["blunt","curtain","wispy",dict(like="blunt",level=1.5)],
+                    about=haircut.ties.__doc__,example=dict(hair=dict(length=30,tie=dict(like="bun",at="high",take="top",lay="braid"),fringe="curtain")))
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where
     name = key.strip() if key and field in patterns else question.lower().strip()
@@ -700,11 +703,11 @@ def ask(question, most=4):
         return {"who":person(int(name),0)}
     if (where=="who" and name=="person") or name in sculpture.names():
         if q:=portrait(name): return {"who":q}
-    if (where=="hair" or set(name.split()) & {"wet","curly","hair","haircut"}) and (cut:=next((k for k in HAIR if re.search(r"\b"+re.escape(k)+r"\b",name)),None)):
-        row = HAIR[cut].copy()
-        if "wet" in name: row["wet"] = .65
-        if "curly" in name: row["curl"] = .7
-        return {"hair":row}
+    style = {"hair","haircut","hairstyle","ponytail","pigtails","bun","buns","braid","braids","cornrows","dreadlocks",*HAIR}
+    if where=="hair" or 1<len(name.split())<9 and style & set(name.split()):
+        notice = {}
+        row = hairwords.read(name.removeprefix("hair "),notice)
+        if where=="hair" or row and not notice: return dict(hair=row,**notice)
     if dotted: unknown(question.strip())
     known = library()
     wanted = {}

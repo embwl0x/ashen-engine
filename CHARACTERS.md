@@ -135,9 +135,9 @@ Heads are draws from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) by th
 
 ### Hair
 
-Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"like":"bob","length":18,"part":-3,"curl":.2,"wet":.6}` or start with `hair=dict(length=18,curl=.6,volume=1.3)`. Run `./run.sh agent describe hair` for cuts, `describe hair braid` for one row or `describe "wet curly bob"` for a starting point.
+Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"like":"bob","length":18,"part":-3,"curl":.2,"wet":.6}` or start with `hair=dict(length=18,curl=.6,volume=1.3)`. Plain words do too: `hair="messy low bun with curtain bangs, dark red"`, `"two dutch braids"` or `"wet slicked back undercut"`. Words it does not know are named with the nearest that work. The same words and fields go into `s.person(hair="wavy bob, copper")` and into the hair of a sculpture. A new cut takes the place of the old one with its braid or bun. A single field such as `length` changes only that, and `"tie":null` lets the hair down. Run `./run.sh agent describe hair` for cuts, `describe hair tie` for ways to hold it, `describe hair braid` for one row or `describe "wet curly bob"` for a starting point.
 
-Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Tie at `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm. For a close shave use `"hair":{"like":"cropped","stubble":0.7}`. Up close the shadow breaks into short hairs.
+Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Use `tie="high ponytail"` or `tie=dict(like="braid",at="low")`, and `fringe="blunt"`, `"curtain"` or `"wispy"`. Or tie at a spot of your own with `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm. For a close shave use `"hair":{"like":"cropped","stubble":0.7}`. Up close the shadow breaks into short hairs.
 
 ### Dressing a walker
 
@@ -270,7 +270,7 @@ With `do` or `rig` use [deeds](#deeds). For a human put `route` inside a deed. T
 | `leg_length`, `stride` | Leg length 0.94–1.06 trades torso length for leg length. Stride 0.65–1.15 changes travel per cycle. Both default to 1. Keep proportions fixed across a shot. |
 | `head` | Try `head=45` or `head={"like":45,"wish":{"jaw":1.5}}` for a [measured face](#faces-and-feelings) with the same speech controls. This replaces the `style` setting. |
 | `jaw`, `style` | Jaw width −1 to 1. Style 0 to 1 opens the eyes. Both default to 0. |
-| `skin`, `hair`, `eyes`, `trousers`, `shoes` | Six-digit hex colors with a leading #. The default cut is `swept`. Try `cut="bun"`, `"none"` or a name from `describe hair`. |
+| `skin`, `hair`, `eyes`, `trousers`, `shoes` | Six-digit hex colors with a leading #. `hair` also takes plain words, a length in cm or fields. The default cut is `swept`. Try `cut="bun"`, `"none"` or a name from `describe hair`. |
 | `look`, `nod` | Head turn −85° to 85° and pitch −40° to 40°. Positive values turn toward the character's left and tilt up. |
 | `gaze`, `blink` | Pair of horizontal and vertical iris offsets from −0.65 to 0.65. Positive moves toward local +X and up. Blink 0 opens, 1 closes. Omit either control to keep its automatic motion. |
 | `smile`, `brow` | −1 to 1. Raise mouth corners or brows with positive values. Smile defaults to 0.16. `brow_left` and `brow_right` move one brow alone and add to `brow`. |

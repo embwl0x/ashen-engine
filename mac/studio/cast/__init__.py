@@ -8,12 +8,13 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import clay, body, head as faces, face as features, hair, human, sculpt
+from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, tress
 from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
-from ..hair import HAIR
+from ..hair import natural
+from ..hairwords import styled
 from ..matter import recipe
 from .cut import cloth, neckline, seen, tailor
 from . import drape
@@ -109,7 +110,7 @@ def resolved(q,seed):
     if kg: w.pop("weight",None)
     skin,hair = w.get("skin",{}),w.get("hair",{})
     w["skin"] = dict(color=skin) if isinstance(skin,str) else skin.copy()
-    w["hair"] = dict(length=hair) if isinstance(hair,(int,float)) else dict(color=hair) if str(hair).startswith("#") else row(hair,HAIR)
+    w["hair"] = styled(hair)
     w["hair"].setdefault("length",round(rng.uniform(2,12+27*(1-male)),1))
     w["hair"].setdefault("curl",round(rng.uniform(0,1),2))
     if "eyes" not in w.get("face",{}):
@@ -150,7 +151,7 @@ def dressed(value,index,base,dyes,rng,seed):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
         if c: dyes[i] = int((rng.choice(c) if isinstance(c,list) else c)[1:],16)
     ink = (np.array([int(dyes[3])>>k&255 for k in (16,8,0)])/255)**2.2
-    w["hair"].update(ink=ink.tolist(),tone=(ink+(np.array([.38,.36,.33])-ink)*w["hair"]["grey"]).tolist())
+    w["hair"].update(ink=ink.tolist(),tone=(natural(ink)+(np.array([.38,.36,.33])-natural(ink))*w["hair"]["grey"]).tolist())
     dyes[3] = int.from_bytes((255*np.clip(w["hair"]["tone"],0,1)**(1/2.2)).astype("u1").tobytes(),"big")
     wear = w["wear"]
     w["wear"] = [garment(g) for g in (wear if isinstance(wear,list) else [wear])]
@@ -249,7 +250,7 @@ def performance(b,w,move,u):
     return f
 
 
-CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,faces,features,hair,human,clay,sculpt))))
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
                     +drape.KEY.encode()).hexdigest()
 
 

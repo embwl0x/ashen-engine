@@ -398,7 +398,7 @@ def face(w,m,j,add,portrait=False):
     ink = hair.get("ink",hair["tone"])
     if hair.get("length",8):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
-        cover = shade = human.smooth_(.3,2.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
+        cover = shade = human.smooth_(.1,1.9,edge)*min(.96 if j or hair.get("fringe") else .78,hair.get("density",1))*(z>-8)
         roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         if far:
             # At street distance the scalp carries the body of the cut, strands its outline.
@@ -445,9 +445,9 @@ def face(w,m,j,add,portrait=False):
     def whiskers(n):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
-        f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],
-                         count=max(1,int((5100,1550,280)[j]*max(.48,beard))),seed=w["seed"],
-                         width=.015*(2.1,5,18)[j])
+        f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],each=not j,
+                         count=max(1,int((5100,3000,280)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*(2.1,5,24)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
         step = 12 if max(length,moustache or 0)<.6 else 24
@@ -608,12 +608,13 @@ def join(top,bottom):
 
 
 def sculpt(doc,out,body):
+    from .hairwords import sculpted
     from .whole import shows
     w = dict(doc["who"],lid=.074)
     w["_photos"] = [q["points"] for k,q in (doc.get("match") or {}).items() if shows(k,q)=="face" and q.get("points")]
     for q in doc["parts"].values():
         if "eye" in q: w["face"] = w["face"]|dict(eyes=q["color"],iris=q["iris"])
-        if q.get("grow")=="hair": w["hair"] = w["hair"]|q|dict(grey=0)
+    w["hair"] = sculpted(doc)
     pieces,play,m = once(parts,json.dumps(w))
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
@@ -627,7 +628,14 @@ def sculpt(doc,out,body):
         return p[take],n[take],s[take],np.searchsorted(take,t[mask[t]]).astype("u4")
     for name,q in doc["parts"].items():
         if "eye" in q: put(name,subset(eye))
-        if q.get("grow")=="hair" and extra: put(name,extra[-1])
+        if q.get("grow")=="hair" and extra:
+            a,b,c,f = extra[-1]
+            # A sculpture swings by its bones, so here its strands count from root to tip like all others, and whoever thins or binds them finds each.
+            ends = np.flatnonzero(f[::6]!=2*np.arange(len(f)//6))
+            step = ends[0]+1 if len(ends) else len(a)//2
+            c = c.copy()
+            c[:,3] = np.tile(np.linspace(0,1,step).repeat(2),len(a)//(2*step))
+            put(name,(a,b,c,f))
         if q.get("grow") in ("brows","lashes"):
             a,b,c,f = fur
             k = 410*12
