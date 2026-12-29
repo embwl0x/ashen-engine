@@ -60,14 +60,6 @@ def tilted(back, right):
     return np.unwrap(np.degrees(np.arctan2(-(right*np.cross(back, level)).sum(1), (right*level).sum(1))), period=360)
 
 
-def parent(shot, rows, times, on):
-    R, T = np.empty((len(times), 3, 3)), np.empty((len(times), 3))
-    for j, t in enumerate(times):
-        frame = (shot.sample(t) if rows is None else shot.frames(rows[j], t)).find(on)
-        R[j], T[j] = frame.R[0], frame.T[0]
-    return R, T
-
-
 def beam(rows):
     """Where a lamp is and the way it shines."""
     at = np.array([(np.asarray(v["position"], float)+v.get("to", v["position"]))/2 for v in rows]); return at, np.array([np.subtract(v["aim"], a) if "aim" in v else (0, 0, -1.) for v, a in zip(rows, at)])
@@ -256,13 +248,18 @@ class Back:
             here = here[word] if k == len(parts)-1 else here[word].get("objects")
         return here
 
+    def item(self, path):
+        kind, _, key = path.partition(".")
+        if kind in ("objects", "groups"): return self.spot(key)
+        return self.data.get(kind, {}).get(key) if key else self.data.setdefault(kind, {})
+
     def put(self, path, field, times, now, was, near, form=rounded):
         """One field of a thing: left as it is, set, or moved over time."""
         now, was = np.asarray(now, float).reshape(len(times), -1), np.asarray(was, float).reshape(len(times), -1)
         if np.abs(now-was).max() <= near: return False
-        kind, _, key = path.partition("."); own = {"objects": lambda: self.spot(key), "groups": lambda: self.spot(key)}.get(kind, lambda: self.data.get(kind, {}).get(key) if key else self.data.setdefault(kind, {}))()
+        own = self.item(path)
         if own is None: self.notes.append(f"{path} was changed there, but it is one of several copies here, so it stays"); return False
-        tracks = self.data.setdefault("tracks", {}); name = ".".join(("objects" if kind == "groups" else kind, *([key] if key else []), field)); tracks.pop(name, None)
+        tracks = self.data.setdefault("tracks", {}); name = ("objects."+path[7:] if path.startswith("groups.") else path)+"."+field; tracks.pop(name, None)
         if np.ptp(now, axis=0).max() > near:
             keys, wide = (range(len(times)) if self.data.get("ease") == "smooth" else thinned(times, now, near)), near
             if len(keys) > 128 and self.data.get("ease") == "smooth":
@@ -333,6 +330,7 @@ class Back:
 
     def compare(self):
         from .dynamics import apply_drops
+        from .export import placement
         from .scene import Shot, pose
         stage = self.stage; found = {}; self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
         visible = {i: n for i, n in enumerate(stage.nodes) if not getattr(n, "hides", False)}
@@ -344,6 +342,14 @@ class Back:
             path = self.originals.get(n.name)
             if path and path not in marked and i != self.top: found.setdefault(path, []).append(i)
         own = {i: path for path, nodes in found.items() for i in nodes}; inner = set(self.said["inner"])
+        # A model's name can be on an empty node above its last visible surface.
+        empty = {i for i, path in own.items() if self.said["sent"][path].get("shape", [0])[0] > 0}
+        for i, n in visible.items():
+            if not empty: break
+            if n.mesh is None: continue
+            while i >= 0 and i not in own: i = stage.nodes[i].up
+            empty.discard(i)
+        empty.update(i for i, path in own.items() if path.startswith("lamps.") and not stage.nodes[i].lamp)
         from .usd import plain
         names = {n.name for n in visible.values()}
         missing = inner - names
@@ -355,7 +361,7 @@ class Back:
         self.borders = {i for i, n in visible.items() if n.name in borders or (n.more or {}).get("ashen_border") in borders}
         if "borders" not in self.said:
             self.borders = self.generated & {stage.nodes[i].up for i in own}
-        whose, twins, taken = {}, [], set()
+        whose, twins, taken = {}, [], empty
         # A child may survive only in the copy. Claim it before choosing the original.
         def claim(i, key):                                      # with what of the group came along. What is in it twice is one more copy
             parts = {key: i}; taken.add(i); twins.append((i, parts))
@@ -375,23 +381,58 @@ class Back:
             def at(t):
                 p = pose(laid, float(t))
                 if shot.drops: apply_drops(shot.drops, p, float(t))
+                p["local"] = {k: p.get(k, {}) for k in ("camera", "views", "lamps")}
+                if shot.joined or shot.flights: placement(shot, p, t, ())
                 return p
             now = [at(t) for t in times]
-            # Cameras leave in world space. Apply their mounts' edits first.
-            for path, i in sorted(whose.items(), key=lambda q: q[0] == "camera" or q[0].startswith("views.")):
-                kind, _, key = path.partition("."); when, rows = times, now
-                if i in self.added:
-                    when = np.union1d(times, np.concatenate(list(self.added[i].values())))
-                    rows = [at(t) for t in when]
-                if kind in ("objects", "groups"):
-                    up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None); self.placed(path, i, when, [p[kind][key] for p in rows], up)
-                    if kind == "objects" and not self.quick: self.shaped(path, i, own)
-                elif kind in ("camera", "views"): self.looked(path, i, when, rows, shot)
-                elif kind == "lamps": self.lit(path, i, when, rows, shot)
-                elif kind == "light": self.sunned(i)
+            def samples(i):
+                if i not in self.added: return times, now
+                when = np.union1d(times, np.concatenate(list(self.added[i].values())))
+                return when, [at(t) for t in when]
+
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
+            # When a mount disappears, keep the world poses of what it carried.
+            known = ways.names(laid)+list(laid.get("lamps", {}))
+            left = ways.names(ways.lay(self.data))+list(self.data.get("lamps", {}))
+            loose = set()
+            for path in {*whose, "camera"}-{"light"}:
+                item = self.item(path)
+                if item and "on" in item and ways.under(item["on"], known)[0] != ways.under(item["on"], left)[0]:
+                    del item["on"]; loose.add(path)
+            for path, i in whose.items():
+                kind, _, key = path.partition(".")
+                if kind == "light": self.sunned(i)
+                if kind not in ("objects", "groups"): continue
+                when, rows = samples(i)
+                up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None)
+                self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose)
+                if kind == "objects" and not self.quick: self.shaped(path, i, own)
             self.colored(now); self.landed(times, now)
+
+            # Only cameras and lamps leave in world space. Resolve their edits through the finished mounts.
+            def parent(on, when):
+                from .schema import check
+                data = check(self.data, shot.where)
+                drops = {k: v for k, v in shot.drops.items() if "drop" in data["objects"].get(k, {})}
+                R, T = [], []
+                for t in when:
+                    p = pose(data, t); apply_drops(drops, p, t)
+                    frame = shot.frames(p, t).find(on)
+                    R.append(frame.R[0]); T.append(frame.T[0])
+                return np.array(R), np.array(T)
+
+            # A lamp can carry another lamp or a camera.
+            def depth(path):
+                on = self.item(path).get("on")
+                return 1+depth("lamps."+on) if on in laid.get("lamps", {}) and on not in laid["objects"] else 0
+            mounted = {path: i for path, i in whose.items() if path.startswith(("views.", "lamps."))}
+            mounted["camera"] = whose.get("camera")
+            for path in sorted(mounted, key=depth):
+                i = mounted[path]; kind, _, key = path.partition("."); when, rows = samples(i)
+                def one(p): return p[kind][key] if key else p[kind]
+                read = self.lit if kind == "lamps" else self.looked
+                read(path, i, when, [one(p) for p in rows], [one(p["local"]) for p in rows], parent, path in loose)
         if self.added:
             extra = np.unique(np.concatenate([t for tracks in self.added.values() for t in tracks.values()]))
             if len(extra) < 2400: times = np.union1d(times, extra)
@@ -457,8 +498,8 @@ class Back:
             if f"objects.{key}.position" not in tracks: at = np.array([p["objects"][key]["position"] for p in now], float); self.put("objects."+key, "position", times, at, at+1e3, 1e-3)
 
     # one thing after the other
-    def placed(self, path, i, times, was, up=None, new=False):
-        R, T = self.frames(i, times, up, new)
+    def placed(self, path, i, times, was, up=None, new=False, loose=False):
+        R, T = self.frames(i, times, up, new or loose)
         there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
         flip = np.linalg.det(turn) < 0
         if new and (flip.any() or not np.allclose(turn.transpose(0, 2, 1) @ turn, np.eye(3), atol=1e-6)): return False
@@ -487,7 +528,6 @@ class Back:
         if old[0] <= 0: return
         legacy = len(old) == 5                              # earlier files kept only the sum over all axes
         shape, looks = measure(self.stage, i, own, self.clips, legacy=legacy)
-        if not looks: return                              # a visible parent can have only hidden surfaces
         def fits(shape):
             size = max(old[0], 1e-12); wide = np.sqrt(size)
             scale = [size, *[size*wide]*3, size**2] if legacy else [size, *[size*wide]*3, *[size**2]*6, *[wide]*(2*len(DIRECTIONS))]
@@ -547,29 +587,29 @@ class Back:
         t = next(((t, v) for c in self.clips for n, w, t, v in c.tracks if n == i and w == "fov"), None)
         fov = np.degrees(np.interp(times, *t) if t else np.full(len(times), self.stage.nodes[i].eye["fov"])); return T, T-back*far[:, None], tilted(back, right), fov, back, right
 
-    def looked(self, path, i, times, rows, shot):
-        if not self.stage.nodes[i].eye: return
-        key = path.partition(".")[2]; own = self.data["views"][key] if key else self.data["camera"]
-        was = [shot.view_at(p, t, view=key or "camera") for p, t in zip(rows, times)]
-        get = lambda k, d: np.array([q.get(k, d) for q in was], float); eye, at = get("eye", 0), get("target", 0); far = np.linalg.norm(eye-at, axis=1); T, to, roll, fov, back, right = self.eyes(i, times, far); done = []
+    def looked(self, path, i, times, was, written, parent, loose):
+        own = self.item(path)
+        get = lambda k, d: np.array([q.get(k, d) for q in was], float); eye, at = get("eye", 0), get("target", 0); far = np.linalg.norm(eye-at, axis=1); done = []
+        if i is not None and self.stage.nodes[i].eye: T, to, roll, fov, back, right = self.eyes(i, times, far)
+        elif loose: T, to, roll, fov, back = eye, at, get("roll", 0), get("fov", 45), unit(eye-at)
+        else: return
         if i in self.added:
             self.between(i, times, ("move", T, eye), ("turn", back, unit(eye-at)), ("turn", roll, get("roll", 0)), ("fov", fov, get("fov", 45)))
             to = T-back*far[:, None]
         off = max(np.abs(T-eye).max(), np.abs(back-unit(eye-at)).max()*max(1, far.max())); bent = np.abs((roll-get("roll", 0)+180)%360-180).max()
-        if off > 2e-3*max(1., np.abs(eye).max()) or bent > .1:
+        if loose or off > 2e-3*max(1., np.abs(eye).max()) or bent > .1:
             own.pop("fly", None)
             if "on" in own:
-                if self.changed:
-                    from .scene import Shot
-                    shot, rows = Shot(self.data), None
-                R, offset = parent(shot, rows, times, own["on"])
+                R, offset = parent(own["on"], times)
                 local = np.linalg.solve(R, np.stack((T-offset, to-offset), 2))
                 T, to = local[:, :, 0], local[:, :, 1]
                 # Right is normal to the plane of sight and up, even under uneven scale.
                 roll = tilted(unit(T-to), np.einsum("nji,nj->ni", R, right))
                 far = np.linalg.norm(T-to, axis=1)
-            near = 2e-3*max(1., far.min()); self.put(path, "eye", times, T, eye+1e3, near); self.put(path, "target", times, to, at+1e3, near); done.append("moved")
-            if np.abs(roll).max() > .1 or bent > .1: self.put(path, "roll", times, roll, get("roll", 0)+1e3, .05, lambda v: round(float(v[0]), 3))
+            for field, v in (("eye", T), ("target", to)):
+                self.put(path, field, times, v, [q[field] for q in written], 2e-3*max(1., far.min()))
+            self.put(path, "roll", times, roll, [q.get("roll", 0) for q in written], .05, lambda v: round(float(v[0]), 3))
+            done.append("moved")
         if self.put(path, "fov", times, fov, get("fov", 45), .05, lambda v: round(float(v[0]), 3)): done.append("zoomed")
         if done: self.changed.append(f"{path.partition('.')[2] or path} {' and '.join(done)}")
 
@@ -579,27 +619,32 @@ class Back:
         hue = glb.sampled(*t["hue"], times) if "hue" in t else np.tile(np.asarray(v.get("color", (1, 1, 1)), float), (len(times), 1))
         return at, way, power, hue, "power" in t
 
-    def lit(self, path, i, times, now, shot):
+    def lit(self, path, i, times, world, written, parent, loose):
         from ashen_core import Material
         from .export import LAMP
         n, key = self.stage.nodes[i], path.partition(".")[2]
-        if not n.lamp: return self.gone(path)
-        was = [p["lamps"][key] for p in now]; at, way, power, hue, keyed = self.lamp(i, times); grow = 1.
-        if "on" in was[0]:
-            # Only the first lamp carries the name. Its position, beam and radius left in world metres.
-            R, T = parent(shot, now, times, was[0]["on"])
+        was = world if loose else written
+        at, way, power, hue, keyed = self.lamp(i, times)
+        get = lambda k, d: np.array([q.get(k, d) for q in was], float); own = self.data["lamps"][key]; done = []; sent = self.said["lamps"].get(path, {})
+        mid, direction = beam(world)
+        if i in self.added: self.between(i, times, ("move", at, mid), ("turn", way, unit(direction)))
+        moved = np.abs(at-mid).max() > 1e-3 or n.lamp["kind"] == "spot" and ("aim" not in was[0] or np.abs(way-unit(direction)).max() > 2e-3)
+        resized = "radius" in n.lamp and "radius" in sent and abs(n.lamp["radius"]-sent["radius"][0]) > 1e-3
+        grow = 1.
+        if "on" in own and (moved or resized):
+            R, T = parent(own["on"], times)
             grow = np.cbrt(abs(np.linalg.det(R[0])))
             local = np.linalg.solve(R, np.stack((at-T, way), 2))
             at, way = local[:, :, 0], unit(local[:, :, 1])
-        get = lambda k, d: np.array([q.get(k, d) for q in was], float); own = self.data["lamps"][key]; done = []; mid, direction = beam(was); sent = self.said["lamps"].get(path, {})
-        if i in self.added: self.between(i, times, ("move", at, mid), ("turn", way, unit(direction)))
-        move = at-mid
-        if np.abs(move).max() > 1e-3:
-            spot = get("position", 0); self.put(path, "position", times, spot+move, spot, 1e-3); done.append("moved")
-            if "to" in was[0]: self.put(path, "to", times, get("to", 0)+move, get("to", 0), 1e-3)
+        if loose: own["radius"] = round(float(np.clip(world[0]["radius"], .001, 10)), 5)
+        mid, direction = beam(was)
+        if not moved: at, way = mid, unit(direction)
+        for field in ("position", "to"):
+            if field in was[0] and self.put(path, field, times, get(field, 0)+(at-mid), [q[field] for q in written], 1e-3) and not done: done.append("moved")
         if n.lamp["kind"] == "spot":
-            aim = get("aim", 0) if "aim" in was[0] else mid+[0, 0, -1.]; far = np.linalg.norm(aim-mid, axis=1); new = at+way*far[:, None]
-            if np.abs(way-unit(aim-mid)).max() > 2e-3 or done or "aim" not in was[0]: done += ["turned"]*(self.put(path, "aim", times, new, aim, 1e-3) and not done)
+            aim = get("aim", 0) if "aim" in was[0] else mid+[0, 0, -1.]
+            new = at+way*np.linalg.norm(aim-mid, axis=1)[:, None]
+            if self.put(path, "aim", times, new, [q["aim"] for q in written] if "aim" in written[0] else new+1e3, 1e-3) and not done: done.append("turned")
             if abs(n.lamp.get("spread", 60)-(sent.get("spread") or [was[0].get("spread", 60)])[0]) > .2: own["spread"] = round(float(np.clip(n.lamp["spread"], 1, 175)), 2); done.append("opened")
         ink = np.array([np.array(Material(q.get("color", "#ffd2a0")).linear_rgb()) for q in was]); full = ink*get("power", 1)[:, None]*LAMP; new = hue*power[:, None]; hues = lambda v: v/np.maximum(v.max(1, keepdims=True), 1e-9)
         if np.ptp(full, axis=0).max() > 1e-6:
@@ -613,7 +658,7 @@ class Back:
                 own["color"] = hexed(colors[0]); self.data.get("tracks", {}).pop(path+".color", None)
                 ink = np.tile(Material(own["color"]).linear_rgb(), (len(times), 1)); done.append("colored")
             self.put(path, "power", times, np.clip(new.max(1)/LAMP/np.maximum(ink.max(1), 1e-6), 0, 1000), get("power", 1), .004*max(1, full.max()/LAMP), lambda v: round(float(v[0]), 3)) and done.append("brighter or darker")
-        if "radius" in n.lamp and "radius" in sent and abs(n.lamp["radius"]-sent["radius"][0]) > 1e-3: own["radius"] = round(float(np.clip(n.lamp["radius"]/grow, .001, 10)), 4); done.append("resized")
+        if resized: own["radius"] = round(float(np.clip(n.lamp["radius"]/grow, .001, 10)), 4); done.append("resized")
         if done: self.changed.append(f"the lamp {key} {', '.join(done)}")
 
     def sunned(self, i):

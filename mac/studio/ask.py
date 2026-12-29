@@ -3,7 +3,7 @@ is running here (the methods of a shot, the fields of a scene, the actions, the 
 always fits this copy and nobody has to open the source."""
 from collections import Counter, namedtuple
 from difflib import get_close_matches
-from functools import lru_cache
+from functools import lru_cache, wraps
 from importlib import import_module
 import inspect
 import json
@@ -250,15 +250,25 @@ SIZES = {
 }
 
 
-@lru_cache(maxsize=1)
+def with_models(function):
+    """A running guide's examples and search index change with the installed models."""
+    @lru_cache(maxsize=2)
+    def cached(version, *args, **kwargs): return function(*args, **kwargs)
+    @wraps(function)
+    def current(*args, **kwargs):
+        from .models import HOME
+        from .once import stamp
+        return cached(stamp(HOME), *args, **kwargs)
+    return current
+
+
+@with_models
 def model_name():
-    from .render import TAKES
-    if (TAKES/"models").is_dir():
-        from .models import names
-        return next(iter(names()),None)
+    from .models import names
+    return next(iter(names()), None)
 
 
-@lru_cache(maxsize=2)
+@with_models
 def unavailable(backend):
     from .agent import PLACE
     out = {"figure":PLACE, "bring":PLACE} if backend else {}
@@ -473,8 +483,9 @@ def shot(backend=None):
     """Everything a Python shot can use, on one page."""
     from .direct import HOOKS
     about = {}
+    absent = unavailable(backend)
     for name in names():
-        if name in unavailable(backend): continue
+        if name in absent: continue
         about["s."+name] = method(name)["example"]
     return {"file": 'DURATION = 6\n\ndef build(s, t):\n    s.camera((0, -5, 1.6), (0, 0, 1))\n    s.light(time=15)\n    s.add("sphere", "#d8a24a", (0, 0, 1+.2*t), .5, metallic=1)',
             "s": about, "beside build": dict(SHOT, **{n:text for n,(text,_) in HOOKS.items()}), "more": "./run.sh agent describe s.text gives every argument. A question in plain words works too.",
@@ -579,12 +590,13 @@ def switches(backend=None):
     return {p.dest:p.option_strings for p in arguments([],backend=backend)._actions if p.option_strings}
 
 
-@lru_cache(maxsize=1)
+@with_models
 def shapes():
     from .agent import GUIDE
     from .schema import SHAPES
     fragments = {"scene.tracks":GUIDE["animate"]}
-    rows = {name:recipe(name) for name in SHAPES if name not in unavailable(None)}
+    absent = unavailable(None)
+    rows = {name:recipe(name) for name in SHAPES if name not in absent}
     for name,q in rows.items():
         if name=="box":
             for key,value in q["json"].items():
@@ -699,7 +711,7 @@ def field(path, q, required, backend=None, *, mapped=False):
 Catalogue = namedtuple("Catalogue","rows exact presets")
 
 
-@lru_cache(maxsize=2)
+@with_models
 def library(backend=None):
     """One entry per declaration. Keep a direct index and word counts for questions."""
     from .agent import ACTIONS, SECTIONS, inputs, offered, SOUND_FLAGS
@@ -715,8 +727,9 @@ def library(backend=None):
         tokens = split(title)
         out.append((entry,tokens,Counter(tokens*3+split(text)),weight))
 
+    absent = unavailable(backend)
     for name,q in shapes()[0].items():
-        if name in unavailable(backend): continue
+        if name in absent: continue
         method_name = special.get(name,name if name in calls() else "add")
         names = [name, "s."+method_name if method_name!="add" else f"s.add({name!r})"]
         if name in dynamics.SHAPES+dynamics.RIGID:
@@ -725,7 +738,7 @@ def library(backend=None):
     roots = {**SECTIONS,"town":TOWN,"city":record(CITY),"volume":SCENE["properties"]["volumes"]["additionalProperties"]}
     roots.update({k:SCENE["properties"][k] for k in ("water","weather","world","season")})
     for name, params in calls().items():
-        if name in unavailable(backend): continue
+        if name in absent: continue
         q = method(name)
         about = q.get("about","")
         both = name in roots or name in special.values() or name in SHAPES or name in EFFECTS or name in ("add","fly","cover","marks","blow","ground","orbit")
@@ -762,7 +775,7 @@ def library(backend=None):
     shared = {}
     for path,q,required in fields(roots):
         entry = field(path,q,required,backend)
-        if path.startswith("object.") and path[7:] in unavailable(backend): continue
+        if path.startswith("object.") and path[7:] in absent: continue
         if path.split(".")[0] in ACTIONS:
             identity = (path.partition(".")[2],id(q),required)
             if same := shared.get(identity):
@@ -775,7 +788,7 @@ def library(backend=None):
         if "enum" in q and len(q["enum"])<12: text += " "+" ".join(map(str,q["enum"]))
         add(entry,title,text,1 if depth==1 else .88/depth**.3)
     for name,params in calls().items():
-        if name in unavailable(backend): continue
+        if name in absent: continue
         for key,p in params.items():
             path = f"s.{name}.{key}"
             if path in exact: continue
@@ -1012,7 +1025,7 @@ def search(question, most=3, backend=None):
     return dict(asked=question,answers=best)
 
 
-@lru_cache(maxsize=2)
+@with_models
 def frequency(backend=None):
     return Counter(w for _,_,text,_ in library(backend).rows for w in text)
 

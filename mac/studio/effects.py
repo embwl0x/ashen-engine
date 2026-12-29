@@ -34,7 +34,9 @@ def late(kind, at, end):
 
 def sounds(cue):
     """A reveal also has a lead-in, which can be all the film hears."""
-    if cue["kind"]=="reveal":
+    if "lead" in cue:
+        yield from cue["lead"]
+    elif cue["kind"]=="reveal":
         gain = cue.get("gain",1)
         yield dict(kind="rise",at=cue["at"]-.28,gain=gain)
         yield dict(kind="hush",at=cue["at"]-.32,gain=cue.get("hush",gain))
