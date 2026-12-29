@@ -251,16 +251,27 @@ def wet_shoes(instance,p,frames,own):
              for k,pool in p["objects"].items() if pool["shape"]=="pool" for R,T in zip(*frames(k))]
     if not pools:
         return
-    local = mesh.positions @ instance.transform.T + instance.position
-    fabric = (mesh.surface[:,5]==LEATHER)|(mesh.surface[:,5]==FABRIC)
+    body = getattr(mesh,"body",mesh)
+    fabric = np.flatnonzero((body.surface[:,5]==LEATHER)|(body.surface[:,5]==FABRIC))
+    if not len(fabric): return
+    local = body.positions[fabric] @ instance.transform.T + instance.position
     shades = []
     for R,T in zip(*frames(own)):
         shade = np.ones(len(local))
         for center,size in pools:
             point = local@R.T+T-center
             footprint = np.all(np.abs(point[:,:2])<1.5*size,axis=1)
-            damp = np.clip((.046-point[:,2])/.043,0.,1.)*footprint*fabric
+            damp = np.clip((.046-point[:,2])/.043,0.,1.)*footprint
             shade = shade*(1-.48*damp)
         shades.append(shade)
     # Copies share one pair of shoes, only as wet as those of the driest.
-    mesh.surface[:,:3] *= np.max(shades,axis=0)[:,None]
+    shade = np.max(shades,axis=0)
+    if not (shade<1).any(): return
+    mesh.surface = mesh.surface.copy()
+    mesh.surface[fabric,:3] *= shade[:,None]
+    if hasattr(mesh,"clothes"):
+        piece,take = mesh.clothes
+        wet = np.ones(len(body.positions))
+        wet[fabric] = shade
+        piece.surface = piece.surface.copy()
+        piece.surface[:,:3] *= wet[take,None]

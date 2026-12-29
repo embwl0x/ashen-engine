@@ -1,16 +1,16 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
 from copy import copy
-from functools import cache, partial
+from functools import cache, cached_property, partial
 import hashlib
 import json
 from pathlib import Path
 import re
-import sys
 from types import SimpleNamespace
 from weakref import WeakKeyDictionary
 
 import numpy as np
 
+from ashen_core import Renderer
 from . import clay
 from .body import GOALS, SIDE, body, goals
 from .later import Later
@@ -317,7 +317,7 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or sys.platform=="darwin" else 1,BONES,False)
+    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or getattr(Renderer,"draws_pieces",False) else 1,BONES,False)
 
 
 def ways(p):
@@ -340,6 +340,28 @@ def blown(key,style,color,j,far):
 SINGLE = 420                                 # dots a metre from where on the single hairs of a head show
 
 
+class Haired(Figure):
+    """The hair stays on the head. Only a reader of the whole figure needs it joined to the body."""
+    def __init__(self,body,hair,R,scale,shift,ink,t):
+        self.body,self.hair,self.R = body,hair,R
+        self.turn,self.shift = R*scale,shift.astype("f4")
+        self.surface,self.corners = ink,t
+
+    @cached_property
+    def tips(self): return self.hair.positions@self.turn.T+self.shift
+
+    @cached_property
+    def positions(self): return np.vstack((self.body.positions,self.tips))
+
+    @cached_property
+    def normals(self): return np.vstack((self.body.normals,self.hair.out@self.R.T))
+
+    @property
+    def ends(self):
+        p,q = self.body.positions,self.tips
+        return np.minimum(p.min(0),q.min(0)),np.maximum(p.max(0),q.max(0))
+
+
 def costume(key,style,color):
     """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
     from .cast import kind_of, split
@@ -360,7 +382,8 @@ def costume(key,style,color):
     ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
-    far = 0 if opts.get("_close") and sys.platform!="darwin" else 1
+    separate = getattr(Renderer,"draws_pieces",False)
+    far = 0 if opts.get("_close") and not separate else 1
     hair = once(strands,key,style,color,far)
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
@@ -380,16 +403,19 @@ def costume(key,style,color):
     layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
     drawn = [back[own] for own,_ in layers]
     # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
-    real = ink.copy()
-    real[:,3:] = v[some][:,10:13]
-    parts = split(kind_of(v[some][:,12]),t,real,v,some,place)
-    parts = [(kind,take,look*np.array([1,1,1,1,place[3],1],"f4") if kind==11 else look,corners) for kind,take,look,corners in parts]
+    parts = []
+    if separate:
+        real = ink.copy()
+        real[:,3:] = v[some][:,10:13]
+        parts = split(kind_of(v[some][:,12]),t,real,v,some,place)
+        parts = [(kind,take,look*np.array([1,1,1,1,place[3],1],"f4") if kind==11 else look,corners) for kind,take,look,corners in parts]
     hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
-    if hair:
-        ink = np.vstack((ink,np.column_stack((hair.surface[:,:3],hair.streak,np.full(len(hair.streak),-3,"f4")))))
-        t = np.concatenate((t,hair.corners+len(some)))
     ink.flags.writeable = t.flags.writeable = False
+    if hair:
+        full = np.vstack((ink,np.column_stack((hair.surface[:,:3],hair.streak,np.full(len(hair.streak),-3,"f4")))))
+        all_t = np.concatenate((t,hair.corners+len(some)))
+        full.flags.writeable = all_t.flags.writeable = False
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
@@ -407,6 +433,7 @@ def costume(key,style,color):
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
+        mesh = Figure(pos,n,ink,t)
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
@@ -416,9 +443,9 @@ def costume(key,style,color):
                 cut = lambda j: (blown,key,style,color,j,gust)
             f,*args = cut(far)
             worn = f(*args)
-            tips = worn.positions@(R.T*float(place[3]))+shift.astype("f4")
-            pos,n = np.vstack((pos,tips)),np.vstack((n,hair.out@R.T))
-        mesh = Figure(pos,n,ink,t)
+            mesh = Haired(mesh,worn,R,float(place[3]),shift,full,all_t)
+            if locks: tip = mesh.tips[mesh.tips[:,2].argmin()].copy()
+            if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
         mesh.pieces = []
         for kind,take,look,corners in parts:
             at = pos[take]
@@ -430,15 +457,16 @@ def costume(key,style,color):
             piece = Figure(at,n[take],look.ravel()[:6*len(look)].reshape(-1,6),corners)
             if look.shape[1]==9: piece.lying = look
             piece.alive = kind
+            if kind==21: mesh.clothes = piece,take
             mesh.pieces.append(piece)
-        if hair:
+        if hair and separate:
             # The hair turns with the head as a whole and stays as it was uploaded. Whoever draws it takes single hairs where they show.
             mesh.closer = {len(mesh.pieces):(eyes,SINGLE,cut(0))}
-            mesh.turned = {len(mesh.pieces):(R*float(place[3]),shift)}
+            mesh.turned = {len(mesh.pieces):(mesh.turn,shift)}
             mesh.pieces.append(worn)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
-        if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
+        if hair and locks: mesh.marks["hair_tip"] = tip
         if woven: mesh.alive = 21
         return mesh,eyes
     return draw,home,(v,panels,crown,carry,limb,layers)
@@ -974,7 +1002,7 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
         liquid.patch(np.stack((np.broadcast_to(centre,edge.shape),edge)),pigment("#492313"),0,loop=True)
         whole = Figure(*liquid.shared())
         whole.__dict__.update({k:v for k,v in mesh.__dict__.items() if k not in whole.__dict__})
-        whole.pieces = [*mesh.pieces,Figure(*liquid.parts[1])]
+        if mesh.pieces: whole.pieces = [*mesh.pieces,Figure(*liquid.parts[1])]
         mesh = whole
     mesh.joints = p.joints|getattr(mesh,"marks",{})|dict(eyes=eyes)
     for k,s in SIDE:

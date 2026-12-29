@@ -90,6 +90,7 @@ ROOM = .15                 # centimetres from the front of a frame to the skin b
 STRONG = 1.5               # brows on a drawn face lie high over large eyes, and go this much further before a feeling shows in them
 WIDE = .16                 # how far a lid goes up in wonder, of the way it goes down to shut
 FINE = 4000                # steps in a centimetre a muscle's work is kept in
+VERSION = 1                # how the muscles move a face made from pictures
 CHANGE = np.dtype([("at", "<u4"), ("p", "<f4", 3), ("n", "<f4", 3)])      # CoreChange in Core.metal
 
 
@@ -428,7 +429,10 @@ def set_face(here, height, tell=lambda *a: None, files=None):
     from .shared import whole
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
     if not (here/"overlay.npz").is_file(): return False
-    files = {p.stem: p for p in sorted((here/"looks").glob("*.jpg"))} if files is None else files; h = sha256(); [h.update(w.encode()+Path(p).read_bytes()) for w, p in sorted(files.items())]; of = h.hexdigest() if files else ""; still = here/"still.npz"; r = None
+    files = {p.stem: p for p in sorted((here/"looks").glob("*.jpg"))} if files is None else files
+    h = sha256()
+    for w, p in sorted(files.items()): h.update(w.encode()+Path(p).read_bytes())
+    of = f"{VERSION} {h.hexdigest()}"; still = here/"still.npz"; r = None
     if (here/"raised.npz").is_file():
         with np.load(here/"raised.npz") as z: r = {k: z[k] for k in z.files}
     if "does" in d:                                                        # other looks than it learned: again from the face as it was

@@ -15,6 +15,8 @@ def borrow(name, path):
 
 
 def install():
+    from ashen_core import Renderer
+    Renderer.draws_pieces = False       # Warp borrows the Mac scene but draws the whole mesh.
     borrow("media", "linux/lib/media.py")
     if sys.platform != "darwin":
         borrow("studio.letters", "linux/lib/studio/letters.py")
