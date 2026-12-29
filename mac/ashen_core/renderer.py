@@ -142,11 +142,11 @@ def _store():
 
 
 @lru_cache(maxsize=4096)
-def _finish(mat, casts, alive=0, holds=0.):
+def _finish(mat, casts, alive=0, holds=0., mixed=False):
     """Material fields in record order, colour in linear light."""
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed_optics(mat, casts),
-            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), holds,
+            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else 32. if mixed else mat.grain), holds,
             0,0,0,0)
 
 
@@ -817,7 +817,7 @@ class Renderer:
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
         from studio.flatten import holds
-        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item)) for item in items], "f4")
+        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item), getattr(getattr(item.mesh, "rest", item.mesh), "mixed", False)) for item in items], "f4")
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
@@ -1240,7 +1240,7 @@ class Renderer:
             from studio import matter
             finish = records[:,30]
             if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
-                seen = [np.flatnonzero(np.bincount(f[f>=32].astype(int)-32)) for f in (finish,*(end[:,30] for end in closing[:1]))]
+                seen = [np.flatnonzero(np.bincount(f[f>32].astype(int)-32)) for f in (finish,*(end[:,30] for end in closing[:1]))]
                 rows = matter.palette((*matter.inner,*np.concatenate(seen).tolist()))
                 if rows!=getattr(self,"_rows",None):
                     pieces,curves = matter.layers(rows)

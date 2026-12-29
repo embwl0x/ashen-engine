@@ -227,6 +227,9 @@ STUFF = dict(hard={"type":"number","minimum":.001,"maximum":100000,"description"
 INVENT = record(dict(STUFF,like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
     lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
+    cells={**array({"type":"number","minimum":.01},2,2),"description":"Width and length in millimetres of the small things it is made of, seen from close by: pores of oak, cuts in steel, crystals of marble, fibres of cloth."},
+    dense={**UNIT,"description":"How much of the face they take."},deep={**number(-10,10),"description":"How far they sink in, in millimetres. Below zero they stand out."},
+    stray={**number(0,180),"description":"Degrees from one layer of them to the next. 0 keeps to the grain, 90 crosses like thread."},
     **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach drinks".split(),UNIT)))
 INVENT = record(dict(INVENT["properties"],wish={"type":"string"},mix={"anyOf":[NAMED,INVENT],"description":"Give a second name or piece and its fields."},share=UNIT))
 MADE = {"anyOf":[NAMED,INVENT], "description":'Try "granite", {"like":"granite","wish":"mossy and old"} or {"piece":"photo.jpg","across":1.2} in metres. Try describe made granite. Give more or less with a field. Wishes include '+", ".join(WISH)+'.'}

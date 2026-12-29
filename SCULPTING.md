@@ -238,7 +238,7 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | `mirror` | Repeats it on the other side. With `keep` both sides stay. |
 | `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. For a ball, limb or plate, points become `[across, up]` read off that view and land on the surface. |
 | `width`, `strength` | How far it fades and how strongly it acts |
-| `color`, `look` | Changes them for this stroke only |
+| `color`, `look`, `made` | Changes them for this stroke only. With `cut` and `keep` that is the face it leaves. `made` goes with every stroke but `swell`, `crease` and `rough`. `paint` with a color alone tints a material and leaves it what it is. |
 
 In the [cup](#start-with-anything-else), add `"color":"#f1ba54"` inside `handle` to colour that stroke alone. To change just that color send `--set '{"cup":{"handle":{"color":"#f1ba54"}}}'`.
 
@@ -259,7 +259,7 @@ Hard things need few strokes. This wheel is five, with eight windows, six bolts 
 
 | Part | Fields |
 | --- | --- |
-| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `eye`, `hair`, `cloth`, `leather`, `ink`, `matte`, `metal`, `gloss`. The last three take `roughness`, `metalness` and `grain`. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
+| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `eye`, `hair`, `cloth`, `leather`, `ink`, `matte`, `metal`, `gloss`. The last three take `roughness`, `metalness` and `grain`. Or `made` in place of `look`, on a part or a stroke, with [any material](STUDIO.md#what-things-are-made-of): `"made":"rust"` or `"made":{"like":"oak","wish":"old"}`. `color` then tints it. A ready part such as `"from":"body"` or `"from":"suit"` is then of that all over, like a statue. Eyes, mouths, hair and fur take only a color, and a stroke of a part with a living `look` (`skin` to `ink`) cannot have `made`: give it a part of its own. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
 | Eyes | `{"eye": [x, y, z], "size": 1.2, "iris": 0.6, "color": "#5a7078", "mirror": true}`. They bring their own lids. `lids` runs from 0 for none to 1 for shut. With `"blink": true` the lids [close](#let-it-speak). |
 | Mouth | `{"mouth": [x, y, z], "size": 2.2, "on": "head"}` cuts a mouth that [speaks](#let-it-speak) into the skin of `head`, with teeth and a tongue. `size` is half its width. |
 | Fur | `{"grow": "fur", "on": "hide", "length": 4}`. It takes the colors painted under it and stays clear of eyes, nose and claws. `lie` is the direction it falls. `spread` varies that direction and `curl` counts turns. For feathers give `vane` across the shaft in cm. Try `{"grow":"fur","on":"wing","length":6,"vane":1.2,"width":0.08}`. |
