@@ -18,7 +18,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
-from .ask import ask, method, methods, missing, names, nearest, props, recipe, shot
+from .ask import ask, books, library, preset, search, method, methods, missing, names, nearest, props, recipe, shot
 from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
@@ -748,23 +748,37 @@ def lookup(spec, name, rest):
 
 def answer(text, *, backend=None):
     """The same answer to the same words, from describe, guide --ask, agent call and ashen_guide: a name of something here, or a question."""
-    text = text.strip().rstrip(".")                           # the end of the sentence it was copied from
+    text = text.strip()
+    if "," in text:
+        result = {}
+        for part in filter(None,map(str.strip,text.split(","))):
+            try: result[part] = answer(part,backend=backend)
+            except (ValueError,KeyError) as exc:
+                result[part] = {"error":type(exc).__name__,"message":str(exc)}
+        return result
+    if text.endswith(".") and text.lower() not in library().presets: text = text.rstrip(".")
+    from .direct import HOOKS
+    if text in HOOKS or text.isupper() and text in library().exact: return library().exact[text]
+    if text in ("shader","hooks","shader hooks"):
+        return {"hooks":list(HOOKS),"more":"describe "+next(iter(HOOKS))}
     if text == "point":
         return {"description":point.__doc__, "schema":record({**POINT, **TIME},"take","spot"),
                 "example":{"action":"inspect","take":"shot-…","spot":[.5,.5]}}
     if text in ("s","s.*","python"):
         return shot()
-    if re.fullmatch(r"[\w.]+(?:, *[\w.]+)+", text):
-        return {q.strip():answer(q, backend=backend) for q in text.split(",")}
     if text == "listen" and not backend:
         return {"description":HOW, "example":"./run.sh agent listen --wait 600"}
+    def framed(word):
+        key = word if word in SHAPES else "s."+word
+        entry = library().exact[key]
+        return {**entry,**recipe(word),"example":entry["example"]}
+
     if re.fullmatch(r"s\.\w+",text):
         word = text[2:]
-        if word in methods(): return recipe(word)
-        if word in names(): return method(word)
+        if word in methods(): return framed(word)
+        if word in names(): return {**library().exact[text],**method(word)}
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
-    from .grow import KINDS, GROUNDS, SEASONS
     from .schema import ACTS, CHANGE, TOLD, CITY, SAID
     # A dotted path asks for fields. A space can select a preset or a shape recipe.
     if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+",text):
@@ -775,56 +789,31 @@ def answer(text, *, backend=None):
         if spec and next(within(spec, rest[0]),None) and (result := lookup(spec,name,rest)):
             if len(rest)==1 and (name=="town" and rest[0] in TOLD or name=="city" and rest[0] in SAID):
                 result.update(ask(text))
-            return result
+            return {**library().exact.get(text,{}),**result}
 
-    from .land import LANDS
-    from .matter import ROWS,resolve
-    name = text.replace("."," ").removeprefix("material ").removeprefix("made ")
-    if name in ROWS and (name!=text or name not in KINDS and name not in GROUNDS and name not in LANDS):
-        return {"row":resolve(name),"python":f's.add("box", made={resolve(name)!r})'}
-    for field,rows in (("land",LANDS),("plant",KINDS),("ground",GROUNDS),("season",SEASONS)):
-        word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
-        if word in rows:
-            result = {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
-            if word==text:
-                from .cast.people import WHO
-                if word in WHO:
-                    return {"who":WHO[word], "use":field, **result, "more":f"describe who {word} or describe {field} {word}"}
-            return result
-    from .motor import MOTORS
-    word = text.removeprefix("car ").removeprefix("car.")
-    if word in MOTORS and text != "car":
-        from .schema import VEHICLE
-        return {"row":MOTORS[word],"python":f's.car(kind={{"like":"{word}","height":{round(MOTORS[word]["height"]*.93,2)}}})',**outline(VEHICLE,"object.kind")}
-    from .schema import SKIES, WORLDS, CLOUDS, LIGHT
-    if text=="world": return {**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
-    label = text.lower().removeprefix("world ").removeprefix("world.")
-    if label in WORLDS and (text.startswith(("world ","world.")) or label not in SKIES):
-        settings = WORLDS[label]
-        return {"row":settings,"python":f"s.world({settings!r})"}
-    row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
-    if row in SKIES: return {"light":SKIES[row]}
-    if row in ("cloud","clouds"): return {"clouds":CLOUDS,**outline(LIGHT["clouds"],"light.clouds")}
-    cloud = row.removeprefix("clouds ").removeprefix("cloud ")
-    if cloud in CLOUDS: return {"clouds":CLOUDS[cloud]}
+    from .schema import SKIES, CLOUDS, LIGHT
+    if text=="world": return {**library().exact["s.world"],**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
+    if text in ("cloud","clouds"): return {"clouds":CLOUDS,**outline(LIGHT["clouds"],"light.clouds")}
     if text=="sky": return {"skies":SKIES,**outline(SCENE["properties"]["light"],"light")}
+    if text not in (*SECTIONS,*ACTIONS,*SHAPES,*methods(),"made","wear","top","soundtrack","instrument"):
+        if row := preset(text): return row
+    if "." in text and text.split(".")[0] not in ACTIONS and (entry := library().exact.get(text)):
+        return entry
     if text in ("made","wear","top"):
         text = "material."+text
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
-        return recipe(name)
-    if name in ("soundtrack","instrument") and len(rest)<=1:
-        rows = sound.score.ROWS if name=="soundtrack" else sound.INSTRUMENTS
-        if rest and rest[0] in rows:
-            return dict(name=rest[0],fields=rows[rest[0]])
+        return framed(name)
+    if name in ("soundtrack","instrument") and not rest:
+        rows = books()[name]
         return dict(rows=list(rows),schema=sound.score.FIELDS if name=="soundtrack" else sound.VOICE)
     if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
-        return SOUND_FLAGS[rest[0]]
+        return library().exact["--"+rest[0]]
     if name in ("object","shape") and len(rest)==1:
         word = rest[0]
         if word in SHAPES or word in methods():
-            return recipe(word)
+            return framed(word)
         if word not in OBJECT:
             near = get_close_matches(word, OBJECT, 1, .75)
             if near: raise Problem("field", "Try describe object "+near[0])
@@ -832,24 +821,26 @@ def answer(text, *, backend=None):
                 return {"note":f"No shape called {word}. Try {close}.", **recipe(close)}
             raise Problem("shape", "Choose "+", ".join(SHAPES))
     if name in SECTIONS or name in ACTIONS:
-        fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
+        fields = SECTIONS[name] if name in SECTIONS else inputs(name, local=True, backend=backend)
     elif name=="crowd" and rest:
         fields = record({**OBJECT, "do":ACTS, "except":{**OBJECT["except"],"additionalProperties":CHANGE}})
-    elif rest and name in ("volume", "water", "weather") and "row" in (got := ask(text)):
-        return got
     elif rest and name in SCENE["properties"]:                            # a field by its path in a scene, such as views.detail.focus
         fields = SCENE["properties"][name]
     else:
         return ask(text)
     if not rest:
         if name=="person":
-            return {"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
+            return {**library().exact[name],"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
             about = {"about":"One shot in the list of a film, see FILMS.md. For a Python shot use describe s"} if name=="shot" else {}
-            return {"section":name,**about,**outline(fields,name)}
+            return {"section":name,**library().exact.get("s."+name,{}),**about,**outline(fields,name)}
         action = record({"action":choice(name), **fields["properties"]},"action", *fields["required"])
-        return {"description":ACTIONS[name][0],**outline({**fields, **action},name)}
-    return lookup(fields,name,rest) or ask(text)
+        return {**library().exact[name],"description":ACTIONS[name][0],**outline({**fields, **action},name)}
+    if " " in text and not next(within(fields,rest[0]),None):
+        return search(text)
+    result = lookup(fields,name,rest)
+    if not result: return ask(text)
+    return {**library().exact.get(".".join([name,*rest]),{}),**result}
 
 
 def direct_request(argv, *, backend=None):
@@ -883,18 +874,7 @@ class Parser(argparse.ArgumentParser):
         raise Problem("arguments", message)
 
 
-def main(argv, script=False, *, backend=None, launcher="./run.sh"):
-    if not script and argv == ["serve"]:
-        return serve(backend=backend)
-    if not script and argv and argv[0] in ("call","describe"):
-        try:
-            result = direct_request(argv, backend=backend)
-        except Exception as exc:
-            print(json.dumps(failure(exc),separators=(",", ":")))
-            return 1
-        print(json.dumps(result,separators=(",", ":")), flush=True)
-        given()
-        return 0
+def arguments(argv, script=False, backend=None, launcher="./run.sh"):
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
@@ -975,6 +955,22 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--music", type=float, help="Music level 0 to 2")
     parser.add_argument("--effects", type=float, help="Generated effects level 0 to 2")
     parser.add_argument("--sound-seed", type=int)
+    return parser
+
+
+def main(argv, script=False, *, backend=None, launcher="./run.sh"):
+    if not script and argv == ["serve"]:
+        return serve(backend=backend)
+    if not script and argv and argv[0] in ("call","describe"):
+        try:
+            result = direct_request(argv, backend=backend)
+        except Exception as exc:
+            print(json.dumps(failure(exc),separators=(",", ":")))
+            return 1
+        print(json.dumps(result,separators=(",", ":")), flush=True)
+        given()
+        return 0
+    parser = arguments(argv,script,backend,launcher)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
         action = args.pop("action")

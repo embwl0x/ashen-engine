@@ -27,6 +27,15 @@ from .view import Camera
 
 OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
+HOOKS = {
+    "COMMON": ("Shared Metal functions for the other shader hooks.", "inline float twice(float a){return 2.f*a;}"),
+    "SKY": ("Paint the sky before geometry. Write sky using in.ndc and t.", "sky *= .8f;"),
+    "MOVE": ("Bend vertices before projection. Write at using local, tag, data and t. Shadows use the original mesh.", "at.x += .1f*sin(t+local.z);"),
+    "MATERIAL": ("Before lighting change base, n, roughness, metalness, emission, unlit or clear. Read tag and data.", "roughness = .2f;"),
+    "SURFACE": ("After lighting change rgb, clear or mark. Read p, n, tag and data. Traced secondary hits use Core materials.", "rgb *= .8f;"),
+    "POST": ("Change the finished picture after lighting. Write color using top-left uv, image and mark.", "color *= .8f+.2f*uv.y;"),
+}
+LAMP_POWER_MAX = 1e6
 LOOKS = 24                                   # moments of a shot that are looked at for a name in its HAND
 
 
@@ -246,7 +255,7 @@ class Stage:
         `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
         `show` adds the bulb or tube itself. `air` is how much this lamp shows in dusty air."""
         ends = np.array([pos, pos if to is None else to], float)
-        if ends.shape != (2, 3) or not np.isfinite(ends).all() or not 0 < radius <= 10 or not 0 <= power <= 1e6:
+        if ends.shape != (2, 3) or not np.isfinite(ends).all() or not 0 < radius <= 10 or not 0 <= power <= LAMP_POWER_MAX:
             raise ValueError("A lamp needs finite positions, a radius up to 10 metres and a positive power")
         if aim is not None and (np.shape(aim) != (3,) or not np.isfinite(np.asarray(aim, float)).all() or not 1 <= spread <= 175):
             raise ValueError("Aim a lamp at a point (x, y, z) and open it from 1 to 175 degrees")
@@ -1160,11 +1169,10 @@ class Script:
     @staticmethod
     def shader(module):
         """The shader with the shot's own hooks in it, or None for the plain one."""
-        hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
-        if not any(module.get(name) for name in hooks):
+        if not any(module.get(name) for name in HOOKS):
             return None
         shader = CORE.read_text().replace("// CORE_NATURE", (CORE.parent / "Nature.metal").read_text()).replace("// CORE_FOLDS", (CORE.parent / "Folds.metal").read_text())
-        for name in hooks:
+        for name in HOOKS:
             body = module.get(name, "")
             if not body:
                 continue
