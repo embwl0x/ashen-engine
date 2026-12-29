@@ -194,6 +194,19 @@ class FigureFromSeveralSides(unittest.TestCase):
         fails(set={"left-90": -80}); was = (made/"reading.json").read_text(); self.assertIn('"left-90.jpg": -80', was)      # but for what somebody has said
         self.drawn["front-0"][0].save(self.folder/"anna/left-45.png"); fails(); self.assertEqual((made/"reading.json").read_text(), was)
 
+    def test_what_floats_beside_an_arm_goes(self):
+        """From halfway round too the body hides what may be before or behind an arm. An arm that is deeper than wide is one, and stays."""
+        from studio import around, plainly
+        some = self.pictures(); front = some["front-0.png"]
+        for side in (45, 135, -135, -45): q = some[f"{side}.png"] = copy(front); q.side = side
+        joints = {"neck_1_joint": np.array(JOINTS["neck_1"], float), **{f"{way}_{k}_joint": np.array(JOINTS[k], float)*[x, 1, 1] for way, x in (("left", 1), ("right", -1)) for k in ("shoulder_1", "forearm", "hand")}}
+        grid = around.Grid([14, -22, 88], [70, 24, 148], .8); a, b = (np.array(JOINTS[k], float) for k in ("shoulder_1", "hand")); near = lambda y, deep: np.linalg.norm((grid.at-[0, y, 0]-(a+np.clip((grid.at-[0, y, 0]-a) @ (b-a)/((b-a) @ (b-a)), 0, 1)[:, None]*(b-a)))/[1, deep, 1], axis=1)-4.5
+        def left(names, solid):
+            pictures = {n: some[n] for n in names}; field = SimpleNamespace(body=(grid, solid.reshape(grid.n).astype("f4")), top=None); plainly.slimmed(field, dict(joints=joints, views={n: plainly.camera(q) for n, q in pictures.items()}), pictures); return lambda y: float(grid.sample(field.body[1], np.array([[36., y, 119.], [48., y, 107.]])).max())
+        arm = left(some, np.minimum(near(0, 1.5), near(14, .7)))
+        self.assertLess(arm(0), -2); self.assertLess(arm(5), 0); self.assertGreater(arm(14), 0)
+        slab = left([f"{n}.png" for n in SIDES], near(0, 4)); self.assertLess(slab(0), -2); self.assertGreater(slab(9), 0); self.assertGreater(slab(-9), 0)
+
     def test_how_far_along_an_arm_something_lies(self):
         """A Mac asks the same of the same code, which is with that for sculptures here."""
         from studio.around import Hand

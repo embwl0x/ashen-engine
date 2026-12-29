@@ -180,9 +180,10 @@ def deep(J, some, views, sides):
 
 # ---- the solid ---------------------------------------------------------------------------------------
 def slimmed(field, found, pictures, tell=lambda *a: None):
-    """Arms held out are as deep as they are wide. From the front and the side alone the outlines leave every arm as deep as all that is behind and before the body at its height, a rucksack too, for nothing but a picture from halfway round shows air there."""
+    """Arms held out are as deep as they are wide. From the front and the side alone the outlines leave every arm as deep as all that is behind and before the body at its height, a rucksack too, for nothing but a picture from halfway round shows air there. With those an arm may be half as deep again, and what floats before or behind it goes: every outline that could tell has the body there."""
     views, joints = found["views"], found["joints"]; whole = level({k: q for k, q in pictures.items() if k in views}); way = np.sort([around.side_now(views[k]) % 180 for k in whole])
-    if joints is None or not whole or np.diff(np.r_[way, way[0]+180]).max() < 50: return
+    if joints is None or not whole: return
+    halfway = np.diff(np.r_[way, way[0]+180]).max() < 50
     n = min(whole, key=lambda k: abs(np.sin(np.radians(around.side_now(views[k]))))); q, view = whole[n], views[n]; right, deep = view.turn[0]*[1, 1, 0], view.turn[1]*[1, 1, 0]; flat = lambda p: np.stack((p @ right, p[..., 2]), -1); size = np.exp(view.v[3])
     for side in ("left", "right"):
         a = np.array([joints[f"{side}_{k}_joint"] for k in HANDS]); run = a[2]-a[1]; run /= np.linalg.norm(run); up = a[0]-a[1]; up /= np.linalg.norm(up); path = np.vstack((a[0]+12*up, a, a[2]+26*run)); u = flat(path); long = np.linalg.norm(np.diff(u, axis=0), axis=1); at = np.r_[0, np.cumsum(long)]; along = np.diff(u, axis=0)/long[:, None]
@@ -200,5 +201,9 @@ def slimmed(field, found, pictures, tell=lambda *a: None):
             if not len(i): continue
             for j in range(4): t = ((v-u[j]) @ along[j]); d.append(np.hypot(np.maximum(np.maximum(-t, t-long[j]), 0), (v-u[j]) @ out[j]))
             j = np.argmin(d, 0); t = np.clip(((v-u[j])*along[j]).sum(1), 0, long[j])+at[j]; off = ((v-u[j])*out[j]).sum(1)-np.interp(t, s, c); W, D = np.interp(t, s, w)*1.06+.3, np.interp(t, s, thick)*1.06+.3; back = p @ deep-np.stack([np.interp(t, at, path[:, a_]) for a_ in range(3)], 1) @ deep
-            tube = np.where(near := np.abs(off) < W+2.5, (np.hypot(off/W, back/D)-1)*np.minimum(W, D), np.abs(back)-D)-12*(1-around.smooth(-1, 4, share)); new = np.where(near | (t < s[start]), tube, -99); f = F.ravel(); f[i] = np.maximum(f[i], new); F[...] = f.reshape(F.shape)
+            tube = np.where(near := np.abs(off) < W+2.5, (np.hypot(off/W, back/D)-1)*np.minimum(W, D), np.abs(back)-D)-12*(1-around.smooth(-1, 4, share))
+            if halfway:
+                near &= t >= s[start]; full = np.zeros(F.size, bool); full[i] = near & (F.ravel()[i] < 0); name, many = label(full.reshape(F.shape)); name = name.ravel()[i]; mine = np.bincount(name[tube < 0], minlength=many+1) > 0
+                D = 1.5*D+1.5; tube = np.where((name > 0) & ~mine[name], 1., np.where(near, (np.hypot(off/(W+2.5), back/D)-1)*np.minimum(W, D), -99)); f = F.ravel(); f[i] = np.maximum(f[i], tube); F[...] = f.reshape(F.shape); continue
+            new = np.where(near | (t < s[start]), tube, -99); f = F.ravel(); f[i] = np.maximum(f[i], new); F[...] = f.reshape(F.shape)
         tell("slim", side, "from", round(float(s[start]-12), 1), "trunk", round(float(edge), 1), "wide", w[::12].round(1).tolist())
