@@ -6331,7 +6331,7 @@ kernel void coreMarks(texture2d<float> small [[texture(0)]], texture2d<float,acc
 }
 #endif
 
-// Pack on the GPU. Both layouts use three bytes per output pixel on average.
+// Pack on the GPU after grading. RGB8 and P010 use three bytes per pixel, RGB16 uses six.
 // The post hook runs once per output pixel, after optional MetalFX scaling.
 // In film `light` is the glow at every size, otherwise all light as it is.
 inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> image,
@@ -6398,18 +6398,27 @@ kernel void corePack(constant CoreView &view [[buffer(1)]],
     output[idx+1]=uv.y<<6;
 }
 #else
+#if ASHEN_SDR_BITS > 8
+using CoreChannel = ushort;
+#else
+using CoreChannel = uchar;
+#endif
 kernel void corePack(constant CoreView &view [[buffer(1)]],
                      texture2d<float, access::read> image [[texture(0)]],
                      texture2d<float> glow [[texture(1)]],
-                     device uchar *output [[buffer(0)]], uint2 xy [[thread_position_in_grid]]) {
+                     device CoreChannel *output [[buffer(0)]], uint2 xy [[thread_position_in_grid]]) {
     uint i = (xy.y * image.get_width() + xy.x) * 3;
     float3 c = coreGrade(view,image,glow,xy);
 #if ASHEN_FILM
     // Fixed, zero-centred triangular dither keeps smooth skies from banding.
     float noise = studioHash(float3(float2(xy),.93f))-studioHash(float3(float2(xy),4.37f));
-    c += noise/255.f;
+    c += noise/float((1u << ASHEN_SDR_BITS)-1u);
 #endif
+#if ASHEN_SDR_BITS > 8
+    ushort3 rgb = ushort3(round(saturate(c) * 65535.f));
+#else
     uchar3 rgb = uchar3(round(saturate(c) * 255.f));
+#endif
     output[i] = rgb.r;
     output[i+1] = rgb.g;
     output[i+2] = rgb.b;

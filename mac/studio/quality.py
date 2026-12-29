@@ -14,7 +14,8 @@ PRESETS = {
                    subframes=8, shutter=0, bloom=.075, detail=.12),
 }
 CODECS = {"h264": "H.264 SDR MP4", "hevc": "HEVC SDR MP4, about 60% of the H.264 size", "prores": "ProRes 422 SDR MOV",
-          "hdr": "HEVC Main 10 PQ BT.2020 MP4"}
+          "prores4444": "ProRes 4444 SDR MOV", "hdr": "HEVC Main 10 PQ BT.2020 MP4"}
+SDR_BITS = {"prores": 10, "prores4444": 12}
 OPTIONS = {
     "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays."},
     "geometry": {**choice("auto","original"), "description": "Auto refines Studio sphere, ring, box and cylinder meshes with smooth curves and rounded edges. Original preserves the source facets."},
@@ -91,4 +92,6 @@ def resolve(args, action, size, w, h, frames, fps):
                     sampling_fps=fps, aperture=aperture or 0, focus=settings["focus"] or "target")
     if not settings["gi_samples"]:
         del settings["gi_samples"]
+    if codec in SDR_BITS:
+        plan["sdr_bits"] = settings["sdr_bits"] = SDR_BITS[codec]
     return plan, dict(**settings, hdr=codec == "hdr")

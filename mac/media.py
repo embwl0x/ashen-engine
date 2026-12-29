@@ -98,7 +98,10 @@ def anything(function):
 def info(path):
     found = look(path)
     name = found.codec.decode().strip().lower()
-    name = "prores" if name[:2]=="ap" else "aac" if name[:3]=="aac" else NAMES.get(name, name.strip("."))
+    if name.startswith("ap"):
+        name = "prores4444" if name == "ap4h" else "prores"
+    else:
+        name = "aac" if name.startswith("aac") else NAMES.get(name, name.strip("."))
     size = (found.width,found.height)[::-1 if found.turn%2 else 1]
     fps = round(found.fps,5)
     return dict(seconds=found.seconds, width=size[0], height=size[1], fps=int(fps) if fps==int(fps) else fps,
@@ -106,13 +109,13 @@ def info(path):
 
 
 @anything
-def frames(path, width, height, *, at=None, fps=None, gray=False, also=None):
-    """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`.
+def frames(path, width, height, *, at=None, fps=None, gray=False, also=None, deep=False):
+    """Yield uint8 pictures or uint16 RGB for ProRes: every frame, one per `fps` step, or those on screen at the seconds in `at`.
     While every frame goes by in gray, `also` can keep a few in colour: (width, height, {second: None}) is filled in."""
     found = look(path)
     w,h = (height,width) if found.turn%2 else (width,height)
     start,end = ct.c_double(), ct.c_double()
-    movie = call("open", os.fsencode(path), gray, bad=lambda handle: not handle)
+    movie = call("open", os.fsencode(path), 1 if gray else 2 if deep else 0, bad=lambda handle: not handle)
 
     def step():
         return call("next", movie, ct.byref(start), ct.byref(end), bad=lambda status: status<0)
@@ -121,7 +124,7 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, also=None):
         return np.ascontiguousarray(np.rot90(image, -found.turn)) if found.turn else image
 
     def draw():
-        image = np.empty((h,w) if gray else (h,w,3), np.uint8)
+        image = np.empty((h,w) if gray else (h,w,3), np.uint16 if deep and not gray else np.uint8)
         native().ashen_media_draw(movie, w, h, image.ctypes.data)
         return upright(image)
 

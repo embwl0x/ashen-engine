@@ -40,6 +40,17 @@ EXACT = r"([1-9]\d{1,3})x([1-9]\d{1,3})"
 SIZE = {"type": "string", "pattern": "^("+"|".join(SIZES)+"|"+EXACT+")$", "description": ", ".join(SIZES)+", or exact pixels such as 1080x1350"}
 
 
+def movie_suffix(codec):
+    return ".mov" if codec in ("prores", "prores4444") else ".mp4"
+
+
+def movie_options(codec):
+    options = dict(hdr=codec == "hdr")
+    if codec == "hevc": options["hevc"] = True
+    if codec == "prores4444": options["prores4444"] = True
+    return options
+
+
 def dimensions(data, size):
     if size not in SIZES:
         w, h = map(int, re.fullmatch(EXACT, size).groups())
@@ -881,11 +892,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
 
         if action == "render":
             codec = plan["codec"]
-            dest = directory/("film.mov" if codec == "prores" else "film.mp4")
+            dest = directory/("film"+movie_suffix(codec))
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 if timed: draw.begin()
-                writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
-                       **({"hevc": True} if codec == "hevc" else {}))
+                writer(dest, lambda t: lambda: next(ready), count, fps, w, h, **movie_options(codec))
                 if timed: draw.finish(machine)
                 for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather

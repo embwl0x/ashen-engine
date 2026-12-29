@@ -164,7 +164,7 @@ Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders`, up to 
 - [Nature](mac/metal/Nature.metal) draws volumes, water and weather. [Fall](mac/metal/Fall.h) moves cloth and [Contact](mac/metal/Contact.h) keeps its layers apart. [Folds](mac/metal/Folds.metal) maps the creases a face makes.
 - [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) keeps meshes on the GPU, builds acceleration structures and runs MetalFX.
 - [Sound](mac/studio/sound.py) combines [instruments](mac/studio/orchestra.py), [effects](mac/studio/effects.py) and recordings, then exports a WAV or scores a movie.
-- [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation can encode ProRes on the CPU. H.264 and HEVC need a hardware encoder.
+- [Video export](mac/metal/Encode.mm) accepts RGB8 for H.264 and SDR HEVC, RGB16 for ProRes 422 and 4444, P010 for HDR and PNG sequences from Bridge. AVFoundation can encode ProRes on the CPU. H.264 and HEVC need a hardware encoder.
 - The full repository retains both complete original release directories. The Bridge launcher verifies their manifests and records access to the seven artwork maps, terrain and native shader file. The original GLSL files are retained for reference.
 
 See [the project overview](README.md) for artwork attribution and links to the original notices and licence terms.

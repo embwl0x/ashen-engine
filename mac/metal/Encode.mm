@@ -1,4 +1,4 @@
-// Hardware video export from PNGs, RGB8 or native 10-bit bi-planar frames.
+// Hardware video export from PNGs, RGB8, RGB16 or native 10-bit bi-planar frames.
 #import <Accelerate/Accelerate.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -82,7 +82,7 @@ bool drawPNG(const char *path, CVPixelBufferRef pixel) {
 }
 
 NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int fps,
-                 int width, int height, bool proRes, bool hdr, bool hevc, RenderFrame render) {
+                 int width, int height, AVVideoCodecType proRes, bool hdr, bool hevc, RenderFrame render) {
     // About 26 Mbps at 1080p30 and 52 Mbps at 1080p60. Preserve fine, fast-moving detail.
     const auto rate = std::clamp(14LL * width * height * fps / 33, 2000000LL, 150000000LL);
     NSDictionary *settings = @{
@@ -106,9 +106,9 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
     };
     if (proRes) {
         settings = @{
-            AVVideoCodecKey: AVVideoCodecTypeAppleProRes422,
+            AVVideoCodecKey: proRes,
             AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
-            AVVideoColorPropertiesKey: settings[AVVideoColorPropertiesKey],
+            // High-depth ProRes takes its colour tags from the buffer, without writer colour matching.
             // Not every chip has an engine for ProRes. Without one the system encodes it on the processor cores.
             AVVideoEncoderSpecificationKey: @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES}
         };
@@ -148,12 +148,14 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                                                  outputSettings:settings];
     input.expectsMediaDataInRealTime = NO;
     input.mediaTimeScale = 90000;
+    const OSType format = hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange :
+                          proRes ? kCVPixelFormatType_64ARGB : kCVPixelFormatType_32BGRA;
     NSDictionary *attributes = @{
-        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA),
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(format),
         (__bridge NSString *)kCVPixelBufferWidthKey: @(width),
         (__bridge NSString *)kCVPixelBufferHeightKey: @(height),
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
-        (__bridge NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @(!hdr)
+        (__bridge NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @(!hdr && !proRes)
     };
     auto adaptor = [AVAssetWriterInputPixelBufferAdaptor
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:attributes];
@@ -224,6 +226,30 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                             kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,kCVAttachmentMode_ShouldPropagate);
                         CVBufferSetAttachment(pixel,kCVImageBufferYCbCrMatrixKey,
                             kCVImageBufferYCbCrMatrix_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
+                    } else if (proRes) {
+                        // b64a stores full-range ARGB in big-endian words.
+                        const size_t stride = CVPixelBufferGetBytesPerRow(pixel);
+                        auto base = static_cast<unsigned char *>(CVPixelBufferGetBaseAddress(pixel));
+                        converted = base && stride >= size_t(width)*8 && CVPixelBufferGetPixelFormatType(pixel) == format &&
+                            bands(height, stride, [=](size_t first, size_t count) {
+                                for (size_t y=first; y<first+count; ++y) {
+                                    auto src = reinterpret_cast<const uint16_t *>(rgb) + y*width*3;
+                                    auto dst = reinterpret_cast<uint16_t *>(base+y*stride);
+                                    for (int x=0; x<width; ++x) {
+                                        *dst++ = 65535;
+                                        *dst++ = CFSwapInt16HostToBig(*src++);
+                                        *dst++ = CFSwapInt16HostToBig(*src++);
+                                        *dst++ = CFSwapInt16HostToBig(*src++);
+                                    }
+                                }
+                                return true;
+                            });
+                        CVBufferSetAttachment(pixel,kCVImageBufferColorPrimariesKey,
+                            kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
+                        CVBufferSetAttachment(pixel,kCVImageBufferTransferFunctionKey,
+                            kCVImageBufferTransferFunction_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
+                        CVBufferSetAttachment(pixel,kCVImageBufferYCbCrMatrixKey,
+                            kCVImageBufferYCbCrMatrix_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
                     } else {
                         const size_t row = size_t(width)*3, stride = CVPixelBufferGetBytesPerRow(pixel);
                         auto base = static_cast<unsigned char *>(CVPixelBufferGetBaseAddress(pixel));
@@ -263,10 +289,17 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
 int writeMovie(const char *, char *, size_t, NSString *(^)(AVAssetWriter *), dispatch_time_t = 0);
 
 static int frames(const char *output, const char *const *paths, int count, int fps,
-                  int width, int height, char *error, size_t capacity, RenderFrame render, bool hdr, bool hevc = false) {
+                  int width, int height, char *error, size_t capacity, RenderFrame render, bool hdr, bool hevc = false,
+                  AVVideoCodecType proRes = nil) {
     return writeMovie(output, error, capacity, ^(AVAssetWriter *writer) {
-        return encode(writer, paths, count, fps, width, height, [writer.outputFileType isEqualToString:AVFileTypeQuickTimeMovie], hdr, hevc, render);
+        return encode(writer, paths, count, fps, width, height, proRes, hdr, hevc, render);
     });
+}
+
+extern "C" int ashen_video_prores(const char *output, const char *const *paths, int count, int fps,
+                                  int width, int height, char *error, size_t capacity, RenderFrame render, int full) {
+    return frames(output, paths, count, fps, width, height, error, capacity, render, false, false,
+                  full ? AVVideoCodecTypeAppleProRes4444 : AVVideoCodecTypeAppleProRes422);
 }
 
 extern "C" int ashen_video_hdr(const char *output, const char *const *paths, int count, int fps,
