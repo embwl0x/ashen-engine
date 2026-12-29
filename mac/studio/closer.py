@@ -41,13 +41,12 @@ class Part(Camera):
 
 
 class Closer(Drawing):
-    box, shape, quick = (0, 0, 1, 1), 1., False
+    box, shape = (0, 0, 1, 1), 1.
 
     def survey(self, t, lo, hi):
-        """Somebody who looks around has no way to learn. A town is cut anew once he stands still far from where it was cut for."""
+        """An interactive view has no recorded camera path."""
         if not self.shot.data.get("look"): return super().survey(t, lo, hi)
         self.next_pose = None
-        if lenses := self.shot.sites.get("lenses"): self.shot.sites["lenses"] = {**{k: v for k, v in lenses.items() if k != "still"}, **({"still": True} if self.quick else {})}
 
     def pose_at(self, time):
         if not self.shot.data.get("look"): return super().pose_at(time)
@@ -269,7 +268,9 @@ class Ready:
         draw = self.drawing(size, bool(ask.get("quick")))
         fine = 2**min(3, max(0, round(-np.log2(max(1e-3, ask["box"][3])))))      # round things get more sides the closer they are
         if draw.refine and draw.refine.height != self.high*fine: draw.refine = Refinement(shot.data, self.high*fine)
-        draw.box, draw.shape, draw.quick = tuple(ask["box"]), self.shape, bool(ask.get("quick"))
+        if draw.box!=tuple(ask["box"]): draw.next_pose = None
+        draw.box, draw.shape = tuple(ask["box"]), self.shape
+        shot.picture_height = size[1]/draw.box[3]
         return draw.start(at)()[0]
 
 

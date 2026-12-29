@@ -776,6 +776,14 @@ def soiled(layer,weather):
     return Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
 
 
+def coverage(piece):
+    plant = row(piece.get("plant","grass"),KINDS)
+    density = piece.get("density",1)
+    r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
+    if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
+    return plant,density,r,1-np.exp(-np.pi*density*r*r)
+
+
 @lasting
 def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
@@ -826,11 +834,7 @@ def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     tint,cover,width,total = np.zeros_like(p),np.zeros(len(p)),0.,0.
     for j,piece in enumerate([] if farm else layer.get("pieces",[])):
         if "object" in piece: continue
-        plant = row(piece.get("plant","grass"),KINDS)
-        density = piece.get("density",1)
-        r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
-        if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
-        share = 1-np.exp(-np.pi*density*r*r)
+        plant,density,r,share = coverage(piece)
         width,total = width+share*r,total+share
         loss = share*np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1)
         if not loss.any(): continue
@@ -1223,7 +1227,10 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                     cache["split",on] = settle(land),settle(blocks)
                 ground = copy(ground)
                 ground.mesh,scene.objects[base].mesh = cache["split",on]
-            detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
+            from .lens import pitch
+            if town:
+                detail = spec.get("detail",1)*.001/pitch(fov,getattr(scene,"pixels",pixels or 720))
+            else: detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
             anchor = outlook()
             from .matter import resolve
@@ -1516,7 +1523,8 @@ def seen(scene, camera, aspect, height):
     view = camera.matrix(aspect)
     sides = np.array([view[3]+s*view[k] for k in (0,1) for s in (1,-1)])
     sides /= np.linalg.norm(sides[:,:3],axis=1,keepdims=True)
-    lens = height*.5*np.linalg.norm(view[1,:3])
+    from .lens import pitch
+    lens = 1/pitch(camera.fov,height/getattr(camera,"box",(0,0,1,1))[3])
     known,flat = {},mirror(scene,camera.eye)
     for i,o in enumerate(list(scene.objects)):
         plant = hasattr(o.mesh,"rule")
@@ -1577,7 +1585,8 @@ def seen(scene, camera, aspect, height):
                 part.known_as = f"cover.{own}.{nth}.0"
                 continue
             variants = 3
-            form = np.searchsorted([5,23],np.linalg.norm(p-camera.eye,axis=1)/np.maximum(.001,o.reach))
+            dots = lens*o.reach/np.maximum(.001,np.linalg.norm(p-camera.eye,axis=1))
+            form = np.searchsorted([-261,-57],-dots)
         for j in range(variants):
             pick = picks[j] if plant else np.flatnonzero(keep & (form==j))
             part = o.subset(pick)

@@ -417,11 +417,12 @@ class Crowd:
         return start
 
     def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+        from .lens import pitch
         start = self.travelled(start,turn,t)
         # A close camera can see a face long after the coat has left the frame.
         scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
-        focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
+        focal = np.linalg.norm(up,axis=1)/pitch(fov,pixels)
         def dots(z,r):
             delta = start+up*z-eye
             dist = np.maximum(.001,np.linalg.norm(delta,axis=1))
