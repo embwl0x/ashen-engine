@@ -2,6 +2,13 @@
 // and coreWalk carries the light. At each stop it asks lamps, the sun and what glows, then goes on as the surface sends it,
 // and each way of meeting a light counts for the share of it that the other leaves. Nothing here fills a shadow.
 #if ASHEN_PATHS
+inline bool figureFinish(float3 finish, bool stands, thread float &rough, thread float &mirror) {
+    const bool flesh = finish.z > -2.5f || (stands && finish.x < -.5f && finish.x > -1.5f);
+    rough = flesh ? .48f : finish.z > -3.5f ? .6f : finish.z > -4.5f ? .08f : .85f;
+    if (flesh) mirror = .027f;
+    return flesh;
+}
+
 // A direction in two numbers.
 inline float2 folded(float3 n) {
     n /= abs(n.x)+abs(n.y)+abs(n.z);
@@ -115,7 +122,7 @@ inline float glassMirrors(float c, float eta) {
 inline float3 glassKeeps(float3 tint, float wall, float c, float inside) { return glassFilter(tint,wall>0.f ? .5f*wall/max(.12f,c) : inside); }
 
 // Whether a ray goes through this place as if nothing were there: beside a leaf on its card, or through a hole or gauze.
-inline float opens(const device CoreObject &o, CoreMet hit, float cone) {
+inline float opens(const device CoreObject &o, CoreMet hit, float3 dir, float cone) {
 #if ASHEN_FOLIAGE
     if (o.finish.z==-22.f) {
         const uint face = hit.primitive_id;
@@ -131,7 +138,7 @@ inline float opens(const device CoreObject &o, CoreMet hit, float cone) {
     if (o.paint && o.paint->light.w>0.f) return 1.f-saturate(coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,cone).opacity);
 #endif
 #if ASHEN_SHEER
-    if (o.wear && o.wear->sheer) return coreClothOpen(o,hit);
+    if (o.wear && o.wear->sheer) return coreClothOpen(o,hit,dir);
 #endif
     return 0.f;
 }
@@ -144,7 +151,7 @@ WHOLE inline CoreMet meets(float3 from, float3 dir, float cone, CoreWorld world,
     for (int k=0;k<24 && hit.type!=intersection_type::none;++k) {
         const device CoreObject &o = mesh[hit.geometry_id];
         const bool pass = o.finish.w<0.f ? !lens : rested && o.albedo.w<0.f && !(o.emission>0.f);
-        const float open = pass ? 1.f : opens(o,hit,cone*hit.distance);
+        const float open = pass ? 1.f : opens(o,hit,dir,cone*hit.distance);
         if (open<=0.f || (open<1.f && rolled(dice).x>=open)) break;
         r.min_distance = hit.distance+max(.00002f,hit.distance*1e-6f);
         hit = coreMeet(r,world);
@@ -166,7 +173,7 @@ WHOLE inline float3 reaches(float3 from, float3 dir, float far, CoreWorld world,
 #if ASHEN_GLASS
             const float3 optics = coreOptics(o.albedo.w);
 #endif
-            const float open = opens(o,hit,.004f*hit.distance);
+            const float open = opens(o,hit,dir,.004f*hit.distance);
             if (open>0.f) share *= open;
 #if ASHEN_GLASS
             else if (optics.x>0.f && optics.z>0.f) {
@@ -190,7 +197,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
                          , texture2d_array<float> pieces, texture2d<float> curves
 #endif
                          ) {
-    const CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
+    CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
     const float3 finish = s.finish, a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
     const bool plain = finish.z>=0.f && o.finish.z>-1.f;
     Stop at;
@@ -238,7 +245,11 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
     } else if (soil.z<=-32.f) at.rough = .9f, at.metal = 0.f;
 #endif
 #if ASHEN_RELIGHT
-    if (o.wear && o.wear->stands) glow = coreRelit(o,met,dir,cone,s,view,at.base);
+    if (o.wear && o.wear->stands) {
+        glow = coreRelit(o,met,dir,cone,s,view);
+        at.base = s.albedo;
+        at.flesh = figureFinish(s.finish,true,at.rough,at.mirror);
+    }
 #endif
     at.base = saturate(at.base);
     at.own = glow;
@@ -574,7 +585,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                                 asks = float(surfaces)*glowChance(o,g.corner,d,far);
                                 const CoreMet there = {intersection_type::triangle,id,tri,far,uv};
                                 const float width = cone+spread*far;
-                                radiance = o.emission*(1.f-opens(o,there,width))*stopAt(o,there,d,p+delta,width,view
+                                radiance = o.emission*(1.f-opens(o,there,d,width))*stopAt(o,there,d,p+delta,width,view
 #if ASHEN_MATTER
                                     ,pieces,curves
 #endif

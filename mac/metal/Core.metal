@@ -1246,21 +1246,24 @@ inline float coreThreshold(float2 pixel) {
 #endif
 
 #if ASHEN_SHEER
-inline float coreSheer(const device CoreWear &wear, uint i) {
-    return max(0.f,float(char4(wear.seen[i*uint(wear.kind.z)].own).z))/127.f;
+// Keep the cloth apart from its fade: even where it disappears it is not the solid figure.
+inline float2 coreSheer(const device CoreWear &wear, uint i) {
+    const float2 cloth = max(float2(char4(wear.seen[i*uint(wear.kind.z)].own).zy),0.f);
+    return float2(cloth.x,127.f-cloth.y)/127.f;
 }
 
-struct CoreClothCast { float4 position [[position]]; float sheer; float depth [[center_no_perspective]]; };
-struct CoreClothCaught { float4 position [[position]]; float sheer; CoreDepth depth; };
+struct CoreClothCast { float4 position [[position]]; float2 sheer; float depth [[center_no_perspective]]; };
+struct CoreClothCaught { float4 position [[position]]; float2 sheer; CoreDepth depth; };
 vertex CoreClothCast coreClothCaster(uint i [[vertex_id]], uint id [[instance_id]],
                                      const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]],
                                      constant uint &level [[buffer(5)]]) {
     const float4 p = coreCast(objects[id],i,view,level);
     return {p,coreSheer(*objects[id].wear,i),p.z};
 }
-fragment float2 coreClothSlope(CoreClothCaught in [[stage_in]]) {
+fragment float2 coreClothSlope(CoreClothCaught in [[stage_in]], bool front [[front_facing]]) {
     const float2 slope = coreSlant(in.depth);
-    if (in.sheer > 0.f && in.sheer < coreThreshold(in.position.xy)) discard_fragment();
+    // coreCast turns Y over, so the side facing the sun winds clockwise.
+    if (in.sheer.x > 0.f && (!front || in.sheer.x*in.sheer.y < coreThreshold(in.position.xy))) discard_fragment();
     return slope;
 }
 #endif
@@ -2213,16 +2216,20 @@ struct CoreHit {
 };
 
 #if ASHEN_SHEER
-inline float coreClothOpen(const device CoreObject &o, CoreMet hit) {
+inline float coreClothOpen(const device CoreObject &o, CoreMet hit, float3 dir) {
     const device uint *i = o.corners+3*hit.primitive_id;
     const float2 uv = hit.triangle_barycentric_coord;
-    const float part = (1.f-uv.x-uv.y)*coreSheer(*o.wear,i[0])+uv.x*coreSheer(*o.wear,i[1])+uv.y*coreSheer(*o.wear,i[2]);
-    return part > 0.f ? saturate(1.f-part) : 0.f;
+    const float2 cloth = (1.f-uv.x-uv.y)*coreSheer(*o.wear,i[0])+uv.x*coreSheer(*o.wear,i[1])+uv.y*coreSheer(*o.wear,i[2]);
+    if (cloth.x <= 0.f) return 0.f;
+    // Only the way in counts. Use the winding after placement, as the camera does.
+    const float3 a = corePoint(o,i[0]);
+    if (dot(cross(corePoint(o,i[1])-a,corePoint(o,i[2])-a),dir) > 0.f) return 1.f;
+    return saturate(1.f-cloth.x*cloth.y);
 }
 #endif
 
 #if ASHEN_RELIGHT
-inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, float cone, CoreHit surface, constant CoreView &view, thread float3 &base);
+inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, float cone, thread CoreHit &surface, constant CoreView &view);
 #endif
 
 inline CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
@@ -2305,7 +2312,7 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
             else
 #endif
 #if ASHEN_SHEER
-            if (o.wear && o.wear->sheer) visibility *= solid ? coreClothOpen(o,hit) : 1.f;
+            if (o.wear && o.wear->sheer) visibility *= solid ? coreClothOpen(o,hit,r.direction) : 1.f;
             else
 #endif
 #if ASHEN_GLASS
@@ -2421,7 +2428,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
 #endif
 #if ASHEN_SHEER
         if (o.wear && o.wear->sheer) {
-            if (coreClothOpen(o,hit) <= studioHash(dir*611.f+from*97.f+float(k))) break;
+            if (coreClothOpen(o,hit,dir) <= studioHash(dir*611.f+from*97.f+float(k))) break;
         } else
 #endif
         {
@@ -2580,7 +2587,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                 }
 #endif
 #if ASHEN_RELIGHT
-                if (o.wear && o.wear->stands) light += share*coreRelit(o,met,d,.05f*met.distance,s,view,s.albedo);
+                if (o.wear && o.wear->stands) light += share*coreRelit(o,met,d,.05f*met.distance,s,view);
 #endif
                 share *= saturate(s.albedo)*((.64f+.32f*smoothstep(0.f,.38f,met.distance))*(1.f-metal));
                 if (!j) other = site(q,m,step*2.f,1); else q += m*.001f;
@@ -2626,7 +2633,7 @@ inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant 
     }
 #endif
 #if ASHEN_RELIGHT
-    if (o.wear && o.wear->stands) glow = coreRelit(o,met,dir,.002f*met.distance,wall,view,wall.albedo);
+    if (o.wear && o.wear->stands) glow = coreRelit(o,met,dir,.002f*met.distance,wall,view);
 #endif
     const int asks = view.adaptation.z>0.f ? 10 : clamp(int(ceil(20.f/view.shutter.w)),1,10);      // the looks of a still add up
     if (view.room.z<0) for (int j=0;j<asks;++j) {
@@ -2817,7 +2824,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         if (!glossy) { glow = 0.f; shine = float3(0); }
     }
 #if ASHEN_RELIGHT
-    if (o.wear && o.wear->stands) shine = coreRelit(o,hit,dir,(glossy ? .002f : .05f)*hit.distance,surface,view,surface.albedo);
+    if (o.wear && o.wear->stands) shine = coreRelit(o,hit,dir,(glossy ? .002f : .05f)*hit.distance,surface,view);
 #endif
     if (ASHEN_SOLAR) {
         if (o.finish.z == -20.f) metallic = 0.f;
@@ -3274,7 +3281,7 @@ inline float3 coreOwnLight(thread float3 &base, float4 shining, float light, flo
 #endif
 
 #if ASHEN_RELIGHT
-inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, float cone, CoreHit surface, constant CoreView &view, thread float3 &base) {
+inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, float cone, thread CoreHit &surface, constant CoreView &view) {
     const uint facet = hit.primitive_id;
     const float2 uv = hit.triangle_barycentric_coord;
     const float3 on = float3(1.f-uv.x-uv.y,uv);
@@ -3283,9 +3290,9 @@ inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, flo
     const CoreWornAt at_ = coreWornAt(o,facet,on);
     float4 shining = 0.f;
     // As in a planar mirror the camera's outline tells nothing about this side.
-    base = coreDressed(true,o,facet,surface.corner,on,at_,surface.albedo,surface.finish,surface.normal,-dir,each,float2(9.f),view,shining);
-    const float part = at_.sheer > 0.f ? coreClothTint(at_,false,base) : 1.f;
-    return coreOwnLight(base,shining,surface.finish.y,part,view);
+    surface.albedo = coreDressed(true,o,facet,surface.corner,on,at_,surface.albedo,surface.finish,surface.normal,-dir,each,float2(9.f),view,shining);
+    const float part = at_.sheer > 0.f ? coreClothTint(at_,false,surface.albedo) : 1.f;
+    return coreOwnLight(surface.albedo,shining,surface.finish.y,part,view);
 }
 #endif
 
@@ -6044,9 +6051,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #else
         else if (figure) {
             base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base;
-            flesh = in.finish.z > -2.5f || (ASHEN_STANDS && in.finish.x < -.5f && in.finish.x > -1.5f);
-            roughness = flesh ? .48f : in.finish.z > -3.5f ? .6f : in.finish.z > -4.5f ? .08f : .85f;
-            if (flesh) mirror = .027f;
+            flesh = figureFinish(in.finish,ASHEN_STANDS,roughness,mirror);
         }
         if (in.reflection > 0.f && water) {
             roughness = 0.f;
@@ -7117,13 +7122,15 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 // A shadow that has moved on must not come along either: a surface keeps to what is lit round this point of it now.
                 // Light from all around has no such edges and every look sees other rays of it.
                 // It still differs little from look to look, unless that one saw another colour: a hand before a skirt is one figure with it.
-                float3 low = 1e9f, high = -1, dim = 1e9f, full = 0;
+                float3 low = 1e9f, high = -1, dim = 1e9f, full = -1;
                 for (int j=0;j<5;++j) {
                     const float2 q = clamp(there-offset[now].xy+float2(j==1 ? 1 : j==2 ? -1 : 0,j==3 ? 1 : j==4 ? -1 : 0),0.f,size-1.f);
                     const half4 m = way[now].read(uint2(q));
                     if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
-                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,soft[now].read(uint2(q)).rgb), beside = all-round;
-                    low = min(low,beside); high = max(high,beside); dim = min(dim,round); full = max(full,round);
+                    const float3 light = soft[now].read(uint2(q)).rgb;
+                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,light), beside = all-round;
+                    low = min(low,beside); high = max(high,beside);
+                    if (any(light > 0.f)) { dim = min(dim,round); full = max(full,round); }
                 }
                 if (high.r<0.f) continue;
                 // A thin shadow falls between the points of one look. Those before and after it have seen this place too.
@@ -7138,8 +7145,13 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 }
                 near = s.near;
                 const uint2 q = uint2(at-offset[k].xy), spot = uint2(clamp(there-offset[now].xy,0.f,size-1.f));
-                const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
-                found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),clamp(round,dim*.6f,full*1.6f+.002f),even[k]);
+                // A narrow surface can miss the whole grid. Only looks that found it say how bright it is, and the others know no light at all.
+                const float3 other = soft[k].read(q).rgb, present = soft[now].read(spot).rgb;
+                const float3 all = float3(image[k].read(q).rgb), round = min(all,other);
+                const float3 borrowed = full.r < 0.f ? round : clamp(round,dim*.6f,full*1.6f+.002f);
+                const float3 local = min(float3(image[now].read(spot).rgb),present);
+                found = clamp(all-round,low*.92f,high*1.08f+.002f)
+                      + (!any(other > 0.f) ? local : !any(present > 0.f) ? borrowed : mix(local,borrowed,even[k]));
             }
         }
         sum += seenLight(found,much);
