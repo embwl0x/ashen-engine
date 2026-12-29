@@ -4,7 +4,6 @@ from copy import copy
 from functools import lru_cache, partial
 from types import SimpleNamespace
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 from scipy.spatial import cKDTree
 from ashen_core import Mesh
 from .sculpt import norm, pigment
@@ -28,16 +27,18 @@ LANES = [*STREET,"taxi"],["van"],["bus"]                           # what drives
 FINE = .03,.08,.22,.32                                            # metres a step of the skin is wide, near and far
 
 
-def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,shadow=True,traced=True):
+def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,shadow=True,traced=True,target=None):
     """Cars at these places, each cut as finely as it is seen, on wheels that have rolled as far as it went.
     Gives where each part lies among the scene's objects and which of the cars it belongs to."""
     out,which = [],np.asarray(which)
-    from .lens import pitch
+    from .lens import pitch, depth, projection
     size = np.cbrt(np.abs(np.linalg.det(turn)))
-    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*pitch(fov,getattr(scene,"pixels",1080))/size
-    level = np.searchsorted([.005,.02,.09],seen)
+    aim = projection(np.subtract(target,eye),fov,getattr(scene,"aspect",16/9)) if target is not None else ()
     turn = turn/size[:,None,None]
     stretched = not np.allclose(turn.transpose(0,2,1)@turn,np.eye(3),atol=1e-5)
+    extent = size*np.linalg.norm(turn,ord=2,axis=(1,2)) if stretched else size
+    seen = depth(at-np.asarray(eye),aim)*pitch(fov,getattr(scene,"pixels",1080))/extent
+    level = np.searchsorted([.005,.02,.09],seen)
     for k in np.unique(which):
         for fine in np.unique(level[which==k]):
             rows = np.flatnonzero((which==k)&(level==fine))
@@ -64,7 +65,7 @@ def lights(kind):
     return front,s["length"]-front,s["width"]*(.39 if big else .36),.62 if big else .8*s["bonnet"][0],s["width"]*(.41 if big else .34),.85*s["boot"][0]
 
 
-def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,rider=None):
+def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,target=None,rider=None):
     """Put the car that stands at place i on its wheels. Cars point up the avenue (+Y) and a thing of a scene looks to -Y."""
     one = scene.objects[i]
     car = one if hasattr(one,"records") else Swarm.of(one,np.eye(3)[None],np.zeros((1,3)))
@@ -76,13 +77,17 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,rider=None):
     place = car.records[:,:12].reshape(-1,3,4)
     first = len(scene.objects)
     parts = drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
-          car.records[:,24:27],car.ids if car.ids is not None else np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
+          car.records[:,24:27],car.ids if car.ids is not None else np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)),target)
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     if rider is not None: car.rider = rider
+    for j,rows in parts[1:]:
+        scene.objects[j].outer = rows
+        if car.born is not None: scene.objects[j].born = car.born[rows]
     scene.drivers.append((car,path))
     # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
     body,car = scene.objects.pop(first),car.subset(parts[0][1])
+    car.outer = parts[0][1]
     car.mesh,car.reach = body.mesh,body.reach
     car.traced = bool(getattr(scene,"daylight",0))
     scene.objects[i] = car
@@ -137,6 +142,7 @@ def reserve(scene):
             continue
         at[:,2] += .01
         beam = Swarm(POOL,at,rows[:,:,:3],light=True,data=car.records[:,32],tag=car.material.tag)
+        if car.ids is not None: beam.ids,beam.born = car.ids,car.born
         beam.records[:,30] = -20
         beam.owner = "headlights"
         scene.objects.append(beam)
@@ -230,6 +236,7 @@ def vehicles(rule):
     for i,coat in enumerate(coats or ["#8d3a34"]):
         shell = Blocks()
         for color,*rings in rule.get("shells",[]):
+            from scipy.interpolate import PchipInterpolator
             # Rings of height, place along, width and length, one above the other. One skin runs through them all and closes
             # at both ends over a rounded edge.
             a = ring(24,1)
@@ -876,7 +883,7 @@ def clear_lane(host,group):
     return next(mask for lane,mask in zip(lanes,kept) if lane is group)
 
 
-def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
+def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080,target=None):
     """Puts everything on wheels into the scene. Gives who rides, as drawings for crowd.at_once() and what to call them."""
     aboard = []
     mesh = host.mesh
@@ -894,7 +901,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             kinds = rule["car"] if isinstance(rule["car"],list) else [rule["car"]]
             paint = np.array([pigment(c) for c in rule.get("paint",PAINTS)])
             which = np.floor(number*GOLD*7%1*len(kinds)).astype(int)
-            drawn(scene,f"{name}.flow{i}.car",name,kinds,which,at,turn,paint[number%len(paint)],ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight)
+            drawn(scene,f"{name}.flow{i}.car",name,kinds,which,at,turn,paint[number%len(paint)],ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight,target)
             if speed: beams(scene,np.array([lights(k) for k in kinds])[which],at,turn) if daylight else None
         for k,people in enumerate(riders):
             mine = number%len(riders)==k
@@ -920,7 +927,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         p[:,2] += height(p[:,:2])
         kinds = STREET[:5]
         drawn(scene,f"{name}.parked",name,kinds,np.arange(len(p))%len(kinds),p@host.transform.T+host.position,host.transform@turns([0,0,1],.13*np.sin(p[:,1])),
-              np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight)
+              np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight,target=target)
     for group in mesh.lanes:
         car,east,way,fixed,start,paint,turn = group
         own = nth = np.arange(len(start))
@@ -947,7 +954,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             keep = clear_lane(host,group)[own]
             if not keep.any(): continue
             at,turn,paint,ids,travel,which,fixed,east = (a[keep] for a in (at,turn,paint,ids,travel,which,fixed,east))
-        parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight)
+        parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight,target)
         if lost: continue
         lit = len(getattr(scene,"glows",()))
         town.traffic.append((parts,fixed,east,lit))

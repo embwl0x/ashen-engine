@@ -1,5 +1,7 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
+from bisect import bisect_right
 from copy import copy
+from heapq import heappop, heappush
 from functools import cache, cached_property, partial
 import hashlib
 import json
@@ -11,13 +13,14 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Renderer
-from . import clay
+from . import clay, led, weight
 from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
 from .crew import every, once
-from .locomotion import ease, plan_route, treads
+from .locomotion import ease, finite, plan_route, poses, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
+from .steps import between, spin
 from .shared import drop
 
 ALONE = "in no shot"                           # the past of what stands in no shot
@@ -60,7 +63,7 @@ VERBS = {
 }
 VERBS["catch"] = VERBS["take"]
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
-VERBS.update({k.replace("_"," "):v for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
+VERBS.update({k.replace("_"," "):v|(dict(seconds=2.8 if "wave" in k else 8) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
 PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(speed=.76,tired=1),
         "angry":dict(speed=1.25,lean=7,grip_l="fist",grip_r="fist")}
 
@@ -71,7 +74,7 @@ TURNS = {"left":90,"right":-90,"around":180}
 DIRECTIONS = TURNS.keys() | {"forward","forwards","back","backward","backwards"}
 
 
-def amount(m): return float(NUMBERS.get(m[1],m[1]))
+def amount(m): return finite(float(NUMBERS.get(m[1],m[1])),"person.do")
 
 
 def measured(verb,words,height):
@@ -95,20 +98,31 @@ def measured(verb,words,height):
     return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
 
 
-def read(word,verbs=VERBS,notice=None,height=1.75):
+def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
     q = dict(like=word) if isinstance(word,str) else word.copy()
-    name = q.pop("like","").strip().replace("_"," ")
-    if by:=re.search(" by "+AMOUNT+SECONDS+"?$",name):
-        q.setdefault("by",amount(by))
-        name = name[:by.start()]
-    for mood,row in PACE.items():
-        if name.startswith(mood+" ") or name.endswith(" "+mood):
-            q = row|q
+    name = q.pop("like","").strip()
+    if name in verbs: return verbs[name]|q
+    name = name.replace("_"," ")
+    # After each modifier, try the whole name again before taking another word off it.
+    while True:
+        if name in verbs: return verbs[name]|q
+        verb = max((k for k in verbs if name.startswith(k+" ")),key=len,default="")
+        if verb and props and "thing" not in q:
+            target = name[len(verb)+1:]
+            while prefix:=re.match(r"(?:from|to|on|with|the|a|at) ",target):
+                target = target[prefix.end():]
+                for key in (target.replace(" ","_"),target):
+                    if key in props: return dict(verbs[verb],thing=key)|q
+        if mood:=next((m for m in PACE if name.startswith(m+" ") or name.endswith(" "+m)),None):
+            q = PACE[mood]|q
             name = name.removeprefix(mood+" ").removesuffix(" "+mood)
-    if duration:=re.search(" (?:for|in) "+AMOUNT+SECONDS+"$",name):
-        q.setdefault("seconds",amount(duration))
-        name = name[:duration.start()]
-    verb = max((k for k in verbs if name==k or name.startswith(k+" ")),key=len,default="")
+        elif by:=re.search(" by "+AMOUNT+SECONDS+"?$",name):
+            q.setdefault("by",amount(by))
+            name = name[:by.start()]
+        elif duration:=re.search(" (?:for|in) "+AMOUNT+SECONDS+"$",name):
+            q.setdefault("seconds",amount(duration))
+            name = name[:duration.start()]
+        else: break
     if name and not verb and not isinstance(word,str): raise ValueError(f"No row called {name}. Try describe verb {name} or give beats")
     if name and not verb:
         from difflib import get_close_matches
@@ -238,6 +252,20 @@ def project(p,i,ids,tri,edges,n,recent=None,key=None):
 
 def player(row):
     b = body(json.loads(row))
+    b.rest = np.array(list(b.joints.values()))
+    b.offsets = b.rest-b.rest[b.parent]
+    depth = np.zeros(len(b.parent),int)
+    for n,parent in enumerate(b.parent[1:],1): depth[n] = depth[parent]+1
+    b.levels = [(ids,np.asarray(b.parent)[ids],b.offsets[ids]) for ids in
+                (np.flatnonzero(depth==k) for k in range(1,depth.max()+1))]
+    b.hands = {}
+    names = list(b.joints)
+    for k,_ in SIDE:
+        arm,fore,hand = (names.index(n+k) for n in ("upperarm","lowerarm","hand"))
+        fingers = [hand]
+        for n,parent in enumerate(b.parent):
+            if parent in fingers: fingers.append(n)
+        b.hands[k] = arm,fore,fingers
     # Round the outer edge of the bent elbow with the same fold weights as the armpit.
     elbow = b.weights[b.fold,19:21].sum(1)
     b.relax[:,0] += .21*np.minimum(elbow,1-elbow)*2
@@ -252,6 +280,7 @@ def climb(levels,place,facing,h):
     hands = [grip(place[2],s) for _,s in SIDE]
     beats = [dict(at=0)]
     steps = [r for r in levels if r[2]<=levels[-1][2]-.72*h] or levels[:1]
+    poses(len(steps)+1,2+3*(len(steps)+1),"person.do.rungs")
     for i,rung in enumerate([*steps,steps[-1]]):
         a = i%2
         hands[1-a] = grip(rung[2],2*a-1)
@@ -273,9 +302,10 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
     h = q["height"]*.01
     old = np.clip((q["age"]-45)/40,0,1)
     reserve = (1-.42*old-.21*tired)*np.sqrt(23/q["bmi"])/(1+.4*impairment)
-    n = max(17,7*path.summary["steps"]+1,3*len(drop))
+    n = poses(path.summary["steps"],len(drop))
     u = np.linspace(0,1,n)
-    dt = seconds/(n-1)
+    # The acceleration terms in the normal equations grow as dt^-4. Keep the static terms resolvable.
+    dt = max(seconds/(n-1),2*np.finfo(float).eps**.25)
     steps = [path.pose(t*path.starts[-1],1+.42*np.clip((q["bmi"]-22)/18,0,1)) for t in u]
     feet = np.array([[p.feet[s][0][:2] for _,s in SIDE] for p in steps])*h/1750
     planted = np.array([[p.feet[s][-1] for _,s in SIDE] for p in steps],float)
@@ -395,7 +425,7 @@ class Dressed(Figure):
 
     @property
     def ends(self):
-        p,q = self.body.positions,self.tips
+        p,q = self.body.positions,self.strands.bounds()@self.turn.T+self.shift
         return np.minimum(p.min(0),q.min(0)),np.maximum(p.max(0),q.max(0))
 
 
@@ -427,14 +457,18 @@ def costume(key,style,color):
 def appearance(key,style,color,fine):
     """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
     from .cast import kind_of, split
-    from .cast.cut import finer, neckline, seen
+    from .cast.cut import beneath, finer, neckline, seen
     from .hair import EYES, Worn
+    from .tress import Ground
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
     _,_,_,carry,limb,layers = once(costume,key,style,color)
     drawn_panels = panels
+    # Long hair hangs over the trunk and the shoulders as they are at the moment, folds and all.
+    apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
+    lies = beneath(v,panels,list(b.joints))[0]&~np.isin(limb,apart)
     if fine:
         start,end,first,last = play.cut[-4:]
         play,face,tri,rim = finer(play,b)
@@ -446,17 +480,25 @@ def appearance(key,style,color,fine):
         throat = rim,throat[1]
         drawn_panels = [(a+shift,c+shift) if a>=end else (a,c) for a,c,*_ in panels]
         carry,_ = stitches(b,v)
+        lies = np.r_[lies[:start],np.zeros(len(face),bool),lies[end:]]
     some,back = seen(v,t,drawn_panels)
     t = back[t].astype("u4")
     close = neckline(b,ids,t,(back[throat[0]].tolist() if throat[0] else throat[0],throat[1]),height)
     ink = v[some][:,[6,7,8,10,11,12]]
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
+    separate = getattr(Renderer,"draws_pieces",False)
+    if not separate:
+        # Keep the moving lips in the numbering of the whole figure, before adding the hair.
+        from .head import moving_mouth
+        inside = moving_mouth(ink)
+        lips = int(place[4])-1-ink[inside,3:5].astype(int)
+        ink[inside,3:5] = -1-back[lips]
+        kind[inside&(kind<-9)] += 7
     flesh = (kind<-8)&(kind>-9.5)
     ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
-    separate = getattr(Renderer,"draws_pieces",False)
     far = 0 if opts.get("_close") and not separate else 1
     hair = once(strands,key,style,color,far)
     for i,c in enumerate(dye):
@@ -479,6 +521,14 @@ def appearance(key,style,color,fine):
         all_t = np.concatenate((t,hair.corners+len(some)))
         full.flags.writeable = all_t.flags.writeable = False
         strength = opts.get("locks",hair.loose)
+        ground,at = None,100*(v[some,:3]-place[:3])/place[3]-[0,0,EYES]
+        low,high = (100*edge(0)-[0,0,EYES] for edge in (hair.box.min,hair.box.max))
+        if low[2]<-14:
+            lies = np.flatnonzero(lies[some])
+            within = np.full(len(some),-1)
+            within[lies] = np.arange(len(lies))
+            faces = within[t.reshape(-1,3)]
+            ground = Ground(at[lies],faces[(faces>=0).all(1)],low,high)
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
@@ -508,7 +558,8 @@ def appearance(key,style,color,fine):
                 gust = (np.r_[air,0]*(.015*strength)@R/place[3]).astype("f4")
             turn = R*float(place[3])
             head,below = np.c_[turn,shift],np.c_[C*place[3],below]
-            worn = Worn.between(hair,head,below,gust)
+            under = ground and (lambda: ground.now((pos[lies[ground.take]]-below[:,3])@below[:,:3]*(100/place[3]**2)-[0,0,EYES]))
+            worn = Worn.between(hair,head,below,gust,under=under)
             mesh = Dressed(mesh,worn,turn,shift.astype("f4"),full,all_t)
             if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
         mesh.pieces = []
@@ -681,115 +732,469 @@ def casting(settings,seed):
     return key,json.dumps(style)
 
 
-def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,check=None):
+def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,check=None,source=None,company=None):
     """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
     and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
     plain = lambda q: json.dumps(q,default=str).replace("_"," ")
     said = plain(settings)
-    if check or "rig" in settings or any(plain(k)[1:-1] in said for k in props):
+    if check or "rig" in settings or (company and source and source[1] in company.made) or any(plain(k)[1:-1] in said for k in props):
         if past is ALONE:
             call = perform,None,t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind
             past = Shown(call=call,duration=t),None
-        made = act(t,settings,seed,color,pos,heading,props,lens,wind,check)
+        made = act(t,settings,seed,color,pos,heading,props,lens,wind,check,source=source,company=company)
         return Later((clad,past,*made),person=True) if type(made) is tuple else made
     call = t,settings,seed,color,pos,heading,{},lens,wind
     if past is ALONE: past = Shown(call=(perform,None,*call),duration=t),None
     return Later((perform,past,*call),person=True)
 
 
-def perform(past,*args,still=False):
-    made = act(*args)
+def perform(past,t,settings,seed,color,pos,heading,props,lens,wind,*,still=False):
+    # A standalone clothing sample must not move the props of another sample.
+    made = act(t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind)
     return clad(past,*made,still=still) if type(made) is tuple else made
 
 
-def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,contact_at=None):
-    """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
-    clad() needs for the person. An animal comes whole."""
-    h = 1.75
-    if "rig" not in settings:
-        key,style = casting(settings,seed)
-        b = once(player,key)
-        h = b.who["height"]*.01
-    verbs = VERBS|{k:read(v,height=h) for k,v in settings.get("verbs",{}).items()}
+def contacts(beats,props,animal=False):
+    if not any("contacts" in q for q in beats): return beats
+    beats = [q.copy() for q in beats]
+    for beat in beats:
+        targets = {}
+        for joint,point in beat.get("contacts",{}).items():
+            if isinstance(point,str):
+                name,_,site = point.rpartition(".")
+                if name not in props: raise ValueError(f"Give a prop and point such as cup.rim for {joint}")
+                obj = props[name]
+                spec = sites(obj.mesh)|getattr(obj,"sites",{})
+                local = spec.get("edge" if site=="rim" else site)
+                if np.shape(local)!=(3,): raise ValueError(f"Give {name} a point called {site} in sites")
+                point = obj.position+obj.transform@local
+            if not animal and joint not in ("hand_l","hand_r","foot_l","foot_r","seat","gaze","to"):
+                raise ValueError(f"Use a hand, foot, seat, gaze or to for {joint}, for example hand_l")
+            targets[joint] = point
+        if targets:
+            if animal: beat["contacts"] = targets
+            else: beat.update(targets)
+    return beats
+
+
+def grip_site(name,row,obj):
+    given = getattr(obj,"sites",{})
+    spec = sites(obj.mesh)|given
+    site = row.get("site")
+    if site:
+        if site=="rim": site = "edge"
+        if site not in spec or np.shape(spec[site])!=(3,): raise ValueError(f"Give {name} a {site} point in sites, in local XYZ")
+        spec["hold"] = spec[site]
+    if pair:=row.get("handles"):
+        for (k,_),point in zip(SIDE,pair):
+            if point not in spec: raise ValueError(f"Give {name} a {point} point in sites")
+            spec["hold"+k] = spec[point]
+    elif "hold" in given or site:
+        for k in ("hold_l","hold_r"):
+            if k not in given: spec.pop(k,None)
+    return obj.position,obj.transform,spec
+
+
+def choose(name,row,site,place,facing,size):
+    P,M,spec = site
+    side = "both" if spec.get("kg",0)>2*size or spec["rim"]*np.linalg.norm(M[:,1])>.11*size else (
+        "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
+    handles = [spec["hold"+k] for k,_ in SIDE if "hold"+k in spec] or [spec["hold"]]
+    order = sorted(handles,key=lambda v:facing[:,0]@M@v,reverse=True)
+    holds = dict(_l=order[0],_r=order[-1])
+    scale = np.linalg.norm(M,axis=0)
+    across = facing[:,0]@M[:,2]/scale[2]
+    bar = abs(across)>.9 and spec["span"]*scale[2]>5*spec["radius"]*scale[1]
+    if bar and len(handles)==1 and not row.get("site"):
+        offset = np.sign(across)*min(.115*1.75*size/scale[2],.39*spec["span"])
+        holds = {k:handles[0]+np.array([0,0,s*offset]) for k,s in SIDE}
+    return SimpleNamespace(name=name,site=site,side=row.get("hand",side),handles=holds,bar=bar,when=None,taken=True)
+
+
+def variation(seed,pos,heading):
+    return .055*np.sin(seed*2.37+pos[0]*3.4+heading*.017)
+
+
+def phase_at(u,delay):
+    return u+delay*np.sin(np.pi*u)**2
+
+
+def instant(start,end,delay,f):
+    if delay and 0<f<1:
+        from scipy.optimize import brentq
+        f = brentq(lambda u:phase_at(u,delay)-f,0,1)
+    return start+(end-start)*f
+
+
+def along(path,plan,walked,place,heading):
+    pose = path.pose(walked,plan["hips"])
+    travel = rotate(z=heading)@(pose.origin*plan["height"]/1750)
+    return pose,travel,place+travel,heading+pose.heading
+
+
+def acquisition(at,f,start,end):
+    """The last grasp before the weight comes off the support, on the actor's own clock."""
+    from scipy.optimize import brentq
+    def error(u): return phase_at(u,at(start+u*(end-start))[2]["delay"])-f
+    u = brentq(error,max(0,f-.055),min(1,f+.055)) if error(f) else f
+    return start+u*(end-start)
+
+
+def acquire(at,when,join):
+    grip,target,d = at(when,gaze=True)
+    grip.when = when
+    bones,grips = join(when,grip,stance(when,grip,target,wrists=True,**d))[:2]
+    b = once(player,d["actor"][0])
+    joints = np.matvec(bones[0],b.rest)+bones[1]
+    grip.taken = bool(grips) and all(np.linalg.norm(joints[b.hands[k][2][0]]-w)<.0001 for k,w in grips.items())
+    return grip,d
+
+
+def loose(b,made):
+    """Local turns, the root and where the eyes rest. The offsets between joints are fixed."""
+    M,T = made[0][:2]
+    turn = np.swapaxes(M[b.parent],1,2)@M
+    turn[0] = M[0]
+    return turn,np.array([M[0]@b.joints["Root"]+T[0],made[3]])
+
+
+def seam(before,now):
+    """The last pose and velocity, limited to the travel seen in the last beat."""
+    from scipy.spatial.transform import Rotation
+    d = before[-1]
+    start = d["end"]
+    b = once(player,d["actor"][0])
+    seconds = start-d["start"]
+    beats = d["beats"]
+    if beats and len(beats)>1: seconds *= (beats[-1]["at"]-beats[-2]["at"])/d["span"]
+    long = min(.35,seconds,now[-1]["end"]-now[-1]["start"])
+    h = min(.0001,.001*long)
+    # At zero weight a reach no longer supplies an elbow plane. Take the limit from inside.
+    def posed(dt): return loose(b,stance(start-h-dt,*before[:-1],**d))
+    turn,at = posed(0)
+    def travel(dt):
+        M,P = posed(dt)
+        return Rotation.from_matrix(turn@M.transpose(0,2,1),assume_valid=True).as_rotvec(),at-P
+    rate = []
+    for near,far,seen in zip(travel(h),travel(2*h),travel(.25*long)):
+        v = (8*near-3*far)*(.5*long/h)
+        length = lambda a: np.linalg.norm(a,axis=1,keepdims=True)
+        rate.append(v*np.minimum(1,4*length(seen)/np.maximum(1e-12,length(v))))
+    first = loose(b,stance(now[-1]["start"],*now[:-1],**now[-1]))[1]
+    return turn,at-first,rate
+
+
+def carried(t,grip,d,made,before,facts,sample):
+    """A deed starts in the pose the last ended with. The difference dies away as the new deed goes on."""
+    from scipy.spatial.transform import Rotation
+    start,end,key = d["start"],d["end"],d["actor"][0]
+    long = min(.35,end-start)
+    s = (t-start)/long
+    if not before or s>=1: return made
+    b = once(player,key)
+    j,offsets = b.rest,b.offsets
+    if "seam" not in facts: facts["seam"] = once(seam,before,sample(start,grip))
+    last,gap,rate = facts["seam"]
+    still,going = 1-s**3*(10-15*s+6*s*s),s*(1-s*s*(6-8*s+3*s*s))
+    turn,at = loose(b,made)
+    turned = Rotation.from_matrix(last@turn.transpose(0,2,1),assume_valid=True).as_rotvec()
+    turn = Rotation.from_rotvec(still*turned+going*rate[0]).as_matrix()@turn
+    at += still*gap+going*rate[1]
+    M,P = np.empty_like(turn),np.empty_like(j)
+    M[0],P[0] = turn[0],at[0]
+    for ids,parents,steps in b.levels:
+        outer = M[parents]
+        M[ids],P[ids] = outer@turn[ids],P[parents]+np.matvec(outer,steps)
+    # Bring the wrist to the grip as the hand closes. Carry every finger from the reachable wrist.
+    M0,_,told = made[0][:3]
+    for k,(arm,fore,fingers) in b.hands.items() if grip else ():
+        hand = fingers[0]
+        wrist = made[1].get(k)
+        if wrist is None:
+            grasp = sum(w*q.get("grasp",0) for w,q in told if "hold"+k in q and "hand"+k in q)
+            if not grasp: continue
+            wrist = next(q["hand"+k] for _,q in told if "hold"+k in q and "hand"+k in q)
+            f = ease(ease(grasp/.99))
+            wrist = P[hand]+f*(wrist-P[hand])
+            delta = Rotation.from_matrix(M0[fingers]@M[fingers].transpose(0,2,1),assume_valid=True)
+            M[fingers] = Rotation.from_rotvec(f*delta.as_rotvec()).as_matrix()@M[fingers]
+        else: M[fingers] = M0[fingers]
+        P[fore],P[hand] = weight.bent(P[arm],wrist,np.linalg.norm(offsets[fore]),np.linalg.norm(offsets[hand]),P[fore]-P[arm])
+        for a,c in ((arm,fore),(fore,hand)): M[a] = spin(between(M[a]@offsets[c],P[c]-P[a]))@M[a]
+        for n in fingers[1:]:
+            parent = b.parent[n]
+            P[n] = P[parent]+M[parent]@offsets[n]
+    return ((M,P-(M@j[:,:,None])[:,:,0],*made[0][2:]),*made[1:3],at[-1],*made[4:])
+
+
+def deeds(settings,props,h=1.75,notice=None):
+    verbs = VERBS|{k.replace("_"," "):read(v,height=h,props=props) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
         verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
-    notice = {}
+        if "run" not in settings.get("verbs",{}): verbs["run"] = dict(verbs["run"],speed=1.8)
     do = settings.get("do","wait")
-    rows = [read(w,verbs,notice,h) for w in ([do] if isinstance(do,str) else do)]
-    # A named contact follows the prop's own axes, even when the shot moves it.
+    return [read(w,verbs,notice,h,props) for w in ([do] if isinstance(do,str) else do)]
+
+
+def handles(rows):
+    """Which things these deeds can move, and which they only look at or touch."""
+    moved,read = set(),set()
     for row in rows:
-        if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
-        if row.get("thing") in props and (row.get("transport") or "release" in row or
-                any(beat.keys() & {"grasp","carry","swing","offer"} for beat in row.get("beats",()))):
-            props[row["thing"]].moving = True
-        for beat in row.get("beats",[row]):
-            targets = {}
-            for joint,point in beat.get("contacts",{}).items():
-                if isinstance(point,str):
-                    name,_,site = point.rpartition(".")
-                    if name not in props: raise ValueError(f"Give a prop and point such as cup.rim for {joint}")
-                    obj = props[name]
-                    spec = sites(obj.mesh)|getattr(obj,"sites",{})
-                    local = spec.get("edge" if site=="rim" else site)
-                    if np.shape(local)!=(3,): raise ValueError(f"Give {name} a point called {site} in sites")
-                    point = obj.position+obj.transform@local
-                if "rig" not in settings and joint not in ("hand_l","hand_r","foot_l","foot_r","seat","gaze","to"):
-                    raise ValueError(f"Use a hand, foot, seat, gaze or to for {joint}, for example hand_l")
-                targets[joint] = point
-            if targets:
-                if "rig" in settings: beat["contacts"] = targets
-                else: beat.update(targets)
+        if name:=row.get("thing"):
+            read.add(name)
+            if moves_prop(row): moved.add(name)
+        for q in (row,*row.get("beats",())):
+            read.update(v.rpartition(".")[0] for v in q.get("contacts",{}).values() if isinstance(v,str))
+    return moved,read
+
+
+def moves_prop(row):
+    return row.get("transport") or "release" in row or any(
+        q.keys() & {"touch","grasp","carry","swing","offer"} for q in row.get("beats",[row]))
+
+
+class Props(dict):
+    """The unhandled objects of one instant. Read tracks only as they are needed."""
+    def __init__(self,names,raw):
+        self.names,self.raw = names,raw
+
+    def __iter__(self): return iter(self.names)
+    def __contains__(self,k): return k in self.names
+    def __len__(self): return len(self.names)
+    def __missing__(self,k):
+        self[k] = self.raw(k)
+        return self[k]
+
+
+def put(obj,t,point,axes,velocity=None,release=0,fall=0,gravity=0):
+    if velocity is not None:
+        dt = min(t-release,fall)
+        point = point+velocity*dt-[0,0,gravity*.5*dt*dt]
+    obj.position,obj.transform,obj.moved,obj.moving = point,axes,True,True
+
+
+class Hands:
+    """Merge the actors' clocks. Each hand writes once, at the instant the thing changes hands."""
+    def __init__(self):
+        self.events,self.made,self.current,self.cast = {},{},{},None
+        self.first,self.moved,self.samples = {},{},{}
+        self.moving = set()
+
+    def record(self,name,when,owner,change):
+        events = self.events.setdefault(name,[])
+        self.first.setdefault((name,owner),len(events))
+        events.append((when,owner,change))
+
+    def read(self,items,name,when,own=None):
+        obj = items[name]
+        events = self.events.get(name)
+        if not events: return obj
+        i = len(events) if events[-1][0]<=when else bisect_right(events,when,key=lambda e:e[0])
+        i = min(i,self.first.get((name,own),i))
+        if not i: return obj
+        # Simultaneous porters add their travel, in order. Share every prefix at this instant.
+        moves = []
+        while i:
+            _,owner,change = events[i-1]
+            if not isinstance(change[0],SimpleNamespace): break
+            hand,d = change
+            if not d["row"].get("transport"):
+                change = stance(when,hand,None,**d)[2]
+                break
+            key = owner,when
+            if key in self.moved:
+                change = self.moved[key]
+                break
+            moves.append((key,d))
+            i -= 1
+        else: change = None
+        if not change and not moves: return obj
+        obj = copy(obj)
+        if change: put(obj,when,*change)
+        for key,d in reversed(moves):
+            plan = d["plan"]
+            path = plan_route(plan)
+            travel = along(path,plan,when-d["start"],d["place"],d["heading"])[1]
+            self.moved[key] = obj.position+travel,obj.transform
+            put(obj,when,*self.moved[key])
+        return obj
+
+    def run(self,actors):
+        # At equal times finish the earlier line first. Pose everybody after the last event.
+        due = {0.:[(i,k,g) for i,(k,g) in enumerate(actors.items())]}
+        queue = [0.]
+        while queue:
+            now = heappop(queue)
+            for i,k,g in sorted(due.pop(now)):
+                try:
+                    when = next(g)
+                    while when==now: when = next(g)
+                except StopIteration as done:
+                    self.made[k] = done.value
+                    continue
+                if when not in due:
+                    heappush(queue,when)
+                    due[when] = []
+                due[when].append((i,k,g))
+        self.samples.clear()
+
+    def apply(self,props,t,names=None):
+        if names is None: names = self.moving|self.events.keys()
+        for name in names:
+            if name not in props: continue
+            props[name].moving = True
+            if name in self.current:
+                if change:=self.current[name]: put(props[name],t,*change)
+            else:
+                obj = self.read(props,name,t)
+                if obj is not props[name]: put(props[name],t,obj.position,obj.transform)
+
+
+def together(shot,t,props,players,hands,check=None,only=None,steps=None):
+    """One book for a cast. A change of partners can change even an unchanged person's catch."""
+    actors = {}
+    known = getattr(shot,"targets",{})
+    for who in players:
+        if steps is None and who in known:
+            moved,used = known[who]
+            if not used or only and only not in moved: continue
+        settings,seed,pos,heading = players[who]
+        if "rig" in settings: continue
+        if steps is None and who not in known and not handles(deeds(settings,props))[1]: continue
+        landings = steps.setdefault(who,[]) if steps is not None else None
+        actors[who] = sequence(t,settings,seed,None,pos,heading,props,check=check,source=(shot,who),
+                               hands=hands,props_only=only,landings=landings)
+    if len(actors)>1: hands.cast = hashlib.sha1(json.dumps([(k,players[k]) for k in actors],default=str).encode()).digest()
+    hands.run(actors)
+
+
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,company=None):
+    hands = Hands()
+    if source and landings is None and "rig" not in settings:
+        if company is None: company = hands
+        shot,who = source
+        if not company.made:
+            raw,players = shot.cast(t)
+            together(shot,t,raw,players,company,check)
+            company.apply(props,t)
+        if who in company.made:
+            made = company.made[who]
+            return (made[0],casting(settings,seed)[1],color,*made[3:7],np.asarray(wind),*made[8:-1],lens)
+    hands.run({None:sequence(t,settings,seed,color,pos,heading,props,lens,wind,check,source=source,landings=landings,hands=hands)})
+    hands.apply(props,t)
+    return hands.made[None]
+
+
+def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,props_only=None,hands):
+    """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
+    clad() needs for the person. An animal comes whole."""
+    notice = {}
     if "rig" in settings:
         from .body import creature
+        rows = deeds(settings,props,notice=notice)
+        for row in rows:
+            if "beats" in row: row["beats"] = contacts(row["beats"],props,True)
+            elif "contacts" in row: row.update(contacts([row],props,True)[0])
+            if route:=row.pop("route",None):
+                if len(route)!=1 or "walk" not in route[0] or "travel" in row:
+                    raise ValueError("Give an animal one straight walk per deed, such as walk 3 m or walk back 2 m")
+                row["travel"] = route[0]["walk"]
         spec = settings["rig"]
         mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind,check)
         if notice: mesh.deed["read_as"] = notice
         return mesh
     from .cast.cut import socket
+    key,style = casting(settings,seed)
+    b = once(player,key)
+    h = b.who["height"]*.01
     center,_ = socket(b.who["height"],(b.points[b.ring]*100).mean(0))
     home = center*.01-b.joints["head"]
     size = h/1.75
-    planted = []
-    held = grasping = None
-    initial = heading
-    original = {}
+    hips,age = 1+.42*np.clip((b.who["bmi"]-22)/18,0,1),np.clip((b.who["age"]-45)/40,0,1)
+    planted,failed = [],set()
+    before = held = missed = chair = None
+    actor = key,seed,home,{k:settings[k] for k in ("look","nod","pose","verbs") if k in settings}
     place,seat,last,start = np.asarray(pos,float),None,None,0.
+    relative,original = True,heading
+    steps,book,who = 0,{},None
+    def sample(when):
+        if not source or when==t: return props,pos,original,settings
+        time = min(when,shot.data["duration"])
+        if time not in hands.samples: hands.samples[time] = shot.cast(time)
+        items,players = hands.samples[time]
+        try: opts,_,base,turn = players[who]
+        except KeyError: return items,pos,original,settings
+        return items,base,turn,opts
+    if source:
+        shot,who = source
+        books = shot.sites.setdefault("deeds",{})
+        stamp = json.dumps((key,settings,pos,heading,seed),default=str),hands.cast
+        if who not in books or books[who][0]!=stamp: books[who] = stamp,book
+        else: book = books[who][1]
+    if "rows" not in book: book["rows"] = deeds(settings,props,h,notice),notice
+    rows,notice = book["rows"]
+    if props_only:
+        final = max(i for i,r in enumerate(rows) if r.get("thing")==props_only and moves_prop(r))
+        # An unnamed deed can still carry or release what was taken.
+        while final+1<len(rows) and not rows[final+1].get("thing"): final += 1
     for i,row in enumerate(rows):
+        if props_only and i>final: return
+        owner = who,i
+        facts = book.setdefault(i,{})
+        if "after" in facts and facts["end"][2]["end"]<=t and not check and landings is None:
+            for event in facts["events"]:
+                yield event[1]
+                hands.record(*event)
+            before = facts["end"]
+            place,heading,relative,held,missed,chair,seat,last,steps,prints = facts["after"]
+            start = before[2]["end"]
+            planted.extend(prints)
+            if "grip" in facts:
+                hand,_ = facts["grip"]
+                (failed.discard if hand.taken else failed.add)(hand.name)
+            continue
+        yield start
+        events = []
+        def record(when,change):
+            events.append((name,when,owner,change))
+            hands.record(*events[-1])
+        first,facing = len(planted),rotate(z=heading)
+        poses(0,len(row.get("beats",())),"person.do")
+        for k in ("seconds","by","approach","speed"):
+            if k in row: finite(row[k],"person.do."+k)
         name = row.get("thing")
         gravity = row.get("gravity",settings.get("gravity",9.81))
         if gravity<=0: raise ValueError("Give positive gravity, for example 1.62")
         kg = 0
-        if row.get("sitting"): name = name or last
-        name = name or held
+        if held and hands.events[held.name][-1][1][0]!=who: held = None
+        name = name or (last if row.get("sitting") else None) or (held.name if held else None)
+        beats = row.get("beats")
+        # Release, flight and climbing supply their own beats. None starts a pickup.
+        lift = None
+        if beats and not ("release" in row or "flight" in row or row.get("rungs")):
+            lift = next((j for j,q in enumerate(beats[1:],1) if q.get("carry") and
+                         beats[j-1].get("grasp") and not beats[j-1].get("carry")),None)
+        pickup = lift and beats[lift-1].get("touch") and beats[lift-1]["grasp"]>.99
+        if not pickup and (name in failed or not name and missed) and (
+                "release" in row or "transport" in row or any(q.get("carry") or q.get("offer") for q in beats or [row])):
+            # Leave the time and movement of the empty-handed gesture.
+            row = {k:v for k,v in row.items() if k not in ("release","transport","thing","beats","touch","grasp","offer","carry")}
+            if beats: row.setdefault("seconds",beats[-1]["at"])
+            beats = lift = None
+            name = None
+        grip = held if held and held.name==name else None
+        if grip and pickup:
+            pickup = lift = None
+            beats = [dict(q,touch=1,grasp=1,carry=1) for q in beats]
         if name:
             if name not in props: raise ValueError(f"Give {name} a name in the scene before the person")
             obj = props[name]
-            if contact_at is None and name not in original: original[name] = copy(obj)
-            given = getattr(obj,"sites",{})
-            spec = sites(obj.mesh)|given
+            if moves_prop(row): hands.moving.add(name)
+            initial = hands.read(sample(start)[0],name,start) if "approach" in row or row.get("sitting") or row.get("rungs") else obj
+            P,M,spec = grip.site if grip else grip_site(name,row,initial)
             kg = spec.get("kg",0)
-            if site:=row.get("site"):
-                if site=="rim": site = "edge"
-                if site not in spec or np.shape(spec[site])!=(3,): raise ValueError(f"Give {name} a {site} point in sites, in local XYZ")
-                spec["hold"] = spec[site]
-            if pair:=row.get("handles"):
-                for (k,_),point in zip(SIDE,pair):
-                    if point not in spec: raise ValueError(f"Give {name} a {point} point in sites")
-                    spec["hold"+k] = spec[point]
-            elif "hold" in given or site:
-                for k in ("hold_l","hold_r"):
-                    if k not in given: spec.pop(k,None)
-            P,M = obj.position,obj.transform
             last = name
-        facing = rotate(z=heading)
-        if name:
-            # Choose at acquisition in the starting frame. Replaying preceding deeds recovers the same hand.
-            side = grasping if held==name else None
-            if not side:
-                side = "both" if kg>2*size or spec["rim"]*np.linalg.norm(M[:,1])>.11*size else (
-                    "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
-            side = row.get("hand",side)
         route = row.get("route",[])
         # Stand just in front of the seat, with the back behind the hips.
         sitting = row.get("sitting") or i+1<len(rows) and rows[i+1].get("sitting")
@@ -806,9 +1211,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
             if distance>.001: route = route+[dict(walk=distance)]
             if name and abs(finish)>.01: route.append(dict(turn=finish))
         burden = kg/(kg+.14*b.who["weight"])
-        plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+        plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=hips)
         path = plan_route(plan) if route else None
-        beats = row.get("beats")
+        if path:
+            steps += path.summary["steps"]
+            poses(steps,path="person.do")
         if row.get("rungs"):
             if not name or "rungs" not in spec: raise ValueError("Give the ladder sites with rungs, a list of local XYZ centres from the bottom up")
             beats = climb([P+M@v for v in spec["rungs"]],place,facing,h)
@@ -822,129 +1229,288 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
             beats = [dict(at=0),dict(at=.31,drop=.1,lean=22),dict(at=.45),
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
+        carrying = [0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
+        if "release" in row:
+            if not name: raise ValueError("Name a prop or take it first")
+            release = row["release"]
+            if source and "velocity" not in facts:
+                opts = sample(start+release)[3]
+                words = opts.get("do",[])
+                if isinstance(words,str): words = [words]
+                now = deeds(dict(opts,do=[words[i]]),props,h)[0] if i<len(words) else {}
+                facts["velocity"] = now.get("velocity") if "release" in now else None
+            if facts.get("velocity") is not None: row = dict(row,velocity=facts["velocity"])
+            speed_z = row.get("velocity",[0,0,0])[2]
+            height = carrying[2]-M[2]@spec["hold"]+(obj.mesh.positions@M[2]).min()
+            def fall_time(z): return (speed_z+np.sqrt(speed_z**2+2*gravity*max(0,z)))/gravity
+            fall = fall_time(height)
+            beats = [dict(at=0,touch=1,grasp=1,carry=1),dict(at=release,touch=1,grasp=1,carry=1),
+                     dict(at=release+max(.45,fall),lean=8)]
         # Take the strain before the load starts to move. Only retime the gap before lift.
-        lift = next((i for i in range(1,len(beats or ())) if beats[i].get("carry") and
-                     beats[i-1].get("grasp") and not beats[i-1].get("carry")),None)
         if burden and lift:
             pause = .39*burden
             beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
             lift += 1
-        carrying = [0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
-        if "release" in row:
-            if not name: raise ValueError("Name a prop or take it first")
-            velocity = facing@row.get("velocity",[0,0,0])
-            at = place+facing@carrying-M@spec["hold"]
-            bottom = at[2]+(obj.mesh.positions@M[2]).min()
-            fall = (velocity[2]+np.sqrt(velocity[2]**2+2*gravity*max(0,bottom-place[2])))/gravity
-            release = row["release"]
-            beats = [dict(at=0,touch=1,grasp=1,carry=1),dict(at=release,touch=1,grasp=1,carry=1),
-                     dict(at=release+max(.45,fall),lean=8)]
         step = path.starts[-1] if path else 0
-        span = beats[-1]["at"] if beats else step or 1.35
         approach = step if "sitting" in row else 0
-        if approach: span = 1
+        span = 1 if approach else beats[-1]["at"] if beats else step or 1.35
         if beats and any(a["at"]>=b["at"] for a,b in zip(beats,beats[1:])): raise ValueError("Give beats increasing at times in seconds")
         speed = row.get("speed",1)*settings.get("tempo",1)
-        strain = np.clip((b.who["age"]-45)/40,0,1)+.64*row.get("tired",0)
+        strain = age+.64*row.get("tired",0)
         impairment = row.get("impaired",0)
         speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
-        end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
+        waits = sum(m.seconds for m in path.moves if m.kind=="wait") if path else 0.
+        total = approach+row.get("seconds",span)
+        end = row.get("by",start+waits+(total-waits)*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         if path:
-            # The steps go as fast as the deed takes them, so the gait and the landings are those of that speed.
-            plan["tempo"] = step/(end-start)*((approach+row.get("seconds",span))/approach if approach else 1)
-            path = plan_route(plan)
-            step = path.starts[-1]
+            # Waits are in seconds. Only movement and any following sit share the change of pace.
+            available = end-start-waits
+            moving = step-waits
+            if available<0 or available==0 and (moving or approach):
+                raise ValueError("Leave time for the steps after the waits")
+            if moving:
+                plan["tempo"] = (total-waits if approach else moving)/available
+                path = plan_route(plan)
+                step = path.starts[-1]
+        delay = 0 if route or "flight" in row or "release" in row else variation(seed,pos,heading)
+        if "release" in row:
+            span = end-start
+            if start+release>np.nextafter(end,np.inf): raise ValueError("Release the prop by the end of the deed")
+            launch = min(end,start+release)
+            if launch<end: beats[-1]["at"] = span
         if check:
             check.times.update((start,end))
-            if "release" in row:
-                check.times.add(start+(release+fall)*(end-start)/span)
-            for beat in beats or ():
-                check.times.add(start+beat["at"]*(end-start)/span)
-        u = np.clip((t-start)/(end-start),0,1)
-        if lift and name and contact_at is None and beats[lift-1].get("touch") and beats[lift-1]["grasp"]>.99:
-            # Test the actual wrist at acquisition, even when the first frame requested is mid-carry.
-            at = beats[lift-1]["at"]
-            when = max(np.nextafter(start,end),start+(end-start)*at/span)
-            if t>=when-.055*(end-start) and not act(when,settings,seed,color,pos,initial,
-                    props|{k:copy(v) for k,v in original.items()},contact_at=at):
-                beats = [dict(q,carry=0) for q in beats]
-        if "release" in row:
-            dt = np.clip(span*u-release,0,fall)
-            if dt>0:
-                obj.position,obj.moved = at+velocity*dt-[0,0,gravity*.5*dt*dt],True
-                held = None
-        walked = step*u
+            for beat in beats or (): check.times.add(instant(start,end,delay,beat["at"]/span))
         support = seat
-        if "sitting" in row:
-            if approach:
-                f = approach/(approach+row.get("seconds",span))
-                walked = min(step,walked/f)
-                u = max(0,(u-f)/(1-f))
-            seat = (P+M@spec["seat"] if name else place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
+        if "sitting" in row: seat = (name or place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
+        following = rows[i+1].get("thing") if i+1<len(rows) else None
+        d = dict(actor=actor,plan=plan,row=row,name=name,
+                 held=held.name if held else None,place=place,heading=heading,support=support,seat=seat,
+                 beats=beats,span=span,start=start,end=end,delay=delay,gravity=gravity,burden=burden,kg=kg,
+                 carrying=carrying,approach=approach,flight=(land,air) if "flight" in row else None)
+        if seat is not None or support is not None: d["chair"] = chair
+        def read_item(items,when,k): return hands.read(items,k,when,owner)
+        def at(when,hand=None,gaze=False):
+            """Keep this deed and its inheritance. Only the outside world runs on another clock."""
+            hand,q = hand or grip,d.copy()
+            items,base,turn,opts = sample(when)
+            if items is not props:
+                if relative: q["place"] = place+np.subtract(base,pos)
+                q["heading"] += turn-original
+                if not (route or "flight" in row or "release" in row): q["delay"] = variation(seed,base,q["heading"])
+                q["actor"] = (*actor[:3],{k:opts[k] for k in ("look","nod","pose","verbs") if k in opts})
+            items = Props(items,partial(read_item,items,when))
+            for field,k in (("support",support),("seat",seat)):
+                if isinstance(k,str):
+                    p,m,s = grip_site(k,{},items[k])
+                    q[field] = p+m@s["seat"]
+            if name and (not hand or hand.when is not None and (when<hand.when or not hand.taken)):
+                site = grip_site(name,row,items[name])
+                if hand: hand = SimpleNamespace(**(vars(hand)|dict(site=site)))
+                else:
+                    p,a = q["place"],q["heading"]
+                    if pickup and path: _,_,p,a = along(path,plan,min(when-start,step),p,a)
+                    hand = choose(name,row,site,p,rotate(z=a),size)
+            if row.get("rungs"):
+                p,m,s = hand.site
+                q["beats"] = climb([p+m@v for v in s["rungs"]],q["place"],rotate(z=q["heading"]),h)
+                q["span"] = q["beats"][-1]["at"]
+            elif beats: q["beats"] = contacts(beats,items)
+            if "contacts" in row: q["row"] = contacts([row],items)[0]
+            target = items[following].position if gaze and when>end-.48 and following in items else None
+            return hand,target,q
+
+        def join(when,hand,made):
+            previous = before
+            if before and when-start<.35 and "seam" not in facts and row.get("thing"):
+                target = hands.read(sample(start)[0],row["thing"],start,owner).position
+                previous = before[0],target,before[2]
+            return carried(when,hand,d,made,previous,facts,at)
+
+        if name and not pickup and (grip or moves_prop(row)):
+            if "first" not in facts:
+                first_hand,_,first_pose = at(start)
+                facts["first"] = first_hand,first_pose
+            record(start,facts["first"])
+        released = "release" in row and t>=launch
+        if released:
+            yield launch
+            if "move" not in facts:
+                hand,aim,q = at(launch)
+                point,axes,v = stance(launch,hand,aim,launch=True,**q)
+                rise = point[2]-q["place"][2]+(obj.mesh.positions@axes[2]).min()
+                facts["move"] = point,axes,v,launch,fall_time(rise),gravity
+            if check: check.times.add(launch+facts["move"][-2])
+            record(launch,facts["move"])
+        if source and name and row.get("sitting"):
+            if "chair" not in facts:
+                q = at(end)[2]
+                p,a = q["place"],q["heading"]
+                if path: _,_,p,a = along(path,plan,step,p,a)
+                facts["chair"] = tuple(np.round(rotate(z=a).T@(q["seat"]-p),6))
+            d["chair"] = chair = facts["chair"]
+        if seat is None: chair = None
+        if pickup and name and "when" not in facts:
+            facts["when"] = acquisition(at,beats[lift-1]["at"]/span,start,end)
+        if pickup and name and check: check.times.add(facts["when"])
+        if pickup and name and t>=facts["when"]:
+            yield facts["when"]
+            if "grip" not in facts: facts["grip"] = acquire(at,facts["when"],join)
+            grip,_ = facts["grip"]
+            if grip.taken: record(grip.when,facts["grip"])
+            (failed.discard if grip.taken else failed.add)(name)
+            missed = None if grip.taken else grip
+            if missed:
+                held = None
+                d["beats"] = beats = [dict(q,carry=0) for q in beats]
         if path:
-            for time,_,_,foot in treads(plan,walked):
+            walked = min(t-start,step)
+            for time,leg,gain,foot in treads(plan,walked):
                 if time>walked: break
                 landing = path.pose(time,plan["hips"])
-                at = start+time/step*(end-start)*(f if approach else 1)
-                planted.append((at,place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)))
-        if t<=end or i==len(rows)-1: break
-        if beats: place = np.asarray(beats[-1].get("to",place))
-        if "flight" in row: place = land
-        if beats and name:
-            tail = beats[-1]
+                point = place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)
+                planted.append((start+time,point))
+                if landings is not None: landings.append((float(start+time),leg,gain,point))
+        if "play" in row and led.free(row,route,seat):
+            for time,leg,gain,foot in led.landings(b,row,end-start,seed):
+                if start+time>t: break
+                planted.append((start+time,place+facing@foot))
+                if landings is not None: landings.append((float(start+time),leg,gain,planted[-1][1]))
+        if t<end or i==len(rows)-1: break
+        yield end
+        before = facts["end"] = at(end)
+        grip,_,done = before
+        beats = done["beats"]
+        if "play" in row:
+            way,turned = led.deed(b,row,end-start,end-start,seed,led.free(row,route,seat))[1]["home"]
+            place = place+facing@[*way,0]
+            heading += turned
+        tail = beats[-1] if beats else {}
+        if "to" in tail: place,relative = np.asarray(tail["to"]),False
+        if "flight" in row: place,relative = land,"land" not in row and relative
+        if beats and name and grip.taken:
+            P,M,spec = grip.site
             if "carry" in tail or any("grasp" in beat for beat in beats):
-                held = name if tail.get("carry") else None
-                grasping = side if held else None
+                held = grip if tail.get("carry") else None
             if tail.get("offer"):
-                obj.position,obj.moved = anchored(np.asarray(row["meet"]),M,spec["hold"]),True
+                facts["move"] = anchored(np.asarray(row["meet"]),M,spec["hold"]),M
             if tail.get("swing"):
-                pivot = M@spec["hinge"]
-                D = rotate(z=tail["swing"])
-                obj.position,obj.transform,obj.moved = anchored(P+pivot,D,pivot),D@M,True
+                pivot,D = M@spec["hinge"],rotate(z=tail["swing"])
+                facts["move"] = anchored(P+pivot,D,pivot),D@M
         if path:
             path = path.moves[-1]
-            if row.get("transport") and name: obj.position,obj.moved = P+facing@(path.origin*size*.001),True
-            place = place+facing@(path.origin*size*.001)
+            travel = facing@(path.origin*size*.001)
+            if row.get("transport") and name: facts["move"] = grip.site[0]+travel,grip.site[1]
+            place = place+travel
             heading += path.heading
+        if "move" in facts and not released and (row.get("transport") or hands.events[name][-1][1]==owner): record(end,facts["move"])
+        facts["events"] = events
+        facts["after"] = place,heading,relative,held,missed,chair,seat,last,steps,planted[first:]
         start = end
 
-    course = path or plan_route(dict(route=[dict(wait=1)],height=h))
-    path = course.pose(walked,plan["hips"])
-    travel = facing@(path.origin*size*.001)
-    place = place+travel
-    heading += path.heading
+    if landings is not None: return
+    yield float("inf")
+    if props_only: return
+    grip,target,d = at(t,gaze=True)
+    made = join(t,grip,stance(t,grip,target,**d))
+    bones,grips,moved,eyes_at,samples,state,path,facing,origin = made
+    if grip and grip.taken and not released:
+        if hands.events.get(name) and hands.events[name][-1][1]==owner:
+            hands.current[name] = moved
+        if moved:
+            obj = copy(obj)
+            put(obj,t,*moved)
+    def val(k): return sum(w*q.get(k,0) for w,q in samples)
+    from .head import feeling
+    reach,grasp = val("touch"),val("grasp")
+    effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
+    mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
+                jawOpen=.14*effort,mouthPucker=.42*val("sip"))
+    if smirk:=settings.get("smirk"): mood["mouthSmile_L" if smirk>0 else "mouthSmile_R"] = .49*abs(smirk)
+    mood.update(feeling(row.get("feel",{})))
+    for weight,beat in samples:
+        for k,v in feeling(beat.get("feel",{})).items():
+            if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
+    actor = dict(seed=seed,feel=mood)
+    actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
+    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
+    # What is drunk from, as it is held now.
+    cups = []
+    for cup in {r.get("thing") for r in rows[:i+1] if any(q.get("sip") for q in r.get("beats",[]))}:
+        if cup not in props: continue
+        vessel = hands.read(props,cup,t)
+        spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
+        if vessel.transform[2,2]>0: cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float)))
+    gripped = grips and grip.taken and not released and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
+    raised = val("lift") or row.get("rungs") or "flight" in row and .45<span*min(1,(t-start)/(end-start))<.45+air
+    deed = dict(start=round(start,4),end=round(end,4),planted=[k for k in b.legs if path.support[k] and not raised])
+    if missed and t>=missed.when: deed["missed"] = missed.name
+    if notice: deed["read_as"] = notice
+    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,origin),lens
+
+
+def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,beats,span,start,end,delay,
+           gravity,burden,kg,carrying,approach,flight,wrists=False,chair=None,launch=False):
+    key,seed,home,settings = actor
+    b = once(player,key)
+    h = plan["height"]
+    route = plan["route"]
+    size = h/1.75
+    impairment = row.get("impaired",0)
+    u = np.clip((t-start)/(end-start),0,1)
+    still = plan_route(dict(route=[dict(wait=1)],height=h))
+    course = plan_route(plan) or still
+    step = course.starts[-1] if plan["route"] else 0
+    walked = np.clip(t-start,0,step)
+    if approach:
+        f = step/(end-start)
+        u = max(0,(u-f)/(1-f))
+    path,travel,place,heading = along(course,plan,walked,place,heading)
     facing = rotate(z=heading)
     if "flight" in row:
+        land,air = flight
         elapsed = np.clip(span*u-.45,0,air)
         place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
+    if grip: P,M,spec = grip.site
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
+    if "play" in row:
+        phrase = led.deed(b,row,t-start,end-start,seed,led.free(row,route,seat))
+        way,turned = phrase[1]["home"]
+        place,heading = place+facing@[*way,0],heading+turned
+        facing = rotate(z=heading)
     carry = place+facing@carrying
+    if launch: return carry-M@spec["hold"],M,facing@row.get("velocity",[0,0,0])
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
         if row["transport"]: P = P+travel
         beats = [dict(at=a,touch=1,grasp=1) for a in (0,span)]
     if not beats:
         pose = {} if route else row
-        beats = [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
+        # A phrase comes and goes by itself, so what is held beside it is held from start to end.
+        beats = [dict(pose,at=0),dict(pose,at=span)] if "play" in row else [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
     if held==name and held and not any("touch" in q for q in beats):
         beats = [dict(touch=1,grasp=1,carry=1)|q for q in beats]
-    def local(point): return None if point is None else tuple(np.round(facing.T@(point-place),6))
+    def local(point): return None if point is None else chair or tuple(np.round(facing.T@(point-place),6))
     load = tuple((r["at"]/span,kg*r.get("grasp",0)) for r in beats)
     drop = tuple((r["at"]/span,r.get("drop",0)) for r in beats)
     duration = end-start
     if approach:
-        if walked<step: seat = None
-        else: duration *= 1-f
+        if walked<step: seat,duration = None,step
+        else: course,duration = still,duration-step
     motion = once(movement,key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
     state = motion(walked/step if approach and walked<step else u)
     if "sitting" in row and (seat is not None or support is not None):
         amount = 1-state[0] if support is not None else state[0]
         u = .5-np.sin(np.arcsin(np.clip(1-2*amount,-1,1))/3)
-    # Even partners reaching for the same mark come to it a moment apart.
-    if not route and not row.get("flight") and not row.get("release"):
-        u += .055*np.sin(seed*2.37+np.asarray(pos)[0]*3.4+heading*.017)*np.sin(np.pi*u)**2
-    beat_time = u*span if contact_at is None else contact_at
+    u = phase_at(u,delay)
+    beat_time = u*span
+    if "release" in row and beat_time>row["release"]:
+        # Ease the arm out of the grip even when there is little time to follow through.
+        release = row["release"]
+        # The beat interpolation already comes to rest. Ease only the departure from the hand.
+        f = (beat_time-release)/(span-release)
+        beat_time = release+(span-release)*f*f*(2-f)
     samples = goals(beats,beat_time)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
@@ -960,10 +1526,15 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     look[2] += val("sip")*.53*size
     base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,_motion=state,_eyes=home,gaze=look,
                 breath=np.sin(phase),lean=.8*np.sin(phase)+row.get("lean",0)*np.sin(np.pi*u),
-                tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0))
+                tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0),
+                gravity=gravity,load=kg*val("grasp")/b.who["weight"])
+    if wrists: base["_wrists"] = True
     brace = burden*val("grasp")
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
     base["lean"] += brace*(13-16*val("carry"))
+    if "play" in row:
+        base["_led"] = phrase
+        if route: base["_route"] = True
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2
@@ -971,15 +1542,17 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
             base["foot"+k] = place+facing@[s*.052*h,lift*.052*h*s,lift*(.064+.03*s)*h]
     state[3] += np.degrees(row.get("aside",0)/(.34*h))*ease(u/.32)*ease((1-u)/.24)
     eyes_at = look.copy()
-    if i+1<len(rows) and (target:=rows[i+1].get("thing")) in props:
-        aim = props[target].position-look
+    if target is not None:
+        aim = target-look
         eyes_at += ease(1+(t-end)/.48)*aim
         look += .32*ease(1+(t-end)/.20)*aim
     track = []
     for beat in beats:
         one = seated(support if beat["at"]==0 else seat)
         q = base|one|beat
-        if "like" in beat: q = base|one|read(beat,verbs)
+        if "like" in beat:
+            verbs = VERBS|{k:read(v,height=h) for k,v in settings.get("verbs",{}).items()}
+            q = base|one|read(beat,verbs)
         q.pop("like",None)
         q.pop("route",None)
         q.pop("beats",None)
@@ -996,39 +1569,37 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         track.append(q)
     reach,grasp = val("touch"),val("grasp")
     grips = {}
+    moved = None
     if val("offer") and "meet" not in row: raise ValueError("Give the handover point as meet=[x,y,z] in metres")
     if reach or val("swing") or val("offer"):
         if not name: raise ValueError("Give a thing to reach for, as in drink from the cup")
         def bind(eyes,R,chest,active):
+            nonlocal moved
             scale = np.linalg.norm(M,axis=0)
             pivot = M@spec["hinge" if val("swing") else "hold"]
             D = rotate(z=val("swing"))@facing@rotate(val("tilt"))@facing.T
-            at = anchored(P+pivot,D,pivot)
+            at = anchored(P+pivot,D,pivot) if val("swing") or val("tilt") else np.array(P,float)
             lip = eyes+R@[0,-.092*size,-.068*size]
             rim = M@spec["opening"]+facing[:,1]*spec["rim"]*scale[1]
             at += val("sip")*(lip-D@rim-at)
             at -= facing[:,1]*(.18*size*val("sip")*(1-val("sip")))
-            at += val("carry")*(carry-D@M@spec["hold"]-at)
+            if val("offer"):
+                at = carry+val("offer")*(np.asarray(row["meet"])-carry)-D@M@spec["hold"]
+            else: at += val("carry")*(carry-D@M@spec["hold"]-at)
             angle = val("turns")*2*np.pi
             at += facing@[.047*np.sin(angle),.047*(1-np.cos(angle)),0]
-            if val("offer"): at += val("offer")*(np.asarray(row["meet"])-D@M@spec["hold"]-at)
-            if "release" not in row or not dt: obj.position,obj.transform,obj.moved = at,D@M,True
-            handles = [spec["hold"+k] for k,_ in SIDE if "hold"+k in spec] or [spec["hold"]]
+            moved = at,D@M
             for suffix,s in SIDE:
-                if side not in ("both","left" if s>0 else "right"):
+                if grip.side not in ("both","left" if s>0 else "right"):
                     for _,q in active:
                         if q.get("touch"): q.setdefault("reach"+suffix,[s*(.15+.36*burden),.12+.27*burden,-.91])
                     continue
-                handle = max(handles if s>0 else handles[::-1],key=lambda v:s*facing[:,0]@M@v)
+                handle = grip.handles[suffix]
                 center = at+D@M@handle
                 radius = spec["radius"]*scale[1]
                 orient = D@facing@rotate(z=-s*57*val("sip"))
                 # Wrap over a transverse bar. The index finger runs along its axis.
-                axis = norm(M[:,2])
-                if abs(axis@facing[:,0])>.9 and spec["span"]*scale[2]>5*radius:
-                    orient = D@facing@rotate(y=-s*90)
-                    if len(handles)==1 and not row.get("site"):
-                        center += D@axis*np.sign(axis@facing[:,0])*s*min(.115*h,.39*spec["span"]*scale[2])
+                if grip.bar: orient = D@facing@rotate(y=-s*90)
                 # Come round the side of the handle. A straight line from the lap cuts through the cup.
                 wrist = center+orient@[s*(radius+(.021+.15*(1-reach))*size),.105*size,.09*size*(1-reach)]
                 surface = partial(bar,center,radius,orient)
@@ -1045,37 +1616,10 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     # The body reads its own clock for breathing and small gestures.
     for q in track: q["at"] = t+(q["at"]-beat_time)
     bones = b.stand(t,do=track,turn=settings.get("pose"))
-    if contact_at is not None:
-        M,T = bones[:2]
-        for k,wrist in grips.items():
-            joint = "hand"+k
-            index = list(b.joints).index(joint)
-            if np.linalg.norm(M[index]@b.joints[joint]+T[index]-wrist)>.001: return False
-        return bool(grips)
-    from .head import feeling
-    effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
-    mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
-                jawOpen=.14*effort,mouthPucker=.42*val("sip"))
-    if smirk:=settings.get("smirk"): mood["mouthSmile_L" if smirk>0 else "mouthSmile_R"] = .49*abs(smirk)
-    mood.update(feeling(row.get("feel",{})))
-    for weight,beat in samples:
-        for k,v in feeling(beat.get("feel",{})).items():
-            if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
-    actor = dict(seed=seed,feel=mood)
-    actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
-    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
-    # What is drunk from, as it is held now.
-    cups = []
-    for cup in {r.get("thing") for r in rows if any(q.get("sip") for q in r.get("beats",[]))}:
-        if cup not in props: continue
-        vessel = props[cup]
-        spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
-        if vessel.transform[2,2]>0: cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float)))
-    gripped = grips and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
-    raised = val("lift") or row.get("rungs") or "flight" in row and 0<elapsed<air
-    deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
-    if notice: deed["read_as"] = notice
-    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,base["to"]),lens
+    # The pelvis can lead the body independently of the route. Its unweighted root goes with it.
+    M,T = bones[:2]
+    T[0] = T[1]+(M[1]-M[0])@b.joints["pelvis"]
+    return bones,grips,moved,eyes_at,samples,state,path,facing,base["to"]
 
 
 def bar(center,radius,axes,points):

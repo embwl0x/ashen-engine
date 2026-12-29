@@ -243,6 +243,7 @@ def expression(w,t):
     brow = q.pop("brows",.032*np.sin(beat*2.6))
     q.setdefault("cheekSquint",.51*max(0,smile))
     q.setdefault("cheekRaiser",.24*max(0,smile))
+    seal = 0
     if "speech" in w or "mouth" in w or w.get("together"):
         a,r,e,l = w.get("mouth") or mouth_at(w.get("speech"),t)
         if w.get("together") and "speech" not in w and "mouth" not in w: a = max(0,np.sin(t*2+seed))*(.21+.19*np.sin(t*23+seed))
@@ -260,10 +261,10 @@ def expression(w,t):
         for k in q:                             # and while it speaks, only a little of a look stays on the lips
             if k.endswith(" low"): q[k] *= 1-.8*busy
         q.update({k:q.get(k,0)*(1-busy)+v*busy for k,v in said.items()})
-        # A bilabial seal takes precedence over the raised lower lip and pulled corners.
+    for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
+    if seal:
         for k in q:
             if k.startswith(("mouthFrown","mouthShrugLower")): q[k] *= 1-seal
-    for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
     lid = w.get("lid",.074)
     q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
     return q
@@ -433,13 +434,18 @@ def crowns():
     return np.clip(height-edge[tooth],0,1)
 
 
-def held_open(s,p):
-    """A head kept in a single pose can measure the opening here, before its points are reordered."""
-    inside = (s[:,5]<-9.36)&(s[:,5]>-9.5)&(s[:,3]<0)
+def moving_mouth(s):
+    """Two negative coordinates name the lips, on a separate head or a whole figure."""
+    return (s[:,3]<0)&(s[:,4]<0)&((abs(s[:,5]+9.43)<.065)|(abs(s[:,5]+2.43)<.065))
+
+
+def held_open(s,p,inside=None,unit=.001):
+    """Measure one pose before its points are reordered or flattened into corners."""
+    if inside is None: inside = moving_mouth(s)
     a,b = p[-1-s[inside,3:5].astype(int)].transpose(1,0,2)
     gap = np.linalg.norm(a-b,axis=1)
     depth = np.linalg.norm(p[inside]-(a+b)*.5,axis=1)
-    s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,.001))
+    s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,unit))
 
 
 def face(w,m,j,add,portrait=False,fine=True):
@@ -478,7 +484,10 @@ def face(w,m,j,add,portrait=False,fine=True):
     ink = hair.get("ink",hair["tone"])
     if hair.get("length",8):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
-        cover = shade = human.smooth_(.1,1.9,edge)*min(.96 if j or hair.get("fringe") else .78,hair.get("density",1))*(z>-8)
+        # As dark as hair is thick there, and without the steps of a skull's few points.
+        cover = growth.edged(edge)[0]*(z>-8)
+        if not far: cover = growth.eased(cover[:,None],t,2)[:,0]
+        cover = shade = cover*min(.96 if j or hair.get("fringe") else .86,hair.get("density",1))
         roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         if far:
             # At street distance the scalp carries the body of the cut, strands its outline.
@@ -495,7 +504,7 @@ def face(w,m,j,add,portrait=False,fine=True):
     length,moustache = hair.get("beard",0),hair.get("moustache")
     beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(ink)
-    shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
+    shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.edged(growth.cheek(home))[0]
     rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
     kind -= .108*shadow
     old,blood = m["age"],skin["blood"]*(1 if portrait else .6)
@@ -526,11 +535,11 @@ def face(w,m,j,add,portrait=False,fine=True):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
         f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],each=not j,
-                         count=max(1,int((5100,3000,280)[j]*max(.48,beard))),seed=w["seed"],
-                         width=.015*(2.1,5,24)[j])
+                         count=max(1,int((16000,3000,280)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*(.75,5,24)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
-        step = 12 if max(length,moustache or 0)<.6 else 24
+        step = 2*growth.bends(max(length,moustache or 0))
         return np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
     if spots:=skin.get("spots",old*.28): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
     if scar:=skin.get("scar"):
@@ -661,7 +670,7 @@ def marks(p):
     return out
 
 
-def join(top,bottom):
+def join(top,bottom,finish=None):
     """Keep the two neck rings in winding order. Walk around both, advancing the nearer end."""
     sides,loops = [],[]
     for (p,n,s,t),sign,z in ((top,1,143.5),(bottom,-1,141)):
@@ -681,7 +690,10 @@ def join(top,bottom):
         sides.append((p[ids],n[ids],s[ids],t.reshape(-1,3)))
     p,n,s = (np.vstack(pair) for pair in list(zip(*sides))[:3])
     # Never interpolate between two packed complexion seeds on a triangle.
-    s[:,3:5] += 4*(np.floor(s[0,3:5]/4)-np.floor(s[:,3:5]/4))
+    if finish is None:
+        skin = s[:,3]>=0                       # a mouth holds how far it is open there
+        s[skin,3:5] += 4*(np.floor(s[0,3:5]/4)-np.floor(s[skin,3:5]/4))
+    else: s[:len(sides[0][0])] = finish
     offset = len(sides[0][0])
     a,b = loops[0],loops[1][::-1]+offset
     b = np.roll(b,-np.linalg.norm(p[b]-p[a[0]],axis=1).argmin())
@@ -706,7 +718,7 @@ def join(top,bottom):
     return p,n,s,t.ravel()
 
 
-def sculpt(doc,out,body):
+def sculpt(doc,out,body,finish=None):
     from .hairwords import sculpted
     from .whole import shows
     w = dict(doc["who"],lid=.074)
@@ -743,8 +755,10 @@ def sculpt(doc,out,body):
             take = slice(None,k) if left else slice(k,None)
             put(name,((a+d[len(p):len(p)+len(a)])[take],b[take],c[take],f[f<k] if left else f[f>=k]-k))
     a,b,c,f = subset(~eye)
-    held_open(c,a)
-    skin = human.complexion(c,a,b,m)
-    inside = c[:,3]<0
-    skin[inside] = c[inside]
-    put(body,join((a,b,skin,f),out[body][:4]))
+    if finish is None:
+        held_open(c,a)
+        skin = human.complexion(c,a,b,m)
+        inside = c[:,3]<0
+        skin[inside] = c[inside]
+        c = skin
+    put(body,join((a,b,c,f),out[body][:4],finish))

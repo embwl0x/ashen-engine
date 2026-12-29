@@ -2,10 +2,8 @@
 
 Every field of `hair` in a scene is one cause and a cut in HAIR is a row of them. plan() turns fields into what tress.py grows."""
 import numpy as np
-from scipy.spatial import cKDTree
 
 from .sculpt import xyz
-from .tress import Cut, Rope, chance, ramp
 
 HAIR = dict(bob=dict(length=22,curl=.14,volume=.95,blunt=.94), fade=dict(length=7,curl=.28,shaved=.99),
     buzz=dict(length=.65,curl=.1), afro=dict(length=12,curl=1.24,volume=1.58), locs=dict(length=29,curl=.28,clump=1),
@@ -40,6 +38,7 @@ def pointed(place, head):
 
 def lanes(kind, count, head, edge):
     """Lines over the head from the brow to the nape, and which of them takes up a root."""
+    from scipy.spatial import cKDTree
     o, t = head.o, np.linspace(0, np.pi, 160)[:, None]
     if kind == "round":
         a = np.linspace(-np.pi*.97, np.pi*.97, 160)
@@ -57,6 +56,7 @@ def lanes(kind, count, head, edge):
 
 def parted(r, lines, own, clear=.16):
     """Roots that stand off the lines where one stretch of scalp ends and the next begins, where skin shows."""
+    from scipy.spatial import cKDTree
     far, at = (np.stack(k) for k in zip(*(cKDTree(q).query(r) for q in lines)))
     me = own, np.arange(len(r))
     mine, past = far[me], at[me] > np.array([len(q) for q in lines])[own]-9
@@ -93,6 +93,7 @@ def swept(h, usual):
 def plan(h, head, r, edge, inner, seed):
     """The cut of a head, its ropes, its fringe as (Cut, mask) and where skin shows between ropes, for roots `r` that are `edge` cm inside the hairline.
     `inner` says that of any points."""
+    from .tress import Cut, Rope, chance, ramp
     # No curl is shorter than a few hairs are thick.
     curl, length, wet = max(h.get("curl", .25), 0), h.get("length", 8), h.get("wet", 0)
     wave = h.get("wave", np.interp(curl, [0, .25, .6, 1, 1.3, 2], [0, .34, .84, .66, .30, .22]))
@@ -100,7 +101,7 @@ def plan(h, head, r, edge, inner, seed):
     coil = float(ramp(.7, 1.2, curl))
     cut = Cut(length=length, level=12.-length, blunt=h.get("blunt", 0), wave=float(wave), pitch=max(float(pitch), .2), coil=coil, round=coil, volume=h.get("volume", 1),
               clump=min(h.get("clump", .55), .9), loose=h.get("loose", 1), wet=wet, part=h.get("part", 0), sweep=h.get("sweep", .45),
-              face=float(h.get("sweep", .45) > .2), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
+              face=float(h.get("sweep", .45) >= 0), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
               one=dict(left=1, right=-1).get(h.get("shavedOn"), 0),
               shaved=(1-coil)*float(ramp(16, 6, length)*ramp(0, 3, length))*.7 if h.get("shaved") is None else h["shaved"])
     q, free = r-head.o, np.ones(len(r), bool)

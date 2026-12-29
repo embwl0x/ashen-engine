@@ -13,7 +13,6 @@ import numpy as np
 
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
-from .act import Shown
 from .later import Posed, finish
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
@@ -635,6 +634,8 @@ class Shot:
         if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
             from .pieces import actions
             self.actions = actions(data)
+        self.hands,self.targets = set(),{}
+        if self.deeds: self.dependants()
         self.drops = dynamics.prepare(data,self.meshes,self.actions)
         if by_way:
             for keys in by_way:
@@ -868,16 +869,21 @@ class Shot:
 
     def outlook(self,key,p,camera,lenses,pixels,frames=None):
         """A shared mesh needs the detail of its nearest copy."""
-        from .lens import view
+        from .lens import view, projection, depth
         at,turn = placed(p["objects"][key])
+        fov,aspect = camera.get("fov",45),getattr(self,"picture_aspect",16/9)
+        ahead = np.subtract(camera["target"],camera["eye"])
         if frames:
-            eye = frames.origin(key).eye(camera["eye"])
+            own = frames.origin(key)
+            turns,places = own.R,own.T
         elif key in self.data.get("layout",{}):
             R,T = ways.frames(self.data,key,p)
-            eyes = np.linalg.solve(R@turn,(camera["eye"]-(R@at+T))[...,None])[...,0]
-            eye = eyes[np.linalg.norm(eyes,axis=1).argmin()]
-        else: eye = np.linalg.solve(turn,np.subtract(camera["eye"],at))
-        return view(lenses,key,eye,camera.get("fov",45),pixels)
+            turns,places = R@turn,R@at+T
+        else: turns,places = turn[None],np.asarray(at)[None]
+        i = (depth(places-camera["eye"],projection(ahead,fov,aspect))/np.linalg.norm(turns,ord=2,axis=(1,2))).argmin()
+        at,turn = places[i],turns[i]
+        eye = np.linalg.solve(turn,np.subtract(camera["eye"],at))
+        return view(lenses,key,eye,fov,pixels,projection(ahead,fov,aspect,turn))
 
     def sample(self,time,tracks=None):
         """Resolve a question about a frame without dressing the rest of the cast."""
@@ -886,15 +892,53 @@ class Shot:
         dynamics.apply_drops(self.drops,p,time)
         return self.frames(p,time)
 
+    def dependants(self):
+        from .act import deeds,handles
+        items = self.data["objects"]
+        for who in self.deeds:
+            self.targets[who] = handles(deeds(items[who]["person"],items))
+            self.hands.update(self.targets[who][0])
+
     def frames(self,p,time):
         # Most questions need only placements. Make a body only for a moving root or a joint.
         def make(frames,key):
             wind = p.get("state",p["light"]).get("wind",(0,0))
             return self.stand(quiet(),p,time,wind,key,{},frames)
-        return joins.Frames({},joins.links(p),posed=p,make=make,time=time)
+        return joins.Frames({},joins.links(p),posed=p,make=make,time=time,moving=self.hands)
+
+    def cast(self,t):
+        """Only the tracks. A prop may be asked for while a track that follows it is being made."""
+        from types import SimpleNamespace
+        from .act import Props
+        items = self.data["objects"]
+        def raw(k):
+            at,M = placed(ways.standing(self.data,"objects",k,t))
+            if k in self.drops: at = np.asarray(self.drops[k].state(t)[0])
+            return SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=items[k].get("sites",{}))
+        def person(k):
+            item = ways.standing(self.data,"objects",k,t)
+            for field in ("look","nod","pose"):
+                if keys:=self.data.get("tracks",{}).get(f"objects.{k}.person.{field}"):
+                    item["person"] = item["person"]|{field:sample(keys,t,self.data.get("ease")=="smooth")}
+            return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
+        return Props(items,raw),Props(self.targets,person)
+
+    def before(self,who,t):
+        props,players = self.cast(t)
+        if who is None:
+            from .act import Props,Hands,together
+            def moved(k):
+                hands = Hands()
+                if k in self.hands:
+                    together(self,t,props,players,hands,only=k)
+                return hands.read(props,k,t)
+            return Props(props,moved)
+        settings,_,pos,heading = players[who]
+        return props,pos,heading,settings
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
+        from .act import Shown
         looks = p["materials"]
         if query:
             name = p["objects"][only].get("material")
@@ -947,15 +991,24 @@ class Shot:
         still = getattr(scene,"still",False)
         def past(key): return None if still else (Shown(self),key)
         actors,props = {},{}
-        deeds = self.deeds if not query else [only] if only in self.deeds else []
+        def dressed(item):
+            opts = item.get("person",{})
+            if "rig" not in opts and p.get("state",{}).get("temperature",20)<9:
+                return {"coat":.92,**opts}
+            return opts
+        deeds = self.deeds if not only else [only] if only in self.deeds else ()
+        if only in self.hands: props[only] = self.before(None,time)[only]
         if deeds:
-            from .act import acted
+            from .act import acted,Hands
+            company = Hands()
             from .lens import hold
             from types import SimpleNamespace
-            for k,v in p["objects"].items():
-                if hasattr(self.meshes[k],"positions"):
-                    at,M = transform(k)
-                    props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            if only: props = self.before(only,time)[0]
+            else:
+                for k,v in p["objects"].items():
+                    if hasattr(self.meshes[k],"positions"):
+                        at,M = transform(k)
+                        props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
         for name in deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
@@ -963,8 +1016,8 @@ class Shot:
             if "rig" in entry["person"]:
                 lens = actor_lens(name,pos)
                 if lens: lens = hold(lenses,("actor",name),lens[0],lens[2],lens[1])
-            actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,breeze(name)[0],getattr(scene,"check",None))
+            actors[name] = acted(past(name),time,dressed(entry),entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,breeze(name)[0],getattr(scene,"check",None),(self,name),company)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return ways.whereabouts(self,name,time,frames) if frames else self.where(name,time)
@@ -1001,8 +1054,7 @@ class Shot:
             if key in actors:
                 mesh = actors[key]
             elif item["shape"] == "person":
-                opts = item.get("person",{})
-                if p.get("state",{}).get("temperature",20)<9: opts = {"coat":.92,**opts}
+                opts = dressed(item)
                 from .person import built, later
                 pos,turn,scale = item.get("position",[0,0,0]),rotate(*item.get("rotation",())),item.get("scale",1)
                 holds = {}
@@ -1106,7 +1158,7 @@ class Shot:
                 o.joints = {k:o.transform @ v+o.position for k,v in o.mesh.joints.items()}
                 axes = o.mesh.frames if item["shape"]=="measured" else getattr(o.mesh.joints,"frames",{})
                 o.joint_axes = {k:o.transform@v for k,v in axes.items()}
-            if pool and item["shape"]=="person" and key not in actors:
+            if pool and item["shape"]=="person" and "rig" not in item.get("person",{}):
                 dynamics.wet_shoes(o,p,lambda k: ways.frames(self.data,k,p),key)
             if only is not None and not query: return ways.put(o,*ways.frames(self.data,only,p))
             if getattr(o.mesh,"sea",None) is not None:
@@ -1178,7 +1230,7 @@ class Shot:
         if not getattr(scene,"check",None):
             for key,(i,_) in self.cities.items():
                 from .urban import drive
-                drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
+                drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels,camera["target"])
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():
@@ -1190,7 +1242,7 @@ class Shot:
                     at = item.get("position", [0, 0, 0])
                     metres = lengths[:k].sum()+np.linalg.norm(np.subtract(at, path[k]))
                 rider = key if key in getattr(scene,"riding",()) else None
-                wheel(scene,i,item.get("kind","car"),metres,path,camera["eye"],camera.get("fov",45),rider=rider)
+                wheel(scene,i,item.get("kind","car"),metres,path,camera["eye"],camera.get("fov",45),camera["target"],rider=rider)
             reserve(scene)
 
     def found(self, scene, name):
@@ -1212,7 +1264,8 @@ class Shot:
     def where(self, name, t):
         """Where something is at a moment, for whatever goes with it: a thing, or a part of somebody such as hero.head."""
         whole, detail = ways.under(name, ways.names(self.data))
-        if not detail:
+        moved = whole in self.hands
+        if not detail and not moved:
             return ways.whereabouts(self, name, t)
         if (name,t) not in self.spots:
             if whole in self.asking:
@@ -1220,11 +1273,11 @@ class Shot:
             many = ways.members(self.data, whole)
             self.asking.append(whole)
             try:
-                if many == [whole] and whole in self.meshes:              # posed with what it stands on and holds, and with nothing that may be following it
-                    one = self.alone(whole,t)
+                if moved:
+                    self.spots[name,t] = self.sample(t,self.near(whole)).find(name).T.mean(0)
                 else:
-                    one = None
-                self.spots[name,t] = point(self.joints(whole,one,detail,"$.tracks"),detail)
+                    one = self.alone(whole,t) if many == [whole] and whole in self.meshes else None
+                    self.spots[name,t] = point(self.joints(whole,one,detail,"$.tracks"),detail)
             finally:
                 self.asking.pop()
         return self.spots[name,t]
@@ -1332,17 +1385,17 @@ def whole_view(scene, camera, bends=False, automatic=True, extend=True):
     gap = np.maximum(low-eye, eye-high)
     outside = np.linalg.norm(np.maximum(0, gap), axis=1)
     if automatic:
-        # Inside a room measure to its nearest wall. Between copies the empty part of their common box does not count.
-        distance = np.maximum(outside, -gap.max(1))
+        from .swarm import clearance
+        corner = 1/math.sqrt(1+(1+getattr(scene,"aspect",16/9)**2)*math.tan(math.radians(camera.fov/2))**2)
+        limit = max(2*Camera.near, camera.near/(.9*corner))
+        distance = outside.copy()
         for i in np.flatnonzero(outside < 2*Camera.near):
             o = objects[i]
-            if hasattr(o, "records"):
-                from .swarm import clearance
-                distance[i] = max(outside[i], clearance(o, eye))
+            if hasattr(o, "records") or not outside[i]:
+                distance[i] = max(outside[i], clearance(o, eye, limit))
         # Even a point at the corner of the picture is at least this far forward.
         ahead = np.subtract(camera.target, eye)
         ahead /= np.linalg.norm(ahead)
-        corner = 1/math.sqrt(1+(1+getattr(scene,"aspect",16/9)**2)*math.tan(math.radians(camera.fov/2))**2)
         depth = np.maximum(((boxes-eye) @ ahead).min(1), distance*corner).min()
         # Ease back to the target setting over one plane width. A floor a metre down need not change a street view.
         closest = float(distance.min())

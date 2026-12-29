@@ -17,27 +17,27 @@ inline float3 unfolded(float2 q) {
 #if !ASHEN_HIDDEN
 struct CoreSurfaceResult {
     float4 own [[color(0)]];     // light of its own, and how much of the rest shows through smoke
-    float4 where [[color(1)]];   // its place, and 1 for a thing, 2 for flesh, then the bulbs in order
+    float4 where [[color(1)]];   // its place, and .5 for water, 1 for a thing, 2 for flesh, then the bulbs in order
     float4 colour [[color(2)]];  // the root of it, and roughness
     float4 ways [[color(3)]];    // the way it faces with its bumps, and as its triangle does
     float4 round [[color(4)]];   // the way its round surface faces, and how thick it is
     float4 shares [[color(5)]];  // metal, glass, mirror and what comes out on the other side
 };
-inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, float3 round, float3 base, float rough, float4 shares, float wall, bool flesh) {
+inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, float3 round, float3 base, float rough, float4 shares, float wall, bool flesh, bool water) {
     face = dot(face,face)>0.f ? normalize(face) : n;            // towards whoever looks
     round = normalize(round);
     if (dot(round,face)<0.f) { if (shares.y>0.f) face = -face; else round = -round; }        // glass has an inside, a leaf another side
     if (dot(round,face)<.25f) round = face;
     if (dot(n,round)<0.f) n = -n;
     base = saturate(base);
-    return {float4(own,1.f),float4(p,flesh ? 2.f : 1.f),float4(sqrt(base),rough),float4(folded(n),folded(face)),float4(folded(round),wall,0.f),shares};
+    return {float4(own,1.f),float4(p,water ? .5f : flesh ? 2.f : 1.f),float4(sqrt(base),rough),float4(folded(n),folded(face)),float4(folded(round),wall,0.f),shares};
 }
 #endif
 
 #if ASHEN_KERNEL
 // A surface where a path stops. `clear` is the share that is glass, `wall` how thick that is or 0 for solid, `mirror` what
 // it throws back that comes straight on, `thin` the share of light that comes out on the other side.
-struct Stop { float3 base, n, face, round, own; float rough, metal, clear, mirror, thin, wall; bool flesh; };
+struct Stop { float3 base, n, face, round, own; float rough, metal, clear, mirror, thin, wall; bool flesh, water; };
 
 // Pairs of numbers that fill a square evenly however many are taken, in another order for every pixel and every choice.
 struct Dice { uint seed, index, turn; };
@@ -101,9 +101,12 @@ inline float3 grain(float3 n, float3 v, float a, float2 u) {
     const float3 h = float3(r*cos(t),r*sin(t),z)+w;
     return normalize(a*h.x*x+a*h.y*y+max(1e-6f,h.z)*n);
 }
-// What glass mirrors of light that comes at this slant from outside, or from inside.
-inline float glassMirrors(float c, bool inside) {
-    const float eta = inside ? 1.5f : 1.f/1.5f, k = 1.f-eta*eta*(1.f-c*c);
+inline bool pathWater(const device CoreObject &o) { return o.finish.w>2.5f && o.turn[1].w<=0.f; }
+inline float pathIndex(bool water) { return water ? 1.333f : 1.5f; }
+
+// What glass or water mirrors at this slant and ratio of indices.
+inline float glassMirrors(float c, float eta) {
+    const float k = 1.f-eta*eta*(1.f-c*c);
     if (k<=0.f) return 1.f;
     const float t = sqrt(k), a = (eta*c-t)/(eta*c+t), b = (c-eta*t)/(c+eta*t);
     return .5f*(a*a+b*b);
@@ -166,13 +169,13 @@ WHOLE inline float3 reaches(float3 from, float3 dir, float far, CoreWorld world,
             else if (optics.x>0.f && optics.z>0.f) {
                 const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
                 const float c = saturate(abs(dot(s.normal,dir)));
-                share *= glassKeeps(s.albedo,optics.z,c,0.f)*(optics.x*(1.f-glassMirrors(c,false)));
+                share *= glassKeeps(s.albedo,optics.z,c,0.f)*(optics.x*(1.f-glassMirrors(c,1.f/pathIndex(pathWater(o)))));
             }
 #endif
             else return 0.f;
             if (max3(share.r,share.g,share.b)<1e-4f) return 0.f;
         }
-        r.min_distance = hit.distance+max(.00002f,hit.distance*1e-6f);
+        r.min_distance = pastHit(hit.distance);
         if (r.min_distance>=far) return share;
     }
     return 0.f;
@@ -185,7 +188,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
 #endif
                          ) {
     const CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
-    const float3 finish = coreFinish(o,s.corner.x), a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
+    const float3 finish = s.finish, a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
     const bool plain = finish.z>=0.f && o.finish.z>-1.f;
     Stop at;
     at.base = s.albedo; at.n = at.round = s.normal;
@@ -197,7 +200,8 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
     at.mirror = max(.04f,.2f*o.turn[0].w); at.thin = 0.f;
     at.flesh = false;
     if (o.finish.z==-20.f) at.rough = .8f;
-    if (o.finish.w>2.5f && o.turn[1].w<=0.f) at.rough = 0.f, at.metal = 0.f, at.mirror = waterF0;
+    at.water = pathWater(o);
+    if (at.water) at.rough = 0.f, at.metal = 0.f, at.mirror = waterF0;
     if (plain && finish.z>0.f && finish.z<1.f)
         at.base *= 1.f+finish.z*(.55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*2.5f))+.38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*18.f)));
     float3 glow = 0.f;
@@ -214,7 +218,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
 #endif
 #if ASHEN_MATTER
     const float3 soil = o.surface ? float3(o.surface[2*s.corner.x+1]) : float3(0.f);
-    if (o.finish.z>=32.f && soil.z>-32.f) {
+    if (o.finish.z>32.f && soil.z>-32.f) {
         const float3 scale = sqrt(o.place[0].xyz*o.place[0].xyz+o.place[1].xyz*o.place[1].xyz+o.place[2].xyz*o.place[2].xyz);
         const float2 uv = met.triangle_barycentric_coord;
         const float3 third = float3(1.f-uv.x-uv.y,uv);
@@ -374,7 +378,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         float3 p = w.xyz;
         Stop s;
         s.base = ink.rgb*ink.rgb; s.rough = ink.a; s.n = unfolded(way2.xy); s.face = unfolded(way2.zw); s.round = unfolded(last.xy); s.own = 0.f;
-        s.metal = share.x; s.clear = share.y; s.mirror = share.z; s.thin = share.w; s.wall = last.z; s.flesh = w.w==2.f;
+        s.metal = share.x; s.clear = share.y; s.mirror = share.z; s.thin = share.w; s.wall = last.z; s.flesh = w.w==2.f; s.water = w.w==.5f;
         Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x/2u+(pass.x&1u)*((pass.y+1u)/2u),0u};        // each half is even by itself
         float3 way = p-view.eyeAndPlane.xyz;
         float far = length(way);
@@ -407,7 +411,8 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 if (rested) wide = max(wide,.09f);
                 const bool sharp = wide<.003f;
                 const float3 h = sharp ? n : grain(n,v,wide,rolled(dice));
-                const float c = saturate(dot(v,h)), back = glassMirrors(c,inside);
+                const float index = pathIndex(s.water), eta = inside ? index : 1.f/index;
+                const float c = saturate(dot(v,h)), back = glassMirrors(c,eta);
                 if (inside) { const float3 lost = glassKeeps(s.base,0.f,c,into<0.f ? .006f : total-into); body *= lost; face *= lost; into = total; }
                 if (pick.y<back) {
                     lens = lens && sharp;
@@ -421,7 +426,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     l = way;
                 } else {
                     lens = false;
-                    l = refract(way,h,inside ? 1.5f : 1.f/1.5f);
+                    l = refract(way,h,eta);
                     if (dot(l,l)<.5f) l = reflect(way,h);
                     else into = inside ? -1.f : total;
                     turned = true;

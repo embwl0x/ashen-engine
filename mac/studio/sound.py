@@ -125,12 +125,15 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
         half = np.linalg.norm(spots-camera.eye,axis=1)*np.tan(np.radians(camera.fov)/2)
         near = np.clip(1.6/np.maximum(1e-9,half),.1,1)
         for side,level in zip(pan,near):
-            # Things that land together, such as copies, sound a little apart. The first stays on the mark.
+            # Simultaneous steps keep their time. Give the second foot a different weight.
+            step = any(c["kind"]=="footstep" for c in cues)
             when = round(t,3)
-            late = rng.uniform(.004,.05) if when in taken else 0
+            late = rng.uniform(.004,.05) if when in taken and not step else 0
+            if step and when in taken: level *= rng.uniform(.88,.98)
             taken.add(when)
-            if round(t+late,5)<seconds:
-                out += [Made(c,at=round(float(t+late),5),pan=round(float(side),3),
+            at = float(t) if step else round(float(t+late),5)
+            if at<seconds:
+                out += [Made(c,at=at,pan=round(float(side),3),
                              gain=round(float(c["gain"]*level),4)) for c in cues]
     return out
 

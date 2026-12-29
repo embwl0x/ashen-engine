@@ -164,7 +164,7 @@ def dressed(value,index,base,dyes,rng,seed):
     return w,w["height"]/1.69
 
 
-def performance(b,w,move,u,pace=None):
+def performance(b,w,move,u,pace=None,gesture=None):
     """Direct the measured joints. The body sets contact, balance and finger bends. `pace` has the seconds and metres of two steps."""
     a = 2*np.pi*u
     s,c = np.sin(a),np.cos(a)
@@ -172,18 +172,19 @@ def performance(b,w,move,u,pace=None):
     turn = dict(spine_03=[w.get("posture",0)+w.get("load",0)*.18+6*w.get("hurry",0),0,0],
                 head=[3*c-3*w.get("mood",0),0,(4 if walk else 12)*s])
     aim,grip,held = {},w.get("grip",{}).copy(),{}
+    action = gesture[0] if gesture else move
+    if gesture: s,c = np.sin(2*np.pi*gesture[1]),np.cos(2*np.pi*gesture[1])
     for side,d in SIDES:
         arm = "upperarm_"+side
         turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.55 for g in w["wear"]]))),0]
         if move=="sit":
             turn.update({k+"_"+side:[x,0,0] for k,x in zip(("thigh","calf","foot"),(-91,92,-1))})
             aim[side] = [(d*.43,-.27,-1),(-d*.12,-1,-.11),(0,-1,-.35),(0,0,1)]
-        if move in ("wave","cheer","point","talk","clap","dance"):
-            if move=="clap": aim[side] = [(d*.25,-.58,-1),(-d*.91,-1,.43),(-d*(.41+.32*c),-1,.74),(0,0,1)]
-            elif move=="talk" and d>0: aim[side] = [(.3,-.23,-1),(-.2+.24*c,-1,.18+.55*s),(-.35,-1,.3),(0,0,1)]
-            elif move=="point" and d<0: aim[side] = [(0,-1,0),(0,-1,.1),(0,-1,0),(0,0,1)]
-            elif move in ("cheer","dance") or move=="wave" and d<0:
-                aim[side] = [(d*.7,-.3,.25),(.41*s,-.22,1),(.54*c,-.09,1),(-d,0,0)]
+        if action=="clap": aim[side] = [(d*.25,-.58,-1),(-d*.91,-1,.43),(-d*(.41+.32*c),-1,.74),(0,0,1)]
+        elif action=="talk" and d>0: aim[side] = [(.3,-.23,-1),(-.2+.24*c,-1,.18+.55*s),(-.35,-1,.3),(0,0,1)]
+        elif action=="point" and d<0: aim[side] = [(0,-1,0),(0,-1,.1),(0,-1,0),(0,0,1)]
+        elif action in ("cheer","dance") or action=="wave" and d<0:
+            aim[side] = [(d*.7,-.3,.25),(.41*s,-.22,1),(.54*c,-.09,1),(-d,0,0)]
         for g in w["wear"]:
             if BONES.get(g.get("on"),g.get("on"))!="hand_"+side: continue
             curl = g.get("grip",0)
@@ -434,7 +435,7 @@ def route(actions,pace):
         for a,b,q in spans:
             if a<=start<b:
                 if q["move"]=="turn": rate += q.get("by",90)/max(.001,b-a)
-                if q["move"] in ("walk","run"): speed += stride/beat
+                if q["move"] in ("walk","run"): speed = stride/beat
         legs.append((start,at,yaw,speed,rate))
         at,yaw = advance(legs[-1],end)
     return actions,cuts[1:-1],legs
@@ -473,14 +474,19 @@ def acted(style,move,pace,seed,block=0):
         actions = path[0]
     frames,travel = [],[]
     for u in indices/(keys-bool(actions)):
-        act,phase = move,u
+        act,phase,gesture = move,u,None
         if actions:
             act = "idle"
             for q in actions:
                 start = q.get("from",0)
-                if q["move"]!="turn" and start<=u*period<q.get("to",period):
-                    act,phase = q["move"],(u*period-start)/beat
-        f = performance(b,w,act,phase,(beat if actions else period,stride))
+                if start<=u*period<q.get("to",period) and q["move"]!="turn":
+                    if q["move"] in ("walk","run"):
+                        act,phase = q["move"],(u*period-start)/beat
+                    else: gesture = q["move"],(u*period-start)/beat
+            if act=="idle" and gesture:
+                act,phase = gesture
+                gesture = None
+        f = performance(b,w,act,phase,(beat if actions else period,stride),gesture)
         if actions:
             at,yaw = along(path,u*period)
             travel.append(at)

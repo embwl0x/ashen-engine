@@ -211,7 +211,7 @@ inline float either(const Scene &c, const Tape &t, const Use &use, V p, float &g
 }
 
 // A material from 32 on brings its own colour, so where one ends the tint does not melt into what lies beside it.
-inline void tinge(float *look, const float *to, float u) { if ((look[5] >= 32) != (to[5] >= 32)) u = u > .5f; for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], to[k], u) : u > .5f ? to[k] : look[k]; }
+inline void tinge(float *look, const float *to, float u) { if (look[5] != to[5] && std::max(look[5], to[5]) >= 32) u = u > .5f; for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], to[k], u) : u > .5f ? to[k] : look[k]; }
 
 float field(const Scene &c, const Tape &t, int group, V p, float *look) {
     float d = 1e3f, plain[6]; bool tinted = false; if (look) memcpy(plain, look, sizeof plain);      // plain: the look without any stroke's own
@@ -252,7 +252,7 @@ float field(const Scene &c, const Tape &t, int group, V p, float *look) {
         default:
             if (look) for (float *w : {look, plain}) { float u = gain*s.amount*soft(.5f-v/s.width);
                 if (s.tint == 3 && std::max(s.look[5], w[5]) >= 32) { for (int k = 0; k < 3; ++k) w[k] = mixf(w[k], s.look[k], clamp1(u)); continue; }      // a colour alone lies on any material and leaves it what it is
-                if (s.look[5] >= 32 || (w[5] >= 32 && s.look[5] != w[5])) u = u > .5f; for (int k = 0; k < 6; ++k) w[k] = k < 5 ? mixf(w[k], s.look[k], u) : u > .5f && (s.look[5] <= 0 || s.look[5] >= 32) ? s.look[k] : w[k]; }
+                if (s.look[5] >= 32 || (w[5] >= 32 && s.look[5] != w[5])) u = u > .5f; for (int k = 0; k < 6; ++k) w[k] = k < 5 ? mixf(w[k], s.look[k], u) : u > .5f && (s.look[5] <= 0 || s.look[5] >= 32 || w[5] >= 32) ? s.look[k] : w[k]; }
         }
     }
     return d;

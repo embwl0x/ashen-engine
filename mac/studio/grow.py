@@ -1133,10 +1133,55 @@ def planted_on(group,turn,at,inverse,eyes):
     group.nearest = distance(p+place[:,:,2]*group.mesh.rule[2].get("height",3)*.5,eyes)
 
 
+def tyre_tracks(car,now,cache,shot,sample,out):
+    """Keep complete intervals. Only the last one ends at the car seen through this shutter."""
+    from .flatten import motion_ids
+    key = car.rider
+    slot = "tyres",key
+    if slot not in cache:
+        times = None
+        if shot:
+            keys = [t for track in shot.near(key).values() for t,_ in track]
+            times = np.union1d(np.arange(0,shot.data["duration"],.125),keys)
+        cache[slot] = times,[],[]
+    times,history,tracks = cache[slot]
+    n = int(times.searchsorted(now)) if times is not None else int(np.ceil(now*8))
+    if n<=0: return tracks,0
+
+    def join(before,here,out):
+        if before is None or here is None: return
+        a,i = before
+        b,j = here
+        if i is not j:
+            if i is None or j is None or i.dtype.names!=j.dtype.names: return
+            if not np.array_equal(i,j):
+                _,left,right = np.intersect1d(i,j,assume_unique=True,return_indices=True)
+                a,b = a[left],b[right]
+        for p,q in zip(a,b):
+            axis = np.subtract(q,p)
+            if end:=np.linalg.norm(axis): out.append((p,norm(axis),end))
+
+    while len(history)<n:
+        t = times[len(history)] if times is not None else len(history)*.125
+        frames = sample(t)
+        own = frames.origin(key) if shot or key in frames.roots else None
+        here = (own.T,motion_ids(own)) if own is not None else None
+        if history: join(history[-1][0],here,tracks)
+        history.append((here,len(tracks)))
+    last,count = history[n-1]
+    join(last,(car.records[:,3:12:4],motion_ids(car)),out)
+    return tracks,count
+
+
 def traces(scene,names,objects,cache,shot,sample):
     """The route up to this shutter. A footprint stays where the foot landed."""
-    marks,tracks = [],[]
+    marks,finished,tracks = [],[],[]
     for name,o in zip(names,objects):
+        if walked:=getattr(o.mesh,"walked",None):
+            from .body import timed_steps
+            steps = [(t,p) for t,_,_,p in timed_steps(*walked)]
+            if sample and name in scene.riding: marks.extend(p for t,q in steps for p in sample(t).origin(name).point(q))
+            else: marks.extend(o.position+o.transform@p for _,p in steps)
         prints = getattr(o.mesh,"prints",())
         if prints and sample and name in scene.riding:
             history = cache.setdefault(("foot",name),{})
@@ -1145,34 +1190,54 @@ def traces(scene,names,objects,cache,shot,sample):
                 marks.extend(history[t].point(p))
         else: marks.extend(prints)
 
-    def trail(path,left):
-        for a,b in zip(path,path[1:]):
-            if left<=0: break
-            axis = np.subtract(b,a)
-            end = min(left,np.linalg.norm(axis))
-            if end: tracks.append((a,norm(axis),end))
-            left -= end
-
-    for car,path in getattr(scene,"drivers",()):
-        if sample and (key:=getattr(car,"rider",None)):
+    for i,(car,path) in enumerate(getattr(scene,"drivers",())):
+        if sample and getattr(car,"rider",None):
             # A stationary car in a moving group leaves a trail too.
-            now = scene.surface_time
-            times = set(np.arange(0,now,.125))
-            if shot: times.update(t for keys in shot.near(key).values() for t,_ in keys if t<now)
-            history = cache.setdefault(("tyres",key),{})
-            last = None
-            for t in sorted(times):
-                if t not in history:
-                    frames = sample(t)
-                    history[t] = frames.origin(key).T if shot or key in frames.roots else None
-                here = history[t]
-                if last is not None and here is not None:
-                    for a,b in zip(last,here): trail((a,b),np.inf)
-                last = here
-            if last is not None:
-                for a,b in zip(last,car.records[:,3:12:4]): trail((a,b),np.inf)
-        else: trail(path,car.records[0,33])
-    return marks,tracks
+            route,count = tyre_tracks(car,scene.surface_time,cache,shot,sample,tracks)
+        else:
+            left = car.records[0,33]
+            if left<=0 or len(path)<2: continue
+            slot = "trail",i
+            if slot not in cache or cache[slot][0] is not path:
+                route = []
+                for a,b in zip(path,path[1:]):
+                    axis = np.subtract(b,a)
+                    if end:=np.linalg.norm(axis): route.append((a,norm(axis),end))
+                cache[slot] = path,route
+            _,route = cache[slot]
+            count = 0
+            for a,axis,end in route:
+                if left<end:
+                    if left>0: tracks.append((a,axis,left))
+                    break
+                count += 1
+                left -= end
+        if count: finished.append((route,count))
+    return marks,finished,tracks
+
+
+def tyre_distance(p,track):
+    a,axis,end = track
+    q = p-a
+    q -= np.clip(q@axis,0,end)[:,None]*axis
+    side = .79*np.cross(axis,[0,0,1])
+    return np.minimum(np.linalg.norm(q+side,axis=1),np.linalg.norm(q-side,axis=1))
+
+
+def trampled(p,route,count,cache,slot):
+    """Keep the nearest tyre per tuft. To go back, undo only the distances a segment shortened."""
+    if slot not in cache or cache[slot][0] is not route or not np.array_equal(cache[slot][1],p):
+        cache[slot] = route,p.copy(),np.full(len(p),.27),[]
+    _,_,near,undo = cache[slot]
+    while len(undo)>count:
+        rows,old = undo.pop()
+        near[rows] = old
+    for track in route[len(undo):count]:
+        d = tyre_distance(p,track)
+        rows = np.flatnonzero(d<near)
+        undo.append((rows,near[rows]))
+        near[rows] = d[rows]
+    return near
 
 
 def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=None, sample=None):
@@ -1411,18 +1476,17 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 many.part = "layer"+part
             scene.objects[i] = many
     scene.objects.extend(extras)
-    marks,tracks = traces(scene,labeled,objects,cache,shot,sample)
-    if marks or tracks:
+    marks,finished,tracks = traces(scene,labeled,objects,cache,shot,sample)
+    if marks or finished or tracks:
         from scipy.spatial import cKDTree
         feet = cKDTree(marks) if marks else None
         for j,o in enumerate(scene.objects):
             if not hasattr(o,"records") or not hasattr(o.mesh,"rule") or not o.mesh.rule[2].get("fill"): continue
             p = o.records[:,3:12:4]
             d = feet.query(p,distance_upper_bound=.27)[0] if feet else np.full(o.count,np.inf)
-            for a,axis,end in tracks:
-                q = p-a
-                q -= np.clip(q@axis,0,end)[:,None]*axis
-                for side in (-.79,.79): d = np.minimum(d,np.linalg.norm(q-side*np.cross(axis,[0,0,1]),axis=1))
+            for i,(route,count) in enumerate(finished):
+                d = np.minimum(d,trampled(p,route,count,cache,("ruts",j,i)))
+            for track in tracks: d = np.minimum(d,tyre_distance(p,track))
             if not (d<.27).any(): continue
             part = scene.objects[j] = copy(o)
             part.records,part.view = o.records.copy(),{}

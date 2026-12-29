@@ -124,19 +124,57 @@ def _dyed(out, code, some):
     return out
 
 
+class Finishes:
+    """The recipes in one surface and the points shared by the two sides of their cuts."""
+    seam = None
+
+    @staticmethod
+    def kind(code): return np.where(code >= 32, code, 0)
+
+    def __init__(self, surface):
+        from .matter import recipes, reflected
+        code = surface[:, 5]
+        self.split = bool(np.any(code != code[0]))
+        self.rows, self.mirrors = {}, 0
+        for k in np.unique(self.kind(code)) if self.split else (code[0],):
+            use = slice(None) if not self.split else code == k if k else code < 32
+            rough, metal = surface[use, 3], surface[use, 4]
+            if k:
+                _, r, m = self.rows[k] = _mean_finish(recipes[int(k)-32][0])
+            else: r, m = .55, 0.
+            least = rough.min() if m > .3 else rough.min(where=metal > .3, initial=np.inf)
+            self.mirrors |= reflected(least+r-.55)
+
+    def inked(self, surface):
+        out = np.array(surface, "f4")
+        for k, (tint, rough, metal) in self.rows.items():
+            use = surface[:, 5] == k if self.split else slice(None)
+            out[use, :3] *= tint
+            out[use, 3] = np.clip(out[use, 3]+rough-.55, .05, 1)
+            out[use, 4] = np.maximum(out[use, 4], metal)
+            out[use, 5] = 0
+        return out
+
+    def joined(self, count):
+        """One geometric point for each set of copies, in the original order."""
+        first = count-len(self.seam)
+        same, back = np.unique(self.seam, return_inverse=True)
+        return np.r_[np.arange(first), same], np.r_[np.arange(first), first+back]
+
+
+def finishes(mesh):
+    return getattr(getattr(mesh, "rest", mesh), "mixed", False)
+
+
 def inked(mesh):
     """Colours and finish of a mesh. What parts and strokes of a sculpture are made of is there in its mean colour."""
-    if not getattr(getattr(mesh, "rest", mesh), "mixed", False):
-        return mesh.surface
-    return inks(mesh.surface)
+    mixed = finishes(mesh)
+    return mixed.inked(mesh.surface) if mixed else mesh.surface
 
 
 def inks(surface):
-    """The same for the rows of its points alone."""
-    out = np.array(surface, "f4")
-    code = out[:, 5].copy()
-    out[code >= 32, 5] = 0
-    return _dyed(out, code, code >= 32)
+    """The same for rows away from their mesh."""
+    return Finishes(surface).inked(surface) if len(surface) and surface[:, 5].max() >= 32 else surface
 
 
 def plain_finish(mat):
@@ -217,6 +255,13 @@ def motion_ids(item):
     ids = getattr(item, "ids", None)
     born = getattr(item, "born", None)
     if born is None: return ids
+    if born.ndim == 2:
+        # Keep the full sequence of births. A sum or hash can join two different lives.
+        fields = ["born", *(f"born{i}" for i in range(1, born.shape[1]))]
+        keys = np.empty(len(ids), [("copy", ids.dtype), *((k, float) for k in fields)])
+        keys["copy"] = ids
+        for k, values in zip(fields, born.T): keys[k] = values
+        return keys
     keys = np.empty(len(ids), [("copy", ids.dtype), ("born", float)])
     keys["copy"], keys["born"] = ids, born
     return keys
@@ -357,6 +402,9 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     width = own+4*data+4*matter+3*local
     if not optics:
         scene = visible_ranges(scene)
+    else:
+        from .head import held_open, moving_mouth
+        from .sculpt import Figure
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
@@ -397,6 +445,14 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             count = stop-i
         end = start + size*(stop-i)
         chunk = vertices[start:end]
+        if optics and isinstance(mesh, Figure) and not hasattr(mesh, "rule") and not hasattr(mesh, "damp"):
+            inside = moving_mouth(mesh.surface)
+            if inside.any():
+                # Both corner packers lose the indices of the lips. Keep the shared finish for later poses.
+                item = copy(item)
+                item.mesh = mesh = copy(mesh)
+                mesh.surface = mesh.surface.copy()
+                held_open(mesh.surface, mesh.positions, inside, .00001)
         if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics, data)):
             start = end
             continue

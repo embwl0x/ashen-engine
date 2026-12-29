@@ -20,7 +20,7 @@ from encode import stream
 from .audio import soundtrack
 from .crew import flow
 from .once import film as sharing, went
-from . import lean, sound
+from . import sound
 from .direct import Script
 from .flatten import material_row, motion_ids, same_particles
 from .lens import moments, walk
@@ -38,6 +38,7 @@ TAKES = ROOT / "takes"
 SIZES = {"draft": (640, 360), "hd": (1280, 720), "full": (1920, 1080), "4k": (3840, 2160)}
 EXACT = r"([1-9]\d{1,3})x([1-9]\d{1,3})"
 SIZE = {"type": "string", "pattern": "^("+"|".join(SIZES)+"|"+EXACT+")$", "description": ", ".join(SIZES)+", or exact pixels such as 1080x1350"}
+DEFAULT_SIZE = {"render":"full", "preview":"hd", "board":"draft"}
 
 
 def movie_suffix(codec):
@@ -443,6 +444,7 @@ class Drawing(Reader):
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
+        if getattr(scene, "still", False): return scene, camera
         self.heard[time] = getattr(scene, "titles", ())
         if self.action=="render":
             for name,obj in zip(shot.meshes,scene.objects):
@@ -464,6 +466,7 @@ class Drawing(Reader):
 
     def seen(self, scene, camera):
         """Figures as the camera looks at them, and sculptures as finely as the picture can show them."""
+        from . import lean
         scene = lean.toward(scene, camera)
         if getattr(scene,"daylight",0):
             scene = copy(scene)
@@ -547,12 +550,17 @@ class Drawing(Reader):
         self.shot.sites.pop("lenses",None)
         # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
         ready = first==t and not self.shot.has_faces
-        here = self.pose_at(first) if ready else self.shot.frame(first,still=True)
-        self.next_pose = (lo,first,here) if ready else None
+        if ready and isinstance(self.shot, Script):
+            # This first reading can serve as the pose unless it discovers a face.
+            self.shot.sites["discover"] = True
+            try: here = self.pose_at(first)
+            finally: self.shot.sites.pop("discover")
+        else: here = self.pose_at(first) if ready else self.shot.frame(first,still=True)
+        self.next_pose = (lo,first,here) if ready and not self.shot.has_faces else None
         self.paths[lo],self.lenses[lo] = [],{}
         if self.memory or self.shot.has_faces or self.shot.sites.get("lenses"):
-            times = moments(self.shot,lo,hi,self.keys)
-            cameras,self.lenses[lo] = walk(self.shot,times)
+            times = moments(self.shot,lo,hi,self.keys,t)
+            cameras,self.lenses[lo] = walk(self.shot,times,first,here)
             if self.memory:
                 path = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
                 path = [p for i,p in enumerate(path) if not i or p!=path[i-1]]           # a camera that rests is in one place
@@ -839,7 +847,7 @@ def render(shot, action, args, revision, **options):
 
 def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
     start = perf_counter()
-    size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
+    size = args.get("size", DEFAULT_SIZE[action])
     w, h = dimensions(shot.data, size)
     fps, duration = args.get("fps", 60), shot.data["duration"]
     count = max(1, round(duration*fps))

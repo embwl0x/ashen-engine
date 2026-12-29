@@ -50,7 +50,7 @@ def pieces(p, f, many):
     return out
 
 
-def thin(p, f, want, weight=None, even=2e-3):
+def thin(p, f, want, weight=None, even=2e-3, held=None):
     """Triangles of the points that matter most, at most about `want` of them. No point moves, so whatever a point
     holds stays true. `weight` is how much each point matters."""
     p = np.asarray(p, float); f = np.asarray(f, np.int64).reshape(-1, 3); f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]; N = len(p); Q = share = None
@@ -60,11 +60,12 @@ def thin(p, f, want, weight=None, even=2e-3):
         own = pieces(p, f, many)
         def cut(k): g = f[own == k]; on = np.zeros(N, bool); on[g] = True; who = np.flatnonzero(on); new = np.empty(N, np.int64); new[who] = np.arange(len(who)); return who, new[g]
         cuts = together(cut, range(many)); whose = [who for who, _ in cuts]; seen = np.bincount(np.concatenate(whose), minlength=N)
+        if held is not None: seen[held] = 2
         jobs = together(lambda q: (p[q[0]], q[1], 3*want*len(q[1])//len(f), weight[q[0]], even, seen[q[0]] > 1), cuts)
         Q = np.zeros((N, 10)); full = np.concatenate(together(lambda i: np.linalg.norm(facing(p, f[i]), axis=1), batches(len(f), 200000))); share = (full*weight[f].mean(1)).sum()/N; f = []
         for who, (g, q) in zip(whose, each(piece, jobs)): f.append(who[g]); Q[who] += q
         f = np.concatenate(f)
-    return thinned(p, f, want, weight, even, np.zeros(N, bool), Q, share)[0]
+    return thinned(p, f, want, weight, even, np.zeros(N, bool) if held is None else held, Q, share)[0]
 
 
 def piece(job): return thinned(*job)

@@ -519,6 +519,9 @@ vec3 coreGloss(vec3 n, vec3 v, vec3 l, float wide, vec3 face) {
     return (face + (1.0 - face) * pow(1.0 - saturate(dot(v, h)), 5.0)) * (wide / max(1e-9, d * d) * seen * nl);
 }
 
+const float waterF0 = .0204;
+// CORE_ORAL
+
 // ASHEN_COMMON
 
 //// caster.vert
@@ -979,7 +982,7 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     uvec2 whole = uvec2(max(finish.xy, 0.0) * .25);
     vec2 place = finish.xy - 4.0 * vec2(whole);
     float tone = -finish.z - 9.0, wet = smoothstep(.14, .31, tone), sun = saturate(-tone * 2.4), beard = smoothstep(0.0, .11, tone) * (1.0 - smoothstep(.11, .17, tone));
-    float open = (place.x < 1.95 ? place.x : .35) * (.49 + 2.35 * sun), lined = place.y + .29 * sun + .48 * wet, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
+    float open = (place.x < 1.95 && whole.x < 4096u ? place.x : .35) * (.49 + 2.35 * sun), lined = place.y + .29 * sun + .48 * wet, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
     // millimetres on the body at rest, and nobody has the marks of another
     vec3 home = vStill * 1000.0, own = vec3(dot(home, vec3(.36, .48, -.8)), dot(home, vec3(-.8, .6, 0.0)), dot(home, vec3(.48, .64, .6))) + float(whole.y >> 4u) * vec3(37.7, 91.3, 53.9);
     float foot = max(length(dFdx(home)), length(dFdy(home))) / min(2.0, sqrt(max(1.0, view.shutter.w)));
@@ -1543,7 +1546,7 @@ void main() {
     // Still water, or the wet street beside it that the mirrored picture belongs to.
     vLies = normal.z > .9 && min(abs(point.z - view.eyeAndPlane.w), abs(point.z - view.adaptation.y)) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
-    if (natRow(0).x > 0.0 && emission < -2.5) {
+    if (natRow(0).x > 0.0 && vHolds == 3.0) {
         float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
         float fF, fC, fD;
         at = natWaterDisplace(at, view.zenithAndTime.w, vFoot, facing, fF, fC, fD);
@@ -1981,6 +1984,8 @@ void main() {
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
     bool figure = ASHEN_LIFE > 0 || (ASHEN_CITY == 0 && ASHEN_GROW == 0 && vFinish.z < 0.0);
+    bool mouth = figure && (oralFinish(vFinish, 9.0) || oralFinish(vFinish, 2.0));
+    float crown = (-vFinish.z - (vFinish.z < -9.0 ? 9.41 : 2.41)) / .07;
     vec4 lightClip = vLightClip;
     if (figure) {
         // An offset along the sculpted normal reduces self-shadow speckle on
@@ -2000,8 +2005,10 @@ void main() {
 #endif
     float lit = coreVisibility(lightClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
 #if defined(ASHEN_LIFELIKE) && (ASHEN_LIFE == 1 || ASHEN_LIFE == 3)
-    lookToSun(lightClip, normalize(vNormal), vAlbedo);
-    lit = dot(sunHere, vec3(1.0 / 3.0));
+    if (!mouth) {
+        lookToSun(lightClip, normalize(vNormal), vAlbedo);
+        lit = dot(sunHere, vec3(1.0 / 3.0));
+    }
 #else
     if (figure && view.viewportAndFlags.z > 0.0) {
         // Smooth the contact transition over the cheek and under the eyebrows.
@@ -2329,8 +2336,14 @@ void main() {
         sheen *= crease;
 #endif
     }
+    if (mouth) {
+        base = oralColor(base, crown, vFinish.y);
+        direct = lit * emitter.energy * oralLight(base, crown, vFinish.y, n, v, light, spread);
+        ambient = (ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
+        sheen = vec3(0.0);
+    }
 #if ASHEN_LIFE
-    if (!unlit) {
+    else if (!unlit) {
 #ifdef ASHEN_LIFELIKE
         ambient = ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : fromAround(n);
 #if ASHEN_LIFE != 2
@@ -2343,7 +2356,7 @@ void main() {
         sheen = vec3(0.0);
     }
 #else
-    if (figure) {
+    else if (figure) {
         direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal);
         ambient = view.sunlightAndAmbient.w * sky * base * crease;
         sheen = vec3(0.0);
@@ -2382,7 +2395,7 @@ void main() {
     // single picture has no other samples to lean on and tests every lamp.
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
     vec3 seen_ = reflect(-v, facing);
-    for (int k = 0; k < (unlit || ASHEN_LIFE > 0 ? 0 : max(draws, looks)); ++k) {
+    for (int k = 0; k < (unlit || (ASHEN_LIFE > 0 && !mouth) ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.
         float at = view.room.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
         float dice = coreShuffle(fragIn.position.xy + vec2(31.0, 17.0), at);
@@ -2397,18 +2410,22 @@ void main() {
             vec3 d = lampPoint(lamp, vCameraPoint, two.x, two.y, far2) - vCameraPoint;
             float d2 = dot(d, d), facingLamp = smoke ? 1.0 : dot(n, d) * inversesqrt(d2);
             vec3 e = lampLight(lamp, d * inversesqrt(d2), far2);
-            if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
-            float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
-            float lobe = smoke ? 0.0 : pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
-            // A tube leaves one clean streak, however few of its points are tried.
-            float gain;
-            vec3 g = lampGlint(lamp, vCameraPoint, seen_, wide, gain), way = normalize(g);
-            vec3 glint = share_ > 0.0 ? lampLight(lamp, way, dot(g, g)) * gain * coreGloss(n, v, way, wide, face) : vec3(0.0);
+            if (mouth) {
+                e *= oralLight(base, crown, vFinish.y, n, v, normalize(d), spread) / float(max(draws, looks));
+            } else {
+                if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
+                float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
+                float lobe = smoke ? 0.0 : pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
+                // A tube leaves one clean streak, however few of its points are tried.
+                float gain;
+                vec3 g = lampGlint(lamp, vCameraPoint, seen_, wide, gain), way = normalize(g);
+                vec3 glint = share_ > 0.0 ? lampLight(lamp, way, dot(g, g)) * gain * coreGloss(n, v, way, wide, face) : vec3(0.0);
 #if ASHEN_PAINT
-            e = (e * facingLamp * lampDiffuse * (1.0 - metalness) + glint) / float(max(draws, looks));
+                e = (e * facingLamp * lampDiffuse * (1.0 - metalness) + glint) / float(max(draws, looks));
 #else
-            e = mix(e * facingLamp * (lampDiffuse + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
+                e = mix(e * facingLamp * (lampDiffuse + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
 #endif
+            }
             if (draws > 0) {
                 float share = dot(e, vec3(.3, .5, .2));
                 total += share;
@@ -2478,6 +2495,7 @@ void main() {
         // OpenGL targets are bottom-up, so the vertical ripple has the opposite
         // sign to Metal's top-down version. Both move the image the same way.
         vec2 ripple = vec2(.0018 * (w1 + w2 * .44), .0052 * (w1 + w2 * .62)) / (1.0 + .025 * length(eyeVector));
+        if (vHolds > 3.5) ripple = vec2(0.0);
         // Splashes and rings that the mesh itself has bend what is seen in it.
 #if ASHEN_NATURE
         if (natOcean) ripple = vec2(0.0);

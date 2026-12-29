@@ -32,7 +32,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, LIMIT, flatten, mirror, visible_ranges
+from studio.flatten import BATCH, LIMIT, finishes, flatten, mirror, visible_ranges
 from studio.matter import mirrors
 from .scene import Camera, Scene, unit, vector, view_matrix
 
@@ -104,7 +104,7 @@ def sections(source, kind=()):
     if "// CORE_DAYLIGHT" in parts["fragment"]:
         from studio.direct import metal_to_glsl
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
-        for section, name in (("fragment","DAYLIGHT"),("fragment","SEEN"),("sky.frag","SKY")):
+        for section, name in (("fragment","DAYLIGHT"),("fragment","SEEN"),("fragment","ORAL"),("sky.frag","SKY")):
             sky = core.split("// BEGIN "+name)[1].split("// END "+name)[0]
             sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
             sky = sky.replace("view.room.w","view.daylight.x").replace("bool mirrored = false","bool mirrored")
@@ -1407,7 +1407,7 @@ class Renderer:
         palette = {}
         paint_keys = caster_paint = None
         glass = clear > 0
-        mirroring = np.repeat([getattr(item.material, "matter", 0) > 0 and mirrors(item.material) > 0 for item, _ in items], counts).astype(bool)
+        mirroring = np.repeat([mirrors(item.material, finishes(item.mesh)) > 0 for item, _ in items], counts).astype(bool)
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | mirroring | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
             owner = np.repeat(np.arange(len(items)), counts)

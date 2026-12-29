@@ -322,9 +322,9 @@ for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
 SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
-MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "blink", "wink", "glance", "hop", "dance", "sway", "skate", "flap", "fly")
-MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above. For glance: degrees the eyes go to its left, below nought to its right."},
-    "bpm":{**number(20,300),"description":"For dance, sway, nod, hop, cheer and skate: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."},
+MOVES = ("idle", "walk", "run", "turn", "wave", "small_wave", "cheer", "point", "beckon", "clap", "shrug", "talk", "bow", "look", "nod", "sit", "rise", "blink", "wink", "glance", "hop", "dance", "groove", "two_step", "salsa", "charleston", "bounce", "sway", "skate", "flap", "fly")
+MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"units":"degrees","description":"For turn: degrees, counterclockwise from above. For glance: degrees the eyes go to its left, below nought to its right."},
+    "bpm":{**number(20,300),"description":"For dances, nod, hop, cheer, clap and skate: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."},
     "speed":{**number(0,12),"description":"For skate: metres a second. 0 stays on the spot."}, "arms":{**choice("with","against"),"description":"For skate: whether each arm swings with the leg on its side or against it. Default with."}}, "move")]}
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
@@ -394,7 +394,7 @@ ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or 
                     record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
 DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"number","exclusiveMinimum":0},route=series(ROUTE_STEP,1),
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
-                   approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
+                   approach={"type":"number"},by={"type":"number","units":"s"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
 DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DEED)
 PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},

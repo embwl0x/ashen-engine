@@ -76,7 +76,10 @@ void check(id object, const char *what, NSError *error = nil) {
 // floats, its record, and the renderer fills in the mesh addresses.
 struct Object {
     float place[12], turn[12], albedo[4], finish[4], data[4];
-    uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear, marks;
+    uint64_t points, normals, surface;
+    MTLResourceID palette;
+    uint64_t corners, later, wrap, paint, wear, marks;
+    bool smoke() const { return wrapped == UINT32_MAX; }
     uint32_t glows; float upto;
     uint32_t name, wrapped; float moment, emission; uint32_t triangles; float breeze;
 };
@@ -135,7 +138,7 @@ struct Mesh {
     Buffer join;              // at rest: how its arms go over into its trunk. CoreJoin in Core.metal, the grids and what every vertex is of
     NSUInteger tagOffset = 0;
     NSUInteger boneOffset = 0, toneOffset = 0;
-    bool hair = false;
+    bool hair = false, ground = false; // ground: what the hair hangs over comes after its pose
     bool fresh = false;       // still to be bent
     // A model from a file has bones of another kind, and shapes that move some of its points.
     Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
@@ -440,7 +443,7 @@ struct CoreRenderer {
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (o.marks ? struck : tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous | smoky : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
+             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke() ? porous | smoky : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -13.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
@@ -1256,7 +1259,7 @@ struct CoreRenderer {
         if (!skinned) skinned = kernel(@"coreSkin"), shaped = kernel(@"coreShape");
     }
 
-    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false) {
+    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false, const float *ground = nullptr, NSUInteger wide = 0) {
         if (hair && rest->detail != 6) throw std::runtime_error("A strand needs its surface");
         if (hair && !combed) combed = kernel(@"coreHair");
         if (!hair && !rest->skin && !rest->looks) throw std::runtime_error("This mesh has no bones");
@@ -1274,7 +1277,9 @@ struct CoreRenderer {
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->hair = hair;
         const NSUInteger bytes = hair ? 24*sizeof(float) : count*48;
-        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16));
+        mesh->ground = wide > 0;
+        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16) + wide*sizeof(float));
+        if (wide) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes, ground, wide*sizeof(float));
         if (bytes) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, bytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -1317,6 +1322,10 @@ struct CoreRenderer {
                 [e setBuffer:m->memory.data offset:0 atIndex:4];
                 [e setBuffer:m->memory.data offset:block atIndex:5];
                 if (!m->hair) [e setBytes:&m->rest->ways length:sizeof(unsigned) atIndex:6];
+                else {
+                    [e setBuffer:m->memory.data offset:m->boneOffset + (m->ground ? 24*sizeof(float) : 0) atIndex:6];
+                    [e setBytes:&m->ground length:sizeof(bool) atIndex:7];
+                }
                 [e dispatchThreads:MTLSizeMake(m->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(pipeline.maxTotalThreadsPerThreadgroup, 1, 1)];
             }
             m->fresh = false;
@@ -1679,7 +1688,7 @@ struct CoreRenderer {
             const float emission = pictures ? o.emission : o.turn[7];
             if (pictures && o.finish[3]<0) continue;    // drawn bulb, already in the lamp tree
             if (pictures && emission>0) next[i].finish[3] = 0;
-            if (!(emission > 0) || casts[i] & Untraced || o.smoke || (o.paint && !pictures)) continue;
+            if (!(emission > 0) || casts[i] & Untraced || o.smoke() || (o.paint && !pictures)) continue;
             const double size = std::cbrt(std::abs(p[0]*(p[5]*p[10]-p[6]*p[9]) - p[1]*(p[4]*p[10]-p[6]*p[8]) + p[2]*(p[4]*p[9]-p[5]*p[8])));
             const double gives = emission*(.3*o.albedo[0]+.5*o.albedo[1]+.2*o.albedo[2])*order[i]->surface()*size*size;
             if (gives > 0) found.push_back({uint32_t(i), gives}), all += gives;
@@ -1754,12 +1763,12 @@ struct CoreRenderer {
                 o.normals = base + block;
                 const uint64_t shared = m.shared().memory.data.gpuAddress;
                 o.surface = m.detail >= 6 ? shared + 2*block : 0;
-                o.smoke = m.detail == 1 ? shared + 2*block : 0;
+                o.palette = o.finish[2] == 32.f && o.surface ? curves.gpuResourceID : MTLResourceID{};
                 o.corners = m.corners ? shared + m.cornerOffset : 0;
                 o.later = 0;
                 // A stone figure uses its points at rest, even when the living one carries iris indices.
-                o.wrapped = m.detail == 9 && o.finish[2] < 32.f ? uint32_t(m.count) : 0;
-                o.wrap = m.detail == 3 ? shared + 2*block : o.wrapped ? shared + 4*block : o.surface ? shared : 0;
+                o.wrapped = m.detail == 1 ? UINT32_MAX : m.detail == 9 && o.finish[2] < 32.f ? uint32_t(m.count) : 0;
+                o.wrap = m.detail == 1 || m.detail == 3 ? shared + 2*block : o.wrapped ? shared + 4*block : o.surface ? shared : 0;
                 if (m.hair) o.wrapped = 1; // combed ribbons, with their original points at wrap
                 o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
                 o.wear = m.wear ? m.wear.gpuAddress : 0;
@@ -1817,11 +1826,13 @@ struct CoreRenderer {
             // Traffic without daylight lays additive headlight pools on the road.
             const bool seen = !(casts[i] & Unseen) && !(flags & Paths && shines && pose[i].finish[2]==-20.f);
             if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
-            if (seen && !shines && (glass || (daylight && pose[i].smoke)) && casts[i] & Untraced) extend(passing, i, drawn.back().kind & ~smoky);
+            if (seen && !shines && (glass || (daylight && pose[i].smoke())) && casts[i] & Untraced) extend(passing, i, drawn.back().kind & ~smoky);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
             if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
+        bool palette = false;
         for (NSUInteger i = 0; i < total; ++i) {
+            if (!palette && pose[i].finish[2] == 32.f && curves) { paintMemory.push_back(curves); palette = true; }
             for (Mesh *m = i < count ? order[i] : closingOrder[i-count]; m; m = m->rest) {
                 if (m->seen == serial) continue;
                 m->seen = serial;
@@ -2012,7 +2023,7 @@ struct CoreRenderer {
                 if (bulb>=1 && bulb<=lamps+glows) bulbs[size_t(bulb)-1].to.w = bulb;
                 continue;
             }
-            if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
+            if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke()) continue;
             const simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
             auto turned = [&](simd_float3 v) { simd_float3 q; for (int k=0;k<3;++k) q[k] = o.place[4*k]*v.x+o.place[4*k+1]*v.y+o.place[4*k+2]*v.z; return q; };
             for (const Glow &one : order[i]->glows()) {
@@ -2928,14 +2939,14 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
     }
 }
 
-extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, char *error, size_t length) {
+extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, const float *ground, size_t wide, char *error, size_t length) {
     if (!pose) {
         static_cast<Mesh *>(rest)->hair = true;
         return rest;
     }
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true);
+            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true, ground, wide);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

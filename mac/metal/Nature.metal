@@ -506,7 +506,7 @@ WHOLE inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, 
 #else
     bool solid = o.finish.z>=0.f;
 #endif
-    bool eligible = solid && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
+    bool eligible = solid && o.wrapped!=~0u && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
     if (eligible && view.climate.w>.01f) {
         float lift = natSnowLift(at, normal, view);
 #if ASHEN_GROW
@@ -1279,12 +1279,12 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                 seg1 = min(seg1,pT1[m]);
                 plume = true;
             }
-            // Round the cumulative share so a short stretch of fog can cost zero steps.
+            // Keep the shared budget, but never skip a whole interval between plumes.
             int through = fog ? int(float(budget)*(seg1-start)/(end-start)+.5f) : 0;
-            int steps = through-used;
+            int steps = max(1,through-used);
             used = through;
             float span = seg1-seg0;
-            if (span<=1e-4f) continue;
+            if (!fog && span<=1e-4f) continue;
             if (plume) {
                 float screenPx = (maxH*camFy)/max(.5f*(seg0+seg1), 1.f);
                 float sizeK = smoothstep(28.f, 520.f, screenPx);
@@ -1293,7 +1293,6 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                 float targetDt = max(.06f, mix(.34f, .15f, sizeK)*max(minR, .22f));
                 steps = max(steps, clamp(int(ceil(span/targetDt)), minSteps, maxSteps));
             }
-            if (steps==0) continue;
             float dt = span/float(steps);
 
             // Hoist slowly varying ambient sky and directional emitter once per segment instead of per step.
@@ -1320,10 +1319,21 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
 
             for (int s=0; s<steps && trans>cutoff; ++s) {
                 float cur = seg0+(float(s)+jitter)*dt;
-                float3 p = eye+way*cur;
+                float3 point = eye+way*cur;
                 float sigTot = 0.f; float3 light = float3(0.f);
                 for (int m=grpStart; m<grpEnd; ++m) {
-                    if (!singleVol && (cur<pT0[m] || cur>=pT1[m])) continue;
+                    float3 p = point;
+                    float width = dt, weight = 1.f;
+                    if (!singleVol && fog) {
+                        // Sample even a bank wholly inside one step, over just the part it fills.
+                        float lo = seg0+float(s)*dt, hi = s+1==steps ? seg1 : seg0+float(s+1)*dt;
+                        if (pT0[m]>=hi || pT1[m]<=lo) continue;
+                        if (pT0[m]>lo || pT1[m]<hi) {
+                            lo = max(lo,pT0[m]); hi = min(hi,pT1[m]);
+                            p = eye+way*(.5f*(lo+hi));
+                            width = hi-lo; weight = width/dt;
+                        }
+                    } else if (!singleVol && (cur<pT0[m] || cur>=pT1[m])) continue;
                     float4 v0, v1, v2, v3, lRow;
                     if (singleVol) { v0 = sv0; v1 = sv1; v2 = sv2; v3 = sv3; lRow = slRow; }
                     else {
@@ -1333,9 +1343,10 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                         lRow = hasLedges ? natRow(view, ledgeBase+idx) : float4(0.f);
                     }
                     float3 emit, alb; float g, airS;
-                    float sig = natVolumeField(p, t, wind, dt, v0, v1, v2, v3, lRow, emit, alb, g, airS);
+                    float sig = natVolumeField(p, t, wind, width, v0, v1, v2, v3, lRow, emit, alb, g, airS);
                     if (v3.w<0.f) {
                         if (sig<=1e-5f) continue;
+                        sig *= weight;
                         float3 inLight = natAmbientLight(p, view)*.9f;
 #if ASHEN_GL
                         CoreEmitter src = coreEmitter(p-view.cameraOrigin.xyz);

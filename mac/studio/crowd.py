@@ -352,7 +352,7 @@ class Crowd:
                 w = who["dressed"]
                 beat_,period,step = paces[styles[style],move]
                 # They step as fast as they go, to a twentieth of a second, so that many share a loop.
-                if rate and step and not w.get("moves"): period = round(20*step/rate)/20
+                if rate and step and not w.get("moves"): period = round(20*step/rate)/20 or step/rate
                 frames = players.Loop(styles[style],move,(beat_,period,step))
                 period,step = frames.period,frames.step
                 if step:
@@ -661,6 +661,8 @@ class Crowd:
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
                 start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
+            if len(R)>1:
+                for part in out: part.outer = part.who//self.count
             self.locate(out[0],start,turn)
         yield out
 
@@ -788,7 +790,8 @@ def imported(name,move):
                 part = f.seen(.008)
                 p,n,c = part.positions,part.normals,part.corners
                 own = part.own if part is not f else np.arange(len(p))
-            ink = f.look[own].copy()
+            ink = f.look[own]
+            if f.mixed: ink = f.mixed.inked(ink)
             if "eye" in kind: ink[:,:3] = np.where((np.linalg.norm(ink[:,3:5],axis=1)<1)[:,None],.018,.29)
             ink[:,3:] = [.74,0,0]
             for j,dot in enumerate(players.DOTS):
