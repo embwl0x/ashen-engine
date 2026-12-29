@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import select
+import tempfile
 
 import numpy as np
 
@@ -18,6 +19,7 @@ from .quality import OPTIONS
 from .reel import Home
 from .render import Drawing, optics, plain
 from .scene import Shot
+from .shared import ROOT
 from .surfaces import Refinement
 from .update import changed, use
 from .view import Camera
@@ -289,6 +291,16 @@ class Ready:
         return draw.start(at)()[0]
 
 
+def destination(name):
+    """The viewer reuses its cache. A copy in takes must have a new name."""
+    file = Path(name).absolute()
+    cache = Path.home()/"Library/Caches/Ashen"
+    if file.suffix.lower() not in (".jpg", ".jpeg") or file.is_symlink() or file.resolve() != file or not (
+            file.parent == cache or file.is_relative_to(ROOT/"takes") and not file.exists()):
+        raise ValueError("Use a JPEG in the Ashen cache or a new JPEG under takes")
+    return file
+
+
 def main():
     from PIL import Image
     ready, out, asks = Ready(), os.fdopen(os.dup(1), "w"), os.fdopen(os.dup(0))
@@ -305,11 +317,17 @@ def main():
                 with use():
                     if changed():                                              # the app asks the new engine
                         break
+                    if not ask.get("do"): file = destination(ask["out"])
                     if ask.get("do") != "keep": ready.find(ask)                # what was kept already needs no look at its scene
                     if do := ask.get("do"):
                         said = bench.answer(ready, do, ask)
                     else:
-                        Image.fromarray(ready(ask)).save(ask["out"], "JPEG", quality=95, subsampling=0)
+                        image = Image.fromarray(ready(ask))
+                        with tempfile.TemporaryDirectory(dir=file.parent) as folder:
+                            fresh = Path(folder)/file.name
+                            image.save(fresh, "JPEG", quality=95, subsampling=0)
+                            if file.is_relative_to(ROOT/"takes"): os.link(fresh, file)
+                            else: os.replace(fresh, file)
                         said = {"file": ask["out"]}
             except NotHere as exc:
                 said = {"no": str(exc), "here": True}

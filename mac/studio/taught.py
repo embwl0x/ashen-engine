@@ -1,6 +1,6 @@
 """Kinds of files somebody taught Ashen. Each is a small Python file in takes/ways that says how its files end and fills a stage
 from one, or writes one from a stage. Whoever needs a kind nobody thought of writes it once, and from then on it is one of
-Ashen's own. It is a program, so it runs when somebody asks for it from a shell, and elsewhere only as it ran there before."""
+Ashen's own. It is a program, so it runs only from the command line."""
 import ast
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,9 +10,9 @@ import traceback
 import types
 import zipfile
 
-from . import live
 from .render import TAKES
 from .schema import Problem
+from .shared import NEW, alone, local, put
 
 WAYS = TAKES/"ways"
 _asked = ContextVar("asked", default=False)
@@ -61,6 +61,7 @@ def rows():
     """Every kind that was taught: how its files end, where that lies and whether it reads and writes. Nothing runs for this."""
     out = {}
     for file in sorted(WAYS.glob("*.py")) if WAYS.is_dir() and not WAYS.is_symlink() else ():
+        if file.name.startswith(NEW): continue
         try: tree = ast.parse(file.read_bytes()).body
         except (OSError, SyntaxError, ValueError): tree = []
         can = {n.name for n in tree if isinstance(n, ast.FunctionDef)} & {"read", "write"}; ends = ()
@@ -79,11 +80,8 @@ def writes(): return tuple(k for k, v in rows().items() if "write" in v)
 
 def works(file):
     """A way, ready to use."""
-    text, place = live.opened(file)
-    if _asked.get(): [live.allow(said, where) for where, said in live.parts(text, place).items()]
-    else:
-        try: text = live.asked(file)
-        except live.NotAsked: raise Problem("file", f"{file} is Python that has {live.NEW} since it came here or changed. Read it, then run the same with ./run.sh agent") from None
+    if not _asked.get(): raise Problem("file", "Python file adapters run only on the command line with ./run.sh agent")
+    text = file.read_bytes()
     made = types.ModuleType("way_"+file.stem); made.__file__ = str(file); exec(compile(text, str(file), "exec"), made.__dict__); return made
 
 
@@ -142,7 +140,10 @@ def begins(path):
 def lesson(end, how, again, path=None):
     """The first step for a kind nobody taught yet: a file to fill in, and what is known."""
     if not re.fullmatch(r"\.[a-z0-9_]{1,12}", end): raise Problem("format", "Give the ending of the file, such as glb")
-    WAYS.mkdir(parents=True, exist_ok=True); file = WAYS/f"{end[1:]}.py"; begun = file.exists()
-    if not begun: file.write_text(START.format(does="reads" if how == "read" else "writes", end=end)+(READS if how == "read" else WRITES))
-    elif how not in rows().get(end, {}): file.write_text(file.read_text().rstrip()+"\n"+(READS if how == "read" else WRITES))
+    file = local(WAYS/f"{end[1:]}.py")
+    with alone(WAYS):
+        WAYS.mkdir(exist_ok=True)
+        if how not in rows().get(end, {}):
+            start = file.read_text().rstrip()+"\n" if file.exists() else START.format(does=how+"s", end=end)
+            put(file, start+(READS if how == "read" else WRITES))
     return {"step": "1 of 2: teach Ashen this kind", "do": f"Ashen does not know {end} yet, and you can teach it. {file} is begun and says what a stage takes. Write `{how}` in it{', from what `looks` shows of the file and what you know of the kind' if path else ''}, then run `next`. It is kept, and from then on Ashen {how}s {end} by itself.", "way": str(file), "next": again, "ready": False, **({"looks": {"bytes": path.stat().st_size, **begins(path)}} if path else {})}

@@ -33,7 +33,7 @@ from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import SDR_BITS, Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
 from .render import SIZE, dimensions, movie_options, movie_suffix, plain
 from .schema import Problem, array, choice, number, record, validate
-from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
+from .shared import alone, copied, hold, long, put, read, said, short, slug, taken, whole
 from .titles import PLACES, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -334,7 +334,6 @@ class Film:
         small_ones = {word: output(word, f"{stem}-{word}.mp4") for word in ("share", "phone")}
         self.movie, self.copies = (whole, small_ones) if final else (draft, {})
         self.sheet = output("look-final", "look-final.jpg") if final else output("look", "look.jpg")
-        self.near = output("near", "near.jpg")
         self.apart(*self.roles)
         for f in self.sources.files:
             if f.resolve().is_relative_to(work := (self.folder/"pieces").resolve()) and re.fullmatch(NOTES, f.resolve().relative_to(work).parts[0], re.I):
@@ -1178,15 +1177,11 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         shot = next((s for s in saved if s["name"] == near), None)
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Draw the film again to look up this shot. "+("Shots in this movie: "+", ".join(s["name"] for s in saved) if saved else "Its shot times are missing or out of date"))
-        look = film.near
-        fresh = work/f"{NEW}{os.urandom(6).hex()}-near.jpg"
-        try:
+        look = watch_folder(movie)/"near.jpg"
+        with whole(look) as fresh:
             watch.close(movie, fresh, shot=shot, at=None if shot else second(str(near)))
             if shot and published_shots(movie) != saved:
                 raise Problem("near", "The movie changed. Look closer again")
-            publish(film, {look: fresh})
-        finally:
-            fresh.unlink(missing_ok=True)
         return dict(answer, look=str(look), do="Look at the picture, change what is wrong and run next.", next=go(**more))
 
     if not (done or run):
@@ -1334,15 +1329,20 @@ def called(name, local):
     raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
 
 
+def watch_folder(movie):
+    (ROOT/"takes").mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
+    write(folder/"source.json", dict(movie=str(movie)))
+    return folder
+
+
 def look(name, near=None, way="cli", *, beside=None, **part):
     """Watch any movie and say what stands out, or look at a part of it, on its own or beside an earlier one."""
     import media
     from . import watch
     from .agent import second
     local = way == "cli"; movie = called(name, local); cues = sound.cues(movie)
-    (ROOT/"takes").mkdir(exist_ok=True)
-    folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
-    write(folder/"source.json", dict(movie=str(movie)))
+    folder = watch_folder(movie)
     about = media.info(movie)
     answer = dict(movie=str(movie), seconds=round(about["seconds"], 3), size=[about["width"], about["height"]], fps=about["fps"])
     if near is not None:

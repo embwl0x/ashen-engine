@@ -81,12 +81,14 @@ def take(files):
         except OSError:
             continue
         try:
-            out.append((json.loads(mine.read_text()), mine))
+            note = json.loads(mine.read_text())
+            if not isinstance(note, dict): raise ValueError
+            out.append((note, mine))
             HELD.append(mine)
         except OSError:
             back(mine)
         except ValueError:
-            pass
+            os.replace(mine, mine.with_suffix(".invalid"))
     return out
 
 
@@ -207,16 +209,21 @@ def wait(seconds=None):
             watch.close()
 
 
-def hand(notes, **more):
-    """Print them. A note that could not be printed goes back for somebody else."""
+def send(text):
+    """A note that could not be printed goes back for somebody else."""
     try:
-        print(json.dumps({"person_watching": understood(notes, 60, local=True), **more}, separators=(",", ":")), flush=True)
+        print(text, flush=True)
     except OSError:
         unsaid()
-        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)          # nobody reads it any more
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), 1)
         return 1
     given()
     return 0
+
+
+def hand(notes, **more):
+    return send(json.dumps({"person_watching": understood(notes, 60, local=True), **more}, separators=(",", ":")))
 
 
 class Parser(argparse.ArgumentParser):

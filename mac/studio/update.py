@@ -47,6 +47,8 @@ OURS = re.compile(r"(https?://([^/@]+@)?|(ssh://)?git@)github\.com[:/](embwl0x|n
 SIGNED = ('identifier "io.github.embwl0x.ashen" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
           ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "874CVT94G2"')
 DAY = 86400
+LIMIT = 1 << 20                                           # JSON request or scene, in bytes
+SCENE_INPUT = ("read", "validate", "edit", "inspect", "frame", "preview", "board", "render", "export", "link")
 
 
 class Stop(Exception):
@@ -192,15 +194,19 @@ def bootstrap(words, launcher):
 def use(words=None):
     """Hold on to the engine here until this is closed, so that nobody exchanges it meanwhile. A command gives its words, and
     starts again when the engine is no longer the one it began with."""
-    if words and (words == ["agent", "call"] or words[0] in ("agent", "shot") and "-" in words and not {"-h", "--help"} & {*words}):
+    if words and not {"-h", "--help"}.intersection(words) and (
+            words[:2] == ["shot", "-"] or words == ["agent", "call"] or
+            words[0] == "agent" and words[2:3] == ["-"] and words[1] in SCENE_INPUT):
         try:
             asked = tempfile.TemporaryFile()
         except OSError:
             pass                                             # keep stdin intact for the bounded JSON read after locking
         else:
             with asked:                                      # whoever writes it may take long, and update meanwhile
-                while more := os.read(0, 1 << 16):
+                left = LIMIT+1 if words[0] == "agent" else sys.maxsize
+                while left and (more := os.read(0, min(1 << 16, left))):
                     asked.write(more)
+                    left -= len(more)
                 asked.seek(0)
                 os.dup2(asked.fileno(), 0)
     try:

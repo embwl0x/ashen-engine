@@ -1171,7 +1171,13 @@ def step(name, change, start, near, move, way):
     if start and not new: raise Problem("start", f"{name} is already begun. Change it with set, or choose another name for a new one")
     if start not in (None, "person", "blank", *names()): raise Problem("start", f"Start from person, blank or a finished sculpture: {', '.join(names())}")
     given = start in names() and start not in ("person", "blank"); doc = read(name) if not new else read(start) if given else json.loads(json.dumps(PERSON if start == "person" else BLANK)); touched = []
-    if change: doc, touched = merge(doc if not new or start == "person" or given else {"parts": {}}, change)
+    if change:
+        if way != "cli":
+            from .agent import new_files
+            for key in ("picture", "moves", "piece"):
+                for where, _ in new_files(change, doc, "set", key):
+                    raise Problem(where, "Add files with ./run.sh agent sculpt, then use the saved sculpture name")
+        doc, touched = merge(doc if not new or start == "person" or given else {"parts": {}}, change)
     wrong = checks(doc, touched); done = build(doc); mover = done.bones.mover if done.bones else None; can = mover.can() if mover else []; lead = next((n for n in ("wave", "flap", "walk", "look", "sway") if n in can), None)
     if move:
         if not mover: raise Problem("move", 'This has no bones to move. Give it some with set, such as {"bones": {"body": [[0, 0, 0], [0, 0, 20]]}}')
