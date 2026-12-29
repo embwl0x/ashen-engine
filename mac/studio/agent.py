@@ -999,7 +999,7 @@ def direct_request(argv, *, backend=None):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
-                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":[k for k in SHAPES if not backend or k!="figure"],"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":[k for k in SHAPES if not backend or k!="figure" or getattr(backend,"places",False)],"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
                     "example": {"action":"preview", "scene":"start"}, **({} if backend else {"listen":HOW})}
         return answer(" ".join(argv[1:]), backend=backend)

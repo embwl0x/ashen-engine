@@ -866,7 +866,7 @@ class Stage:
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
         "wave", or a list of moves with `from` and `to` in seconds. `pose` turns single joints in degrees
         and `life=0` holds it still. `lit=True` puts it in the light of the shot.
-        `face` says what its face does: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
+        `face` says what the face of a figure from several pictures does: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
         `smile`, `brow`, `gaze` and `blink`, as `describe feel` and `describe speech` tell."""
         from .bring import bring
         from .figures import load
