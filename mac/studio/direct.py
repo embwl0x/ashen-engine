@@ -313,11 +313,13 @@ class Stage:
 
     def _pieces(self, name, start, build, breaks):
         if build is not None or breaks is not None:
-            from .pieces import times
+            from .pieces import times, lifetime
             if any(parts.start>=start for parts,_ in self.scene.actions.values()):
                 raise ValueError("The outer group builds or breaks everything inside, so leave build and breaks off its parts")
             schedule = times(build,breaks,name)
             self.scene.actions[name] = (range(start,len(self.scene.objects)),schedule)
+            for obj in self.scene.objects[start:]:
+                if hasattr(obj,"top_box"): obj.top_box["lifetime"] = lifetime(schedule)
             if self.falls and schedule[2] is not None:
                 for key in self.falls.keys() & list(self.meshes)[start:]:
                     self.falls[key][0].fracture(schedule[2])
@@ -902,9 +904,8 @@ class Stage:
         self.aimed = self.aimed or self.view
         eye = rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)
         lens = view(getattr(self,"lenses",{}),self._seat(look.get("name")),eye/look.get("scale",1),self.view.fov,pixels)
-        if hasattr(self.scene,"world"):
-            style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
-        mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
+        hour = int(self.scene.world["hour"]) if hasattr(self.scene,"world") else None
+        mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens,hour)
         host = self.add(mesh,pos=pos,**look)
         self.bare.append((next(reversed(self.meshes)),host))
         if self.scene.actions and next(reversed(self.scene.actions))==self.bare[-1][0]: self.hang()      # its own pieces are counted now

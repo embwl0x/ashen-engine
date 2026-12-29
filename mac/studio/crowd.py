@@ -14,6 +14,7 @@ from .crew import every, once
 from .once import lasting
 from .schema import Problem
 from . import cast as players
+from .hair import Worn
 from .hairwords import restyled, styled
 from .sculpt import Figure, norm, rotate
 from .swarm import Swarm
@@ -618,13 +619,14 @@ class Crowd:
                     piece.records[:,28] = -1                  # only here does data carry the motion of the hair
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
-                    piece.mesh = hair
                     count = players.last_key(period)+1 if phase is None else len(poses)
                     piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count)]
-                    a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
+                    def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
+                    a = between(heads)
                     if spin is not None:
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
                         a[:,:3] = spin@a[:,:3]
+                    piece.mesh = Worn.between(hair,a,between(hair.chest))
                     place = piece.records[:,:12].reshape(-1,3,4)
                     normal = piece.records[:,12:24].reshape(-1,3,4)
                     place[:,:,3] += place[:,:,:3]@a[:,3]
@@ -702,10 +704,8 @@ BROAD = 1.85                                 # metres of a pavement round a bloc
 
 
 def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
-    posts = next(group for k,group in mesh.street if k=="posts")
-    centres = posts.records[::4,3:12:4]
-    pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
+    """Stay between the trees and the shop fronts. Blocks gives the block of each person."""
+    centres,pitch = mesh.blocks
     rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)

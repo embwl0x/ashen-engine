@@ -110,7 +110,10 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     slot = np.arange(n)-np.maximum.accumulate(np.where(first,np.arange(n),0))
     joined = np.full((label.max()+1,4),-1)
     joined[label[order][slot<4],slot[slot<4]] = order[slot<4]
-    joined = joined[joined[:,1]>=0]
+    # The last pass closes seams and keeps whole threads outside their limb.
+    sew = joined[:,1]>=0
+    if len(near)>2: sew |= near[2,joined[:,0]]>0
+    joined = joined[sew]
     beyond = np.where(beside>=0,beside[beside,onward],-1)
     # What is stiffened was pressed into the shape it was cut for and comes back to that. Cloth alone would rather lie flat.
     cut,firm = (np.concatenate([q[k].reshape(n_,-1) for q,n_ in zip(panels,np.diff(starts))]) for k in (0,3))
@@ -138,7 +141,8 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     air[:,0,3],air[:,1,3] = share(.3),floor[rows[:,0]]
     state = np.zeros((5,n,4),"f4")
     if begin: state[[2,0]],touching = begin[:2]
-    else: state[:4,:,:3],touching = np.concatenate([p.reshape(-1,3) for p,*_ in panels]),near
+    else: state[:4,:,:3],touching = np.concatenate([p.reshape(-1,3) for p,*_ in panels]),near[:2]
+    if len(near)>2: pressed[:,3] = near[2]
     state[...,3],pressed[:,2] = firm.T
     film = np.zeros((rows[:,3].max()+(0 if onto is None else over+1),n,4),"f4")
     film[0] = state[0]
@@ -170,7 +174,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     weaves. seams join two lines of points, each with the side it is open to. home holds the
     places of all points, or of those in met, at every key and how firmly they are held there. skin is points and normals at every key, each with an empty place, the
     neighbours of each, and which ones each stitch starts on: one of what it is worn on and one of the head, or
-    none, where a weave needs it. going is where the place all is measured from stands at every key, so somebody may go far.
+    none. A third row, if present, names the limb inside a closed tube. going is where the place all is measured from stands at every key.
     Gives the points of the weave at every key and the state they were left in, from which another call can start. The last
     keys come over to those of onto. weave is how loose the cloth is, and keep whether what it does is wanted again. The loosest finds its place on the body and its large folds in
     a fraction of the time, so it goes first and the one that is asked for goes on from there."""
@@ -179,7 +183,8 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     keys = len(home)-lead
     def at(some): return some if met is None else np.searchsorted(met,some)
     # As long as the body takes, but no longer than cloth needs to follow when it hardly moves.
-    far = np.array([np.linalg.norm(body[k,:,0]-body[max(lead,(k+1)%len(body)),:,0],axis=1).max() for k in range(lead,len(body))])
+    points = body[:,:len(ring),0]
+    far = np.array([np.linalg.norm(points[k]-points[max(lead,(k+1)%len(body))],axis=1).max() for k in range(lead,len(body))])
     seconds = np.clip(np.minimum(np.diff(times),far/.5),.012,None)
     pace = np.zeros((lead+keys,3))
     if going is not None and keys>1: pace[lead:-1] = np.diff(going,axis=0)/seconds[:keys-1,None]
@@ -229,7 +234,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         if state:
             # The head is there only when it is close, so what a stretch before touched may be gone, or new.
             last,touch,speed = state
-            here = near[:,pick]
+            here = near[:2,pick]
             state = last,np.where((here<0)|(touch<0),here,touch).astype("i4"),speed
         film,state = fall(pieces,lines,home[:,at(pick)],mat,(body,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
         wide,used = back,every
@@ -395,6 +400,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         rest = rest+lift*up
         P += lift*N
     reach,skinned = (.025,.03,.04)[weave-1],(P[lead:],N[lead:])
+    tree = None
     layers,done,sides = layered(panels),[],[]
     for k,parts in enumerate(layers):
         ids,grids = laid_out(parts,v)
@@ -438,19 +444,46 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             skin.append((x,y,some,np.where(ring<0,-1,ring+m)))
             m += some.sum()
         # What hangs far from anybody has nothing to touch, as if a few points of the body were all there is.
-        if not skin: skin.append((P,N,np.arange(len(rest))<9,np.full((9,8),-1)))
-        body = pages(len(P),(np.pad(np.concatenate([np.stack((x[k,some],y[k,some]),1) for x,y,some,_ in skin]),((0,0),(0,0),(0,1))) for k in range(len(P))))
+        if not skin:
+            m = 9
+            skin.append((P,N,np.arange(len(rest))<m,np.full((m,8),-1)))
+        # A sleeve or a trouser leg keeps its own limb inside even where skin folds into itself.
+        # Two extra rows per limb hold the bend and the two ends, with radii inside the skin.
+        cores = []
+        inside = np.zeros(len(ids),int)
+        for (_,_,q,pin,*_),end in zip(parts,ends):
+            if "_limb" not in q: continue
+            joints,count = q["_limb"]
+            if not set(joints).isdisjoint(b.who.get("missing",())): continue
+            if tree is None: tree = cKDTree(b.points)
+            radius = .8*tree.query([b.joints[j] for j in joints])[0]
+            core = np.zeros((len(P),4,4),"f4")
+            core[:,:3,:3] = np.array([[f.joints[j] for j in joints] for f in bodies])-going
+            core[:,:3,3] = radius
+            inside[end-pin.size:end-pin.size+count] = 2*m+4*len(cores)
+            cores.append(core.reshape(len(P),2,2,4))
+        if cores: near.append(inside)
+        def surface(k):
+            points = np.concatenate([np.stack((x[k,some],y[k,some]),1) for x,y,some,_ in skin])
+            out = np.zeros((m+2*len(cores),2,4),"f4")
+            out[:m,:,:3] = points
+            for i,c in enumerate(cores): out[m+2*i:m+2*i+2] = c[k]
+            return out
+        body = pages(len(P),map(surface,range(len(P))))
         skin = body,np.concatenate([q[-1] for q in skin])
         if not start:
-            on,out = body[0,:,0,:3],body[0,:,1,:3]
-            # It is held around the body before it falls, never inside it.
+            on,out = body[0,:m,0,:3],body[0,:m,1,:3]
+            # Tubes are cut around their limb. Pushing them off whatever skin is
+            # nearest can send a whole row through to the other side before it falls.
+            loose = met[inside[met]==0]
+            looks = v[ids[loose],3:6]
             for _ in range(4):
-                i = near[0][met]
-                deep = .004-((laid[met]-on[i])*out[i]).sum(1)
-                laid[met] += (deep.clip(0,.05)*(near[0][met]>=0))[:,None]*out[i]
-                d,i = nearby(on,laid[met],8)
-                i = i[np.arange(len(met)),(d+.08*((out[i]*held[:,None,3:6]).sum(2)<0)).argmin(1)]
-                near[0][met] = i
+                i = near[0][loose]
+                deep = .004-((laid[loose]-on[i])*out[i]).sum(1)
+                laid[loose] += (deep.clip(0,.05)*(near[0][loose]>=0))[:,None]*out[i]
+                d,i = nearby(on,laid[loose],8)
+                i = i[np.arange(len(loose)),(d+.08*((out[i]*looks[:,None]).sum(2)<0)).argmin(1)]
+                near[0][loose] = i
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                             start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met)
@@ -467,7 +500,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         # What lies on the skin takes its place, with its collar.
         # Stitches of a seam are in one place and count once.
         some = np.ones(len(own),bool)
-        for a,_,b,_ in seams: some[b] = False
+        for _,_,line,_ in seams: some[line] = False
         some[m:] = np.arange(len(own)-m)%weave**2==0
         own,p,n = own[some],p[:,some],n[:,some]
         # The side of a collar that faces the neck holds nothing up.
@@ -501,12 +534,14 @@ def lining(p,n,t,panels,body,ids,height):
     """Fit the skin to the triangles of this weave. Even when the stitches clear the body, the spans can cut inside."""
     tri = t.reshape(-1,3)
     cloth = np.zeros(p.shape[1],bool)
+    sleeve = False
     for a,b,q,*_ in panels:
-        if "legs" in q or "length" in q and "span" not in q: cloth[a:b] = True
+        if not q.get("_lining"): continue
+        cloth[a:b] = True
+        if "length" in q and q.get("top",140)>=135 and q.get("sleeve",56)>0: sleeve = True
     cover = tri[cloth[tri].all(1)]
     if not len(cover): return t
     # A hand or a bare arm can rest against a shirt without being inside it.
-    sleeve = any("length" in q and "span" not in q and q.get("top",140)>=135 and q.get("sleeve",56)>0 for _,_,q,*_ in panels)
     bare = body.feet.copy()
     for arm,_,hand in body.arms.values(): bare[hand if sleeve else arm] = True
     skin = np.flatnonzero(~bare[ids])
@@ -619,11 +654,16 @@ def picked(parts,v,weave):
     return ids[woven(grids,[],weave)[2]]
 
 
-def taken(parts,v,hung,weave,film):
-    """What a film of one weave gives for the stitches of a looser one."""
-    if hung==weave: return film
-    grids = laid_out(parts,v)[1]
-    return spread(woven(grids,[],hung)[3][woven(grids,[],weave)[2]],film)
+def taken(parts,v,hung,film,under,p):
+    """Lay the folds on the carried stitches once. Each lens takes its own rows and columns."""
+    ids,grids = laid_out(parts,v)
+    _,_,pick,back = woven(grids,[],hung)
+    film += p[:,ids[pick]]
+    def take(weave):
+        if hung==weave: return film,under
+        at = back[woven(grids,[],weave)[2]]
+        return spread(at,film),at@under.astype("f4")>.99
+    return take
 
 
 def trimmed(parts,v,weave):

@@ -27,6 +27,7 @@ from . import glb, home, shell, usd
 from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
+from .flatten import inked
 from .lighter import Sheet, edges, facing, thin, told, unit
 from .once import lasting
 from .pictures import DARK, MOVIES
@@ -122,7 +123,7 @@ def outside(parts, cell=350, rim=8):
 def worn(F):
     """The coat of a figure from pictures all round it: places closer together than its points, the way they face and their colour. As `coreWorn` in
     Core.metal does it, without what changes with the side one looks from."""
-    rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, rest.surface[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
+    rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, inked(rest)[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
     _, first = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1) @ [N, 1], return_index=True); pairs = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))[first]
     mixed = lambda a: np.concatenate((a, a[pairs].mean(1), a[f].mean(1)), dtype="f4"); at, face, ink = mixed(p), unit(mixed(n)), mixed(base); lost = mixed((seen["own"][:, 0, 0] == -127).astype("f4")) > .5; share = mixed(seen["face"]/np.float32(255)); total, much = np.zeros((len(at), 3), "f4"), np.zeros(len(at), "f4"); dim = much.copy(); even = c.even.reshape(-1, 12, 4)
     for k in range(full):
@@ -311,7 +312,7 @@ class Out:
         solid, hair = [], []; host = max((n for n in S.meshes if not S.doc["parts"].get(n, {}).get("grow")), key=lambda n: len(S.meshes[n].positions), default=None)
         for (n, m), (B, W) in zip(S.meshes.items(), together(lambda n: rig.held(tied[n]) if rig else (None, None), S.meshes)):
             if S.doc["parts"].get(n, {}).get("grow"): hair.append((m.positions, m.normals, m.surface, B, W, (S.meshes[host].positions, S.meshes[host].normals) if host else None))
-            else: solid.append((m.positions, m.normals, m.surface, m.corners, B, W))
+            else: solid.append((m.positions, m.normals, inked(m), m.corners, B, W))
         if self.asked != FULL and len(solid) > 1:
             def left(job):
                 q, seen = job
@@ -339,7 +340,7 @@ class Out:
         if hasattr(F, "coat"): rest, bind = F.rest, F.bind
         else: rest, bind, _ = F.rested(False, False)
         self.whole += len(rest.corners)//3; rig = Rig(stage, F, root, None, [bind]); clips and self.has(rig.can()); B, W = rig.held(bind)
-        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, rest.surface, rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
+        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
         piece, played = together(lambda job: job(), [lambda: small(stage, surface, name, unlit=True, coat=coat), rig.clips if clips else list])
         stage.add(name+"_body", root, mesh=stage.put(name, [piece]), skin=rig.skin)
         if clips: stage.clips += played; self.say("The move turn only changes the way it faces, so it is not a clip.")
@@ -356,10 +357,9 @@ class Out:
         if needs:
             for level in M.tree.levels:
                 for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
-        looks, meshes, skins, shaped = {}, {}, {}, []; hidden = rest[len(M.shapes):]
+        looks, meshes, skins, shaped = {}, {}, {}, []
         for q in M.parts:
             k, i, paint = q["mesh"], q["node"], q["paint"]; put = M.own[i] @ M.arrays[f"instances.{i}"][q["instance"]] if "instance" in q else M.own[i]
-            if hidden[i] <= 0: continue
             if paint not in looks: looks[paint] = self.painted(M.meshes[k, paint].paint, f"{name}_{paint}")
             p, n, wrap, corners = M.solids[k]; ink = np.ascontiguousarray(wrap[:, 2]).view("u1").reshape(-1, 4); ink = None if ink.min() == 255 else np.c_[(ink[:, :3]/255)**2.2, ink[:, 3]/255].astype("f4"); uv = np.ascontiguousarray(wrap[:, :2]); joints = weights = None; skin = None; shapes, names = [], []; key = k, paint, q["still"], q["bent"]
             if key not in meshes:
@@ -404,10 +404,12 @@ class Out:
 
     def painted(self, paint, name):
         """The material of a model as other programs name its parts."""
-        base, done, normal, shine = paint.pictures; v = [float(x) for x in paint.numbers]; fit = lambda a: a if a is None or max(a.shape) <= 4096 or self.want == FULL else np.asarray(Image.fromarray(a).reduce(int(np.ceil(max(a.shape)/4096)))); q = {}
+        base, done, normal, shine, *extra = paint.pictures; v = [float(x) for x in paint.numbers]; fit = lambda a: a if a is None or max(a.shape) <= 4096 or self.want == FULL else np.asarray(Image.fromarray(a).reduce(int(np.ceil(max(a.shape)/4096)))); q = {}
         if done is not None: q["finish"] = np.ascontiguousarray(fit(done)[..., [2, 0, 1]])
-        if done is not None and v[6] > 0:
-            shade = q["finish"]
+        ao = extra[0] if extra else done
+        if ao is not None and v[6] > 0:
+            shade = q["finish"] if ao is done else fit(ao)
+            if ao is not done: shade = np.repeat(shade[..., None], 3, 2) if shade.ndim == 2 else shade[..., :3]
             if v[6] < 1: shade = shade.copy(); shade[..., 0] = 255-v[6]*(255.-shade[..., 0])
             q["shade"] = shade
         if normal is not None: normal = fit(normal)[..., :3]; q["normal"] = normal if v[7] > 0 else np.dstack((normal[..., 0], 255-normal[..., 1], normal[..., 2]))
@@ -798,11 +800,12 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
         if way == "call": return {"action": "export", "name": given, **q}
-        return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {v}" for k, v in q.items())])
+        return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {shlex.quote(str(v))}" for k, v in q.items() if v is not None and v is not False)])
     known = format in FORMATS or end in taught.writes()
     if not known and not (end in blender.WRITES and blender.found()):
         if way != "cli": raise Problem("format", f"Ashen writes {', '.join([*FORMATS, *(k[1:] for k in taught.writes())])}. It can be taught {end} from the command line with ./run.sh agent export NAME --format {format}")
-        return {**taught.lesson(end, "write", ask(format=format, **({"kind": kind} if kind else {}))), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
+        retry = ask(format=format, kind=kind, triangles=triangles, full=full, move=move, sound=sound)
+        return {**taught.lesson(end, "write", retry), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
     program = way == "cli" and isinstance(what, str) and what.endswith(".py") and Path(what).expanduser().is_file()      # asked for in a shell, as with ./run.sh shot
     if isinstance(what, str) and what.endswith(".json") and way == "cli":
         name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())

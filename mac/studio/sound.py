@@ -218,6 +218,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False):
     if "duck" in data and not data.get("dialogue"):
         raise Problem("duck","Include dialogue to lower the music during a phrase")
     for i,line in enumerate(data.get("dialogue",[])):
+        if line["at"]>=seconds:
+            raise Problem(f"dialogue.{i}.at",f"Start this line before {seconds:g} seconds")
         text = line["text"]
         if not text.strip() or not text.isprintable() or len(text)>320 or "[" in text or "]" in text:
             raise Problem(f"dialogue.{i}.text","Use 1 to 320 printable characters without square brackets")
@@ -291,7 +293,7 @@ def plan(args, seconds, default="auto", original=False, *, weather=False):
 
 
 def prepare(spec, points, strongest=None):
-    reveals = [c for c in placements(spec) if c["kind"]=="reveal"]
+    reveals = [c for c in placements(spec) if c["kind"]=="reveal" and c.get("gain",1)]
     spec["score_cuts"] = points
     spec["score"] = score.resolve(spec,points,reveals,strongest)
 
@@ -476,12 +478,17 @@ def container(movie):
     return ".mkv" if end in (".mkv",".webm",".avi") else ".mov" if end==".mov" else ".mp4"
 
 
+def resolved(spec):
+    """What the mix placed, including the accents it added on cuts."""
+    return sorted([*placements(spec), *spec.get("automatic_cues", [])],key=lambda c:c["at"])
+
+
 def cues(movie):
     """The sounds that were timed for a movie, as its receipt has them."""
     try: receipt = json.loads(Path(movie).with_name("receipt.json").read_text())
     except (OSError, ValueError): return []
     spec = receipt.get("sound") or (receipt.get("plan") or {}).get("sound") if Path(movie).stem in ("film", "scored") else None      # of a score, or of a render
-    return [*placements(spec), *spec.get("automatic_cues", [])] if isinstance(spec, dict) else []
+    return resolved(spec) if isinstance(spec, dict) else []
 
 
 def keep(takes, movie, earlier):

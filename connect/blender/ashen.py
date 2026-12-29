@@ -82,7 +82,7 @@ def heaven(path):
 def give(path):
     """Everything in the scene as a .glb that Ashen takes back."""
     s = bpy.context.scene; cuts = [{"at": m.frame/(s.render.fps/s.render.fps_base), "camera": m.camera.name} for m in sorted(s.timeline_markers, key=lambda m: m.frame) if m.camera]
-    if cuts: s["cuts"] = cuts
+    s["cuts"] = cuts
     air = background(s.world)
     if air: s["sky"] = air
     wide = {o: o.data for o in s.objects if o.type == "LIGHT" and o.data.type == "AREA"}      # files have no lamps with a surface, so each goes as a wide spot as strong

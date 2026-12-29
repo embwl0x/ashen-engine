@@ -148,6 +148,12 @@ def validate(value, spec, path="$"):
         # A Mac film can split its look across the film and shot. Check those once merged in resolve.
         if "lighting" in props and "quality" in props and ("dry_run" in props or "paths" not in props):
             check_paths(value, props, path+".")
+        for form in spec.get("oneOf", ()):
+            if form.get("type") == "object" and form.get("required") and form["required"][0] in value:
+                return validate(value, form, path)
+        forbidden = spec.get("not", {}).get("required")
+        if forbidden and all(k in value for k in forbidden):
+            raise Problem(path+"."+forbidden[-1], "Choose either "+" or ".join(forbidden))
         needs = [one["required"] for one in spec.get("oneOf", spec.get("anyOf", [spec])) if "required" in one]
         if props is OBJECT and value.get("shape") in ("crowd","measured","person"): needs = [["shape"]]
         for k in next((n for n in needs if n and n[0] in value), needs[-1] if needs else []):
@@ -234,6 +240,9 @@ STUFF = dict(hard={"type":"number","minimum":.001,"maximum":100000,"description"
 INVENT = record(dict(STUFF,like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
     lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
+    cells={**array({"type":"number","minimum":.01},2,2),"description":"Width and length in millimetres of the small things it is made of, seen from close by: pores of oak, cuts in steel, crystals of marble, fibres of cloth."},
+    dense={**UNIT,"description":"How much of the face they take."},deep={**number(-10,10),"description":"How far they sink in, in millimetres. Below zero they stand out."},
+    stray={**number(0,180),"description":"Degrees from one layer of them to the next. 0 keeps to the grain, 90 crosses like thread."},
     **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach drinks".split(),UNIT)))
 INVENT = record(dict(INVENT["properties"],wish={"type":"string"},mix={"anyOf":[NAMED,INVENT],"description":"Give a second name or piece and its fields."},share=UNIT))
 MADE = {"anyOf":[NAMED,INVENT], "description":'Try "granite", {"like":"granite","wish":"mossy and old"} or {"piece":"photo.jpg","across":1.2} in metres. Try describe made granite. Give more or less with a field. Wishes include '+", ".join(WISH)+'.'}
@@ -1192,7 +1201,7 @@ WORLDS = {
 WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
              sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
              wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
-             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights={**POSITIVE,"description":"How many windows are lit and how bright the street lamps burn, by themselves after the hour. Give 0 to 1, or keys such as [[0,0],[8,1]] to light a town window by window at dusk."},**dict.fromkeys(SEASONS["summer"],UNIT))
+             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights={**POSITIVE,"description":'Give a number or {"tracks":{"world.lights":[[0,0],[4,1]]}}. Python also takes keys directly.'},**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
     "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
              "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},
@@ -1357,7 +1366,7 @@ def check(data, where=None, apart=()):
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["shape"] == "figure" and "figure" not in item:
             raise Problem(path+".figure", "Name the figure. Bring one in with ./run.sh agent bring PICTURE")
-        for shape, missing in (("place","Name the place. Bring one in with ./run.sh agent bring PICTURE --kind place"), ("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
+        for shape, missing in (("sculpture","Name a saved sculpture, such as traveler"), ("place","Name the place. Bring one in with ./run.sh agent bring PICTURE --kind place"), ("text","Say what it reads"), ("picture","Give the path of a PNG or JPEG")):
             if item["shape"] == shape and shape not in item:
                 raise Problem(f"{path}.{shape}", missing)
         if item["shape"]=="crowd":
