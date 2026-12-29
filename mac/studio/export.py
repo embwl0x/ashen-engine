@@ -816,11 +816,11 @@ def gathered(shot, key, first, seen):
 
 
 def still(mesh):
-    """A mesh with its shapes worked in, as it is at this moment."""
+    """Work the shapes into the resting mesh before bending it on its bones."""
     if not hasattr(mesh, "rest"): return mesh
     out = copy(mesh.rest); out.positions, out.normals = mesh.rest.positions.copy(), mesh.rest.normals.copy()
     for first, count, much in mesh.amounts: row = mesh.shapes[first:first+count]; out.positions[row["at"]] += much*row["p"]; out.normals[row["at"]] += much*row["n"]
-    if mesh.shapes is None:                                                  # an animal: only its bones move it
+    if mesh.bones is not None:
         from .model import bent
         turns = mesh.bones.copy(); turns[:, :, 3] = 0
         out.positions, out.normals = bent(out.positions, mesh.skin, mesh.bones), unit(bent(out.normals, mesh.skin, turns))

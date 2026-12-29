@@ -1723,7 +1723,7 @@ class Build:
 
         def placed(tex, role):
             out["uv"][role] = tex["st"], None if tex["xf"] is None else tuple(map(tuple, tex["xf"].tolist()))
-            if role < 4: out["ways"][role] = (*tex["wrap"], 0, 0)
+            out["ways"][role] = (*tex["wrap"], 0, 0)
 
         def texture(n):
             got = inputs.get(n)
@@ -1815,6 +1815,9 @@ class Build:
             if key_ not in self.pictures:
                 v = np.uint8(np.clip(channel(tex, a), 0, 1)*255+.5); self.pictures[key_] = np.dstack((v, v, v)), a
             out["shade"] = self.pictures[key_][0]; out["uv"][4] = tex["st"], None
+            way = (*tex["wrap"], 0, 0)
+            if out["finish"] is None: out["ways"][1] = way
+            elif way != out["ways"][1]: out["ways"].append(way)
 
         opacity = float(np.clip(first("opacity", 1.), 0, 1)); threshold = first("opacityThreshold", 0.)
         tex, a = texture("opacity")

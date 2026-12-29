@@ -475,13 +475,15 @@ def packed(data, at, parts, order):
             own.update({p: (np.full(count, sizes[k], "i4"), rows[f"{k}"].reshape(-1).astype("i4")) for k, (p, many, t) in enumerate(props) if many and t[0] != "f"})
             at += count*kind.itemsize
             continue
-        own.update(uneven(data, at, count, props, order))
-        break                                       # what follows the faces is not needed
+        got, at = uneven(data, at, count, props, order)
+        own.update(got)
+        if "face" in out and "vertex" in out:
+            break
     return out
 
 
 def uneven(data, at, count, props, order):
-    """Faces with different numbers of corners. Each says where the next begins, so this one walk goes face by face."""
+    """Rows of different lengths. Each says where the next begins. Keep only the face indices."""
     steps, skip = [], 0
     for k, (name, many, t) in enumerate(props):
         size = np.dtype(t).itemsize
@@ -500,6 +502,8 @@ def uneven(data, at, count, props, order):
         at += skip
         if at > end:
             raise Broken("The file is damaged or not complete: it ends too early")
+    if own is None:
+        return {}, at
     k, head, size = own
     every = np.frombuffer(data, "u1")
     sizes = every[begin[:, None]+np.arange(head)].reshape(-1).view(order+props[k][1]).astype("i4")
@@ -507,4 +511,4 @@ def uneven(data, at, count, props, order):
     corner = np.empty((len(place), size), "u1")
     for b in range(size):
         corner[:, b] = every[place+b]
-    return {props[k][0]: (sizes, corner.reshape(-1).view(order+props[k][2]).astype("i4"))}
+    return {props[k][0]: (sizes, corner.reshape(-1).view(order+props[k][2]).astype("i4"))}, at

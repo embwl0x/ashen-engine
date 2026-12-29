@@ -761,7 +761,7 @@ def source(name):
 
 def imported(name,move):
     """Bring the bends and the colours of a named character into the same loop as a person."""
-    from . import sculpture, models, bones, model
+    from . import sculpture, models, bones
     cuts = None
     period, step, travel = 1.,0.,np.zeros(3)
     if name in sculpture.names():
@@ -834,9 +834,6 @@ def imported(name,move):
             for _,f,M in made.at(t,clip.name if clip else "none")[0]:
                 rest = still(f)
                 p,n = rest.positions,rest.normals
-                if getattr(f,"bones",None) is not None:
-                    p = model.bent(p,f.skin,f.bones)
-                    n = model.bent(n,f.skin,f.bones*np.array([1,1,1,0],"f4"))
                 w,paint = rest.wrap,rest.paint
                 ink = (w[:,2].copy().view("u1").reshape(-1,4)[:,:3]/255)**2.2*paint.numbers[:3]
                 if (pic:=paint.pictures[0]) is not None:

@@ -574,7 +574,7 @@ def spread(node, data, index, corners, points, faces, width):
     return np.where(good[:, None], values[np.where(good, at, 0)], values.dtype.type(0))
 
 
-def curve(thing, second):
+def curve(thing, second, packed):
     """The keys of one curve: times, values, how each goes on to the next, and its slopes and weights."""
     t, v = thing.node.numbers("KeyTime", "f8"), thing.node.numbers("KeyValueFloat", "f8")
     if t is None or v is None or not len(t) or len(t) != len(v):
@@ -586,7 +586,8 @@ def curve(thing, second):
     if flags is not None and count is not None and len(flags) == len(count) and count.sum() == n and (count >= 0).all():
         f = np.repeat(flags, count)
         if raw is not None and raw.values and isinstance(raw.values[0], Array):
-            d_ = raw.values[0].numbers().astype("f4")
+            data = raw.values[0].numbers()
+            d_ = data.astype("<u4").view("<f4") if packed and data.dtype.kind == "i" else data.astype("f4")
             if len(d_) == 4*len(flags):
                 d = np.repeat(d_.reshape(-1, 4), count, 0)
     t = t/second
@@ -721,6 +722,7 @@ def clips(file, models, channels, second, stem):
     n, out = len(models), []
     first = {"Lcl Translation": 0, "Lcl Rotation": 3, "Lcl Scaling": 6}
     whole = [s.name for s in file.of("AnimationStack")]
+    packed = file.form == "text" and file.version >= 7200       # slopes and weights written as the bits of each float
     for stack in file.of("AnimationStack"):
         rows, layers = [], []
         for layer, _ in file.under(stack, "AnimationLayer"):
@@ -740,7 +742,7 @@ def clips(file, models, channels, second, stem):
                         continue
                     linked = set()
                     for c, slot in file.under(node, "AnimationCurve"):
-                        if slot in axis and (keys := curve(c, second)):
+                        if slot in axis and (keys := curve(c, second, packed)):
                             linked.add(slot)
                             rows.append((base+axis[slot], k, keys))
                     for slot in set(axis)-linked:        # a constant the file did not write as a curve

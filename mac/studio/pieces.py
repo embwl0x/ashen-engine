@@ -142,13 +142,7 @@ def skin(one, matrix, rgb):
     mesh = one.mesh
     if hasattr(mesh,"skin"):
         from .export import still
-        from .model import bent
-        posed, mesh = mesh, still(mesh)
-        if posed.bones is not None:
-            mesh.positions = bent(mesh.positions,posed.skin,posed.bones)
-            bones = posed.bones.copy()
-            bones[:,:,3] = 0
-            mesh.normals = bent(mesh.normals,posed.skin,bones)
+        mesh = still(mesh)
     look, m = one.material, matrix[:,:3]
     p,n = mesh.positions @ m.T+matrix[:,3], unit(mesh.normals @ np.linalg.inv(m))
     if hasattr(mesh,"wrap"):
