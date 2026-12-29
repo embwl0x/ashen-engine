@@ -100,7 +100,19 @@ def listening(head, pictures, views):
 def hair(q, view, brow):
     """Where a picture shows hair. Its colour says little, the fine lines in it everything."""
     s = float(np.exp(view.v[3])); own = q.mask > .5; y = q.rgb.astype(float) @ GREY; w = gaussian_filter(own.astype(float), .12*s)+1e-3; lines = np.abs(y-gaussian_filter(y*own, .12*s)/w)/np.maximum(y, .03) > FINE; out = own & (gaussian_filter((lines & own).astype(float), .22*s)/(gaussian_filter(own.astype(float), .22*s)+1e-3) > BUSY)
-    r = int(.35*s); gy, gx = np.mgrid[-r:r+1, -r:r+1]; full = binary_closing(np.pad(out, r), structure=gy*gy+gx*gx <= r*r)[r:-r, r:-r]; return out | own & full & (np.arange(q.tall)[:, None] < view(brow[None])[0, 1]-s)      # a wide shine has no lines
+    r = int(.35*s); gy, gx = np.mgrid[-r:r+1, -r:r+1]; full = binary_closing(np.pad(out, r), structure=gy*gy+gx*gx <= r*r)[r:-r, r:-r]; out |= own & full & (np.arange(q.tall)[:, None] < view(brow[None])[0, 1]-s)      # a wide shine has no lines
+    return out & ~skinlike(q, view, brow, out, own, s)
+
+
+def skinlike(q, view, brow, out, own, s):
+    """Where a picture that sees the face has the colour of its skin, if its hair has another. Lines drawn on a forehead are as fine as hair."""
+    none = np.zeros(own.shape, bool)
+    if view.eye[1] > .25: return none
+    step = max(1, int(.06*s)); c = np.log(np.maximum(np.stack([gaussian_filter(q.rgb[..., a].astype("f4")*own, .08*s) for a in range(3)], -1)/(gaussian_filter(own.astype("f4"), .08*s)+1e-3)[..., None], .01)); u = view(brow[None])[0]; y, x = np.mgrid[:q.tall:step, :q.wide:step]; few = lambda m: m[::step, ::step]
+    deep = lambda m: few(distance_transform_edt(m) > .3*s); round_ = np.hypot(x-u[0], y-u[1]-3*s) < 7*s; skin, lies = c[::step, ::step][deep(own & ~out) & round_], c[::step, ::step][deep(out) & (y < u[1]-s)]
+    if min(len(skin), len(lies)) < 200: return none
+    a, b = np.median(skin, 0), np.median(lies, 0); wide = lambda v, m: np.cov(np.clip(v-m, *np.quantile(v-m, (.1, .9), axis=0)).T); way = np.linalg.solve(wide(skin, a)+wide(lies, b)+1e-3*np.eye(3), b-a); apart = (b-a) @ way; t = (c-a) @ way/max(apart, 1e-6)
+    return own & (t < .4) & (np.hypot(*np.ogrid[-u[1]-3*s:q.tall-u[1]-3*s-.5, -u[0]:q.wide-u[0]-.5]) < 8.5*s) if apart > 4 else none      # where both have one colour only the lines tell
 
 
 def covered(head, face, pictures, views):

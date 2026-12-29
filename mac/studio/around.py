@@ -914,6 +914,11 @@ class Hand:
         if self.back is None: return front
         turn, flat, size = self.over; return front*toward+coat(self.back, self.inner(self.dots(self.laid(np.stack((s-much, c), 1), *turn), flat[2], flat[3], size, -1), flat[0], size))*(1-toward)
 
+    def lifted(self, p, n, colour):
+        """Its fingers without the deep shadows a picture draws beside them. Laid on the skin they would be stains, from any side."""
+        d, j = cKDTree(p).query(p, min(400, len(p)), distance_upper_bound=1.4, workers=hands()); ok = np.isfinite(d); j = np.where(ok, j, 0); ok &= np.einsum("ijk,ik->ij", n[j], n) > -.2; ok[:, 0] = True; y = colour.sum(1); low = .8*np.nanquantile(np.where(ok, y[j], np.nan), .6, axis=1)
+        much = smooth(self.START+3, self.START+5, self.past(p)[0])*smooth(0, .25, 1-y/np.maximum(low, 1e-4)); hue = np.stack([np.nanmedian(np.where(ok, colour[j, a], np.nan), 1) for a in range(3)], 1); return (colour+(hue*(low/np.maximum(hue.sum(1), 1e-4))[:, None]-colour)*much[:, None]).astype(colour.dtype)
+
     def cuff(self, coat):
         """Where a sleeve ends on the wrist: how far down on either side of the arm, and how much further down there the picture that shows the palm draws it than the one behind."""
         s, c = np.arange(-7, self.START, .1), np.arange(-5, 5.01, .2); g = np.stack(np.meshgrid(s, c, indexing="ij"), -1).reshape(-1, 2); inside = (self.shown(g, self.d, self.o, self.along, self.size, 1) > .1).reshape(len(s), len(c)); ends = []
@@ -1408,7 +1413,7 @@ class Solid:
             if self.gone is not None: out = np.maximum(out, -self.body[0].sample(self.gone, p))
             if self.sheet is not None and k == 0: out = self.inside(p, self.stood(p, out, all_))
             if self.kit is not None and k == 0: out = self.kit.under(p, out)
-            for hand in self.hands if k in (0, 5) else (): t, near = hand.past(p); out = np.where(near, np.maximum(out, t-hand.START-.6), out)
+            for hand in self.hands if k in (0, 5) else (): t, near = hand.past(p); out = np.where(near, np.maximum(out+.06*smooth(hand.START+.1, hand.START+.6, t), t-hand.START-.6), out)      # its end lies just under the hand, and the hand's under it, or their rims show as a line
             return out.astype("f4")
         return f
 
@@ -1431,7 +1436,7 @@ class Solid:
         # a bent arm leaves the line of its sleeve
         if self.sleeves: far = np.concatenate([[a.at-9*np.ones(3), a.at+9, a.at+a.way*a.long*2.4-9, a.at+a.way*a.long*2.4+9] for a in self.sleeves]+[a.limb.joints[1:3]+o for a in self.sleeves for o in (-9, 9)]); parts.append((5, self.piece(5), np.maximum(lo, far.min(0)), np.minimum(np.r_[hi[:2], self.top[0].lo[2]+(self.top[0].n[2]-1)*self.top[0].h if self.top else hi[2]], far.max(0)), .2))
         if self.arms: far = np.concatenate([l.joints for l in self.arms]); parts.append((2, self.piece(2), np.maximum(lo, far.min(0)-15), np.minimum(np.r_[hi[:2], cut or hi[2]], far.max(0)+15), .3))
-        for hand in self.hands: ends = np.array([hand.at, hand.at+20*hand.way]); parts.append((2, lambda p, hand=hand: (lambda t: np.where(t[1], np.maximum(self(p), hand.START-t[0]), 9.).astype("f4"))(hand.past(np.asarray(p))), ends.min(0)-9, ends.max(0)+9, .16))
+        for hand in self.hands: ends = np.array([hand.at, hand.at+20*hand.way]); parts.append((2, lambda p, hand=hand: (lambda t: np.where(t[1], np.maximum(self(p)+.06*(1-smooth(hand.START, hand.START+.5, t[0])), hand.START-t[0]), 9.).astype("f4"))(hand.past(np.asarray(p))), ends.min(0)-9, ends.max(0)+9, .16))
         for i, t in enumerate(self.kit.things if self.kit is not None else ()): far = np.hypot(t.big, t.deep/2)+1; mid = t.at-t.deep/2*t.turn[:, 2]; parts.append((kit.FIRST+i, self.piece(kit.FIRST+i), mid-far, mid+far, fine))
         P, N, F, K, n = [], [], [], [], 0
         for k, field, a, b, h in parts:
@@ -1847,10 +1852,10 @@ def adorned(q, m, i, d, tones, see, deep, some, views, order, zone, chin, ears, 
         a, b = np.nonzero(link[on]); b = here[i[on][a, b]]; a, b = a[b >= 0], b[b >= 0]; name = connected_components(csr_matrix((np.ones(len(a)), (a, b)), (len(on),)*2), False)[1]
         for c in range(name.max()+1):
             g = on[name == c]
-            if len(g) > 11: found.append((float((np.clip(to[g, j], 0, 1)**2*see[g, j]*smooth(0, .8, deep[g, j])).mean()*len(g)**.5), j, g))
+            if len(g) > 7: found.append((float((np.clip(to[g, j], 0, 1)**2*see[g, j]*smooth(0, .8, deep[g, j])).mean()*len(g)**.5), j, g))
     out += 7*(bald & (full.any(1) & (q[:, 2] > (min(at[2] for at in ears)-1.5 if len(ears) else np.inf)))[:, None])      # below the ears that may be the neck
     tree, kept = cKDTree(q), []
-    for good, j, g in sorted(found, key=lambda a: -a[0]):
+    for good, j, g in sorted(found, key=lambda a: -a[0]**2/len(a[2])**.5):      # how squarely it is seen counts more than how much of it, or a picture from aslant that runs two flowers into one wins
         if good < 2 or any(np.min(cKDTree(q[h]).query(q[g])[0]) < 2*cell for _, k, h in kept if k != j): out[g, j] += 5; continue
         kept.append((good, j, g))
     for good, j, g in kept: about = np.unique(np.concatenate(tree.query_ball_point(q[g], 1.2*cell))).astype(int); about = about[own[about]]; out[about] += 9*(np.arange(len(order)) != j)
@@ -2186,7 +2191,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
         rim = float(np.interp(.25, np.arange(STEPS)*.2+.1, np.mean(even[j], 1))); much = np.clip((by(far < .4)/np.maximum(by(far > .8), 1e-3)-1)/max(1/max(rim, .3)-1, .05), 0, 1); tell("light along a hand", k, round(rim, 2), round(float(np.median(much[near & (far > .1) & (far < .4)])), 2))      # a sleeve may have a bright line along it where the hand has none
         much = map_coordinates(much, [q[0]-lo[1], q[1]-lo[0]], order=1, mode="nearest"); return np.stack([map_coordinates(light(full[j][..., a]), q, order=1, mode="nearest")*(1-much*(1-np.maximum(np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]), .3))) for a in range(3)], 1)
     alone = []
-    for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p)[1]); colour[i] = hand.paint(p[i], n[i], coat)*hand.shade(p[i])[:, None]; alone.append(i)      # these wear their own colours, from any side
+    for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p)[1]); colour[i] = hand.lifted(p[i], n[i], hand.paint(p[i], n[i], coat))*hand.shade(p[i])[:, None]; seen["face"][i] = 0; alone.append(i)      # these wear their own colours, from any side, and no light from the edge of a picture
     for hand in field.hands:                                           # and so does the wrist as far as into the sleeve, or two outlines that disagree draw a cuff twice
         far, near = hand.past(p); i = np.flatnonzero(((piece == 0) & ~inner | (piece == 5)) & near & (far > -7) & (far < hand.START+1)); out = p[i]-hand.at-far[i, None]*hand.way; i = i[(np.abs(hand(p[i])) < 3) & ((piece[i] == 5) | ((out*n[i]).sum(1) > 0))]
         if len(i) < 40: continue
