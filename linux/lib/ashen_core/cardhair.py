@@ -109,23 +109,22 @@ class CardHair:
             buffer = self.pool[name] = self.ctx.buffer(reserve=size)
         return buffer
 
-    def _kept(self, mesh, bind, first, share, make):
-        """What `make` uploads of a part at rest. It stays on the card as long as the same arrays come. Holding the arrays
-        keeps another from taking their place in memory, so who is who is enough to tell them apart."""
-        parts = mesh.positions, mesh.normals, bind, mesh.surface, mesh.still, mesh.corners, first, share
-        key = make.__func__, *map(id, parts)
+    def _kept(self, make, parts, *numbers):
+        """What `make` uploads of some arrays. It stays on the card as long as the same arrays and numbers come. Holding
+        the arrays keeps another from taking their place in memory, so who is who is enough to tell them apart."""
+        key = make.__name__, *map(id, parts), *numbers
         if (found := self.rest.pop(key, None)) is None:
-            content, buffers = make(mesh, bind, first, share)
+            content, buffers = make(*parts, *numbers)
             size = sum(buffer.size for buffer in buffers)
             found = content, buffers, size, parts
             self.held += size
         self.rest[key] = found                          # the newest last
         return found[0]
 
-    def _points(self, mesh, bind, at, share):
+    def _points(self, positions, normals, bind, surface, still, at, share):
         """The rows at rest of the points `at`, open as `share` says or else all the way."""
-        positions, normals, still = (np.asarray(a, "f4") for a in (mesh.positions, mesh.normals, mesh.still))
-        surface = np.ascontiguousarray(mesh.surface, "f4").reshape(len(positions), 6)
+        positions, normals, still = (np.asarray(a, "f4") for a in (positions, normals, still))
+        surface = np.ascontiguousarray(surface, "f4").reshape(len(positions), 6)
         bound = np.ascontiguousarray(bind).view("u4").reshape(len(positions), 9)
         rows = np.zeros(len(positions[at]), REST)
         rows["point"], rows["normal"], rows["bind"] = positions[at], normals[at], bound[at]
@@ -133,20 +132,25 @@ class CardHair:
         rows["open"] = 1 if share is None else np.asarray(share, "f4")[at]
         return rows
 
-    def _hair(self, mesh, bind, first, share):
+    def _hair(self, positions, normals, bind, surface, still, corners, first, share):
         """The rows of hair at rest, in pieces on the card."""
-        points = mesh.corners if first is None else np.asarray(mesh.corners)[first]
+        points = corners if first is None else np.asarray(corners)[first]
         pieces = []
         for a in range(0, len(points), self.piece):
             k = points[a:a+self.piece]
-            pieces.append((len(k), self.ctx.buffer(self._points(mesh, bind, k, share).tobytes())))
+            pieces.append((len(k), self.ctx.buffer(self._points(positions, normals, bind, surface, still, k, share).tobytes())))
         return pieces, [buffer for _, buffer in pieces]
 
-    def _surface(self, mesh, bind, first, share):
-        """The points of a part with faces at rest, and which faces meet in each of them."""
+    def _whole(self, positions, normals, bind, surface, still, share):
+        """The points of a part with faces at rest."""
+        buffer = self.ctx.buffer(self._points(positions, normals, bind, surface, still, slice(None), share).tobytes())
+        return buffer, [buffer]
+
+    def _meeting(self, corners, first, points):
+        """Which faces meet in each point of a part, its corners and the corner of each row. That stays while shapes or
+        folds move the points."""
         from studio.clay import _at, _native
-        corners = np.ascontiguousarray(mesh.corners, "u4")
-        points = len(mesh.positions)
+        corners = np.ascontiguousarray(corners, "u4")
         if len(corners) and corners.max() >= points:
             raise ValueError("A corner points past the last vertex")
         first = np.arange(len(corners), dtype="u4") if first is None else np.ascontiguousarray(first, "u4")
@@ -158,8 +162,7 @@ class CardHair:
             offsets.append(offset//4)
             topology.write(part, offset=offset)
             offset += part.nbytes
-        rest = self.ctx.buffer(self._points(mesh, bind, slice(None), share).tobytes())
-        return (rest, topology, offsets, points), [rest, topology]
+        return (topology, offsets), [topology]
 
     def _forget(self, used):
         while self.held > KEPT and len(self.rest) > used:
@@ -184,7 +187,13 @@ class CardHair:
         for j, job in enumerate(jobs):
             mesh, first, share = job["mesh"], job["first"], job["share"]
             hair = getattr(mesh, "alive", 0) == 11
-            content = self._kept(mesh, job["bind"], first, share, self._hair if hair else self._surface)
+            points = len(mesh.positions)
+            look = mesh.positions, mesh.normals, job["bind"], mesh.surface, mesh.still
+            if hair:
+                content = self._kept(self._hair, (*look, mesh.corners, first, share))
+            else:
+                rest = self._kept(self._whole, (*look, share))
+                topology, offsets = self._kept(self._meeting, (mesh.corners, first), points)
             bones = self._buffer(("bones", j), job["bones"].nbytes)
             bones.write(job["bones"])
             ends = self._buffer(("ends", j), 24)
@@ -198,7 +207,6 @@ class CardHair:
                 self._set(program, job, wide)
                 sizes = [n for n, _ in content]
             else:
-                rest, topology, offsets, points = content
                 bent = self._buffer(("bent", j), points*24)
                 rest.bind_to_storage_buffer(0)
                 bent.bind_to_storage_buffer(5)
@@ -236,7 +244,7 @@ class CardHair:
             keys = np.frombuffer(ends.read(), "i4")
             keys = np.where(keys < 0, keys ^ 0x7fffffff, keys).astype("i4")
             out.append(keys.view("f4").reshape(2, 3).copy())
-        self._forget(len(jobs))
+        self._forget(2*len(jobs))               # at most two for each job of this pose
         return out
 
     def put(self, jobs, wide, vertices, still):
