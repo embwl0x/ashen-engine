@@ -86,16 +86,35 @@ def footfalls(mover, do, heading, seconds):
                 yield t,int(mover.sided(leg.name)),(.8+.2*quick)*much*min(1,max(.3,long/.88)),np.array([*spot,0.])
 
 
+def all_steps(shot,seconds):
+    """Read the cast within each stretch of a Python shot. Keep only landings in that stretch."""
+    from .act import Hands,together
+    script = getattr(shot,"script",None)
+    source = script or shot
+    names = {seat:k for k,seat in shot.deed_seats.items()} if script else {}
+    edges = {0.,min(seconds,shot.data["duration"])}
+    if script:
+        edges.update(t for t in script.branches if t<seconds)
+        edges.update(c["at"] for c in script.data.get("cuts",()) if c["at"]<seconds)
+    times = sorted(edges)
+    for lo,hi in zip(times,times[1:]):
+        t = float(np.nextafter(hi,lo)) if script else hi
+        props,players = source.cast(t)
+        steps = {}
+        together(source,t,props,players,Hands(),steps=steps)
+        for who,contacts in steps.items():
+            name = names.get(who,who)
+            settings,seed,pos,heading = players[who]
+            if script and name not in shot.data["objects"]:
+                shot.data["objects"][name] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
+            item = shot.data["objects"][name]
+            turn = rotate(z=heading)*np.asarray(item.get("scale",1))
+            for at,side,gain,point in contacts:
+                if lo<=at<hi: yield name,at,side,gain,np.linalg.solve(turn,point-pos)
+
+
 def deed_steps(shot,name,seconds):
-    """Read the same landings as the prints, in the actor's starting frame for sound."""
-    from .act import act
-    item = shot.data["objects"][name]
-    source = (shot.script,shot.deed_seats[name]) if hasattr(shot,"deed_seats") else (shot,name)
-    props,pos,heading,settings = source[0].before(source[1],min(seconds,shot.data["duration"]))
-    contacts = []
-    act(seconds,settings,item.get("seed",0),None,pos,heading,props,source=source,landings=contacts)
-    turn = rotate(z=heading)*np.asarray(item.get("scale",1))
-    return [(t,side,gain,np.linalg.solve(turn,point-pos)) for t,side,gain,point in contacts if t<seconds]
+    return [(t,side,gain,point) for k,t,side,gain,point in all_steps(shot,seconds) if k==name]
 
 
 def footstep_cues(shot, seconds):
@@ -104,14 +123,16 @@ def footstep_cues(shot, seconds):
     from .scene import pose
     from .sound import heard
     from .ways import went
-    contacts = []
+    contacts,landings = [],{}
+    if getattr(shot,"deeds",None) or hasattr(shot,"deed_seats"):
+        for name,*step in all_steps(shot,seconds): landings.setdefault(name,[]).append(step)
     for name,item in shot.data["objects"].items():
         steps = ()
         if item["shape"]=="person":
             opts = item.get("person",{})
             if "rig" in opts: continue
             if "do" in opts:
-                steps = deed_steps(shot,name,seconds)
+                steps = landings.get(name,())
             else:
                 steps = []
                 for t,side,gain,foot in treads(opts,seconds):

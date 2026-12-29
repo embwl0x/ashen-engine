@@ -107,7 +107,8 @@ class Stage:
     placed = False
 
     def __init__(self, t, duration):
-        from .act import ALONE
+        from .act import ALONE,Hands
+        self.company,self.props = Hands(),{}
         self.t = t
         self.duration = duration
         self.u = t / duration
@@ -456,6 +457,8 @@ class Stage:
             validate(sites,SITES,"sites")
             instance.sites = sites
         instance.known_as = name
+        self.props[key] = instance
+        if key in self.company.events or key in self.company.moving: self.company.apply(self.props,self.t,[key])
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
@@ -682,7 +685,6 @@ class Stage:
         from .person import acting, built, later, rig, tall
         from .schema import PERSON, SEED, validate, check_performance, Problem
         seat = self._seat(name)
-        if seat==self.before: raise Felt(dict(zip(self.meshes,self.scene.objects)),pos,heading,settings)
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
         for key in ("gaze", "mouth", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
                     "left_palm", "right_palm"):
@@ -711,17 +713,21 @@ class Stage:
                 if self.view is self.opening and key not in held and not (on or self.inside): self.unaimed.append((key,pos))
                 else: lens = hold(held,key,lens[0],lens[2],lens[1])
             actor = name or self.unnamed()
+            if len(self.props)!=len(self.meshes): self.props = dict(zip(self.meshes,self.scene.objects))
+            props = self.props
             if self.before is not None and "rig" not in settings:
-                from .act import predecessors
-                self.players[seat] = settings,seed,pos,heading
-                self.prior[seat] = predecessors(settings,self.meshes,self.hands,seat)
-                props = {}
-            else: props = dict(zip(self.meshes,self.scene.objects))
+                from .act import deeds,handles,perform
+                self.before[seat] = settings,seed,pos,heading
+                # A later line may ask about these joints even during a look at another time.
+                needs = handles(deeds(settings,props))[1]
+                local = {k:props[k] for k in needs if k in props}
+                mesh = Later((perform,None,self.t,settings,seed,color,pos,heading,local,lens,wind),person=True)
+            else:
+                mesh = acted(self.past(actor),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
+                             (self.script,seat) if self.script else None,self.company)
             if self.recording and "rig" not in settings:
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
                 self.deed_seats[actor] = seat
-            mesh = acted(self.past(actor),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
-                         (self.script,seat) if self.script else None)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
@@ -1215,9 +1221,10 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
-        if check:
+        if check: self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
+        self.branches = set()
+        if check or "person" in self.calls:
             from .events import Timeline
-            self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
             # Test both sides of time branches without searching every quarter second through arbitrary Python.
             end, marks = self.data["duration"], set()
             for node in ast.walk(tree):
@@ -1426,13 +1433,19 @@ class Script:
         stage.data["camera"] = vars(stage.view)
         stage.meshes.update(stage.figures)
         # Each cut may start a flight or go back to an ordinary camera.
-        stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
+        stage.flights = {"camera":lambda t: vars(self.frame(t,still=True)[1])}
         stage.joined = bool(stage.links or stage.view_on is not None or "on" in self.fields)
         stage.frame = self.frame
         return stage
 
     def before(self, who, t):
-        return self.moment(who,t,before=True)
+        props,players = self.cast(t)
+        if who not in players: raise ValueError(f"Give {who} a place at {t:.3f} seconds to take the prop")
+        settings,_,pos,heading = players[who]
+        return props,pos,heading,settings
+
+    def cast(self,t):
+        return self.moment(None,t,before=True)
 
     def moment(self, who, time, before=False):
         """Everybody at another time, only written down, and the wind."""
@@ -1441,14 +1454,9 @@ class Script:
         stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
-        if before: stage.before,stage.players,stage.prior,stage.hands = who,{},{},{}
-        try:
-            with redirect_stdout(sys.stderr): self.play(stage, time,bodies=True)
-        except Felt as found:
-            from .act import outside
-            props,pos,heading,settings = found.args
-            return outside(self,time,props,props.__getitem__,stage.players.__getitem__,stage.prior,stage.hands),pos,heading,settings
-        if before: raise ValueError(f"Give {who} a place at {time:.3f} seconds to take the prop")
+        if before: stage.before = {}
+        with redirect_stdout(sys.stderr): self.play(stage, time,bodies=True)
+        if before: return dict(zip(stage.meshes,stage.scene.objects)),stage.before
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
     def look(self, time):
