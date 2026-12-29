@@ -627,7 +627,7 @@ def perform(past,*args,still=False):
     return clad(past,*made,still=still) if type(made) is tuple else made
 
 
-def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),*,contact_at=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
@@ -670,7 +670,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     h = b.who["height"]*.01
     size = h/1.75
     planted = []
-    held = None
+    held = grasping = None
+    initial = heading
+    original = {}
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     for i,row in enumerate(rows):
         name = row.get("thing")
@@ -682,6 +684,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         if name:
             if name not in props: raise ValueError(f"Give {name} a name in the scene before the person")
             obj = props[name]
+            if contact_at is None and name not in original: original[name] = copy(obj)
             given = getattr(obj,"sites",{})
             spec = sites(obj.mesh)|given
             kg = spec.get("kg",0)
@@ -699,6 +702,13 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             P,M = obj.position,obj.transform
             last = name
         facing = rotate(z=heading)
+        if name:
+            # Choose at acquisition in the starting frame. Replaying preceding deeds recovers the same hand.
+            side = grasping if held==name else None
+            if not side:
+                side = "both" if kg>2*size or spec["rim"]*np.linalg.norm(M[:,1])>.11*size else (
+                    "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
+            side = row.get("hand",side)
         route = row.get("route",[])
         # Stand just in front of the seat, with the back behind the hips.
         sitting = row.get("sitting") or i+1<len(rows) and rows[i+1].get("sitting")
@@ -731,17 +741,17 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
         # Take the strain before the load starts to move. Only retime the gap before lift.
-        if burden and beats:
-            lift = next((i for i in range(1,len(beats)) if beats[i].get("carry") and beats[i-1].get("grasp") and not beats[i-1].get("carry")),None)
-            if lift:
-                pause = .39*burden
-                beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
-        carrying = facing@[0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
-        carry = place+carrying
+        lift = next((i for i in range(1,len(beats or ())) if beats[i].get("carry") and
+                     beats[i-1].get("grasp") and not beats[i-1].get("carry")),None)
+        if burden and lift:
+            pause = .39*burden
+            beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
+            lift += 1
+        carrying = [0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
         if "release" in row:
             if not name: raise ValueError("Name a prop or take it first")
             velocity = facing@row.get("velocity",[0,0,0])
-            at = carry-M@spec["hold"]
+            at = place+facing@carrying-M@spec["hold"]
             bottom = at[2]+(obj.mesh.positions@M[2]).min()
             fall = (velocity[2]+np.sqrt(velocity[2]**2+2*gravity*max(0,bottom-place[2])))/gravity
             release = row["release"]
@@ -759,6 +769,13 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         u = np.clip((t-start)/(end-start),0,1)
+        if lift and name and contact_at is None and beats[lift-1].get("touch") and beats[lift-1]["grasp"]>.99:
+            # Test the actual wrist at acquisition, even when the first frame requested is mid-carry.
+            at = beats[lift-1]["at"]
+            when = max(np.nextafter(start,end),start+(end-start)*at/span)
+            if t>=when-.055*(end-start) and not act(when,settings,seed,color,pos,initial,
+                    props|{k:copy(v) for k,v in original.items()},contact_at=at):
+                beats = [dict(q,carry=0) for q in beats]
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)
             if dt>0:
@@ -784,6 +801,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             tail = beats[-1]
             if "carry" in tail or any("grasp" in beat for beat in beats):
                 held = name if tail.get("carry") else None
+                grasping = side if held else None
             if tail.get("offer"):
                 obj.position,obj.moved = np.asarray(row["meet"])-M@spec["hold"],True
             if tail.get("swing"):
@@ -807,7 +825,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         elapsed = np.clip(span*u-.45,0,air)
         place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
-    carry = place+carrying
+    carry = place+facing@carrying
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
         if row["transport"]: P = P+travel
@@ -832,7 +850,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     # Even partners reaching for the same mark come to it a moment apart.
     if not route and not row.get("flight") and not row.get("release"):
         u += .055*np.sin(seed*2.37+np.asarray(pos)[0]*3.4+heading*.017)*np.sin(np.pi*u)**2
-    samples = goals(beats,u*span)
+    beat_time = u*span if contact_at is None else contact_at
+    samples = goals(beats,beat_time)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
     look = place+facing@[0,-2,.91*h-.41*size*(seat is not None)]
@@ -901,8 +920,6 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             if val("offer"): at += val("offer")*(np.asarray(row["meet"])-D@M@spec["hold"]-at)
             if "release" not in row or not dt: obj.position,obj.transform,obj.moved = at,D@M,True
             handles = [spec["hold"+k] for k,_ in SIDE if "hold"+k in spec] or [spec["hold"]]
-            side = row.get("hand","both" if spec.get("kg",0)>2*size or spec["rim"]*scale[1]>.11*size else
-                           "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
             for suffix,s in SIDE:
                 if side not in ("both","left" if s>0 else "right"):
                     for _,q in active:
@@ -932,8 +949,15 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
                         q["grip"+suffix] = [.12+grasp*max(.23,.88-25*radius/size)]+[.12+.88*grasp]*4
         for q in track: q["_bind"] = bind
     # The body reads its own clock for breathing and small gestures.
-    for q in track: q["at"] = t+(q["at"]-u*span)
+    for q in track: q["at"] = t+(q["at"]-beat_time)
     bones = b.stand(t,do=track,turn=settings.get("pose"))
+    if contact_at is not None:
+        M,T = bones[:2]
+        for k,wrist in grips.items():
+            joint = "hand"+k
+            index = list(b.joints).index(joint)
+            if np.linalg.norm(M[index]@b.joints[joint]+T[index]-wrist)>.001: return False
+        return bool(grips)
     from .head import feeling
     effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
     mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),

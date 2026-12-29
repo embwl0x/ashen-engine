@@ -260,6 +260,9 @@ def expression(w,t):
         for k in q:                             # and while it speaks, only a little of a look stays on the lips
             if k.endswith(" low"): q[k] *= 1-.8*busy
         q.update({k:q.get(k,0)*(1-busy)+v*busy for k,v in said.items()})
+        # A bilabial seal takes precedence over the raised lower lip and pulled corners.
+        for k in q:
+            if k.startswith(("mouthFrown","mouthShrugLower")): q[k] *= 1-seal
     for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
     lid = w.get("lid",.074)
     q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
@@ -303,6 +306,13 @@ def motion(w,p,t,lead=0,eyes=None):
             if not v: continue
             bias = 0 if name.startswith("eye") else .086*np.sin(beat*.83)*(name.endswith("_L")-name.endswith("_R"))
             d += float(v*(1+bias))*moves[name]
+    # Only spend the space left by the jaw and speech on raising the lower lip.
+    if q.get("mouthShrugLower",0)>0:
+        top,bottom = L[62],L[66]
+        gap = p[top,2]+d[top,2]-p[bottom,2]-d[bottom,2]
+        shrug = moves["mouthShrugLower"]
+        if gap<.025:
+            d -= min(q["mouthShrugLower"],(.025-gap)/(shrug[bottom,2]-shrug[top,2]))*shrug
     return d
 
 
