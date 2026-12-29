@@ -2081,6 +2081,9 @@ inline float3 coreLaid(float3 under, float3 over, float much) {
     return pow(mix(pow(max(under,float3(0)),float3(1.f/2.2f)),pow(max(over,float3(0)),float3(1.f/2.2f)),much),float3(2.2f));
 }
 
+// A mirror that nobody called rough or smooth is as smooth as still water.
+inline bool coreStillMirror(float much, float rough) { return much > 0.f && (abs(rough-.55f) < 1e-4f || abs(rough-.7f) < 1e-4f); }
+
 // How much a coat that mirrors hides of what it lies on, more at a slant.
 inline float coreCoat(float much, float nv, bool wet) {
     if (wet) return much*waterReturn(nv);
@@ -2927,7 +2930,7 @@ SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
 #if ASHEN_COAT
         if (coated) {
             const bool pool = view.viewportAndFlags.w > 0.f && normal.z > .9f && coreStill(wp.z,view);
-            const float rough = water ? 0.f : finish.x, sharp = (1.f-smoothstep(.2f,.45f,rough))*(ASHEN_TRACE ? keen : 1.f);
+            const float rough = water || coreStillMirror(o.turn[0].w,finish.x) ? 0.f : finish.x, sharp = (1.f-smoothstep(.2f,.45f,rough))*(ASHEN_TRACE ? keen : 1.f);
             const float3 around = coreAround(reflect(dir,normal),rough,view);
             const float3 under = plain*(1.f-.82f*finish.y)+surface.albedo*o.turn[1].w;
             const float3 metal = finish.y*coreMirrored(mix(float3(.04f),surface.albedo,finish.y),finish.x,nv,finish.y);
@@ -6084,7 +6087,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_VEILED
         if (clear>0.f && coreShuffle(in.position.xy,view.shutter.z)<clear) discard_fragment();
 #endif
-        CoreSurfaceResult out = laidOut(pow(max(rgb,0.f),2.2f),ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh,water);
+        CoreSurfaceResult out = laidOut(pow(max(rgb,0.f),2.2f),ground,n,flat_,in.normal,base,authored>0.f && coreStillMirror(authored,roughness) ? .02f : roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh,water);
         if (in.bulb>0.f) out.where.w = 2.f+in.bulb;
         out.round.w = saturate(mark);
         return out;
@@ -6254,6 +6257,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float cosine = saturate(abs(dot(n,v)));
     float fresnel = wetCoat ? waterReturn(cosine) : .04f+.96f*pow(1.f-cosine,5.f);
     float eta = water ? 1.333f : 1.5f;
+    const bool smooth_ = water || (authored>0.f && coreStillMirror(authored,roughness));
     if (transmission>0.f) {
         float3 faceNormal = dot(n,v)<0.f ? -n : n;
 #if ASHEN_GLASS
@@ -6320,7 +6324,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         for (int k=0; k<rays; ++k) {
             float at = view.shutter.z*float(rays)+float(k);
             const float2 two = coreScatter(in.position.xy+3.f,at); const float u = two.x, w = two.y;
-            float lobe_ = coat > 0.f && (water || transmission > 0.f) ? 2e-5f : wide, high = sqrt((1.f-.96f*u)/(1.f+(lobe_-1.f)*.96f*u)), low = sqrt(max(0.f,1.f-high*high));
+            float lobe_ = coat > 0.f && (smooth_ || transmission > 0.f) ? 2e-5f : wide, high = sqrt((1.f-.96f*u)/(1.f+(lobe_-1.f)*.96f*u)), low = sqrt(max(0.f,1.f-high*high));
             float3 h = facing*high+low*(cos(6.2831853f*w)*tangent+sin(6.2831853f*w)*bitangent);
             float3 dir = reflect(-v,h);
 #if ASHEN_PAINT
@@ -6328,7 +6332,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             if (dot(dir,level_) < .02f) dir = normalize(dir+level_*(.03f-dot(dir,level_)));
 #endif
             CoreTrace traced = traceFull(origin,dir,sceneAS,mesh,view,shadow,true,mirrorDice(in.position.xy,at),1,
-                                      transmission > 0.f || water ? 0.f : roughness,float2(0),float4(0,0,0,-1),float3(0));
+                                      transmission > 0.f || smooth_ ? 0.f : roughness,float2(0),float4(0,0,0,-1),float3(0));
             CoreLeft left = traced.left;
             float3 found = traced.light;
 #if ASHEN_BEYOND && ASHEN_SOLAR
@@ -6370,7 +6374,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if !ASHEN_PAINT
     if (straight && !unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
-        if (pool && water && !ASHEN_CITY
+        if (pool && smooth_ && !ASHEN_CITY
 #if ASHEN_NATURE
             && !natOcean
 #endif
@@ -6389,7 +6393,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         // One loop, for each place that sends rays costs the compiler room. A damp or brushed floor spreads what it mirrors,
         // more the rougher it is. Elsewhere a stable, symmetric pattern avoids a fresh noise field every frame, and thin
         // polished rims get more rays than broad flat faces.
-        const bool damp = in.reflection>0.f && !water && roughness>.03f, sharp = !damp && span < .000004f;
+        const bool damp = in.reflection>0.f && !smooth_ && roughness>.03f, sharp = !damp && span < .000004f;
         const int rays = damp ? mirrorRays(view) : sharp ? 1 : span > .0004f ? 8 : (span > .00004f ? 4 : 2);
         const float spread = pow(roughness,4.f), radius = min(.5f, .22f*grooves*rsqrt(span))*rsqrt(max(1.f,view.shutter.w));
         // The rings move through the grooves from sample to sample.
@@ -6530,7 +6534,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
         float3 reflected = float3(0);
-        if (water) {
+        if (smooth_) {
             reflected = mirror.sample(linearClamp, clamp(uv+ripple, float2(.002), float2(.998)), level(0)).rgb;
 #if ASHEN_NATURE && !ASHEN_MATTER && !ASHEN_GROW
             if (natOcean) naturePlanarReflect(p, reflect(-v, up), in.position.xy, view.shutter.z, view, reflected);
@@ -6582,7 +6586,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_CITY && ASHEN_SOLAR
         if ((in.masonry&16) && !road) amount *= topcoat.y;
 #endif
-        if (ASHEN_SOLAR && !water) {
+        if (ASHEN_SOLAR && !smooth_) {
             // The foot meets its image. Blur grows with the gap, not with distance to the camera.
             float4 near = mirror.sample(linearClamp,uv,level(0));
             float contact = 1.f-smoothstep(.006f,.11f,near.a);

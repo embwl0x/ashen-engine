@@ -1563,8 +1563,8 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
             if not hasattr(o,"records") or not hasattr(o.mesh,"rule") or not o.mesh.rule[2].get("fill"): continue
             p = o.records[:,3:12:4]
             d = feet.query(p,distance_upper_bound=.27)[0] if feet else np.full(o.count,np.inf)
-            for i,(route,count) in enumerate(finished):
-                d = np.minimum(d,trampled(p,route,count,cache,("ruts",j,i)))
+            for i,(way,count) in enumerate(finished):
+                d = np.minimum(d,trampled(p,way,count,cache,("ruts",j,i)))
             for track in tracks: d = np.minimum(d,tyre_distance(p,track))
             if not (d<.27).any(): continue
             part = scene.objects[j] = copy(o)
