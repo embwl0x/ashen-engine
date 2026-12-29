@@ -423,7 +423,7 @@ class Dressed(Figure):
 
     @property
     def ends(self):
-        p,q = self.body.positions,self.tips
+        p,q = self.body.positions,self.strands.bounds()@self.turn.T+self.shift
         return np.minimum(p.min(0),q.min(0)),np.maximum(p.max(0),q.max(0))
 
 

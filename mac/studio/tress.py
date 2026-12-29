@@ -705,12 +705,13 @@ def down(path, r, q, n, edge, cut, seed, K):
     return path.astype("f4"), .75*edged(edge)[1]*dice.uniform(.7, 1.2, N)
 
 
-def points(cut, ropes=()):
-    """How many points a hair needs to show its bends."""
+def points(cut, ropes=(), way=1., turn=1.):
+    """How many points a hair needs to show its bends. From further away it needs less, a share of those along its `way` and of
+    those in a `turn` of its curls."""
     left = cut.length*shrunk(cut)
-    K = 6+.55*min(left, 60)+(7*left/cut.pitch if cut.wave > .05 else 0)
+    K = way*(6+.55*min(left, 60))+(7*turn*left/cut.pitch if cut.wave > .05 else 0)
     for one in ropes:
-        K = max(K, 40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 60 if one.end == "wind" else 34)
+        K = max(K, way*(40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 60 if one.end == "wind" else 34))
     return int(np.clip(K, 5, 76))
 
 

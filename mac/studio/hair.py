@@ -44,11 +44,11 @@ def scatter(mesh, count, rng, pick=None):
 
 
 def ribbons(path, width, color, *, taper=(.75, 1, .9, .2), scale=.01, finish=-11, flat=None):
-    """Strands as ribbons. Rays meet them flat and the camera sees them turned to face it.
+    """Strands as ribbons, each `width` wide, all along or from point to point. Rays meet them flat and the camera sees them turned to face it.
     Give `flat` the normals under broad pieces and they lie on that surface instead."""
     path = np.asarray(path, "f4"); n, K = path.shape[:2]; u = np.linspace(0, 1, K); T = norm(np.gradient(path, axis=1)).astype("f4")
     pick = np.where(np.abs(T[..., 2:]) < .95, np.array([0, 0, 1.], "f4"), np.array([0, 1., 0], "f4")); side = norm(np.cross(T, pick if flat is None else flat if np.ndim(flat) == 3 else flat[:, None])).astype("f4")
-    h = (np.broadcast_to(width, n)[:, None]*np.interp(u, np.linspace(0, 1, len(taper)), taper)[None]*.5).astype("f4"); s = np.zeros((n, K, 2, 6), "f4")
+    h = (np.broadcast_to(width if np.ndim(width) == 2 else np.asarray(width)[..., None], (n, K))*np.interp(u, np.linspace(0, 1, len(taper)), taper)[None]*.5).astype("f4"); s = np.zeros((n, K, 2, 6), "f4")
     color = np.asarray(color, "f4"); s[..., :3] = color[:, None, None] if color.ndim == 2 else color[:, :, None]; s[..., 3] = u[None, :, None]; s[..., 4] = 0 if flat is not None else np.stack((h, -h), -1)*scale; s[..., 5] = finish
     p = np.stack((path+side*h[..., None], path-side*h[..., None]), 2)*scale; i = (np.arange(n*K).reshape(n, K)*2).astype("u4"); a, b = i[:, :-1].ravel(), i[:, 1:].ravel()
     out = Figure(p.reshape(-1, 3), np.repeat(T.reshape(-1, 3), 2, 0), s.reshape(-1, 6), np.stack((a, a+1, b, b, a+1, b+1), 1).ravel()); out.alive = 11; return out
@@ -747,9 +747,12 @@ def breadth(many):
     return .0092*(60000/many)**.7
 
 
+WIDE = .13                                                                # cm, a pixel and a half where the hairs further away are seen nearest
+
+
 def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,count=None,width=None,seed=3,over=("skin",),j=0,trim=None,body=None,**h):
-    """Hair on a head, near (j=0) as single hairs, further away as fewer and wider ones with a closed body inside. What somebody
-    drew by hand, as guides, sheets and locks, is taken as it is drawn."""
+    """Hair on a head, near (j=0) as single hairs, further away (1) as fewer of the same, each for those around it, and from far (2, 3) as
+    one closed body. What somebody drew by hand, as guides, sheets and locks, is taken as it is drawn."""
     o = np.asarray(o,float)
     h = dict(length=8,part=-1.9,volume=1,sweep=swept(h,.45),clump=.55,blunt=0,loose=1,wet=0)|h
     if h["length"]<0 or count and count*48>ROOM:
@@ -765,7 +768,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     if grown:
         inner = lambda q: line(q-o,h)
         cut,ropes,*_ = plan(h,head,mesh[0][:1],np.ones(1),inner,seed)
-        K = points(cut,ropes) if not j else min(points(cut,ropes),(0,30,14,12)[j])
+        full = points(cut,ropes)
+        K = (full,points(cut,ropes,.5,.8),min(full,14),min(full,12))[j]
+        near,heavy = min(count or 90000,.92*POINTS/full),h.get("thickness",1)*h.get("density",1)
     elif guides:
         r,n,edge,_ = rooted(mesh,h,o,seed,count or 7600)
         p,w,tone = guided(guides,r,drawn,wave=h.get("wave",.5),loose=h["loose"],points=K)
@@ -778,12 +783,15 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     for q in sheets:
         p,w,dye = sheet(q,drawn,points=K)
         rows.append((p,w,np.zeros(len(p),int),dye*q.get("tone",1)))
+    # Further away one stands for several, together as wide as they are less what lies on one another.
+    broad = width or (breadth(near)*heavy if grown else min(.075,.011*(56000/(count or 7600))**.82))
+    one = max(1,WIDE/(.75*broad)) if j==1 else 1
+    if one>1: rows = [tuple(k[some] for k in row) for row in rows for some in [drawn.permutation(len(row[0]))[:int(np.ceil(len(row[0])/one))]]]
     if grown:                                                              # which gets the rest
         bearded = 10000*bool(h.get("beard") and not j)
         room = int(max((POINTS-8*bearded)/K-sum(len(p) for p,*_ in rows),.5*POINTS/K))
         fuzz,short = min(5000,room//4,count or 5000) if not j else 0,K if clay else 7    # short ones at the edge and their points, as many as the others have where bones move them
-        many = int(min(count or 90000-fuzz-bearded,.92*room-fuzz*short/K if not j else 3600 if j<2 else 2600))
-        heavy = h.get("thickness",1)*h.get("density",1)
+        many = int(min(count or 90000-fuzz-bearded,.92*room-fuzz*short/K if not j else near/one if j<2 else 2600))
         r,n,edge,split = rooted(mesh,h,o,seed,many,1 if j else np.clip(breadth(many)*heavy/.0085,1,5))
         cut,ropes,fringe,bare = plan(h,head,r,edge,inner,seed)
         if bare.any():
@@ -792,13 +800,14 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         if j:                                                              # a bend too fine for so few points is left out, and the hair as short as it made it
             wave = cut.wave*(j<2)*smooth_(2.5,5,(K-1)*cut.pitch/max(cut.length,1))
             cut = replace(cut,length=cut.length*shrunk(cut)/shrunk(replace(cut,wave=wave)),wave=wave)
-        p,w,own = grow(head,r,n,edge,cut,ropes,fringe,seed=seed,K=K,guides=2400 if not j else 700,body=body or (None if clay else shoulders(o)))
+        p,w,own = grow(head,r,n,edge,cut,ropes,fringe,seed=seed,K=K,guides=2400 if j<2 else 700,body=body or (None if clay else shoulders(o)))
         rows.insert(0,(p,w/split,own,np.ones(len(r))))
     if not sum(len(p) for p,*_ in rows): return
     path,fine,own,tone = (np.concatenate(k) for k in zip(*rows))
+    if j==1: broad *= .75*one
+    elif grown and not width: broad = breadth((1/split).sum())*heavy
     path = under(path,trim,o)
     if clay: path = clear(clay,path,.035,over)
-    broad = width or (breadth((1/split).sum())*heavy if grown else min(.075,.011*(56000/(count or 7600))**.82))
     N,dice = len(path),chance(seed,"dye")
     # A hair shows its dye once, a head of hair many times over.
     dye = np.clip(np.asarray(color,float),.0005,.95)
@@ -809,7 +818,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     if j>1: ink = np.broadcast_to(ink.mean(0),ink.shape).copy()            # so far away it is one colour
     if streaks: ink *= 1+streaks*(streaked(path[:,0,:1])-1)
     # Light that comes from deep in the hair has passed through others and taken their dye.
-    step = (.45,.5,.72,1.,1.5)[j+bool(j)]
+    step = (.45,.72,1.,1.5)[j]
     bulk = Bulk(path,broad*fine,*((step,max(.6,.75*step)) if j else ()))
     deep = 1-np.exp(-.32*bulk.deep(path))[...,None]
     own_ink = ink*(1-.48*h["wet"])
@@ -824,21 +833,16 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     if grown and not j and skin is not None:
         thin = np.flatnonzero(edge<1.6)
         ink[thin] += (pale(own_ink[thin],edge[thin])-own_ink[thin])[:,None]*np.exp(-np.linalg.norm(path[thin]-r[thin,None],axis=2)/1.5)[...,None]
-    if j:                                                                  # what is far away is closed inside, and from very far that is all of it
-        inside_ = closed(bulk,path,own_ink*(.85 if j<2 else .8),head,h,o,finish-1,still,j,
+    if j>1:
+        inside_ = closed(bulk,path,own_ink*.8,head,h,o,finish-1,still,
                          bool(fringe) if grown else True,bool(ropes) and np.mean(np.any([k.take>0 for k in ropes],0))>.6,body if grown else None)
-        if j>1:
-            inside_.alive,inside_.normals,inside_.surface[:,3:5] = 11,inside_.out,inside_.streak
-            return inside_
-        thick,with_ = bulk.at(bulk.near,path[:,-1]),np.zeros(N,int)
-        if grown:                                                          # a fringe is thin beside a bun, and no stray for that
-            for n_,some in enumerate((*[k.take for k in ropes],*([fringe[1]] if fringe else ())),1): with_[:len(r)][some] = n_
-        usual = np.array([np.median(thick[with_==n_]) if (with_==n_).any() else 0 for n_ in range(with_.max()+1)])
-        few = np.flatnonzero((fine>.75)&(thick>.3*usual[with_]))[:1500]    # and nothing that strayed, unless all of it has
-        if not len(few): few = np.arange(N)[:1500]
-        broad *= (N/len(few))**.6
-        path,fine,ink,still,N = path[few],fine[few],ink[few],still[few],len(few)
-    f = ribbons(path,broad*fine*dice.uniform(.75,1.25,N),ink,taper=(.8,1,1,.85,.25+.45*h["blunt"]))
+        inside_.alive,inside_.normals,inside_.surface[:,3:5] = 11,inside_.out,inside_.streak
+        return inside_
+    wide = broad*fine*dice.uniform(.75,1.25,N)
+    if j:                                                                  # where fewer are around one than at the roots, as at the ends or for one that strayed, it is thin
+        thick = bulk.at(bulk.near,path)
+        wide = wide[:,None]*np.clip(thick/(.6*np.median(thick[:,:K//5])),.1,1)
+    f = ribbons(path,wide,ink,taper=(.8,1,1,.85,.25+.45*h["blunt"]))
     if grown and not j:
         # They grow where the others begin, and lone ones ahead of them.
         q,m = scatter(mesh,3*fuzz,dice,lambda v: (abs(line(v-o,h)-.8)<2)&(v[:,2]>o[2]-9))
@@ -859,11 +863,6 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     if still.any(): f.surface[:2*N*K,3].reshape(N,-1)[still] = 0         # the short ones at the edge come after them
     f.surface[:,5] = finish
     f.out,f.streak = bulk.out(q).astype("f4"),np.concatenate([combs(p,o) for p in (path if isinstance(path,tuple) else (path,))]).repeat(2,0).astype("f4")
-    if j:
-        out,streak = (np.concatenate(k) for k in zip((inside_.out,inside_.streak),(f.out,f.streak)))
-        f = Figure(np.vstack((inside_.positions,f.positions)),np.vstack((inside_.normals,f.normals)),np.vstack((inside_.surface,f.surface)),
-                   np.concatenate((inside_.corners,f.corners+len(inside_.positions))).astype("u4"))
-        f.alive,f.out,f.streak = 11,out,streak
     return f
 
 
@@ -884,17 +883,17 @@ def across(p,o,part,back):
     return np.column_stack((turn,10*z)).astype("f4")
 
 
-def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back,body=None):
-    """The inside of a head of hair as one body, wherever it is thick enough, with the way it lies and the colour it has there."""
+def closed(bulk,path,ink,head,h,o,finish,still,fringed,back,body=None):
+    """A head of hair as one body, wherever it is thick enough, with the way it lies and the colour it has there."""
     # At the part and the crown little hair lies on the skin, and still none shows.
     level = .3*np.median(bulk.at(bulk.near,path))
     np.minimum(bulk.near,bulk.wide,out=bulk.near)                          # and a single lock that strayed is no body
     thin = np.argwhere((bulk.near>.03*level)&(bulk.near<level))
     d = head.feel(bulk.low+bulk.step*thin)[0]
-    bulk.near[tuple(thin.T)] *= 1+9*smooth_(1.6,.3,d)*(d>-1)*smooth_(*((1.5,3.5) if j<2 else (.2,1.2)),line(bulk.low+bulk.step*thin-o,h))
+    bulk.near[tuple(thin.T)] *= 1+9*smooth_(1.6,.3,d)*(d>-1)*smooth_(.2,1.2,line(bulk.low+bulk.step*thin-o,h))
     if body: body.fill(bulk,level,o)
     p,t = bulk.skin(level)
-    if j>1: p = eased(p,t)
+    p = eased(p,t)
     off,out = head.feel(p)
     if not fringed:                                                        # nothing overhangs the forehead: it rises from the hairline
         inner = line(p-o,h)
@@ -902,7 +901,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back,body=None):
         low = (inner>-1.5)&(p[:,2]>o[2]+1)&(p[:,1]<o[1]+2)&(off>most)&(off<3)
         p[low] -= out[low]*((off-most)*smooth_(3,2,off))[low,None]
         off = np.where(low,np.minimum(off,most+off*smooth_(2,3,off)),off)
-    hidden = (off<-.25)|(off<.6)&(line(p-o,h)<(1.3 if j<2 else .5))                         # nobody sees what lies on the skull, and at the hairline the skin is dyed
+    hidden = (off<-.25)|(off<.6)&(line(p-o,h)<.5)                         # nobody sees what lies on the skull, and at the hairline the skin is dyed
     if body: hidden &= body.temples(*(p-o).T)<.5
     t = t[~hidden[t].all(1)]
     rim = hidden&(off>-.2)
@@ -913,7 +912,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back,body=None):
     p = p[used]
     K = path.shape[1]
     ink = ink.repeat(K,0)
-    d,i = cKDTree(path.reshape(-1,3)).query(p,4,workers=hands() if j<2 else 1)
+    d,i = cKDTree(path.reshape(-1,3)).query(p,4)
     w = 1/(d+.2)
     w /= w.sum(1,keepdims=True)
     lie = norm((norm(np.gradient(path,axis=1)).reshape(-1,3)[i]*w[...,None]).sum(1))
@@ -923,7 +922,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back,body=None):
     look[still[i[:,0]//K],3] = 0
     look[:,5] = finish
     f = Figure((p*.01).astype("f4"),lie.astype("f4"),look,t.ravel().astype("u4"))
-    if j>1: f.fall = look[:,3:4].copy()         # the distant surface needs both columns for streaks
+    f.fall = look[:,3:4].copy()         # the distant surface needs both columns for streaks
     f.out,f.streak = bulk.out(p).astype("f4"),across(p,o,h["part"],back)
     return f
 
