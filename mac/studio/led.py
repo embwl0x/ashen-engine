@@ -56,8 +56,12 @@ def how(row): return tuple((k, row[k]) for k in ("bpm", "beat", "big") if k in r
 
 
 def deed(b, row, t, long, seed, free=True):
-    """The same for one deed of a person that lasts some seconds: how much of the body it leads, and the pose. Who sits or walks a route is not `free` to go where a dance goes."""
-    q = moment(b, ((row["play"], 0., long, how(row)),), t, seed); return float(ease(0, .3, t)*(1-ease(long-.3, long, t))), q if free else dict(q, home=(np.zeros(2), 0.))
+    """The same for one deed of a person that lasts some seconds: how much of the body it leads, and the pose, seen from where the hips and the chest are by then, so
+    what is held comes along. Who sits or walks a route is not `free` to go where a dance goes."""
+    q = moment(b, ((row["play"], 0., long, how(row)),), t, seed); much = float(ease(0, .3, t)*(1-ease(long-.3, long, t)))
+    if not free: return much, dict(q, home=(np.zeros(2), 0.))
+    off, (x, y) = q["at"]["pelvis"]*[much, much, 0], q["turn"]["chest"][:2, 1]; turned = much*np.degrees(np.arctan2(-x, y)); F = spin([0, 0, -turned]); way, h = q["home"]
+    return much, dict(q, at={k: F @ (v-off) for k, v in q["at"].items()}, turn={k: F @ v for k, v in q["turn"].items()}, home=(way+(spin([0, 0, h]) @ off)[:2], h+turned))
 
 
 def stands(row):

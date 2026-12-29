@@ -1203,6 +1203,11 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
         place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if grip: P,M,spec = grip.site
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
+    if "play" in row:
+        phrase = led.deed(b,row,t-start,end-start,seed,not route and seat is None)
+        way,turned = phrase[1]["home"]
+        place,heading = place+facing@[*way,0],heading+turned
+        facing = rotate(z=heading)
     carry = place+facing@carrying
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
@@ -1249,10 +1254,8 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
     base["lean"] += brace*(13-16*val("carry"))
     if "play" in row:
-        base["_led"] = led.deed(b,row,t-start,end-start,seed,not route and seat is None)
+        base["_led"] = phrase
         if route: base["_route"] = True
-        way,turned = base["_led"][1]["home"]
-        base.update(to=base["to"]+facing@[*way,0],heading=heading+turned)
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2
