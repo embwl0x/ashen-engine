@@ -2,7 +2,7 @@
 
 [Agent workflow](AGENTS.md) · [Models](MODELS.md) · [Shot reference](STUDIO.md)
 
-Take a whole scene to another program, change it there and bring it home. Bring in a world somebody made elsewhere. Work in both programs at once. Teach Ashen a kind of file it has never seen. Ashen needs none of the other programs to do its own work. Use these commands on Mac or Linux. [Windows](WINDOWS.md) has separate kits.
+Take a whole scene to another program, change it there and bring it home. Bring in a world somebody made elsewhere. Work in both programs at once. Teach Ashen a kind of file it has never seen. Ashen needs none of the other programs to do its own work. Use these commands on Mac or Linux. [Windows](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) has separate kits.
 
 ## There and back
 

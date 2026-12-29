@@ -41,6 +41,8 @@ A plain JSON `city` makes a 2 m tile. Give it `town` or `size` for streets. For 
 
 Run `validate examples/lanterns.json`. For a sign, car or camera inside a building, use `inspect examples/lanterns.json --at 1` with the time in `found`. [Check the fix](STUDIO.md#what-a-viewer-would-notice) on a board. Passing traffic and small overlaps can escape detection.
 
+For Python run `validate takes/idea.py` after reading the shot and its local imports. Read `checked`, any `found` and `estimate.assumes` before `./run.sh shot takes/idea.py board`.
+
 ## Bring in a picture or model
 
 For each sheet open `look` and read `do`. Resolve any missing textures with `change` first. For a model, `next` can skip missing textures or start a render. When `ready` is true, adapt the result to the film.
@@ -72,6 +74,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Sew panels, wrap a scarf or soak a coat | [Selvedge](examples/selvedge.json) · [Downpour](examples/downpour.json) | `describe wear "a long raincoat, too big, soaked"` |
 | Walk, turn, sit, stand or carry weight | [Routes](CHARACTERS.md#direct-a-route) · [Windwalk](MOVEMENT.md) | `render arrival --footsteps` |
 | Reach, grip, drink or lift together | [Deeds](CHARACTERS.md#deeds) · [Interval](examples/interval.py) · [Carrier](examples/carrier.request.json) | `describe verb drink` or `inspect pickup --at 1.45` |
+| Time a dance to music | [Deeds](CHARACTERS.md#deeds) · [In time with music](PICTURES.md#in-time-with-music) | `describe person.do.bpm` |
 | Fingers and wrist | [Inspect a hand](CHARACTERS.md#inspect-a-hand) | `call < examples/gesture.request.json` |
 | Companions and crowds | [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [Folk](examples/folk.json) | `board crowd` |
 | Animal shape and gait | [Joints](CHARACTERS.md#other-joints) · [Herd](examples/herd.py) · [Paces](examples/paces.py) | `describe rig dog` or `describe under` |
@@ -82,8 +85,9 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | --- | --- | --- |
 | Bank round obstacles and hit marks | [Flight](DIRECTING.md#camera-flight) · [Orrery](examples/orrery.py) | `board flight` |
 | Cut, reverse or pull focus | [Directing](DIRECTING.md) · [Escapement](examples/escapement.py) | `board reverse` |
+| Attach a lamp, camera or object to a joint, hinge or copy | [Riding on something](STUDIO.md#riding-on-something) | `describe object.on` |
 | Copies and motion paths | [Groups](STUDIO.md#copies-and-groups) · [Ways](STUDIO.md#ways-to-move) | `read halo` |
-| Dents, scratches, chips and dust from what lands or strikes | [What is hit](DYNAMICS.md#what-is-hit-remembers-it) · [Strike](examples/strike.json) | `describe blow` |
+| Impact dust and sound, plus dents, scratches and chips on Mac | [What is hit](DYNAMICS.md#what-is-hit-remembers-it) · [Strike](examples/strike.json) | `describe blow` |
 | Drop, build, shatter or splash | [Dynamics](DYNAMICS.md) · [Shallows](examples/shallows.json) | `render beacon --impacts` |
 | Wind, cloth and swarms | [Folds, moving bodies and elastic hems](STUDIO.md#swarms-and-cloth) · [Standard](examples/standard.py) · [Meadow](examples/meadow.py) | `describe studio.cloth` |
 | Titles, signs, pictures and playing screens | [Text](STUDIO.md#letters-and-pictures) · [Titles](FILMS.md#titles) | `describe s.text,s.picture,s.title` |
@@ -101,7 +105,7 @@ For Python changes start from the take’s `shot.py` and adjacent files. Try `./
 
 Single shots default to Film at every size on Metal and Linux OpenGL. A movie defaults to 1080p60 H.264. Repeat quality and fps on each draw. Use `render halo --fps 120 --dry-run` to check the [plan](STUDIO.md#overrides-and-planning). Metal planning requires a device.
 
-- [Metal](STUDIO.md#choosing-render-quality) · `standard` for one pass. With ray tracing use `quick` for MetalFX drafts, `cinema` for four native subframes or `master` for eight. Those two default to HDR. [`photo`](STUDIO.md#light-like-a-photograph) carries all light along real paths for close shots that should look like a photograph. Check `capabilities` for HEVC or choose `--codec h264` on render.
+- [Metal](STUDIO.md#choosing-render-quality) · `standard` for one pass. With ray tracing use `quick` for MetalFX drafts, `cinema` for four native subframes or `master` for eight. Those two default to HDR. [`photo`](STUDIO.md#light-like-a-photograph) carries all light along real paths for close shots that should look like a photograph. Check `capabilities` for HEVC or choose `--codec h264` on render. On Mac use `--codec prores` for 10-bit ProRes 422 or `--codec prores4444` for 12-bit ProRes 4444.
 - [OpenGL](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#quality) · Runs headless, even on CPU. `high` adds screen-space lighting. Check compiler, speech and font requirements. [CUDA](https://github.com/embwl0x/ashen-engine/blob/main/gpu/README.md) has a smaller feature set.
 - [Core](MAC.md#core-and-custom-scenes) · `./run.sh core render meridian --output takes/meridian.png`. For the original [Bridge](MAC.md#bridge) use `./run.sh photo` in the full repository.
 

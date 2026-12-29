@@ -6,7 +6,7 @@ Build a person, animal or prop from named parts and strokes in JSON. Sculpt in c
 
 ## Sculpt on Linux
 
-Use [Linux OpenGL](LINUX.md) and the same commands as on Mac. Check `sculpting.status` in `./run.sh agent capabilities`. For `compiler_required` install `g++` or `clang++` with C++17. `build_on_use` means the first sculpt builds the helper. `cached` means it is ready. For `source_unavailable` check that you have the full checkout. Try `./run.sh agent sculpt study --start traveler`, then `./run.sh agent sculpt study --move walk`. Use `--quality high` on the scene for screen-space lighting.
+Use [Linux OpenGL](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) and the same commands as on Mac. Check `sculpting.status` in `./run.sh agent capabilities`. For `compiler_required` install `g++` or `clang++` with C++17. `build_on_use` means the first sculpt builds the helper. `cached` means it is ready. For `source_unavailable` check that you have the full checkout. Try `./run.sh agent sculpt study --start traveler`, then `./run.sh agent sculpt study --move walk`. Use `--quality high` on the scene for screen-space lighting.
 
 ## One command, repeated
 
@@ -349,7 +349,7 @@ In JSON a sculpture is one object. Its size in metres comes from its centimetres
 
 In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. It returns the parts by name, each with `joints`. `life` defaults to 1 with a head bone, 0 otherwise. `do`, `pose` and `life` work [as they do for figures](PICTURES.md#use-it-in-a-scene). `tag` can be a dictionary with one for each part, so a shader can treat skin, hair and cloth differently. A floor far larger than the subject should have `"casts_shadow": false`, which keeps the shadows under it sharp.
 
-From far away a sculpture is drawn with fewer triangles than up close, so a crowd stays quick and a close-up keeps every pore. `--geometry original` always draws all of them.
+A sculpture uses fewer triangles at a distance. `--geometry original` turns off that simplification. Linux OpenGL can still reduce detail to fit its limit of 24 million rows.
 
 On a ray tracing Mac try `--quality cinema --subframes 16` for skin, eyes and hair. On Linux try `--quality high --subframes 16`. For a Mac without rays use `--quality film`. Use side light to check skin detail.
 

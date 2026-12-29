@@ -22,9 +22,9 @@ HOOKS = _metal.HOOKS
 TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] == m[2] else m[1] + "x" + m[2])),
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
-         (r"\bconstexpr\s+(?:constant\s+)?", "const "),
-         # A qualifier can itself be the name or value of a macro.
-         (r"(?m)^([ \t]*#.*)|\b(?:inline|SHARED|WHOLE|constant|thread|device)[ \t]+", r"\1"),
+         (r"\bconstexpr\b", "const"),
+         # Keep the macro name, but translate the replacement on the same line.
+         (r"(?m)^([ \t]*#[ \t]*\w+[ \t]+\w+)|\b(?:inline|SHARED|WHOLE|constant|thread|device)(?=\s|$)[ \t]*", r"\1"),
          (r"\bmetal::", ""), (r"\batan2\(", "atan("),
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),

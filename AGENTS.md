@@ -6,7 +6,7 @@ Reuse the user's engine (often `~/Ashen` on Mac). For a new install use [Mac set
 
 ## First picture
 
-Commands below follow `./run.sh`. Use the closest starting point. Names are editable examples.
+Commands follow `./run.sh`. Choose the closest start.
 
 | Wish | Start |
 | --- | --- |
@@ -24,7 +24,7 @@ For bring, sculpt and film, open `look` if present and follow `do` until `ready`
 ## Single shot
 
 1. Try `agent describe object bottle` with the desired shape. Adapt its framed `json` or `python` into `takes/idea.json` or `takes/idea.py`. Animate the subject or add a `camera.eye` track as in [Metropolis](examples/metropolis.json). Metres, Z up, front −Y, degrees. Python `t` is seconds, `s.u` runs from 0 to 1.
-2. For JSON run `agent validate takes/idea.json`, then `agent board takes/idea.json`. For Python use `shot takes/idea.py board`. Open `file`. Check any `found`, framing, motion and contacts. Fix and repeat. For detail replace `board` with `preview` and append `--at SECONDS` within the shot.
+2. Run `agent validate takes/idea.json` or `agent validate takes/idea.py`. Read `checked`, any `found` and `estimate.assumes`. Run `agent board takes/idea.json` or `shot takes/idea.py board`. Open `file`. Check framing, motion and contacts. Fix and repeat. For detail use `preview` with `--at SECONDS`.
 3. Replace `board` with `render`. Expect Film and 1080p60 H.264 by default. Repeat quality and fps on each draw. For [sound](SOUND.md) try `--soundtrack auto`, `--footsteps` or `--impacts`. Plan long draws with `--dry-run` and check `plan.scene_samples`. Even a dry run needs Metal on Mac.
 4. Check exit status or MCP `isError`. [Fix errors](STUDIO.md#when-something-fails). Run `agent watch MOVIE` on the returned `file`, inspect `look` and any `found`, listen and [verify the receipt](STUDIO.md#verify-a-take). Deliver that file and editable source, duration, output and internal sizes, fps and audio status. Report render time separately. If blocked, give source, launch command and what remains unchecked.
 

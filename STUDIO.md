@@ -2,7 +2,7 @@
 
 [Install on Mac](ONBOARDING.md) · [Feature index](FEATURES.md) · [Quality](#choosing-render-quality) · [Characters](CHARACTERS.md) · [Python](#python-shots) · [JSON edits](#data-edits-and-agent-tools) · [MCP](#connecting-an-mcp-client) · [Output](#output)
 
-Tell the agent “Film a wet city street at dusk for five seconds with street sounds.” The agent can use the [Mac](ONBOARDING.md) or [Linux](LINUX.md) engine. Run commands at its root. Relative paths start there. [Windows](WINDOWS.md) has separate Core and Bridge kits.
+Tell the agent “Film a wet city street at dusk for five seconds with street sounds.” The agent can use the [Mac](ONBOARDING.md) or [Linux](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) engine. Run commands at its root. Relative paths start there. [Windows](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) has separate Core and Bridge kits.
 
 ## From a sentence to a movie
 
@@ -21,7 +21,7 @@ Tell the agent “Film a wet city street at dusk for five seconds with street so
 
 ## One JSON request
 
-Send one UTF-8 JSON object to `./run.sh agent call` and close stdin. Read one result on stdout and progress on stderr.
+Send one UTF-8 JSON object to `./run.sh agent call` and close stdin. Read one result on stdout and progress on stderr. For `agent call` and MCP, `score` needs a take ID. Use `--clip` and `link --live` only on the command line.
 
 ```sh
 ./run.sh agent describe
@@ -144,7 +144,7 @@ Give `preview` up to 12 times in seconds, separated by commas. Times that round 
 ./run.sh shot examples/meadow.py preview --at 0,4.5 --dry-run
 ```
 
-On Mac even a render plan needs a Metal device. For JSON use `./run.sh agent validate start` to check a scene without drawing.
+On Mac even a render plan needs a Metal device. To check without drawing, run `./run.sh agent validate start` for JSON. For Python, read the shot and its local imports first. Run `./run.sh agent validate takes/idea.py`. Read `checked`, any `found` and `estimate.assumes` before `./run.sh shot takes/idea.py board`.
 
 A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`. Each lists `objects`, `copies` and `triangles` at that second and names the five `heaviest`. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` gives the plan without a movie. It can still call Python `build` to find cuts, light or sound cues.
 
@@ -164,7 +164,7 @@ An error in a Python shot can also have these fields.
 
 ### What a viewer would notice
 
-`validate`, `inspect`, `preview` and `board` sample the shot for problems. In `found` read `what`, `fix` and `at` (seconds).
+`validate` lists the times it examined in `checked`, including track keys and action times. `inspect`, `preview` and `board` sample up to 48 moments. In `found` read `what`, `fix` and `at` (seconds).
 
 ```json
 {"what": "hero's face is hidden behind pillar from 1.2 to 2.0 s.", "fix": "Move the camera or pillar.", "at": 1.6}
@@ -180,7 +180,7 @@ Ashen samples visible signs, letters and pictures against nearby solids and plac
 
 `inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands. A head or hand that is outside the frame is left out.
 
-The check sees through materials with `transmission` above 0.3, sparks, smoke, dust, spray, pools and waves. Pictures with clear parts, places made from a picture and surfaces with a nonzero `tag` in a shot with a `MATERIAL` or `MOVE` hook are taken as see-through too. It does not judge light, color, words on the picture or blur. It checks up to 48 moments. Brief faults can slip through. Read `looked` if it missed a cut or stopped early. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
+The check sees through materials with `transmission` above 0.3, sparks, smoke, dust, spray, pools and waves. Pictures with clear parts, places made from a picture and surfaces with a nonzero `tag` in a shot with a `MATERIAL` or `MOVE` hook are taken as see-through too. It does not judge light, color, words on the picture or blur. Brief faults can slip through. Read `looked` if it missed a cut or stopped early. Names from `s.add` make its sentences easier to read.
 
 ### Compare two versions
 
@@ -561,7 +561,7 @@ Start without crossings. `Cloth(..., faces=..., apart=.004, rub=0)` asks for 4 m
 
 ### Custom Metal
 
-The six optional strings use Metal 3.0 without lambdas. On Mac, `clear` in `MATERIAL` or `SURFACE`, or `discard_fragment` in a hook, changes how depth is drawn. [Linux OpenGL](LINUX.md#shots-agent-scenes-and-core) translates a subset to GLSL. Give a hook its own GLSL version with a name such as `GLSL_MOVE`. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
+The six optional strings use Metal 3.0 without lambdas. On Mac, `clear` in `MATERIAL` or `SURFACE`, or `discard_fragment` in a hook, changes how depth is drawn. [Linux OpenGL](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#shots-agent-scenes-and-core) translates a subset to GLSL. Give a hook its own GLSL version with a name such as `GLSL_MOVE`. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
 
 | String | Available inputs and output |
 | --- | --- |
@@ -919,7 +919,7 @@ Plain keys and ways mix in one track. `[[0, [0, -6, 2]], [4, {"around": [0, 0, 1
 
 ## Connecting an MCP client
 
-After [Mac](ONBOARDING.md) or [Linux](LINUX.md) setup run `pwd -P` in the checkout. Append `/run.sh` and use that absolute path in the client’s local stdio configuration.
+After [Mac](ONBOARDING.md) or [Linux](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) setup run `pwd -P` in the checkout. Append `/run.sh` and use that absolute path in the client’s local stdio configuration.
 
 ```json
 {

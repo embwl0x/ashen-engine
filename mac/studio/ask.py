@@ -57,7 +57,6 @@ EXAMPLES = {
     "bring": 's.bring("fox", (0, 0, 0), do=["wave"])',
     "place": 's.place("citadel")',
     "sculpt": 's.sculpt("traveler", do="wave", heading=10)',
-    "model": 's.model("robot", (0, 0, 0), heading=30)',
     "text": 's.text("ASHEN", (0, 0, 0), .6, color="#ffd9a0", metallic=1, roughness=.25)',
     "title": 's.title("Chapter one", "bottom left", .04)',
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
@@ -191,7 +190,9 @@ def method(name, skip=()):
         return {"name": "s."+name, "about": OWN[name][0], "example": OWN[name][1]}
     from .direct import Stage
     call, text = called("s."+name, getattr(Stage, name), skip)
-    if name in EXAMPLES:
+    if name=="model":
+        line = f's.model({model_name()!r}, (0, 0, 0), heading=30)'
+    elif name in EXAMPLES:
         line = EXAMPLES[name]
     else:
         args = [f"{k}=1" for k,p in parameters(name).items() if p.default is p.empty]
@@ -244,15 +245,31 @@ SIZES = {
     "crowd": ("", 7, 1.6, 1), "measured": ("", 3.6, 1.2, 1), "person": ("", 3.6, 1.2, .87), "text": ("", 4, .54, .3), "picture": ("", 2.6, 1, .95),
     "figure": ("Height from the picture import, front toward -Y. The fox is .9 m tall.", 2, .6, .44),
     "sculpture": ("Parts in cm, placed in metres. The traveler stands facing -Y.", 3.8, 1.15, .9),
-    "model": ("Size and front come from the import. First run ./run.sh agent bring robot.glb and use its name.", 4, 1.4, .85),
+    "model": ("Size and front come from the import. Use the name from ./run.sh agent bring FILE.glb.", 4, 1.4, .85),
     "place": ("Use the picture's eye height in metres. For citadel it is 2.2.", 0, 2.2, 2.2),
 }
+
+
+@lru_cache(maxsize=1)
+def model_name():
+    from .render import TAKES
+    if (TAKES/"models").is_dir():
+        from .models import names
+        return next(iter(names()),None)
+
+
+@lru_cache(maxsize=2)
+def unavailable(backend):
+    from .agent import PLACE
+    out = {"figure":PLACE, "bring":PLACE} if backend else {}
+    if not model_name(): out["model"] = "First run ./run.sh agent bring FILE.glb. Use the name it returns."
+    return out
 
 
 def recipe(name):
     """One small scene in each language, with the fields that belong to this shape."""
     from .direct import OWN, Stage
-    from .schema import OBJECT, SHAPES, USED_BY
+    from .schema import BARE, OBJECT, SHAPES, USED_BY
     shape = next((k for k,v in OWN.items() if v == name), name)
     kind = shape if shape in SHAPES else "sphere"
     about, back, high, aim = SIZES.get(kind, ("", 4, 1, 0))
@@ -266,8 +283,12 @@ def recipe(name):
                         count={"city":225,"sparks":512}.get(kind,256), person={}, life=None if kind=="sculpture" else 1)
         out["fields"] = {k: "required" if k in ("shape","material",kind) and k!="person" else defaults.get(k)
                          for k in OBJECT if k!="objects" and k not in skip}
-        if kind in ("building","car"):
+        if kind in BARE:
             out["fields"]["material"] = None
+        if kind in unavailable(None):
+            out.pop("example",None)
+            out["about"] = unavailable(None)[kind]
+            return out
         if about: out["about"] = about+(" "+out["about"] if kind in OWN else "")
         if call == "add":
             out.pop("shapes")
@@ -319,7 +340,9 @@ def recipe(name):
     if kind == "measured":
         item.update(goal="wave")
         out["fields"].update(material=None,physique="athlete")
-    if kind == "person": material.update(color="#286776")
+    if kind == "person":
+        material.update(color="#286776")
+        out["about"] = "Material is optional for a person. "+out["about"]
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
     if kind in ("mug","carrier","bottle","key"):
         material.update(color="#efa959",metallic=.85,roughness=.22)
@@ -327,6 +350,7 @@ def recipe(name):
     if kind in ("sparks","dust"):
         material.update(color="#ffac42", emission=4)
         line = f's.add("{kind}", "#ffac42", emission=4)'
+    if kind=="spray": scene["duration"] = .24
     if kind in ("pool","spray"):
         item["splashes"] = [dict(at=0,xy=[0,0])]
         line = f's.add("{kind}", "#456680", splashes=[{{"at":0,"xy":[0,0]}}])'
@@ -335,7 +359,7 @@ def recipe(name):
         item.update({"person":dict(rotation=[0,0,20],person=dict(cut="bun",smile=.4)), "text":dict(text="ASHEN",size=.6),
                      "picture":dict(picture="examples/places/citadel/picture.png",width=1.6,glow=1,position=[0,1,.5]),
                      "figure":dict(figure="fox",do=["wave"]), "sculpture":dict(sculpture="traveler",do="wave",rotation=[0,0,10]),
-                     "place":dict(place="citadel"), "model":dict(model="robot",rotation=[0,0,30])}.get(kind,{}))
+                     "place":dict(place="citadel"), "model":dict(model=model_name(),rotation=[0,0,30])}.get(kind,{}))
     if shape not in SHAPES:
         eye, target = (0,-5,1.6), (0,0,1)
         scene["camera"] = dict(eye=eye,target=target,fov=40)
@@ -403,7 +427,7 @@ def recipe(name):
         scene["materials"]["base"] = dict(color="#384453" if grounded else "#8a8f96",roughness=.55)
     lines = [camera, light, 's.floor("#384453")' if grounded else "", extra, line]
     if name!="float": out["json"] = scene
-    out.update(example=line, python="DURATION = 2\ndef build(s, t):"+"".join("\n    "+q for q in lines if q))
+    out.update(example=line, python=f"DURATION = {scene['duration']}\ndef build(s, t):"+"".join("\n    "+q for q in lines if q))
     return out
 
 
@@ -445,11 +469,12 @@ def names():
     return [*methods(), *OWN]
 
 
-def shot():
+def shot(backend=None):
     """Everything a Python shot can use, on one page."""
     from .direct import HOOKS
     about = {}
     for name in names():
+        if name in unavailable(backend): continue
         about["s."+name] = method(name)["example"]
     return {"file": 'DURATION = 6\n\ndef build(s, t):\n    s.camera((0, -5, 1.6), (0, 0, 1))\n    s.light(time=15)\n    s.add("sphere", "#d8a24a", (0, 0, 1+.2*t), .5, metallic=1)',
             "s": about, "beside build": dict(SHOT, **{n:text for n,(text,_) in HOOKS.items()}), "more": "./run.sh agent describe s.text gives every argument. A question in plain words works too.",
@@ -505,12 +530,13 @@ def units(key, q):
 
 
 def sample(q, key="", section=""):
-    """A value for a field fragment. Prefer the author's example over a boundary value."""
+    """Start with the schema, preferring a given example over a boundary value."""
     if q.get("examples"): return q["examples"][0]
     if "enum" in q: return q["enum"][0]
     if "default" in q: return q["default"]
     if "anyOf" in q and "properties" not in q: return sample(q["anyOf"][0],key,section)
     kind = q.get("type")
+    if kind=="null": return None
     if kind=="boolean": return True
     if kind=="string":
         if pattern := q.get("pattern"):
@@ -547,10 +573,10 @@ def calls():
     return {name:parameters(name) for name in methods()}
 
 
-@lru_cache(maxsize=1)
-def switches():
+@lru_cache(maxsize=2)
+def switches(backend=None):
     from .agent import arguments
-    return {p.dest:p.option_strings for p in arguments([])._actions if p.option_strings}
+    return {p.dest:p.option_strings for p in arguments([],backend=backend)._actions if p.option_strings}
 
 
 @lru_cache(maxsize=1)
@@ -558,7 +584,7 @@ def shapes():
     from .agent import GUIDE
     from .schema import SHAPES
     fragments = {"scene.tracks":GUIDE["animate"]}
-    rows = {name:recipe(name) for name in SHAPES}
+    rows = {name:recipe(name) for name in SHAPES if name not in unavailable(None)}
     for name,q in rows.items():
         if name=="box":
             for key,value in q["json"].items():
@@ -570,7 +596,24 @@ def shapes():
     return rows,fragments
 
 
-def field(path, q, required):
+@lru_cache(maxsize=1)
+def examples():
+    """tools/describe.py keeps the checked fragments that need more than their field schema."""
+    from pathlib import Path
+    from .agent import ACTIONS, SECTIONS, within
+    from .schema import record
+    out = {}
+    for path,part in json.loads(Path(__file__).with_name("samples.json").read_text()).items():
+        head,*words = path.split(".")
+        q = SECTIONS.get(head) or record(ACTIONS[head][1])
+        for word in words:
+            q = next((v for _,v in within(q,word)),None)
+            if q is None: break
+        if q is not None: out[id(q),words[-1]] = part
+    return out
+
+
+def field(path, q, required, backend=None, *, mapped=False):
     from . import sound
     from .agent import ACTIONS
     from .direct import LAMP_POWER_MAX, OWN as special
@@ -594,12 +637,15 @@ def field(path, q, required):
             if option in calls().get(call,{}):
                 names.append(f"s.{call}.{option}")
         if len(names)>1: where = "JSON/Python"
-        limits += " on "+", ".join(USED_BY[key])
+        if key=="count":
+            limits = "1 to 10,000 for crowd. 1 to 4,000 for "+", ".join(USED_BY[key][1:])+"."
+        else:
+            limits += " on "+", ".join(USED_BY[key])
     if head=="scene" and key in calls():
         names.append("s."+key)
         where = "JSON/Python"
     if head in ACTIONS:
-        flags = switches()
+        flags = switches(backend)
         from .quality import PRESETS
         if head in ("render","preview","board") and not middle:
             default = PRESETS["film"].get(key, default)
@@ -640,6 +686,11 @@ def field(path, q, required):
     entry = hit(path,where,names,example,default,limits,units(key,q),q.get("description",""))
     if path=="lamp.power": entry.update(LAMP_GUIDE)
     if path.endswith("soundtrack.tempo"): entry.update(units="bpm",example={key:100})
+    part = examples().get((id(q),"ID" if mapped else key),entry["example"])
+    if mapped:
+        if key!="ID": part = {key:next(iter(part.values()))}
+        elif "ID" in part: part = {"item":part["ID"]}
+    entry["example"] = part
     if path=="camera.target": entry.update(default=f"required in JSON, Python {p.default}")
     if path=="light.exposure": entry.update(default="adaptive")
     return entry
@@ -648,22 +699,24 @@ def field(path, q, required):
 Catalogue = namedtuple("Catalogue","rows exact presets")
 
 
-@lru_cache(maxsize=1)
-def library():
+@lru_cache(maxsize=2)
+def library(backend=None):
     """One entry per declaration. Keep a direct index and word counts for questions."""
-    from .agent import ACTIONS, SECTIONS, inputs, SOUND_FLAGS
+    from .agent import ACTIONS, SECTIONS, inputs, offered, SOUND_FLAGS
     from .direct import HOOKS, OWN as special
     from .schema import SHAPES, SCENE, TOWN, CITY, record, LAMP_GUIDE
     from . import dynamics
     out, exact = [], {}
+    split = lru_cache(maxsize=None)(words)
     def add(entry, title, text="", weight=1):
         for name in [entry["name"], *entry["names"]]:
             exact.setdefault(name, entry)
         exact[entry["name"]] = entry
-        tokens = words(title)
-        out.append((entry,tokens,Counter(tokens*3+words(text)),weight))
+        tokens = split(title)
+        out.append((entry,tokens,Counter(tokens*3+split(text)),weight))
 
     for name,q in shapes()[0].items():
+        if name in unavailable(backend): continue
         method_name = special.get(name,name if name in calls() else "add")
         names = [name, "s."+method_name if method_name!="add" else f"s.add({name!r})"]
         if name in dynamics.SHAPES+dynamics.RIGID:
@@ -672,6 +725,7 @@ def library():
     roots = {**SECTIONS,"town":TOWN,"city":record(CITY),"volume":SCENE["properties"]["volumes"]["additionalProperties"]}
     roots.update({k:SCENE["properties"][k] for k in ("water","weather","world","season")})
     for name, params in calls().items():
+        if name in unavailable(backend): continue
         q = method(name)
         about = q.get("about","")
         both = name in roots or name in special.values() or name in SHAPES or name in EFFECTS or name in ("add","fly","cover","marks","blow","ground","orbit")
@@ -700,14 +754,15 @@ def library():
         add(hit(name,"Python",[name],line,about=about),name,about,.8)
     for name,(about,items,code) in HELPERS.items():
         add(hit(name,"Python",[name],next(line for line in code.splitlines() if line.startswith("from studio.")),about=about),name,about+" "+" ".join(items))
-    for name,(about,_) in ACTIONS.items():
-        roots[name] = inputs(name,local=True)
+    for name,(about,_) in offered(backend).items():
+        roots[name] = inputs(name,backend=backend)
         add(hit(name,"JSON",[name],"./run.sh agent describe "+name,limits=roots[name]["required"],about=about),name,about,1.2)
     for name,info in SOUND_FLAGS.items():
         add(hit("--"+name,"CLI",["--"+name],"./run.sh agent sound 3 "+info["example"],about=info["about"]),name,info["about"])
     shared = {}
     for path,q,required in fields(roots):
-        entry = field(path,q,required)
+        entry = field(path,q,required,backend)
+        if path.startswith("object.") and path[7:] in unavailable(backend): continue
         if path.split(".")[0] in ACTIONS:
             identity = (path.partition(".")[2],id(q),required)
             if same := shared.get(identity):
@@ -720,6 +775,7 @@ def library():
         if "enum" in q and len(q["enum"])<12: text += " "+" ".join(map(str,q["enum"]))
         add(entry,title,text,1 if depth==1 else .88/depth**.3)
     for name,params in calls().items():
+        if name in unavailable(backend): continue
         for key,p in params.items():
             path = f"s.{name}.{key}"
             if path in exact: continue
@@ -908,8 +964,8 @@ def unknown(path):
                   +(f". {word} is a field of {', '.join(elsewhere)}" if elsewhere else ""))
 
 
-def search(question, most=3):
-    rows = library().rows
+def search(question, most=3, backend=None):
+    rows = library(backend).rows
     tokens = words(question)
     alike = words(" ".join(LIKE.get(w,w) for w in re.findall(r"[a-z0-9-]+",question.lower())))
     wanted = {}
@@ -918,7 +974,7 @@ def search(question, most=3):
         for term in words(w): wanted[term] = 1.
         for other in (ALIKE.get(w,FAMILIES.get(words(w)[0],""))+" "+LIKE.get(w,"")).split():
             for term in words(other): wanted.setdefault(term,.73)
-    counts = frequency()
+    counts = frequency(backend)
     for term in list(wanted):
         if term not in counts and term not in FAMILIES:
             for near in get_close_matches(term,counts,1,.8): wanted.setdefault(near,.66)
@@ -956,9 +1012,9 @@ def search(question, most=3):
     return dict(asked=question,answers=best)
 
 
-@lru_cache(maxsize=1)
-def frequency():
-    return Counter(w for _,_,text,_ in library().rows for w in text)
+@lru_cache(maxsize=2)
+def frequency(backend=None):
+    return Counter(w for _,_,text,_ in library(backend).rows for w in text)
 
 
 def preset(question):
@@ -998,7 +1054,7 @@ def hairstyle(name,explicit):
     if explicit or row and not notice: return dict(hair=row,**notice)
 
 
-def ask(question, most=3):
+def ask(question, most=3, backend=None):
     """The best answers to a question in plain words."""
     head,_,cut = question.lower().partition(" ")
     if head=="hair" and cut and not named_cut(cut): return hairstyle(cut,True)
@@ -1100,7 +1156,7 @@ def ask(question, most=3):
         if (where=="who" and name=="person") or name in sculpture.names():
             if q:=portrait(name): return {"who":q}
     if dotted: unknown(question.strip())
-    return search(question, most)
+    return search(question, most, backend)
 
 
 LIKE = {"ground":"floor", "plane":"floor", "cube":"box", "ball":"sphere", "torus":"ring", "disc":"cylinder",
