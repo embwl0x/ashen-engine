@@ -602,8 +602,9 @@ class Out:
         stage = self.stage; root = stage.add(name, up); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; matrix = lambda A: (lambda t, R, s: dict(move=tuple(t), turn=tuple(quaternions(R[None])[0]), size=tuple(s)))(*apart(A)); needs = any(not q["still"] for q in M.parts)
         T, L, S, rest = M.settings(0, "none"); W = M.tree.stand(T, L, S); above = M.tree.above; own = lambda W: np.where((above < 0)[:, None, None], W, np.linalg.pinv(W[..., above, :, :]) @ W); local = own(W); top = stage.add(name+"_stand", root, **matrix(whole)) if needs else root; spot = {}
         if needs:
+            pivots = {q["node"] for q in M.parts if "group" in q}
             for level in M.tree.levels:
-                for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
+                for i in level: spot[i] = stage.add(M.nodes[i]+("_stand" if i in pivots else ""), spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
         visible = slice(len(M.shapes), len(M.shapes)+len(M.nodes))
         seen, hidden, played = rest[visible] > 0, np.zeros(len(M.nodes), bool), []
 
@@ -621,7 +622,7 @@ class Out:
                 out = Clip(c.name, float(c.length), loop=False); stage.clips.append(out)
                 play(out, instants(c), lambda t: M.settings(t, [dict(clip=c.name, loop=False)]))
         if (seen & hidden).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
-        looks, meshes, skins = {}, {}, {}
+        looks, meshes, skins, groups = {}, {}, {}, {}
         for q in M.parts:
             if not seen[q["node"]]: continue
             k, i, paint = q["mesh"], q["node"], q["paint"]; put = M.own[i] @ M.arrays[f"instances.{i}"][q["instance"]] if "instance" in q else M.own[i]
@@ -643,8 +644,14 @@ class Out:
                     stage.skins.append((names_, binds)); skins[skin] = len(stage.skins)-1
                 node = stage.add(q["name"], root, mesh=meshes[key], skin=skins[skin])
             elif q["still"]: node = stage.add(q["name"], root, mesh=meshes[key])
-            elif np.allclose(put, np.eye(4), atol=1e-6) and stage.nodes[spot[i]].mesh is None: node = spot[i]; stage.nodes[node].mesh = meshes[key]
-            else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(put))
+            else:
+                node = spot[i]
+                if "group" in q:                          # a prop's pivot carries its surfaces, not the other props under it
+                    group = i, q["group"]
+                    if group not in groups: groups[group] = stage.add(q["group"], node)
+                    node = groups[group]; stage.nodes[node].pivot = True
+                if np.allclose(put, np.eye(4), atol=1e-6) and stage.nodes[node].mesh is None: stage.nodes[node].mesh = meshes[key]
+                else: node = stage.add(q["name"], node, mesh=meshes[key], **matrix(put))
             if q["bent"] and f"{k}.steps" in M.arrays:
                 still = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(still) if still.any() else ()
                 for out, f, rows in played:
@@ -1110,6 +1117,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show"+(". "+" ".join(out.left[:3]) if chosen == "world" and out.left else ""))
     out.has(clips)
     if format == "usdz":
+        if stage.cuts: out.say("A .usdz takes the cameras but leaves out the cuts between them. A .glb keeps the cuts.")
         folded = usd.shape_meshes(stage)
         can = {k: c for k, c in clips.items() if usd.played(stage, c, folded)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
         if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
@@ -1147,7 +1155,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"), *sides.values())]
         put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, **left}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
-    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"beside": [str(HOME/(stem+e)) for e in sides]} if sides else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and not program and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
+    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"beside": [str(HOME/(stem+e)) for e in sides]} if sides else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and not program and format in ("glb", "blend", "usdz") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
             "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in plays],
             "left_behind": out.left, "also": ask(format=other, **same), "seconds": round(perf_counter()-begun, 1)}

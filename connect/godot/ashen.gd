@@ -20,6 +20,7 @@ const FULL := 683.0
 var world: Node3D
 var player: AnimationPlayer
 var known := {}
+var parents := {}
 var edits := {}
 var base := {}
 var members := {}
@@ -41,7 +42,7 @@ var strength := 1.0
 
 
 func forget() -> void:
-	mark = ""; on = 0; known = {}; edits = {}; paints = {}; base = {}; members = {}; own = 0; last = 0; made = 0; stuck = false; asked = Vector2i.ZERO; dirty = 0.0; due = false
+	mark = ""; on = 0; known = {}; parents = {}; edits = {}; paints = {}; base = {}; members = {}; own = 0; last = 0; made = 0; stuck = false; asked = Vector2i.ZERO; dirty = 0.0; due = false
 
 
 ## An editor and the game it runs are two sides.
@@ -92,10 +93,11 @@ func hear() -> void:
 	var no := own > 0 and int(wrong.get("world", 0)) == own
 	if no and not stuck: push_warning("Ashen can not take this: %s" % wrong.get("why", ""))
 	stuck = no
+	var stood := {}
 	if int(now.world) != on:
 		if asked.x != int(now.world): asked = Vector2i(int(now.world), count + int(due))
 		if on > 0 and (asked.y > seen_ or dirty > 0.0 or stuck or made > seen_): return      # first Ashen takes in what was new here by then
-		var mine := edits; var called: Dictionary = now.get("names", {}).get(side(), {}); var stood := {}
+		var mine := edits; var called: Dictionary = now.get("names", {}).get(side(), {})
 		for old: String in mine:
 			if called.has(old) and known.has(old) and is_instance_valid(known[old].is): stood[called[old]] = known[old].is.global_transform
 		load_world(int(now.world))
@@ -104,20 +106,24 @@ func hear() -> void:
 		for old: String in mine:                    # what it has not seen yet is made once more
 			var key: String = old if base.has(old) else called.get(old, "")
 			if not base.has(key): continue
-			var new := {}; edits[key] = mine[old]
-			if stood.has(key):                      # it may hang under something else now
-				var node: Node3D = known[key].is; var first := node.transform; node.global_transform = stood[key]; var there := where(node); node.transform = first
-				for field: String in ["move", "turn", "size"]:
-					if edits[key].has(field) and there.has(field): edits[key][field][1] = there[field]
-			for field: String in mine[old]: new[field] = mine[old][field][1]
-			if key.begins_with("materials."): paint(paints[key.substr(10)].is, new); paints[key.substr(10)].was = painted(paints[key.substr(10)].is)
-			else: place(known[key].is, new); known[key].was = where(known[key].is)
+			edits[key] = mine[old]
+			if key.begins_with("materials."):
+				var new := {}
+				for field: String in mine[old]: new[field] = mine[old][field][1]
+				paint(paints[key.substr(10)].is, new); paints[key.substr(10)].was = painted(paints[key.substr(10)].is)
 	mark = text
 	var things_: Dictionary = now.get("things", {})
-	for key: String in known:                       # everything is as Ashen says, but for what it has not seen yet
-		if base.has(key) and is_instance_valid(known[key].is) and not known[key].get("moves", false):
-			var new := news(key, things_, known[key].was)
-			if not new.is_empty(): place(known[key].is, new); known[key].was = where(known[key].is)
+	var keys := known.keys().filter(func(k): return base.has(k) and is_instance_valid(known[k].is) and known[k].is.is_inside_tree() and not known[k].moves)
+	keys.sort_custom(func(a, b): return known[a].is.get_path().get_name_count() < known[b].is.get_path().get_name_count())
+	for key: String in keys:
+		var node: Node3D = known[key].is
+		if stood.has(key) and edits.has(key):       # it may hang under something else now
+			var first := node.transform; node.global_transform = stood[key]; var there := where(node); node.transform = first
+			for field: String in ["move", "turn", "size"]:
+				if edits[key].has(field) and there.has(field): edits[key][field][1] = there[field]
+		var new := news(key, things_, where(node))
+		if not new.is_empty(): place(node, new)
+		known[key].was = where(node)
 	for word: String in paints:
 		if base.has("materials." + word):
 			var new := news("materials." + word, things_, paints[word].was)
@@ -132,7 +138,8 @@ func hear() -> void:
 func news(key: String, things_: Dictionary, was: Dictionary) -> Dictionary:
 	var out := {}; var told: Dictionary = base[key].merged(things_.get(key, {}), true)
 	for field: String in told:
-		if was.has(field) and not edits.get(key, {}).has(field) and apart(told[field], was[field], 0.006 if field in ["color", "hue"] else 0.0001): out[field] = told[field]
+		if edits.get(key, {}).has(field): told[field] = edits[key][field][1]
+		if was.has(field) and apart(told[field], was[field], 0.006 if field in ["color", "hue"] else 0.0001): out[field] = told[field]
 	return out
 
 
@@ -148,7 +155,8 @@ func load_world(k: int) -> void:
 		var row: Dictionary = state.json.nodes[i]; var said: Variant = row.get("extras", {}).get(WORD, ""); var node: Node = world.find_child(state.nodes[i].resource_name, true, false)
 		if node == null: node = world.find_child(String(row.get("name", "")).validate_node_name(), true, false)
 		if node is Light3D: lamp(node, row, state.json)
-		if node is Node3D and said is String and said != "" and said.length() < 200 and not known.has(said): known[said] = {"is": node}
+		if node is Node3D and said is String and said != "" and said.length() < 200 and not known.has(said):
+			known[said] = {"is": node}; parents[node] = node.get_parent_node_3d()
 		if node is Camera3D and said == "camera": node.current = true
 	for m: Material in state.materials:
 		if m is BaseMaterial3D and m.resource_name != "": paints[m.resource_name] = {"is": m, "was": painted(m)}
@@ -191,7 +199,8 @@ func give() -> bool:
 	if at >= 0.0: player.seek(at, true)
 	if not fine: push_warning("Ashen: the world could not be written"); return false
 	last += 1; own = last; made = count + 1; var there := {}; var rows: Array = state.json.get("nodes", [])
-	for key: String in known: there[known[key].is] = true
+	for key: String in known:
+		if is_instance_valid(known[key].is): there[known[key].is] = true
 	for i: int in rows.size():
 		var node: Node = state.get_scene_node(i); var word := String(rows[i].get("name", ""))
 		if node is Node3D and node != world and not there.has(node) and word != "" and not known.has(word): known[word] = {"is": node, "was": where(node)}
@@ -235,20 +244,38 @@ func paint(m: BaseMaterial3D, q: Dictionary) -> void:
 	if q.has("metal"): m.metallic = q.metal[0]
 
 
+func frame(node: Node3D) -> Transform3D:
+	var up: Variant = parents.get(node, node.get_parent_node_3d())
+	return up.global_transform if is_instance_valid(up) and up.is_inside_tree() else Transform3D.IDENTITY
+
+
+## Convert a horizontal lock to the angle from bottom to top, or back.
+func angle(camera: Camera3D, radians: float, back := false) -> float:
+	if camera.keep_aspect != Camera3D.KEEP_WIDTH: return radians
+	var size := camera.get_viewport().get_visible_rect().size
+	var aspect := size.aspect()
+	return 2.0 * atan(tan(radians / 2.0) * (aspect if back else 1.0 / aspect))
+
+
 ## Where a thing is, the way files say it.
 func where(node: Node3D) -> Dictionary:
-	var at := node.position; var turn := node.quaternion; var size := node.scale; var out := {"move": [at.x, at.y, at.z], "turn": [turn.x, turn.y, turn.z, turn.w]}
-	if node is Camera3D: out["fov"] = [deg_to_rad(node.fov)]
+	var local := frame(node).affine_inverse() * node.global_transform
+	var at := local.origin; var turn := local.basis.get_rotation_quaternion(); var size := local.basis.get_scale(); var out := {"move": [at.x, at.y, at.z], "turn": [turn.x, turn.y, turn.z, turn.w]}
+	if node is Camera3D: out["fov"] = [angle(node, deg_to_rad(node.fov))]
 	elif node is Light3D: var c: Color = node.light_color.srgb_to_linear(); out["power"] = [node.light_energy * PI]; out["hue"] = [c.r, c.g, c.b]
 	else: out["size"] = [size.x, size.y, size.z]
 	return out
 
 
 func place(node: Node3D, q: Dictionary) -> void:
-	if q.has("move"): node.position = Vector3(q.move[0], q.move[1], q.move[2])
-	if q.has("turn"): var size := node.scale; node.quaternion = Quaternion(q.turn[0], q.turn[1], q.turn[2], q.turn[3]).normalized(); node.scale = size
-	if q.has("size") and not node is Light3D and not node is Camera3D: node.scale = Vector3(q.size[0], q.size[1], q.size[2])
-	if node is Camera3D and q.has("fov"): node.fov = rad_to_deg(q.fov[0])
+	if q.has("move") or q.has("turn") or q.has("size"):
+		var up := frame(node); var local := up.affine_inverse() * node.global_transform
+		if q.has("move"): local.origin = Vector3(q.move[0], q.move[1], q.move[2])
+		var turn := Quaternion(q.turn[0], q.turn[1], q.turn[2], q.turn[3]).normalized() if q.has("turn") else local.basis.get_rotation_quaternion()
+		var size := Vector3(q.size[0], q.size[1], q.size[2]) if q.has("size") and not node is Light3D and not node is Camera3D else local.basis.get_scale()
+		local.basis = Basis(turn) * Basis.from_scale(size)
+		node.global_transform = up * local
+	if node is Camera3D and q.has("fov"): node.fov = rad_to_deg(angle(node, q.fov[0], true))
 	if node is Light3D and q.has("power"): node.light_energy = q.power[0] / PI
 	if node is Light3D and q.has("hue"): node.light_color = Color(q.hue[0], q.hue[1], q.hue[2]).linear_to_srgb()
 
@@ -288,7 +315,7 @@ func gather() -> void:
 func speak(more := {}) -> void:
 	if world == null or on == 0: return
 	var eye: Variant = null
-	if through and through.is_inside_tree(): var t := through.global_transform; var r := t.basis.get_rotation_quaternion(); eye = {"move": [t.origin.x, t.origin.y, t.origin.z], "turn": [r.x, r.y, r.z, r.w], "fov": [deg_to_rad(through.fov)]}
+	if through and through.is_inside_tree(): var t := through.global_transform; var r := t.basis.get_rotation_quaternion(); eye = {"move": [t.origin.x, t.origin.y, t.origin.z], "turn": [r.x, r.y, r.z, r.w], "fov": [angle(through, deg_to_rad(through.fov))]}
 	var shown := {"eye": eye, "at": snappedf(player.current_animation_position, 0.001) if player and player.is_playing() and Engine.is_editor_hint() else 0.0}
 	if JSON.stringify(shown) != seen: seen = JSON.stringify(shown); due = true
 	if not due: return

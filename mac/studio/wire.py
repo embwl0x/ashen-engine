@@ -60,6 +60,7 @@ def _mapping_calls():
 def seen(file, change=False):
     """The bytes of a file as memory. Python's own mmap first makes a Mac write the file out to its disk, which takes longer than all the rest."""
     size, call = os.fstat(file).st_size, _mapping_calls()
+    if size < HEAD.size: raise ValueError("The piece has no complete header")
     at = call.mmap(None, size, mmap.PROT_READ | (mmap.PROT_WRITE if change else 0), mmap.MAP_SHARED, file, 0)
     if at == ct.c_void_p(-1).value: raise OSError(ct.get_errno(), "A file cannot be seen as memory")
     page = (ct.c_ubyte*size).from_address(at)
@@ -75,9 +76,12 @@ def read(file, change=False, mark=b""):
     end, size, said = HEAD.unpack(page[:HEAD.size])
     rest = end+8+int.from_bytes(page[end:end+8])
     if said != mark.ljust(40, b"\0") or not HEAD.size < end < rest < size <= len(page): raise ValueError("This is not the piece it should be")
-    spots = pickle.loads(page[end+8:rest])
-    if spots and spots[-1][1] > end: raise ValueError("Its parts are not all there")
-    return pickle.loads(page[rest:size], buffers=[page[a:b] for a, b in spots])
+    try:
+        spots = pickle.loads(page[end+8:rest])
+        if any(not 64 <= a <= b <= end for a, b in spots): raise ValueError("Its parts are not all there")
+        return pickle.loads(page[rest:size], buffers=[page[a:b] for a, b in spots])
+    except (pickle.UnpicklingError, EOFError, TypeError, IndexError, OverflowError) as exc:
+        raise ValueError("The piece is damaged") from exc
 
 
 def pack(*what, folder=None):

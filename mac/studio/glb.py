@@ -140,12 +140,13 @@ class Stage:
         self.meshes.append((name, pieces, list(shapes))); return len(self.meshes)-1
 
     def seen(self, node, times, clips=None, top=-1):
-        """How a node stands in the world, or in the frame of a node `top` above it, at some times: a matrix for each."""
+        """How a node stands in the world, or relative to another node `top`, at some times: a matrix for each."""
         from scipy.spatial.transform import Rotation
         times = np.atleast_1d(np.asarray(times, float)); out = np.tile(np.eye(4), (len(times), 1, 1)); tracks = {(n, what): (t, v) for c in (self.clips if clips is None else clips) for n, what, t, v in c.tracks if what in ("move", "turn", "size")}
         while node >= 0 and node != top:
             n = self.nodes[node]; own = np.tile(np.eye(4), (len(times), 1, 1)); m, q, s = (sampled(*tracks[node, w], times) if (node, w) in tracks else np.tile(np.asarray(v, float), (len(times), 1)) for w, v in (("move", n.move), ("turn", n.turn), ("size", n.size)))
             own[:, :3, :3] = Rotation.from_quat(q).as_matrix()*s[:, None]; own[:, :3, 3] = m; out = own @ out; node = n.up
+        if top >= 0 and node != top: out = np.linalg.pinv(self.seen(top, times, clips)) @ out
         return out
 
     def under(self, node):
@@ -170,24 +171,43 @@ class Stage:
         for i in keep:
             if (skin := self.nodes[i].skin) is not None:
                 for j in self.skins[skin][0]: include(j)
+        # A skeleton outside the thing needs its world motion in the thing's frame.
+        # Undo each channel in reverse order: a rotated stretch cannot be one TRS.
+        back, undo = -1, {}
+        if single and parents:
+            i = nodes[0]
+            while i >= 0:
+                n = self.nodes[i]
+                for w, reverse in (("size", lambda v: np.divide(1., v, out=np.zeros_like(v), where=v != 0)),
+                                   ("turn", lambda v: v*[-1, -1, -1, 1]), ("move", np.negative)):
+                    back = out.add(n.name+"_"+w, back, **{w: tuple(reverse(np.asarray(getattr(n, w), float)))})
+                    undo[i, w] = back, reverse
+                i = n.up
         meshes, looks, skins, sounds = {}, {}, {}, {}
         def look(k):
             if k not in looks: looks[k] = len(out.looks); out.looks.append(self.looks[k])
             return looks[k]
         for i in sorted(keep | parents, key=lambda i: (self.deep(i), i)):
-            n = self.nodes[i]; middle = single and i in nodes and n.up not in spot; spot[i] = len(out.nodes)
+            n = self.nodes[i]; middle = single and i in nodes; spot[i] = len(out.nodes)
             if i in parents:
-                out.add(n.name, spot.get(n.up, -1), move=n.move, turn=n.turn, size=n.size)
+                out.add(n.name, spot.get(n.up, back), move=n.move, turn=n.turn, size=n.size)
                 continue
             if n.mesh is not None and n.mesh not in meshes: title, pieces, shapes = self.meshes[n.mesh]; meshes[n.mesh] = out.put(title, [replace(q, look=look(q.look)) for q in pieces], shapes)
             if n.sound is not None and n.sound not in sounds: sounds[n.sound] = len(out.sounds); out.sounds.append(self.sounds[n.sound])
-            out.add(name if name and middle else n.name, spot.get(n.up, -1), **({} if middle else dict(move=n.move, turn=n.turn, size=n.size)), mesh=None if n.mesh is None else meshes[n.mesh], shapes=n.shapes, eye=n.eye, lamp=n.lamp, copies=n.copies, sound=None if n.sound is None else sounds[n.sound], more=n.more)
+            out.add(name if name and middle else n.name, -1 if middle else spot.get(n.up, -1), **({} if middle else dict(move=n.move, turn=n.turn, size=n.size)), mesh=None if n.mesh is None else meshes[n.mesh], shapes=n.shapes, eye=n.eye, lamp=n.lamp, copies=n.copies, sound=None if n.sound is None else sounds[n.sound], more=n.more)
         for i in keep:
             if (k := self.nodes[i].skin) is not None:
                 if k not in skins: skins[k] = len(out.skins); out.skins.append(([spot[j] for j in self.skins[k][0]], self.skins[k][1]))
                 out.nodes[spot[i]].skin = skins[k]
         for c in self.clips:
             rows = [(spot[n], w, t, v) for n, w, t, v in c.tracks if w not in OF_LOOKS and n in spot and (n in keep or w in ("move", "turn", "size")) and not (single and n == nodes[0] and w in ("move", "turn", "size"))]+[(looks[n], w, t, v) for n, w, t, v in c.tracks if w in OF_LOOKS and n in looks]
+            for n, w, t, v in c.tracks:
+                if (n, w) not in undo: continue
+                k, reverse = undo[n, w]
+                if w == "size":
+                    times = np.union1d(t, np.linspace(t[0], t[-1], min(3600, int(np.ceil((t[-1]-t[0])*30)))+1))
+                    t, v = times, sampled(t, v, times)
+                rows.append((k, w, t, reverse(np.asarray(v, float))))
             if rows: out.clips.append(Clip(c.name, c.seconds, rows, c.loop, c.speed))
         return out
 

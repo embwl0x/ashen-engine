@@ -391,10 +391,11 @@ class Foreman(threading.Thread):
                 self.weigh()
         except Exception as problem:
             self.wrong = problem
+            if isinstance(problem, MemoryError) or self.failures or self.job.lost is not None: self.table.abort(problem)
         finally:
-            while self.crew: self.part(self.crew[-1], warm=not self.failures and not self.crew[-1].owes and spare() >= 0)
+            while self.crew: self.part(self.crew[-1], warm=not self.failures and not self.table.error and not self.crew[-1].owes and spare() >= 0)
             if self.packed: os.close(self.packed)
-        if (wrong := self.wrong) and not self.failures and select.select([], [2], [], 1)[1]:           # nothing is said where nobody reads
+        if (wrong := self.wrong) and not self.table.error and select.select([], [2], [], 1)[1]:           # nothing is said where nobody reads
             said = f"The rest is done in one process. {type(wrong).__name__}: {wrong}"
             if isinstance(wrong, pickle.PicklingError): said = f"{unsent(self.job.work, self.job.items)} is done in one process. It or what it is given cannot be sent to another one"
             print(said[:500], file=sys.stderr)
@@ -408,7 +409,7 @@ class Foreman(threading.Thread):
         if h.seat is None and not self.over and not self.wrong:
             raise RuntimeError("The process drawing the film stopped answering")
         self.crew.remove(h)
-        self.table.give_back(h)
+        if not self.table.error: self.table.give_back(h)
         if h is self.going:                                      # it goes for good, whoever sends it
             self.going, self.went, warm = None, True, False
             with self.table.news:
@@ -590,6 +591,9 @@ class Foreman(threading.Thread):
             h.owes -= len(batch)
             Machine.note(cpu, spans)
             for answer in batch:
+                if answer[1] == FAILED and isinstance(answer[2], MemoryError):
+                    answer[2].item = self.job.items[answer[0]]
+                    raise answer[2]
                 self.job.weigh(answer[2])
                 self.table.settle(*answer)
         for h in [h for h in self.crew if (h.owes or h.lends) and monotonic()-h.spoke > 10+10*self.longest]:
@@ -743,6 +747,7 @@ class Job:
 
     def mine(self, wait):
         with self.table.news:
+            self.table.check()
             # A helper can give back the first missing frame before it leaves,
             # even with no debt left at part(). Check before starting more work.
             if self.table.sequence > 1 and self.run and self.table.at < self.run[0] and self.table.who[self.table.at] is None:
@@ -759,7 +764,7 @@ class Job:
 
     def make(self):
         """One more item. False when none is left to be made here."""
-        if self.foreman and self.foreman.wrong and (self.foreman.failures or self.lost is not None): raise self.foreman.wrong
+        self.table.check()
         if self.lost is not None: return False
         self.made = self.made or answers(self.work, self.items, self.mine)
         wall, cpu, load, outer = monotonic(), process_time(), loading(), getattr(current, "job", None)
@@ -813,8 +818,10 @@ class Job:
                 files.filing = True                              # from here on nobody makes what another is making
                 self.foreman = Foreman(self)
                 self.foreman.start()
-            except Exception:                                    # no folder or no thread to be had
+            except Exception as exc:                             # no folder or no thread to be had
+                if isinstance(exc, MemoryError): self.table.abort(exc)
                 self.foreman = None
+                files.filing = False
                 sys.setswitchinterval(.005)
                 busy.release()
                 if self.lost is not None: raise
@@ -845,13 +852,14 @@ class Job:
             files.filing = False
             sys.setswitchinterval(.005)
             if parting: parting.cancel()
-            if self.foreman.failures or self.lost is not None:
+            if self.table.error or self.foreman.failures or self.lost is not None:
                 while idle: idle.pop().end()
             else:
                 parting = threading.Timer(60, dismiss)
                 parting.daemon = True
                 parting.start()
             busy.release()
+        self.table.check()
 
 
 def each(work, items):

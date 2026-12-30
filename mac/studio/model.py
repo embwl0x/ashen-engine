@@ -457,11 +457,12 @@ def hidden(names, above, dim, levels):
     return out
 
 
-def read(data, path, own=None, *, map_transforms=False):
+def read(data, path, own=None, *, map_transforms=False, scene=False):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
     `own` holds what the user set: turn, height, materials."""
     own = own or {}
-    file = READERS[path.suffix.lower()](data, path)
+    reader = READERS[path.suffix.lower()]
+    file = reader(data, path, scene=True) if scene and reader is plain.obj else reader(data, path)
     nodes, T, moves, channels = file.nodes, file.tree, file.clips, len(file.shapes)
     n, joints, notes = len(nodes), Tree(**T), []
     unseen = hidden(nodes, T["above"], file.dim, file.levels)
@@ -496,7 +497,7 @@ def read(data, path, own=None, *, map_transforms=False):
         if shape is None or shape.empty:
             continue
         skin, looks = form.skin, form.looks
-        solid = skin is None and not looks and not stirred[where].any()
+        solid = not scene and skin is None and not looks and not stirred[where].any()
         once = len(where) == 1 and where[0] not in file.instances
         first = next(iter(shape.sheets), "")
         for node in where:
@@ -582,13 +583,14 @@ def read(data, path, own=None, *, map_transforms=False):
                             name, k_ = f"{first_}.{k_}", k_+1
                         taken.add(name)
                         part = dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin) or f"{k}.looks" in arrays)
+                        if scene and not skin: part["group"] = one.names[s] if one.names else nodes[node]
                         if node in file.instances:
                             part["instance"] = copy
                         parts.append(part)
                     again[first_] = k_
     if not parts:
         raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(file.skipped) if file.skipped else ""))
-    parts = gathered(parts, arrays)
+    if not scene: parts = gathered(parts, arrays)
     lost, asked = [], {}
     for q in used.values():
         lost += [[q["name"], use, n] for use, n in q["lost"]]
