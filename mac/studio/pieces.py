@@ -617,15 +617,47 @@ class Pieces:
                               np.maximum(base,drift[:,2]+self.vel[:,2]*fly-.5*self.gravity*fly**2))
         return shift,M
 
+    def motion(self,scene,building,camera):
+        moves = vars(scene).setdefault("_pieces",{})
+        if self not in moves:
+            shift,R = self.pose(scene.surface_time,camera,building)
+            moves[self] = R,self.center+shift-(R@self.center[:,:,None])[:,:,0]
+        return moves[self]
+
+    def anchor(self,owner,row,point):
+        """Which actual cut face carries this fastening, in the pose at the event."""
+        from .marks import nearest
+        best = np.inf
+        chosen = None
+        for o,ms,parts in zip(self.objects,self.matrices,self.draw):
+            if owner and o.owner!=owner: continue
+            for i,k,mesh in parts:
+                if owner and k!=row: continue
+                m = ms[k]
+                mesh = mesh or o.mesh
+                p = mesh.positions @ m[:,:3].T+m[:,3]
+                if np.linalg.norm(np.maximum(0,np.maximum(p.min(0)-point,point-p.max(0))))>best: continue
+                tri = p[getattr(mesh,"corners",slice(None))].reshape(-1,3,3)
+                gap = nearest(tri,point)[1].min()
+                if gap<=1e-8*self.span: return i
+                if np.all((p.min(0)<=point)&(point<=p.max(0))):
+                    # Inside a solid, a shared cut may be the nearest face of two fragments.
+                    a,b,c = unit(tri-point).transpose(1,0,2)
+                    angle = np.arctan2((a*np.cross(b,c)).sum(1),1+(a*b+b*c+c*a).sum(1))
+                    if abs(angle.sum())>np.pi: return i
+                if gap<best: chosen,best = i,gap
+        if chosen is None: raise Problem(owner or "pieces","Keep the attached copy at the time of the event")
+        return chosen
+
     def place(self,scene,indices,building,camera):
         from .scene import corners
-        shift,R = self.pose(scene.surface_time,camera,building)
+        R,T = self.motion(scene,building,camera)
         for idx,o,ms,parts in zip(indices,self.objects,self.matrices,self.draw):
             if not parts:
                 continue
             i,k = np.array([q[:2] for q in parts]).T
             m = R[i] @ ms[k]
-            m[:,:,3] += self.center[i]+shift[i]-(R[i] @ self.center[i,:,None])[:,:,0]
+            m[:,:,3] += T[i]
             # Intact copies stay in one draw. Cut copies keep their own finish and shader data.
             crowd = hasattr(o,"records")
             live = aligned(o,scene.objects[idx])
@@ -733,8 +765,36 @@ def planned(shot,token,lenses):
         before,_ = shot.frame(time-dt,raw=True)
         if key in before.actions:
             previous = [matrices(aligned(o,before.objects[i])) for o,i in zip(objects,before.actions[key][0])]
+    plan.anchors = {}
+    owners = {o.owner for o in objects}
+    for (name,child),(owner,frame,points) in getattr(scene,"anchors",{}).items():
+        if child in owners or owner!=key and owner not in owners: continue
+        ids = [plan.anchor(owner if owner in owners else None,getattr(frame,"row",k),p) for k,p in enumerate(points)]
+        plan.anchors[name,child] = frame,ids
     plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
     return plan
+
+
+def mounts(shot,scene,actions,camera):
+    """Only explicit mounts follow fragments. Group contents are themselves cut by the plan."""
+    active = {}
+    for key,(names,schedule) in actions.items():
+        start,end = lifetime(schedule)
+        if not start<=scene.surface_time<end:
+            active.update(dict.fromkeys([key,*names],(key,schedule,scene.surface_time<start)))
+
+    def fasten(name,child,owner):
+        if owner not in active: return
+        key,schedule,building = active[owner]
+        if child in actions[key][0]: return
+        plan = prepare(shot,key,schedule,building)
+        if (name,child) not in plan.anchors: return
+        frame,ids = plan.anchors[name,child]
+        R,T = plan.motion(scene,building,camera)
+        frame = copy(frame)
+        frame.R,frame.T = R[ids]@frame.R,(R[ids]@frame.T[:,:,None])[:,:,0]+T[ids]
+        return frame
+    return fasten if active else None
 
 
 def apply(shot,scene,camera):

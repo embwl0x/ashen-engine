@@ -34,6 +34,15 @@ class Table:
         self.free = self.stop = self.window = count      # how many are nobody's, the first failure, how far ahead of the one wanted
         self.came, self.workers = 0, 1
         self.news = threading.Condition()
+        self.error = None
+
+    def abort(self, error):
+        with self.news:
+            self.error = error
+            self.news.notify_all()
+
+    def check(self):
+        if self.error is not None: raise self.error
 
     def stretch(self, one, end, workers):
         """How many consecutive frames fit, leaving space for the other renderers' results."""
@@ -60,6 +69,7 @@ class Table:
         """Items in a row for a worker who can begin `after` so many seconds: from the first that is nobody's, or past those
         that others will have done by then. With `stay` only of the kind it is at. One of a kind nobody has timed takes `pace`."""
         with self.news:
+            self.check()
             end = min(self.stop, self.at+self.window)
             one = self.with_.get(worker)
             # Drain pending pictures before switching back to a returned frame,
@@ -207,7 +217,8 @@ class Table:
         """How item k ended and what it gave, or None as long as nobody knows."""
         with self.news:
             self.at = k
-            if wait and k not in self.answers: self.news.wait(.1)
+            if wait and not self.error and k not in self.answers: self.news.wait(.1)
+            self.check()
             if k in self.answers: return self.who[k], self.answers.pop(k)
 
     def mend(self, k, owner=DONE):

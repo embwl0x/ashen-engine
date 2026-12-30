@@ -149,7 +149,7 @@ def words(data, at, end):
 
 
 @careful
-def obj(data, path):
+def obj(data, path, scene=False):
     data = data.replace(b"\r", b"\n") if b"\n" not in data else data
     data = re.sub(rb"\\\r?\n", b" ", data) if b"\\\n" in data or b"\\\r\n" in data else data
     read = together(lambda q: words(data, *q), pieces(data))
@@ -197,15 +197,16 @@ def obj(data, path):
     # One group for everything says nothing about its edges. Anything else a file says about them holds.
     smooth = np.repeat(np.array([q["s"] or 0 for q in said]), long) if len(stated-{None}) > 1 or stated == {0} else None
     keys = [(q["g"] if q["g"] not in ("", "default", "off") else q["o"], q["usemtl"]) for q, n in zip(said, long)]
+    if scene: keys = [((q["o"]+"_"+name if q["o"] and name != q["o"] else name) or path.stem, m) for q, (name, m) in zip(said, keys)]
     used = list(dict.fromkeys(k for k, n in zip(keys, long) if n))
-    split = 1 < len({name for name, _ in used}) and len(used) <= MOST
+    split = scene or 1 < len({name for name, _ in used}) and len(used) <= MOST
     if not split:
         keys = [(None, m) for _, m in keys]
         used = list(dict.fromkeys(k for k, n in zip(keys, long) if n))
     table = {k: i for i, k in enumerate(used)}
     slots = np.repeat(np.repeat(np.array([table.get(k, 0) for k in keys]), long), sizes).astype("i4") if len(used) > 1 else None
     alike = [name for name, _ in used]
-    names = [(name or path.stem)+(f".{m}" if m and alike.count(name) > 1 else "") for name, m in used] if split else None
+    names = alike if scene else [(name or path.stem)+(f".{m}" if m and alike.count(name) > 1 else "") for name, m in used] if split else None
 
     maker = next((r[7] for r in read), "")
     notes, book = [], {}

@@ -63,14 +63,15 @@ def rows():
     for file in sorted(WAYS.glob("*.py")) if WAYS.is_dir() and not WAYS.is_symlink() else ():
         if file.name.startswith(NEW): continue
         try: tree = ast.parse(file.read_bytes()).body
-        except (OSError, SyntaxError, ValueError): tree = []
+        except (OSError, SyntaxError, ValueError): continue
         can = {n.name for n in tree if isinstance(n, ast.FunctionDef)} & {"read", "write"}; ends = ()
+        if not can: continue
         for n in tree:
             if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "ends" for t in n.targets):
                 try: ends = ast.literal_eval(n.value)
                 except ValueError: pass
         for end in (ends if isinstance(ends, (tuple, list)) else (ends,)) or ("."+file.stem,):
-            if isinstance(end, str): old = out.setdefault("."+end.lower().lstrip("."), {}); old.update({k: file for k in can or ("read", "write") if k not in old})
+            if isinstance(end, str): old = out.setdefault("."+end.lower().lstrip("."), {}); old.update({k: file for k in can if k not in old})
     return out
 
 
@@ -144,6 +145,10 @@ def lesson(end, how, again, path=None):
     with alone(WAYS):
         WAYS.mkdir(exist_ok=True)
         if how not in rows().get(end, {}):
-            start = file.read_text().rstrip()+"\n" if file.exists() else START.format(does=how+"s", end=end)
+            if file.exists():
+                try: start = file.read_text(); ast.parse(start)
+                except (SyntaxError, ValueError) as exc: raise wrong(exc, file) from None
+                start = start.rstrip()+"\n"
+            else: start = START.format(does=how+"s", end=end)
             put(file, start+(READS if how == "read" else WRITES))
     return {"step": "1 of 2: teach Ashen this kind", "do": f"Ashen does not know {end} yet, and you can teach it. {file} is begun and says what a stage takes. Write `{how}` in it{', from what `looks` shows of the file and what you know of the kind' if path else ''}, then run `next`. It is kept, and from then on Ashen {how}s {end} by itself.", "way": str(file), "next": again, "ready": False, **({"looks": {"bytes": path.stat().st_size, **begins(path)}} if path else {})}

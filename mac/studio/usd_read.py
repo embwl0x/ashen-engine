@@ -1451,7 +1451,9 @@ class Build:
         """The node that carries a camera or a lamp. It looks along its own -z."""
         k = self.node(prim)
         if np.allclose(self.U, np.eye(3)): return k
-        return self.stage.add(prim.name+"_aim", k, turn=tuple(quaternions(self.U)))
+        aim = self.stage.add(prim.name+"_aim", k, turn=tuple(quaternions(self.U)))
+        self.stage.nodes[aim].prim = prim.name
+        return aim
 
     def world(self, prim):
         """Where a prim stands at the start, in the frame of the stage."""

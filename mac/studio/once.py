@@ -482,12 +482,15 @@ def fetched(key, call):
     if not isinstance(key, str): return None
     stay = call and lasts(call[0], key)
     if not folder and not stay: return None
-    with suppress(*((Exception,) if stay else (FileNotFoundError,))), open(stays(key) if stay else f"{folder}/{key}", "rb") as f:
-        one = Kept(*wire.read(f.fileno(), mark=mark(key) if stay else b""), call)
-        one.size = os.fstat(f.fileno()).st_size
-        if stay:
-            with suppress(OSError): os.utime(f.fileno())         # what is used stays longest
-        if fits(one.asked): return one
+    try:
+        with open(stays(key) if stay else f"{folder}/{key}", "rb") as f:
+            one = Kept(*wire.read(f.fileno(), mark=mark(key) if stay else b""), call)
+            one.size = os.fstat(f.fileno()).st_size
+            if stay:
+                with suppress(OSError): os.utime(f.fileno())     # what is used stays longest
+    except MemoryError: raise
+    except (Exception if stay else (FileNotFoundError, ValueError)): return None
+    if fits(one.asked): return one
 
 
 def here(key, function):
@@ -742,8 +745,10 @@ def lend(stop, begin=lambda: None):
                 if stop(): return True
                 if not there(): break
                 if perf_counter()-said > .05: said = begin() or perf_counter()
-                with suppress(Exception):                        # whoever asked meets the reason first-hand
+                try:
                     if not here(key, function): find(key, function, args, wait=False) if wanted else leave(key, function, args)
+                except MemoryError: raise
+                except Exception: pass                           # whoever asked meets the reason first-hand
                 if not wanted and not there(): drop(key)
         walked.add(file)
     return True
@@ -768,8 +773,10 @@ def begin(key, function, args):
 def pick(key, function, args):
     """What somebody left, once he is done, to be written to as if it had been made here."""
     with alone(key, True):
-        with suppress(OSError), open(f"{folder}/{key}", "r+b") as f: return taken(*wire.read(f.fileno(), change=True), function, *args)
-        return function(*args)
+        try:
+            with open(f"{folder}/{key}", "r+b") as f: value, asked = wire.read(f.fileno(), change=True)
+        except (OSError, ValueError): return function(*args)
+        return taken(value, asked, function, *args)
 
 
 def drop(key):

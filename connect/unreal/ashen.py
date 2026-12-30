@@ -119,7 +119,7 @@ def where(a, up):
         c = lens(a); q["fov"] = [2*math.atan(math.tan(math.radians(c.get_editor_property("field_of_view"))/2)/c.get_editor_property("aspect_ratio"))]
     elif isinstance(a, ue.Light):
         c = lamp(a); q.update(power=[strength(c)], hue=rgb(c.get_light_color()))
-    else: q["size"] = [s.y, s.z, s.x] if parent else [s.x, s.z, s.y]
+    else: q["size"] = [s.x, s.z, s.y]
     return q
 
 
@@ -127,7 +127,7 @@ def place(a, q, up):
     root = a.root_component; parent = aimed(up); near = up == a.get_attach_parent_actor(); new = {}
     if "move" in q: x, y, z = (v*100 for v in q["move"]); new["translation"] = ue.Vector(-z, x, y) if parent else ue.Vector(x, z, y)
     if "turn" in q: x, y, z, w = q["turn"]; new["rotation"] = ue.Quat(*turn((-x, -z, -y, w), parent, aimed(a)))
-    if "size" in q: x, y, z = q["size"]; new["scale3d"] = ue.Vector(z, x, y) if parent else ue.Vector(x, z, y)
+    if "size" in q: x, y, z = q["size"]; new["scale3d"] = ue.Vector(x, z, y)
     if new and not near:                                          # it hangs elsewhere now
         T = a.get_actor_transform(); T = T.make_relative(up.get_actor_transform()) if up else T
         for k, v in new.items(): T.set_editor_property(k, v)
@@ -162,13 +162,13 @@ def task(file, path):
     return t
 
 
-def heaven(tools, path, cube, power):
+def heaven(tools, path, cube):
     """The sky itself. It lights nothing, the sky light does."""
     m = tools.create_asset("Heaven", path, ue.Material, ue.MaterialFactoryNew()); new = lambda kind, **q: [e := MAT.create_material_expression(m, kind), [e.set_editor_property(k, v) for k, v in q.items()]][0]
     for k, v in dict(shading_model=ue.MaterialShadingModel.MSM_UNLIT, two_sided=True, is_sky=True).items(): m.set_editor_property(k, v)
     way, back = new(ue.MaterialExpressionCameraVectorWS), new(ue.MaterialExpressionMultiply, const_b=-1.); MAT.connect_material_expressions(way, "", back, "A")
-    seen, bright = new(ue.MaterialExpressionTextureSampleParameterCube, texture=cube, parameter_name="sky"), new(ue.MaterialExpressionMultiply, const_b=power)
-    MAT.connect_material_expressions(back, "", seen, "UVs"); MAT.connect_material_expressions(seen, "RGB", bright, "A"); MAT.connect_material_property(bright, "", ue.MaterialProperty.MP_EMISSIVE_COLOR); MAT.recompile_material(m)
+    seen = new(ue.MaterialExpressionTextureSampleParameterCube, texture=cube, parameter_name="sky")
+    MAT.connect_material_expressions(back, "", seen, "UVs"); MAT.connect_material_property(seen, "RGB", ue.MaterialProperty.MP_EMISSIVE_COLOR); MAT.recompile_material(m)
     return m
 
 
@@ -214,8 +214,8 @@ def assets(folder, file, doc, data):
     for i in {p["material"] for q in doc["meshes"] for p in q["primitives"] if "COLOR_0" in p["attributes"] and "material" in p}: MAT.set_material_instance_parent(colors[i], tinted(tools, colors[i].get_editor_property("parent"))); MAT.update_material_instance(colors[i])
     for m in came:                                                # many parts share a picture, and small ones of it would mix them
         if isinstance(m, ue.Texture2D): m.set_editor_property("never_stream", True)
-    cube = air.get_objects()[0] if air and air.get_objects() else None; power = 2**doc["scenes"][0].get("extras", {}).get("exposure", 0)
-    return got, [colors[i] for i in range(len(colors))], {i: (m, moves.get(m.get_editor_property("skeleton"))) for i, m in bodies.items()}, cube and (cube, power, heaven(tools, path, cube, power))
+    cube = air.get_objects()[0] if air and air.get_objects() else None
+    return got, [colors[i] for i in range(len(colors))], {i: (m, moves.get(m.get_editor_property("skeleton"))) for i, m in bodies.items()}, cube and (cube, heaven(tools, path, cube))
 
 
 def surface(m):
@@ -321,8 +321,8 @@ class World:
             self.bones = {j for q in self.doc.get("skins", ()) for j in q["joints"]}; self.bent = []
             for i in self.doc["scenes"][0]["nodes"]: self.bring(i, None)
             if sky:
-                c = self.spawn(ue.SkyLight, "Sky").get_component_by_class(ue.SkyLightComponent); cube, power, paint_ = sky
-                c.set_editor_property("source_type", ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP); c.set_editor_property("lower_hemisphere_is_black", False); c.set_cubemap(cube); c.set_intensity(power); c.recapture_sky()
+                c = self.spawn(ue.SkyLight, "Sky").get_component_by_class(ue.SkyLightComponent); cube, paint_ = sky
+                c.set_editor_property("source_type", ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP); c.set_editor_property("lower_hemisphere_is_black", False); c.set_cubemap(cube); c.set_intensity(1.); c.recapture_sky()
                 a = self.spawn(ue.StaticMeshActor, "Heaven"); a.set_actor_scale3d(ue.Vector(40000, 40000, 40000)); c = a.static_mesh_component; c.set_static_mesh(ue.load_asset("/Engine/BasicShapes/Sphere")); c.set_material(0, paint_)
                 c.set_cast_shadow(False); c.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
             self.animate(); self.members = self.first = self.present(); self.surfaces = {m: surface(m) for m in (*self.meshes.values(), *self.shapes())}; self.original = dict(self.surfaces); self.next = 0
@@ -359,7 +359,7 @@ class World:
         elif "mesh" in row: a.static_mesh_component.set_static_mesh(self.meshes[row["mesh"]])
         if "camera" in row:
             c = lens(a); c.set_aspect_ratio(eye["aspectRatio"]); q_ = c.get_editor_property("post_process_settings")
-            for k, v in dict(auto_exposure_method=ue.AutoExposureMethod.AEM_MANUAL, auto_exposure_apply_physical_camera_exposure=False, auto_exposure_bias=0.).items(): q_.set_editor_property("override_"+k, True); q_.set_editor_property(k, v)      # one is white
+            for k, v in dict(auto_exposure_method=ue.AutoExposureMethod.AEM_MANUAL, auto_exposure_apply_physical_camera_exposure=False, auto_exposure_bias=self.doc["scenes"][0].get("extras", {}).get("exposure", 0.)).items(): q_.set_editor_property("override_"+k, True); q_.set_editor_property(k, v)
             c.set_editor_property("post_process_settings", q_)
         if j is not None and kind != ue.DirectionalLight:
             c = lamp(a); c.set_attenuation_radius(100*v.get("range", 60)); c.set_source_radius(100*v.get("extras", {}).get("radius", .05))

@@ -60,7 +60,9 @@ VERBS = {
     "move":dict(transport=True,hand="both",route=[dict(walk=1.5)]),
     "help":dict(transport=False,hand="both",route=[dict(walk=-1.5)]),
 }
-VERBS["catch"] = VERBS["take"]
+for verb,names in {"walk":("approach",),"take":("catch","grab","pick up"),"hand over":("give","hand"),
+                   "put back":("set down","put down"),"sit":("sit down",)}.items():
+    VERBS.update(dict.fromkeys(names,VERBS[verb]))
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
 VERBS.update({k.replace("_"," "):v|(dict(seconds=doing.LAST.get(k,8)) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
 # Leave these lengths open until we know how much time the next deadline leaves.
@@ -100,22 +102,35 @@ def measured(verb,words,height):
     return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
 
 
+def typo(a,b):
+    """One changed, lost, extra or transposed letter. Short words are too easy to mistake."""
+    if min(len(a),len(b))<4 or abs(len(a)-len(b))>1: return False
+    if len(a)>len(b): a,b = b,a
+    i = next((i for i,c in enumerate(a) if c!=b[i]),len(a))
+    if len(a)<len(b): return a[i:]==b[i+1:]
+    return a[i+1:]==b[i+1:] or a[i:i+2][::-1]+a[i+2:]==b[i:]
+
+
 def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
     q = dict(like=word) if isinstance(word,str) else word.copy()
     name = q.pop("like","").strip()
     if not name and (isinstance(word,str) or "like" in word): raise ValueError("Give a deed such as wave or wait 1 s")
     if name in verbs: return verbs[name]|q
-    name = name.replace("_"," ")
+    if not name: return q
+    name = " ".join(name.replace("_"," ").split())
+    def named(text,required=False):
+        while True:
+            for key in (text.replace(" ","_"),text):
+                if key in props: return key
+            prefix = re.match(r"(?:from|to|on|with|the|a|at) ",text)
+            if not prefix: return text.replace(" ","_") if required else None
+            text = text[prefix.end():]
     # After each modifier, try the whole name again before taking another word off it.
     while True:
         if name in verbs: return verbs[name]|q
         verb = max((k for k in verbs if name.startswith(k+" ")),key=len,default="")
-        if verb and props and "thing" not in q:
-            target = name[len(verb)+1:]
-            while prefix:=re.match(r"(?:from|to|on|with|the|a|at) ",target):
-                target = target[prefix.end():]
-                for key in (target.replace(" ","_"),target):
-                    if key in props: return dict(verbs[verb],thing=key)|q
+        if verb and props and (key:=named(name[len(verb)+1:])):
+            return dict(verbs[verb],thing=key)|q
         if mood:=next((m for m in PACE if name.startswith(m+" ") or name.endswith(" "+m)),None):
             q = PACE[mood]|q
             name = name.removeprefix(mood+" ").removesuffix(" "+mood)
@@ -126,20 +141,27 @@ def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
             q.setdefault("seconds",amount(duration))
             name = name[:duration.start()]
         else: break
-    if name and not verb and not isinstance(word,str): raise ValueError(f"No row called {name}. Try describe verb {name} or give beats")
-    if name and not verb:
+    if not verb:
         from difflib import get_close_matches
-        phrase = re.split(r" (?:from|to|on|with|the|a|at) ",name,1)[0]
-        verb = get_close_matches(phrase,verbs,1,0)[0]
+        parts = name.split()
+        choices = [(k,p) for k in verbs if typo(p:=" ".join(parts[:len(k.split())]),k)]
+        if len(choices)!=1 or not isinstance(word,str):
+            phrase = re.split(r" (?:from|to|on|with|the|a|at) ",name,1)[0]
+            near = get_close_matches(phrase,verbs,3,0)
+            raise ValueError(f"No deed called {phrase}. Try {', '.join(near)}.")
+        verb,phrase = choices[0]
         if notice is not None: notice[phrase] = verb
         name = verb+name[len(phrase):]
-    base = verbs.get(verb,{})
+    base = verbs[verb]
     if name!=verb:
         words = name[len(verb):].strip()
         if move:=measured(verb,words.lower(),height):
             base = {k:v for k,v in base.items() if k!="approach"}|move
         else:
-            q.setdefault("thing",re.sub(r"^(?:(?:from|to|on|with|the|a|at) )+","",words).replace(" ","_"))
+            if " to " in words and any(b.get("offer") for b in base.get("beats",())):
+                words,_,who = words.rpartition(" to ")
+                q["recipient"] = named(who,True)
+            q.setdefault("thing",named(words,True))
     return base|q
 
 
@@ -456,16 +478,15 @@ def stitches(b,v):
 
 def costume(key,style,color):
     """The same stitches and layers at every distance."""
-    from .cast.drape import layered, trimmed
-    v,_,panels,*_,crown = once(sewn,key,style,color)[2]
+    v,t,panels,*_,crown = once(sewn,key,style,color)[2]
     carry,limb = stitches(once(player,key),v)
-    layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
-    return v,panels,crown,carry,limb,layers
+    return v,t,panels,crown,carry,limb
 
 
 def appearance(key,style,color,fine):
     """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
     from .cast import Neck, kind_of, split
+    from .cast.drape import fitting
     from .cast.cut import beneath, finer, neckline, seen
     from .hair import EYES, Worn
     from .tress import Ground
@@ -473,7 +494,7 @@ def appearance(key,style,color,fine):
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
-    _,_,_,carry,limb,layers = once(costume,key,style,color)
+    cloth,_,_,_,carry,limb = once(costume,key,style,color)
     drawn_panels = panels
     # Long hair hangs over the trunk and the shoulders as they are at the moment, folds and all.
     apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
@@ -519,7 +540,7 @@ def appearance(key,style,color,fine):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
     if fine: back = np.r_[back[:end],back[end+shift:]]
-    drawn = [back[own] for own,_ in layers]
+    drawn = [(own,back[own],lie) for own,lie in fitting(panels,cloth,WEAVE,b,ids,back)]
     # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
     parts = []
     if separate:
@@ -553,10 +574,13 @@ def appearance(key,style,color,fine):
         delta,dn = play(tick,0,actor)
         pos,n = carry(p,some)
         n[:len(ids)] = p.normals[ids]
-        for (own,lie),at,off in zip(layers,drawn,settled(past,tick,key,style,color) if past and panels else ()):
-            film = at[:len(off)]
-            pos[at],n[at] = (q[0] for q in lie((pos[film]+np.einsum("ijk,ik->ij",ways(p)[limb[own[:len(off)]]],off))[None],n[None,film]))
         close(pos[None],n[None])
+        if past and panels:
+            spin = ways(p)
+            for (own,at,lie),off in zip(drawn,reversed(settled(past,tick,key,style,color))):
+                film = at[:len(off)]
+                folds = pos[film]+np.einsum("ijk,ik->ij",spin[limb[own[:len(off)]]],off)
+                pos[at],n[at] = (q[0] for q in lie(folds[None],n[None,film],pos[None],n[None],[p]))
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
@@ -646,13 +670,13 @@ def hung(past,k,key,style,color):
     from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
     -1 less that key."""
     from .cast import CODE
-    from .cast.drape import KEYS, LONG, OVER, stretch
+    from .cast.drape import KEYS, LONG, OVER, picked, stretch
     shown,who = past
     last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
     first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
     early = max(0,first-OVER)
     seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
-    b,(v,panels,crown,carry,limb,layers) = once(player,key),once(costume,key,style,color)
+    b,(v,_,panels,crown,carry,limb) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
     if not known:
@@ -677,10 +701,10 @@ def hung(past,k,key,style,color):
     def carried(bodies,ids): return map(np.stack,zip(*(carry(p,ids) for p in bodies)))
     fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last,WEAVE,
                    lambda at:once(hung,past,-1-at,key,style,color))
-    if k<0: return [q[2:] for q in fell]
+    if k<0: return [q[1:] for q in fell]
     kept,size = {},[]
-    for n,((own,_),(_,_,film,_)) in enumerate(zip(layers,fell)):
-        ids = own[:film.shape[1]]
+    for n,(parts,film,_) in enumerate(fell):
+        ids = picked(parts,v,WEAVE)
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
             p = stood(first+i)
@@ -800,6 +824,12 @@ def contacts(beats,props,animal=False):
             if animal: beat["contacts"] = targets
             else: beat.update(targets)
     return beats
+
+
+def focus_on(obj,level=.91):
+    if not hasattr(obj,"actor"): return obj.position
+    feet,height = obj.actor
+    return obj.position+obj.transform@np.add(feet,[0,0,level*height])
 
 
 def grip_site(name,row,obj):
@@ -991,6 +1021,7 @@ def handles(rows):
     for i,row in enumerate(rows):
         name = row.get("thing")
         if name: read.setdefault(name,i)
+        if who:=row.get("recipient"): read.setdefault(who,i)
         if name and moves_prop(row):
             moved[name] = i
             held = name if keeps(row,row.get("beats"),held==name) else None
@@ -1010,7 +1041,7 @@ def keeps(row,beats,held):
 
 
 GRIP = {"touch","grasp","carry","swing","offer"}
-PART = GRIP | {"thing","site","handles","hand","back","transport","release","sip","tilt","turns",
+PART = GRIP | {"thing","recipient","site","handles","hand","back","transport","release","sip","tilt","turns",
                "at","by","seconds","speed","tired","impaired","route","run","approach","sitting","rungs","flight","gravity","bpm","beat"}
 FOOTWORK = PART | {"play","land","big","side","seat","travel","foot_l","foot_r","_walks"}
 
@@ -1064,6 +1095,7 @@ class Hands:
                 q["delay"] = variation(d["actor"][1],base,q["heading"])
             q["actor"] = (*d["actor"][:3],opts)
         items = Props(items,lambda k,raw=items:self.read(raw,k,when,owner))
+        if k:=q.pop("person",None): q["aim"] = focus_on(items[k])
         for field in ("support","seat"):
             if isinstance(k:=q[field],str):
                 p,m,s = grip_site(k,{},items[k])
@@ -1315,6 +1347,17 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         for k in ("seconds","by","approach","speed"):
             if k in row: finite(row[k],"person.do."+k)
         name = row.get("thing")
+        if other:=row.get("recipient"):
+            if other not in props or not hasattr(props[other],"actor"):
+                raise ValueError(f"Name a person to receive {name}. I couldn't find {other}.")
+            if "meet" not in row:
+                there = focus_on(hands.read(hands.sample(start)[0],other,start,who=who),.64)
+                row = dict(row,meet=(place+[0,0,.64*h]+there)/2)
+        person = None
+        if name in props and hasattr(props[name],"actor"):
+            if moves_prop(row) or row.get("sitting") or row.get("rungs") or "transport" in row:
+                raise ValueError(f"{name} is a person. Give a prop for this deed.")
+            person,name = name,None
         gravity = row.get("gravity",settings.get("gravity",9.81))
         if gravity<=0: raise ValueError("Give positive gravity, for example 1.62")
         kg = 0
@@ -1350,14 +1393,16 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             last = name
         route = row.get("route",[])
         # Stand just in front of the seat, with the back behind the hips.
-        sitting = row.get("sitting") or i+1<len(rows) and rows[i+1].get("sitting")
+        sitting = row.get("sitting") or not person and i+1<len(rows) and rows[i+1].get("sitting")
         if "approach" in row or row.get("sitting") and name and np.linalg.norm((P+M@spec["seat"]-place)[:2])>.31*h:
             distance,finish = h,0
-            if name and ("approach" not in row or row.get("thing")):
-                delta = P+M@spec["seat"]-place
+            if person or name and ("approach" not in row or row.get("thing")):
+                goal = focus_on(hands.read(hands.sample(start)[0],person,start,who=who),0) if person else P+M@spec["seat"]
+                delta = goal-place
                 if sitting: delta -= .19*h*norm(M[:,1])
                 angle = np.degrees(np.arctan2(delta[0],-delta[1]))
-                distance = np.linalg.norm(delta[:2])-(0 if sitting else row["approach"]*size)
+                # A prop is near enough at arm's length. Before a person one leaves them room as well.
+                distance = np.linalg.norm(delta[:2])-(0 if sitting else (row["approach"]+.17*bool(person))*size)
                 turn = (angle-heading+180)%360-180
                 finish = (np.degrees(np.arctan2(M[1,0],M[0,0]))-angle+180)%360-180 if sitting else 0
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
@@ -1443,7 +1488,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             pins = led.support([wanted(q,settings,h) for q in beats] if beats else row,route,seat)
             # Beats fall in the seconds of the shot. Two who hold each other sway to the same side of the room.
             row = row|dict(beat=row.get("beat",start)-start,side="left" if "meet" in row and facing[0,0]<0 else row.get("side","right"))
-        d = dict(actor=actor,plan=plan,row=row,name=name,
+        d = dict(actor=actor,plan=plan,row=row,name=name,person=person,
                  held=held.name if held else None,place=place,heading=heading,support=support,seat=seat,
                  beats=beats,span=span,start=start,end=end,delay=delay,gravity=gravity,burden=burden,kg=kg,pins=pins,
                  carrying=carrying,approach=approach,flight=(land,air) if "flight" in row else None)
@@ -1463,13 +1508,13 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 p,m,s = hand.site
                 q["beats"] = climb([p+m@v for v in s["rungs"]],q["place"],rotate(z=q["heading"]),h)
                 q["span"] = q["beats"][-1]["at"]
-            target = items[following].position if gaze and when>end-.48 and following in items else None
+            target = focus_on(items[following]) if gaze and when>end-.48 and following in items else None
             return hand,target,q
 
         def join(when,hand,made):
             previous = before
             if start>since and before and when-start<.35 and "seam" not in facts and row.get("thing"):
-                target = hands.read(hands.sample(start)[0],row["thing"],start,owner).position
+                target = focus_on(hands.read(hands.sample(start)[0],row["thing"],start,owner))
                 previous = before[0],target,before[2]
             return carried(when,hand,d,made,previous,facts,at)
 
@@ -1621,7 +1666,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
 
 
 def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,beats,span,start,end,delay,
-           gravity,burden,kg,carrying,approach,flight,pins,wrists=False,chair=None,launch=False):
+           gravity,burden,kg,carrying,approach,flight,pins,wrists=False,chair=None,launch=False,aim=None):
     key,seed,home,settings = actor
     b = once(player,key)
     h = plan["height"]
@@ -1686,7 +1731,9 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
     look = place+facing@[0,-2,.91*h-.41*size*(seat is not None)]
     if "meet" in row: look = np.asarray(row["meet"])+facing@[0,-.35,.29]
-    if name and not route and "sitting" not in row and not held and not row.get("rungs"):
+    if aim is not None:
+        look += ease(u*5)*(aim-look)
+    elif name and not route and "sitting" not in row and not held and not row.get("rungs"):
         attention = ease(u*5)*ease((1-u)*5)*(1-val("sip"))
         look += attention*(P+M@spec["hold"]-look)
     phase = 1.68*t+seed

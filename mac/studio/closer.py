@@ -115,13 +115,13 @@ class Another(ValueError):
     """Changes that were made to one shot cannot go on another."""
 
 
-def alone(piece, k):
-    """Whether a frame of a film is one shot and nothing else, without a fade, a blend or a title."""
-    task, i = piece.task, k-piece.start
-    return not (task["dim"] or any(l["fade"] for l in task["layers"]) or any(first <= i < last for first, last, _ in (w["show"] for w in task.get("words", ()))))
+def alone(piece):
+    """A single picture under any titles."""
+    layers = piece.task["layers"]
+    return len(layers) == 1 and not (piece.task["dim"] or layers[0]["fade"])
 
 
-def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None, shape=None):
+def source(take, movie, at, *, point=None, spots=None, receipt=None, local=True, scene=None, shape=None):
     """The shot a take shows at a second: what to draw it from, its second in there, how long it runs, its look, its rate and its shape.
     A movie that lies outside a take comes with its `scene`, and with its receipt or at least its shape."""
     take = Path(take)
@@ -151,8 +151,16 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
                 raise NotHere("The engine or a file used by this shot has changed or is missing")
         if shot["kind"] == "movie":
             raise NotHere("This shot is a movie, so there is nothing to draw again")
-        if not alone(piece, k):
-            raise NotHere("A fade, a blend or a title is on the picture")
+        if not alone(piece):
+            raise NotHere("A fade or a blend is on the picture")
+        if "words" in piece.task:
+            from .reel import active
+            from .titles import touches
+            words = active(piece.task, k-piece.start)
+            if words and point is None:
+                raise NotHere("A title is on the picture")
+            if words and (hit := [t["text"] for t in words if touches(t, film.wide, film.high, spots if spots is not None else [point["spot"]])]):
+                point["titles"] = hit
         draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
         what = draw["data"] if draw["kind"] != "shot" else code.get(str(Path(draw["file"]).resolve())) or ours(draw["file"])[0]
         if "focus" in draw: what = replace(what, focus=draw["focus"])

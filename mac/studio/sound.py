@@ -118,7 +118,8 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
         if camera is None:
             shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
             view = p["camera"] if shown=="camera" else p["views"][shown]
-            if shown in flights:
+            if hasattr(shot,"view_at"): view = shot.view_at(p,now)
+            elif shown in flights:
                 roll = view.get("roll",0) if "fly" in view else 0
                 view = dict(view,**flights[shown](now))
                 view["roll"] += roll

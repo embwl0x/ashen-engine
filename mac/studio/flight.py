@@ -128,8 +128,10 @@ def boxes(one, shape, cache):
 
 def snapshot(scene, names, target, items, subject, path, cache):
     """One row per solid or copy, in the same order from one look to the next."""
+    from .joins import members
     names = list(names)
-    who, detail = ways.under(subject, [*names, *(k[:i] for k in names for i,c in enumerate(k) if c==".")]) if isinstance(subject,str) else ("","")
+    who, detail = ways.under(subject, [*names,*getattr(scene,"groups",{}), *(k[:i] for k in names for i,c in enumerate(k) if c==".")]) if isinstance(subject,str) else ("","")
+    group = members(scene,who)
     aim, out, radius = [], {}, 0.
     for i, one in enumerate(scene.objects):
         name = getattr(one,"owner",None) or (names[i] if i < len(names) else str(i))
@@ -139,7 +141,7 @@ def snapshot(scene, names, target, items, subject, path, cache):
         if shape=="city" and getattr(one,"owner",None) and getattr(one,"known_as",None):
             shape = None                  # the cars share the city name in JSON
         b = boxes(one,shape,cache)
-        own = bool(who and any(ways.spelled(who).fullmatch(name[:i]) for i in range(1,len(name)+1) if i==len(name) or name[i]=="."))
+        own = name in group if group is not None else bool(who and any(ways.spelled(who).fullmatch(name[:i]) for i in range(1,len(name)+1) if i==len(name) or name[i]=="."))
         if own:
             if detail:
                 q = point(getattr(one,"joints",None) or {},detail)

@@ -139,7 +139,27 @@ def title(text, place="bottom", size=.05, color="#ffffff", *, opacity=1, font=FO
                 how=(font, align or "center", float(spacing), float(line)))
 
 
-def _lay(image, mask, x, y, rgb, share):
+def faint(before, after, mask, white):
+    """Nearly all the ink blends in, even against the shade already laid behind it."""
+    inside = mask[..., 0] > .55
+    if inside.sum() >= 12:
+        change = np.abs(after[inside].astype("f4")-before[inside]).max(1)
+        return bool((change < .09*white).mean() > .85)
+
+
+def advice(frames, fps):
+    """Only say it when the words stay hard to read."""
+    from .watch import finding
+    since, told = {}, set()
+    for i, words in enumerate(frames):
+        since = {text: since.get(text, i) for text in words if text not in told}
+        for text, first in since.items():
+            if i-first+1 >= .35*fps:
+                told.add(text)
+                yield finding("title", first/fps, f"“{text}” is hard to see against its background.", "Try a lighter or darker color, or move the title.", wrong=False)
+
+
+def _lay(image, mask, x, y, rgb, share, check=False):
     """Blend one color through a mask, as far as it lies in the picture."""
     h, w = image.shape[:2]
     a, b, c, d = max(0, y), min(h, y+mask.shape[0]), max(0, x), min(w, x+mask.shape[1])
@@ -150,7 +170,13 @@ def _lay(image, mask, x, y, rgb, share):
     ink = np.float32(rgb)
     if image.dtype == np.uint16: ink *= 257
     mixed = part*(1-m)+ink*m
+    low = None
+    if check:
+        step = max(1, int((m.size/16000)**.5))
+        some = np.s_[::step, ::step]
+        low = faint(part[some], mixed[some], m[some], np.iinfo(image.dtype).max if image.dtype.kind == "u" else 1)
     part[:] = np.rint(mixed) if image.dtype.kind == "u" else mixed
+    return low
 
 
 # HDR frames are P010: ten bits of PQ in BT.2020, with color for every two by two pixels. Titles are laid on them as
@@ -169,7 +195,7 @@ def _pq(even):
     return ((3424/4096+2413/128*p)/(1+2392/128*p))**(2523/32)
 
 
-def _hdr(frame, lays):
+def _hdr(frame, lays, check=False):
     """Lay the masks on the part of a P010 frame that they cover. The rest of it stays as it is, bit for bit."""
     h, w = len(frame)*2//3, frame.shape[1]
     top, left = (max(0, min(l[i] for l in lays))//2*2 for i in (2, 1))
@@ -182,7 +208,7 @@ def _hdr(frame, lays):
     old = _even(np.dstack((y+r, y-(.0593*b+.2627*r)/.678, y+b))).astype("f4")
     new = old.copy()
     for mask, across, down, rgb, share in lays:
-        _lay(new, mask, across-left, down-top, (_WIDE @ (np.float32(rgb)/255)**2.2)**(1/2.2), share)
+        low = _lay(new, mask, across-left, down-top, (_WIDE @ (np.float32(rgb)/255)**2.2)**(1/2.2), share, check)
     hit = (new != old).any(2)
     e = _pq(new)
     y = e @ np.float32([.2627, .678, .0593])
@@ -191,9 +217,38 @@ def _hdr(frame, lays):
     for k, c, n in ((0, 2, 1.8814), (1, 0, 1.4746)):
         mean = (e[..., c]-y).reshape(len(hit), 2, -1, 2).mean((1, 3))/n
         chroma[:, k::2][hit] = np.rint(512+896*mean[hit]).astype(np.uint16) << 6
+    return low
 
 
-def over(image, titles):
+def layers(t, w, h):
+    if t["fit"]:
+        t = fitted(t, w, h)
+    high = max(2, round(t["size"]*h))
+    mask, first, last = _cut(t["text"], *t["how"], high)
+    align = t["how"][1]
+    x = round(t["x"]*w-mask.shape[1]*{"left": 0, "center": .5, "right": 1}[align])
+    # Placed by its lines, from the top of a capital to the foot of the last line, whatever letters stand in them.
+    tall = last-first+high+2
+    y = round(t["y"]*h-tall*_held(t, h, tall)-(first-high-1))
+    lays = [(mask, x, y, t["rgb"], t["opacity"])]
+    if t["shade"]:
+        soft, room = _shade(t["text"], *t["how"], high)
+        lays.insert(0, (soft, x-room, y-room+max(1, round(high*.05)), (0, 0, 0), t["shade"]*t["opacity"]))
+    return lays
+
+
+def touches(t, w, h, spots):
+    """Where the letters themselves lie, without their shade."""
+    if not t["text"].strip() or not t["opacity"]: return False
+    mask, left, top, _, opacity = layers(t, w, h)[-1]
+    for u, v in spots:
+        x, y = int(u*w)-left, int(v*h)-top
+        if 0 <= y < len(mask) and 0 <= x < mask.shape[1] and mask[y, x]*opacity > .05:
+            return True
+    return False
+
+
+def over(image, titles, checks=None):
     """The picture with its titles on it, RGB8, RGB16 or P010."""
     titles = [t for t in titles if t["opacity"] > 0 and t["text"].strip()]
     if not titles:
@@ -201,22 +256,11 @@ def over(image, titles):
     image, hdr = np.array(image), image.ndim == 2
     h, w = len(image)*2//3 if hdr else len(image), image.shape[1]
     for t in titles:
-        if t["fit"]:
-            t = fitted(t, w, h)
-        high = max(2, round(t["size"]*h))
-        mask, first, last = _cut(t["text"], *t["how"], high)
-        align = t["how"][1]
-        x = round(t["x"]*w-mask.shape[1]*{"left": 0, "center": .5, "right": 1}[align])
-        # Placed by its lines, from the top of a capital to the foot of the last line, whatever letters stand in them.
-        tall = last-first+high+2
-        y = round(t["y"]*h-tall*_held(t, h, tall)-(first-high-1))
-        lays = [(mask, x, y, t["rgb"], t["opacity"])]
-        if t["shade"]:
-            soft, room = _shade(t["text"], *t["how"], high)
-            lays.insert(0, (soft, x-room, y-room+max(1, round(high*.05)), (0, 0, 0), t["shade"]*t["opacity"]))
+        lays = layers(t, w, h)
+        check = checks is not None and t["opacity"] >= .8
         if hdr:
-            _hdr(image, lays)
-            continue
-        for lay in lays:
-            _lay(image, *lay)
+            low = _hdr(image, lays, check)
+        else:
+            for lay in lays: low = _lay(image, *lay, check)
+        if low: checks.append(t["text"][:60])
     return image

@@ -254,7 +254,7 @@ class Link:
         for k, v in change.items():
             if k == "camera":
                 if "camera" in tracked or not isinstance(v, dict) or v.keys()-{*PLACED["camera"]}: return False
-            elif k in ("objects", "lamps", "materials"):
+            elif k in ("objects", "lamps", "materials", "views"):
                 if not isinstance(v, dict) or any(q is None or n not in data.get(k, {}) or f"{k}.{n}" in tracked or not placed(k, q) for n, q in v.items()): return False
                 if k == "lamps" and any("aim" in q and ("aim" in data[k][n]) != (q["aim"] is not None) for n, q in v.items()): return False
             else: return False
@@ -337,7 +337,10 @@ class Link:
         if ours: file = self.own/f"world-{self.state['world']}.glb"; things = self.things(); was, _ = self.places(file, things, side); data, b = self.places(file, patched(things, ours), side); out.append(self.accept(differs(was, data), was, b))
         last = self.state["last"].get(side)
         if own and last and q["file"]:
-            new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new; last["scene"] = patched(last["scene"], differs(was, data)); out.append(self.accept(differs(was, data), was, b))
+            new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new
+            # A local group moves the linked children too. They already spoke in their own frames.
+            change = differs(was, data); last["scene"] = patched(last["scene"], change)
+            out.append(self.accept(unplaced(change, b.said["scene"]), was, b))
         times.update(changed)
         if bent(before, self.state["scene"]) or mounted(differs(before, self.state["scene"]), before): self.build(); self.fresh = True
         out = [q for q in out if q]; return {k: [v for q in out for v in q.get(k, ())] for k in ("changed", "notes") if any(k in q for q in out)}

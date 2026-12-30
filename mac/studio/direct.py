@@ -23,7 +23,7 @@ from .crew import each, every
 from .once import ByteCache
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
-from .view import Camera
+from .view import Camera, follow
 
 OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
@@ -285,19 +285,23 @@ class Stage:
         from .schema import Problem
         words, near = self.sharp.split("."), None
         view = self.view
-        if self.sharp=="auto" and "auto" not in self.meshes:
-            return self.camera(view.eye,view.target,view.fov,self.near,view.far,roll=view.roll,focus=view.target)
+        def focus(what):
+            self.camera(view.eye,view.target,view.fov,self.near,view.far,roll=view.roll,focus=what)
+            self.view = view
+        if self.sharp=="auto" and "auto" not in self.meshes and joins.members(self.scene,"auto") is None:
+            return focus(view.target)
         for n in range(1, len(words)+1):
             name, detail = ".".join(words[:n]), ".".join(words[n:])
-            mine = [o for k,o in zip(self.meshes,self.scene.objects) if k==name or k.startswith(name+".")]
+            group = joins.members(self.scene,name)
+            mine = [o for k,o in zip(self.meshes,self.scene.objects) if (k in group if group is not None else k==name or k.startswith(name+"."))]
             one = mine[0] if mine else None
-            joints = getattr(one, "joints", None) or {}
+            joints = {} if group is not None else getattr(one, "joints", None) or {}
             if one is not None and (not detail or part(joints, detail)):
-                if not detail and not joints and (len(mine)>1 or hasattr(one,"records") or hasattr(one,"whole")):
+                if not detail and not joints and (group is not None or len(mine)>1 or hasattr(one,"records") or hasattr(one,"whole")):
                     if not any(getattr(o,"count",1) for o in mine): return
                     one = np.mean(bounds(Several(mine)),0)
                 self.scene.focused_on = self.sharp
-                return self.camera(view.eye, view.target, view.fov, self.near, view.far, roll=getattr(view, "roll", 0), focus=point(joints, detail) if detail else one)
+                return focus(point(joints, detail) if detail else one)
             near = (name, joints, detail) if one is not None else near
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
@@ -341,7 +345,7 @@ class Stage:
 
     @called(lambda s,a: f"lamp{len(getattr(s.scene,'lamps',()))}")
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False, *, on=None, name=None):
-        """Light the scene from a glowing ball, or from a tube that ends at `to`.
+        """For studio lighting in a product shot or portrait, use a glowing ball or a tube that ends at `to`.
         Try radius=.05 for a sharp shadow or .2 for a soft pool. In Metal Film use samples=4 for fine edges.
         For more than 64 lamps add daylight.
 
@@ -398,6 +402,19 @@ class Stage:
             return
         view = vars(self.view).copy()
         if self.view_on is not None: view["on"] = self.view_on
+        if getattr(self.scene,"groups",None):
+            hulls = {}
+            for k in self.meshes:
+                o = frames.objects[k]
+                if getattr(o,"_float_opts",None): hulls.setdefault(o._float_party,set()).add(k)
+            for name,group in self.scene.groups.items():
+                for party,hull in hulls.items():
+                    if group==hull: self.roots[name].party = party
+        if self.scene.actions:
+            if getattr(self.scene,"follow",False):
+                from .pieces import mounts
+                frames.fasten = mounts(self.script,self.scene,self._actions(),self.view)
+            else: frames.anchors = self.scene.anchors = {}
         frames.apply(self.scene,list(self.meshes),view,self.lit)
         self.view = Camera(**view)
         self.placed = True
@@ -406,7 +423,9 @@ class Stage:
             first = len(self.scene.objects)
             camera = self._detail()
             wheel(self.scene,list(self.meshes).index(key),kind,metres,road,camera.eye,camera.fov,camera.target,rider=key)
-            for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
+            parts = {f"{key}.part{j}":part.mesh for j,part in enumerate(self.scene.objects[first:])}
+            dict.update(self.meshes,parts)
+            if parts and hasattr(self.meshes,"grown"): self.meshes.grown(key,list(parts))
 
     def _parts(self,name,out,on,turn,pos):
         if on is None: on = self.inside
@@ -416,6 +435,10 @@ class Stage:
             self.links[name] = on
             for key in out: self.links[name+"."+key] = on
         return out
+
+    def _actions(self):
+        names = list(self.meshes)
+        return {k:([names[i] for i in group],spec) for k,(group,spec) in self.scene.actions.items()}
 
     def _pieces(self, name, start, build, breaks):
         if build is not None or breaks is not None:
@@ -432,6 +455,7 @@ class Stage:
         """Place the contents together with on, pos, rot, scale and pivot. Build or break them together as in s.add."""
         if self.counted: self.hang()                                   # the signs of a building before it are no part of it
         start,outer = len(self.scene.objects),self.inside
+        first = len(self.meshes)
         if name is not None or on is not None or np.any(pos) or np.any(rot) or np.any(np.asarray(scale)!=1) or np.any(pivot):
             key = name or f"group {len(self.roots)}"
             if key in self.roots or key in self.meshes: raise ValueError(f"Duplicate group name {key}")
@@ -443,8 +467,10 @@ class Stage:
         if breaks is not None: self.group_break = breaks
         try: yield
         finally: self.inside,self.group_break = outer,earlier
+        if name is not None:
+            vars(self.scene).setdefault("groups",{})[name] = set(list(self.meshes)[first:])
         if start<len(self.scene.objects):
-            self._pieces(f"group {start}",start,build,breaks)
+            self._pieces(name or f"group {start}",start,build,breaks)
 
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, on=None, pivot=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
@@ -470,7 +496,9 @@ class Stage:
             from .ask import LIKE
             if LIKE.get(shape) in dynamics.SHAPES+dynamics.RIGID: shape = LIKE[shape]        # a cube is a box
         if not isinstance(color,str):                        # numbers in the color's place are where it stands
-            color,pos,scale = "#ffffff",color,pos if np.any(pos) else scale
+            rest = pos,scale
+            color,pos = next((v for v in rest if isinstance(v,str)),"#ffffff"),color
+            scale = next((v for v in rest if not isinstance(v,str) and np.any(v)),1)
         key = name or self.unnamed()
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -743,6 +771,7 @@ class Stage:
             self.data["objects"][key] = dict(shape="measured",position=pos,rotation=(0,0,heading),physique=physique,goal=goal)
         mesh = later(self.past(key),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name,on=on)
+        one.actor = (0,0,0),1.75
         one.face_key = seat
         if isinstance(goal,list):
             from .body import sample,timed_steps
@@ -800,6 +829,9 @@ class Stage:
             actor = name or self.unnamed()
             if len(self.props)!=len(self.meshes): self.props = dict(zip(self.meshes,self.scene.objects))
             props = self.props
+            if self.check and self.script:
+                from .act import deeds
+                deeds(settings,props,notice=self.script.sites.setdefault("read_as",{}))
             if self.before is not None and "rig" not in settings:
                 from .act import deeds,handles,perform
                 self.before[seat] = settings,seed,pos,heading
@@ -813,6 +845,7 @@ class Stage:
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
                 self.deed_seats[actor] = seat
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
+            one.actor = pos,settings.get("height",1.75)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True
@@ -841,6 +874,7 @@ class Stage:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens,turn_lag=lag),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
+        one.actor = (0,0,0),settings.get("height",1.75)
         one.face_key = seat
         from . import feet
         one.steps = partial(feet.person,tall(settings,seed),ground=feet.land(ground,pos,rotate(z=heading)) if ground else None)
@@ -969,7 +1003,9 @@ class Stage:
                 self.meshes[key] = mesh; self.scene.objects.append(out[part]); continue
             one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission, **look)
             one.transform, one.position = turn @ M[:3, :3], turn @ M[:3, 3]+one.position
-        for one in out.values(): one.model,one.moving = True,moving
+        for one in out.values():
+            one.model,one.moving = True,moving
+            one.finish_mask = int("roughness" in look) + 2*("metallic" in look)
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
             axes = {k:turn@W[:3,:3] for k,W in zip(made.nodes,nodes)}
@@ -1120,7 +1156,7 @@ class Stage:
                 if type(one) is Waiting:
                     crowd,(main,*more) = next(crowds)
                     if getattr(self.scene,"still",False):
-                        vars(self.scene).setdefault("crowds",{})[name] = crowd,main.whole[:crowd.present.sum()]
+                        vars(self.scene).setdefault("crowds",{})[name] = crowd,main.whole[:crowd.present.sum()],main.laps
                     object.__setattr__(one,"__class__",Swarm)
                     one.__dict__,self.meshes[name] = vars(main),main.mesh
                     objects.extend(more)
@@ -1249,7 +1285,7 @@ def hops(shot, between, check=None, views=None):
             if check is not None:
                 check(scene)
             way = np.subtract(v.target, v.eye)
-            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(getattr(v, "roll", 0)), scene.flying
+            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(v.spin), scene.flying
         return views[t]
     def far(a, b):
         if view(a) is None or view(b) is None: return 0.
@@ -1422,6 +1458,10 @@ class Script:
             self.build(door or stage, t)
         stage.ahead = None                                             # nothing more comes
         if stage.sought: return
+        if getattr(stage.scene,"follow",False) and not stage.flight and not look:
+            view = vars(stage.view).copy()
+            follow(self,t,"camera",view,self.sight,self.branches)
+            stage.view = Camera(**view)
         if stage.waiting: stage.hang()
         stage._join(bodies)
         if not door: return
@@ -1447,14 +1487,23 @@ class Script:
         with suppress(Exception), redirect_stdout(sys.stderr): self.build(self.door(other, t, hand, None, look) if hand or look else other, t)
         with suppress(Exception): finish([host for _, host in other.bare if type(host) is not Waiting], {})          # what is wrong is said where it is written
 
+    def local(self,t):
+        stage = Stage(t,self.data["duration"])
+        stage.pixels = getattr(self,"piece_detail",None) or 1080
+        stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
+        stage.sought,stage.scene.still,stage.past = True,True,lambda name:None
+        stage.lenses = {**self.sites.get("lenses",{}),"still":True}
+        with redirect_stdout(sys.stderr): self.play(stage,t)
+        return stage
+
+    def sight(self,t):
+        return vars(self.local(t).view)
+
     def sample(self,t):
         """Read a Python shot up to, but not including, the move into world space."""
         held = self.airs.setdefault(None,{})                     # goes with the airs when a hand changes something
         if t in held: return held[t]
-        stage = Stage(t,self.data["duration"])
-        stage.sought,stage.scene.still,stage.past = True,True,lambda name:None
-        stage.lenses = {**self.sites.get("lenses",{}),"still":True}
-        with redirect_stdout(sys.stderr): self.play(stage,t)
+        stage = self.local(t)
         frames = stage._frames()
         frames.wind = getattr(stage.scene,"wind",(0,0))
         if len(held)>2: del held[next(iter(held))]
@@ -1627,6 +1676,7 @@ class Script:
         stage.scene.aspect = getattr(self,"picture_aspect",16/9)
         late = aim is None and "late" in self.sites
         stage.scene.still = still or late
+        stage.scene.follow = not raw
         stage.past = lambda name: None if stage.scene.still else (Shown(self,together=True),name)
         if not stage.scene.still:
             from .lens import passage
@@ -1741,12 +1791,13 @@ class Script:
                             subject = other.flight[0]["subject"]
                             if other.view_on and not isinstance(subject,str): subject = other.view.target
                             return other.scene, other.meshes, subject
-                        names = list(stage.meshes)
-                        actions = {k:([names[i] for i in group],spec) for k,(group,spec) in stage.scene.actions.items()}
-                        flight = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
+                        flight = plan(sample, lo, hi, "s.fly", self, stage._actions(), stage.view.fov, **request)
                         flight.follows = follows
                         self.flights[lo] = flight
                     stage.camera(**(stage.flown or self.flights[lo](time)), fov=stage.view.fov, focus=focus)
+                    view = vars(stage.view).copy()
+                    follow(self,time,"fly",view,self.flights[lo])
+                    stage.view = Camera(**view)
                     if stage.flown is None and stage.aimed is not None:
                         back()
                         if calls is not None: calls.clear()
@@ -1768,7 +1819,9 @@ class Script:
                     apply(self,stage.scene,stage.view)
                 own = stage.sharp or getattr(stage.scene, "focus_m", None) is not None
                 if "focus" in self.data and not self.data.get("look") and not (own and getattr(self, "lent", False)):
-                    stage.camera(**dict(vars(stage.view), near=stage.near), focus=self.data["focus"])
+                    view = stage.view
+                    stage.camera(view.eye,view.target,view.fov,stage.near,view.far,roll=view.roll,focus=self.data["focus"])
+                    stage.view = view
                 stage.focused()
         except Exception as problem:
             if not (stage.counted or self.counts or isinstance(problem, MemoryError)):          # it may have asked for something by a name that is only counted

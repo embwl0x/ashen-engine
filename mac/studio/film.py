@@ -34,7 +34,7 @@ from .reel import SDR_BITS, Home, Reel, Sources, agreed, digest, glance, lettere
 from .render import SIZE, dimensions, movie_options, movie_suffix, plain
 from .schema import Problem, array, choice, number, record, validate
 from .shared import alone, copied, hold, long, put, read, said, short, slug, taken, whole
-from .titles import PLACES, alike, over, title
+from .titles import PLACES, advice, alike, over, title
 
 ROOT = Path(__file__).resolve().parents[2]
 FILMS = ROOT/"takes"/"films"
@@ -460,7 +460,8 @@ class Film:
             if s["kind"] != "movie":
                 look = {k: v for k, v in self.draw(s, True)["look"].items() if k not in ("aperture", "focus")}      # these are the same in a draft
                 try:
-                    resolve(dict(look, codec=full["codec"]), "render", self.size, full["wide"], full["high"], 1, full["fps"]/s["speed"])
+                    plan, _ = resolve(dict(look, codec=full["codec"]), "render", self.size, full["wide"], full["high"], 1, full["fps"]/s["speed"])
+                    s["paths"] = plan["lighting"] == "paths"
                 except Problem as exc:
                     raise Problem(f"shot {s['name']}", str(exc)) from None
         for path, item in [("film", self.doc), *((f"film.shots[{i}]", s) for i, s in enumerate(self.doc["shots"]))]:
@@ -591,10 +592,11 @@ def drawn(film, pieces, progress, came, shown):
     items = [[(n, i) for i in range(p.frames)] for n, p in enumerate(pieces)]
     with sharing(), closing(reel), closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
         for n, p in enumerate(pieces):
-            began, sources = time.time(), {}
+            began, sources, titles = time.time(), {}, []
 
             def picture():
-                pixels, files = next(frames)
+                pixels, files, checks = next(frames)
+                titles.append(checks)
                 if n == len(pieces)-1: shown()    # a later shot may take far more than the first
                 sources.update(agreed((sources, files)))
                 came()
@@ -613,7 +615,8 @@ def drawn(film, pieces, progress, came, shown):
             os.replace(new, p.file)
             film.sources.files[p.file] = look = stamp(p.file)
             write(p.file.with_suffix(".json"), {"final": film.final, "size": film.piece_size, "frames": p.frames, "seconds": round(time.time()-began, 2),
-                                               "stamp": look, "digest": digest(p.file, look, whole=True), "from": film.sources.include(sources)})
+                                               "stamp": look, "digest": digest(p.file, look, whole=True), "from": film.sources.include(sources),
+                                               "titles": titles if any(titles) else []})
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
                 for note in looks: seen(film, note, next(frames))
@@ -894,7 +897,7 @@ def retire(film):
         if not isinstance(piece, dict) or not isinstance(piece.get("from"), dict): continue
         with suppress(OSError, Problem, RuntimeError):
             if old.stem.startswith("seen-"):
-                if set(piece) == {"found", "from"}: old.unlink()
+                if set(piece) in ({"found", "from"}, {"found", "from", "cuts"}): old.unlink()
                 continue
             if piece.get("final") is film.final and piece.get("size") == film.piece_size:
                 for file in (old.with_suffix(".mov"), old.with_suffix(".mp4")):
@@ -942,8 +945,9 @@ def finish(film, pieces, state, cues, plan):
 
 def facts(film, cues):
     """What is known about a film before it is watched."""
+    found, declared = noticed(film)
     return dict(shots=shown(film), cues=cues, silent=film.doc.get("sound") is False, fade_out=film.doc.get("fade_out", 0),
-                title=film.doc.get("title", film.movie.stem), known=noticed(film), draft=not film.final)
+                title=film.doc.get("title", film.movie.stem), known=found, declared=declared, draft=not film.final)
 
 
 def retry_copies(film, done):
@@ -1416,6 +1420,10 @@ def look(name, near=None, way="cli", *, beside=None, **part):
         return answer
 
 
+def receipt(movie):
+    return read(movie.with_name("receipt.json")) if movie.stem in ("film", "scored") else {}
+
+
 def watched_movie(movie, folder, near, beside, part):
     import media
     from . import watch
@@ -1433,9 +1441,11 @@ def watched_movie(movie, folder, near, beside, part):
         seen_ = bundle(movie, folder, reference=beside, **part)
         return dict(answer, look=seen_.pop("sheet"), **seen_)
     known = of(movie, about["seconds"])
-    drawn = read(movie.with_name("receipt.json")).get("found", ()) if movie.stem in ("film", "scored") else ()
-    told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": sound.cues(movie), "known": drawn}))
-    fine = read(movie.parent/"film.json").get("fine", []) if known else ()
+    if not known:
+        drawn = receipt(movie)
+        known = dict(cues=sound.cues(movie), known=drawn.get("found", ()), declared=[c["at"] for c in drawn.get("plan", {}).get("cuts", ())])
+    told_ = watch.film(movie, folder/"look.jpg", **known)
+    fine = read(movie.parent/"film.json").get("fine", []) if "shots" in known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
     return dict(answer, **told_, do="Look at the sheet. "+(found[0]["what"]+" "+found[0]["fix"] if found else "Nothing stands out."))
 
@@ -1447,6 +1457,7 @@ def glimpses(film):
         if s["kind"] in ("scene", "shot") and "place" not in s:
             words = {k: s[k] for k in ("file", "data", "focus", "from", "seconds") if k in s} | {"aspect": round(film.full["wide"]/film.full["high"], 4)}
             words.update(fps=film.fps/s["speed"], frames=s["frames"])
+            if s.get("paths"): words["paths"] = True
             told = dict(words, file=short(s["file"], film.folder)) if "file" in s else words
             yield s, words, film.folder/"pieces"/f"seen-{sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:20]}.json"
 
@@ -1454,12 +1465,12 @@ def glimpses(film):
 def unseen(film):
     """The shots that nobody looked through as they are now: what to look at, and where it is to be written down."""
     sources = Sources(film.folder)
-    return {note: words for _, words, note in glimpses(film) if not (files := read(note).get("from")) or not sources.unchanged(files)}
+    return {note: words for _, words, note in glimpses(film) if "cuts" not in (old := read(note)) or not old.get("from") or not sources.unchanged(old["from"])}
 
 
 def seen(film, note, told):
-    found, sources = told
-    write(note, {"found": found, "from": marks(sources, film.folder)})
+    found, cuts, sources = told
+    write(note, {"found": found, "cuts": cuts, "from": marks(sources, film.folder)})
 
 
 def noticed(film):
@@ -1467,7 +1478,8 @@ def noticed(film):
     movies whose sound is not in the film."""
     new = unseen(film)
     for note, told in zip(new, each(glance, new.values())): seen(film, note, told)
-    found, want = [], film.doc.get("sound")
+    notes = {s["name"]: read(note) for s, _, note in glimpses(film)}
+    found, declared, want = [], [], film.doc.get("sound")
     clips = want.get("clips", []) if isinstance(want, dict) else []
     for s, item in zip(film.shots, film.doc["shots"]):
         if s["kind"] == "movie" and s["sound"] and s["speed"] == 1 and want is not False and not any(f.resolve() == Path(s["file"]).resolve() for f in film.heard):
@@ -1476,10 +1488,16 @@ def noticed(film):
             add = {"sound": {**({"soundtrack": "auto"} if want is True else {}), "clips": [*clips, clip]}}
             found.append(dict(id=f"{s['name']} own sound", at=at, shot=s["name"], wrong=False, what=f"{item['scene']} has sound of its own. A movie shot brings only its picture.",
                               fix=f"To hear it, mix it into {want}." if isinstance(want, str) else f"To hear it, set {json.dumps(add)}."))
-    for s, _, note in glimpses(film):
-        found += [dict(f, id=f"{s['name']} {f['id']}", at=round(s["start"]/film.fps+(f["at"]-s["from"])/s["speed"], 3), shot=s["name"],
-                       what=f"In {s['name']}, {f['what']}") for f in read(note).get("found", [])]
-    return found
+        note = notes.get(s["name"], {})
+        when = lambda t: s["start"]/film.fps+(t-s["from"])/s["speed"]
+        data = receipt(Path(s["file"])).get("plan", {}) if s["kind"] == "movie" else s.get("data", {})
+        cuts = note.get("cuts", (c["at"] for c in data.get("cuts", ())))
+        declared.extend(when(t) for t in cuts if s["from"] < t < s["from"]+s["seconds"])
+        found += [dict(f, id=f"{s['name']} {f['id']}", at=round(when(f["at"]), 3), shot=s["name"],
+                       what=f"In {s['name']}, {f['what']}") for f in note.get("found", [])]
+    frames = (checks for p in film.timeline for checks in (read(p.file.with_suffix(".json")).get("titles") or [()]*p.frames))
+    found.extend(advice(frames, film.fps))
+    return found, declared
 
 
 def shown(film):

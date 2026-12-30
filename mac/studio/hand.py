@@ -232,8 +232,8 @@ class Door:
         order = list(asked(name).parameters)
         if "pos" in order and "color" in order[:order.index("pos")] and not isinstance(given.get("color"), (str, type(None))):
             place = given.pop("color")                               # numbers in the color's place are where it stands
-            if "pos" in given: given["scale"] = given["pos"]
-            given["pos"] = place
+            rest = [given.pop(k) for k in ("scale","pos") if k in given]
+            given.update({"color" if isinstance(v, str) else "scale": v for v in rest}, pos=place)
         return dict(given)
 
     def _name(self, name, given):

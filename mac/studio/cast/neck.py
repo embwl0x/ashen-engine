@@ -9,6 +9,12 @@ from .. import clay, human
 from ..sculpt import norm
 
 
+def nearest(tree,points,count):
+    # A list of ranks keeps the second dimension even for a lone neighbour.
+    if not tree.n: return np.empty((len(points),0)),np.empty((len(points),0),int)
+    return tree.query(points,range(1,min(count,tree.n)+1))
+
+
 def ease(a,b,x):
     u = np.clip((x-a)/(b-a),0,1)
     return u*u*(3-2*u)
@@ -245,7 +251,7 @@ class Neck:
         throat = ease(.13,.36,u0)*ease(.91,.67,u0)*ease(1.74,1.2,d0/r)
         throat *= free**2
         ii = np.flatnonzero(throat>0)
-        d,j = cKDTree(q).query(q[ii],min(96,len(q)))
+        d,j = nearest(cKDTree(q),q[ii],96)
         weight = np.exp(-(d/(.015*scale))**2)
         weight /= weight.sum(1,keepdims=True)
         for _ in range(5):
@@ -272,7 +278,7 @@ class Neck:
         # the cut, letting it die away towards the larynx.
         self.jaw = band[edge]-self.start
         at = np.flatnonzero((self.weights[0][:,0]>.23)|edge)
-        d,j = cKDTree(q[edge]).query(q[at],min(32,len(self.jaw)))
+        d,j = nearest(cKDTree(q[edge]),q[at],32)
         weight = np.exp(-(d/.013/scale)**2)
         weight /= weight.sum(1,keepdims=True).clip(1e-12)
         draw = ease(.25,.84,self.weights[0][at]+.25*ease(1,1.85,d0[at,None]/r))
@@ -305,10 +311,10 @@ class Neck:
             long = np.linalg.norm(p[a]-p[d],axis=1)>.016*scale
             self.spans = np.searchsorted(self.close,np.c_[a[long],d[long]])
         self.dress = spine.stations(self.cloth,False)
-        self.pressed = np.asarray(pressed,int)
+        pressed = np.asarray(pressed,int)
+        self.pressed = pressed[z[pressed]>-.05*scale]
         self.inside = np.array([],int)
-        if len(pressed):
-            self.pressed = self.pressed[z[pressed]>-.05*scale]
+        if len(self.pressed):
             chin = np.arange(self.start,int(place[5]))
             self.inside = np.union1d(band,chin[z[chin]<axis[2]+.04*scale])
             q = p[self.inside]-base
@@ -317,30 +323,33 @@ class Neck:
 
     def tuck(self,p,C,T):
         # Under the chin the skin can give upwards. Inside the stand it gives inwards.
-        ids = self.inside
-        d,j = cKDTree(p[self.pressed]).query(p[ids],12)
-        close = d[:,0]<9*self.room
-        ids = ids[close]
-        offset = p[self.pressed[j[close]]]-p[ids,None]
+        if not len(self.pressed): return
+        tree = cKDTree(p[self.pressed])
+        # Only the nearest stitch decides who is in reach. The others can lie farther out.
+        close = tree.query(p[self.inside],distance_upper_bound=9*self.room)[0]<9*self.room
+        ids = self.inside[close]
+        if not len(ids): return
+        d,j = nearest(tree,p[ids],12)
+        offset = p[self.pressed[j]]-p[ids,None]
         up = C[:,2]
         inward = T+C@self.spine.base-p[ids]
         inward = norm(inward-(inward@up)[:,None]*up)
         w = self.above[close,None]
         way = norm(inward*(1-w)+w*up)
         depth = (offset*way[:,None]).sum(2)
-        across = (d[close]**2-depth**2).clip(0)
+        across = (d**2-depth**2).clip(0)
         push = (depth+self.room-across/(7*self.room)).max(1).clip(0)
-        p[ids] += way*(push*ease(9,5,d[close,0]/self.room))[:,None]
+        p[ids] += way*(push*ease(9,5,d[:,0]/self.room))[:,None]
 
     def clear(self,p,n):
         # Lift a band onto the slope of the shoulder or down from the chin.
         # Project onto a local patch, so that it clears between samples too.
         ids = self.close
-        if not len(ids): return
+        if not len(ids) or not len(self.touch): return
         skin = self.band[self.touch]
         at = p[ids]
         if len(self.spans): at = np.vstack((at,at[self.spans].mean(1)))
-        d,j = cKDTree(p[skin],32,compact_nodes=False,balanced_tree=False).query(at,6)
+        d,j = nearest(cKDTree(p[skin],32,compact_nodes=False,balanced_tree=False),at,6)
         near = skin[j]
         weight = 1/(self.room**2+d*d)
         weight /= weight.sum(1,keepdims=True)

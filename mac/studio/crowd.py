@@ -469,7 +469,7 @@ class Crowd:
             main = Swarm(box(.34,.22,1.8),start[keep],turn[keep],height[keep])
             main.outline = True
             check.crowd += main.count
-            self.locate(main,start,turn)
+            self.locate(main,start,turn,lap)
             yield [main]
             return
         def sidestep(at,step):
@@ -625,18 +625,20 @@ class Crowd:
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
             p,n = mesh.positions,mesh.normals
-            if u>1e-6 or act:
+            if u>0 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                if act: awake = act(p,n,t,int(j)%len(poses),spin,u)
-            # Both keys enclose their linear blend. A gaze or breath can change the extent.
+            if hasattr(poses[0],"parts"):
+                parts,hair,turns = poses[0].parts
+                a,chest = turns(poses,p,n,int(j)%len(poses),u)
+                if act: a = act(p,n,t,a,chest,spin)
+            # A turn, gaze or breath can extend past both keys.
             radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
             reach = radius*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
             if hasattr(poses[0],"parts"):
-                parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
                     piece.mesh = Figure(p[take],n[take],ink.ravel()[:6*len(ink)].reshape(-1,6),corners)
@@ -651,9 +653,6 @@ class Crowd:
                     piece.records = group.records.copy()
                     piece.records[:,30] = -11
                     count = players.last_key(period)+1 if phase is None else len(poses)
-                    def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
-                    a = awake if act else between(heads)
-                    chest = between(hair.chest)
                     under = None
                     if hasattr(hair,"nape"):
                         ground,at,size = hair.nape
@@ -695,10 +694,11 @@ class Crowd:
         if not city:
             if len(R)>1:
                 for part in out: part.outer = part.who//self.count
-            self.locate(out[0],start,turn)
+            self.locate(out[0],start,turn,lap)
         yield out
 
-    def locate(self,main,start,turn):
+    def locate(self,main,start,turn,lap):
+        main.laps = lap[self.present]
         feet = start.reshape(-1,self.count,3)
         rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
         main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)

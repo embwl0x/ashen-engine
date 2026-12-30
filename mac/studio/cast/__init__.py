@@ -358,15 +358,52 @@ def level(key,both=None):
     return [Figure(a*np.float32(size),b/np.float32(127),s,t) for a,b in zip(p,n)]
 
 
+class Turns:
+    """Carry the head and chest around the arc missed by the straight blend of two poses."""
+    def __init__(self,b,v,back,place,neck,bend,between):
+        self.place = place
+        self.parts = []
+        joint = v[:neck.size,9].astype(int)
+        skin = joint<0
+        for bone,center,share,locks in ((neck.spine.head,neck.spine.top,neck.weights[2],1-bend),
+                                        (neck.spine.chest,neck.spine.base,1-neck.weights[2],bend)):
+            weight = np.zeros(len(v),"f4")
+            weight[:neck.size] = joint==bone
+            weight[np.flatnonzero(skin)] = b.weights[-1-joint[skin],bone]
+            weight[neck.band] = share[:,0]
+            weight[neck.size-len(bend):neck.size] = locks[:,0]
+            ids = np.flatnonzero(weight)
+            keys = between[:,bone].copy()
+            R = keys[:,:,:3]
+            keys[:,:,3] += R@center
+            arc = Rotation.from_matrix(R.transpose(0,2,1)@np.roll(R,-1,axis=0)).as_rotvec()
+            self.parts.append((keys,arc,center,back[ids],weight[ids,None]))
+
+    def __call__(self,poses,p,n,j,u):
+        frames = []
+        k = (j+1)%len(poses)
+        for keys,arc,center,ids,w in self.parts:
+            R = keys[j,:,:3]@Rotation.from_rotvec(u*arc[j]).as_matrix()
+            at = keys[j,:,3]*(1-u)+keys[k,:,3]*u
+            if 0<u<1:
+                # Carry each key's share, including the folds and the bent neck, into the new frame.
+                for i,f in ((j,1-u),(k,u)):
+                    change = (keys[i,:,:3]@R.T-np.eye(3))*f
+                    p[ids] += w*((poses[i].positions[ids]-keys[i,:,3])@change)
+                    n[ids] += w*(poses[i].normals[ids]@change)
+            frames.append(np.c_[R*self.place[3],at+R@(self.place[:3]-center)])
+        return frames
+
+
 class Awake:
     """What goes on in a person between two keys: the face, the turn of the head and the eyes on a page."""
-    def __init__(self,person,play,chest,v,back,heads,place,neck,screen,head,bend):
-        self.person,self.play,self.heads,self.place,self.head = person,play,heads,place,head
+    def __init__(self,person,play,v,back,place,neck,screen,head,bend):
+        self.person,self.play,self.place,self.head = person,play,place,head
         target = back[int(place[4]):int(place[5])]
         cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
         self.runs = [(slice(int(a),int(b)),int(target[a])) for a,b in zip(cuts,cuts[1:])]
         self.page = back[screen] if screen and head<2 else None
-        self.chest,self.neck = chest,neck
+        self.neck = neck
         neck.band,neck.worn,neck.loose = back[neck.band],back[neck.worn],back[neck.loose]
         neck.close = back[neck.close]
         neck.pressed,neck.inside = back[neck.pressed],back[neck.inside]
@@ -377,10 +414,9 @@ class Awake:
         self.ways = self.follow*v[locks,3:6]/place[3]
         self.reading,self.last = bool(screen),{}
 
-    def __call__(self,p,n,t,j,turn,u):
-        """Move the points and normals in place, u of the way from key j to the next."""
-        heads,play = self.heads,self.play
-        A = heads[j]*(1-u)+heads[(j+1)%len(heads)]*u
+    def __call__(self,p,n,t,A,B,turn):
+        """Move the points and normals in place for the gaze and the expression."""
+        play = self.play
         if self.page is not None:
             turn = None
             x,y,z = (p[self.page].mean(0)-A@[0,-.07,1.568,1])@A[:,:3]
@@ -394,7 +430,6 @@ class Awake:
                 if when not in self.last: self.last = {when:play(*when)}
                 d,dn = self.last[when]
         neck = self.neck
-        B = self.chest[j]*(1-u)+self.chest[(j+1)%len(heads)]*u
         C,H = B[:,:3]/self.place[3],A[:,:3]/self.place[3]
         T = B[:,3]-C@self.place[:3]
         if turn is not None:
@@ -611,8 +646,7 @@ def acted(style,move,pace,seed,block=0):
 @lasting
 def folds(style,move,pace,seed,weave,block=0):
     """How the clothes of a person fall through a whole move, off the place where skin alone would take them. They hang once,
-    and whoever looks from further away takes his stitches from the same folds. Gives for each layer of cloth one film and what
-    nobody sees of it."""
+    and whoever looks from further away takes his stitches from the same folds. Gives one film per layer of cloth."""
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     b,frames,_,transforms,between,when = once(acted,style,move,pace,seed,block)
@@ -630,10 +664,10 @@ def folds(style,move,pace,seed,weave,block=0):
         layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:carried(b,v[ids],np.concatenate((turned(b,bodies),transforms[:,:len(b.joints)]))),
                              np.r_[when,len(between)]*period/len(between),wind,weave,True,7)
     out = []
-    for parts,deep,film,*_ in layers:
+    for parts,film,*_ in layers:
         off = film-carried(b,v[drape.picked(parts,v,weave)],transforms)[0]
         size = abs(off).max()/32767
-        out.append((np.rint(off/size).astype("i2"),np.float32(size),deep))
+        out.append((np.rint(off/size).astype("i2"),np.float32(size)))
     return out
 
 
@@ -739,32 +773,27 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     layers,hung = [],min(2,j+1)
     if panels:
-        for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung,block)):
+        for parts,(film,size) in zip(drape.layered(panels),once(folds,*own,hung,block)):
             if actions: film = film[offset:offset+len(frames)]
-            layers.append((parts,drape.taken(parts,v,hung,film*size,under,p)))
+            layers.append(drape.taken(parts,v,hung,film*size,p))
 
     def fit(j,t,p,n):
         weave = threads(j,shared)
-        deep = np.zeros(len(v),bool)
-        above = np.zeros(len(v),bool)
-        tri = t.reshape(-1,3)
-        for parts,take in reversed(layers):
-            if distant and j==3:
-                # Leave the buttons, pockets and facings with the closer weave.
-                for _,end,*_,over in parts: deep[end:over] = True
-                parts = [(*part[:-1],part[1]) for part in parts]
-            film,under = take(weave)
-            cover = tri[above[tri[:,0]]]
-            own,_,lie = drape.trimmed(parts,v,weave,(p,n,cover,height) if len(cover) else None)
-            deep[own[:film.shape[1]]] = under
-            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
-            for a,end,q,*_ in parts:
-                if q.get("_lining") and not q.get("_over"): above[a:end] = True
+        cut = panels
+        if distant and j==3:
+            # Leave the buttons, pockets and facings with the closer weave.
+            trim = np.zeros(len(v),bool)
+            for _,end,*_,over in panels: trim[end:over] = True
+            t = t.reshape(-1,3)[~trim[t.reshape(-1,3)].all(1)].ravel()
+            cut = [(*part[:-1],part[1]) for part in panels]
         bound = any(q.get("_strap") for _,_,q,*_ in panels)
         close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height,bound)
         close(p,n)
+        drawn = once(drape.fitting,cut,v,weave,b,bodyids) if layers else ()
+        for (own,lie),take in zip(drawn,reversed(layers)):
+            film = take(weave)
+            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],p,n,frames)
         if panels:
-            t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
             t = drape.lining(p,n,t,panels,b,bodyids,height,whole=not actions)
         if not shared: return t
         if j>=2:
@@ -823,22 +852,13 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     t.flags.writeable = surface.flags.writeable = False
     parts = split(kinds[order],t,surface,v,order,place)
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
-    h = list(b.joints).index("head")
-    heads,chest = (between[:,k].copy() for k in (h,list(b.joints).index(BONES["chest"])))
-    for bone in (heads,chest):
-        bone[:,:,3] += bone[:,:,:3]@place[:3]
-        bone[:,:,:3] *= place[3]
     if hair is not None:
-        hair.chest = chest
         low,high = (100*edge(0)-[0,0,human.EYES] for edge in (hair.box.min,hair.box.max))
         if low[2]<-9:
             at = 100*(v[neck.band,:3]-place[:3])/place[3]-[0,0,human.EYES]
             ground = tress.Ground(at,neck.tri,low,high)
             hair.nape = ground,back[neck.band[ground.take]],place[3]
-    poses[0].parts = parts,hair,heads
+    poses[0].parts = parts,hair,Turns(b,v,back,place,neck,weight,between)
     if actions: poses[0].travel = np.array(travel)
-    if awake: poses[0].awake = Awake(person,play,chest,v,back,heads,place,neck,screen,head,weight)
-    else:
-        radii = np.sqrt(np.einsum("kij,kij->ki",p,p).max(1))
-        for pose,r in zip(poses,np.maximum(radii,np.roll(radii,-1))): pose.radius = r
+    if awake: poses[0].awake = Awake(person,play,v,back,place,neck,screen,head,weight)
     return poses

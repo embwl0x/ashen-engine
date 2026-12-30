@@ -136,9 +136,8 @@ def cast(poses):
     for k, crowd in enumerate(zip(*changed)):
         middle = crowd[len(crowd)//2]
         if hasattr(middle.mesh, "born"):
-            for one, obj in zip(changed, crowd):
-                one[k] = same_particles(middle, obj)
-            continue
+            crowd = [same_particles(middle,obj) for obj in crowd]
+            for one,obj in zip(changed,crowd): one[k] = obj
         ids = [motion_ids(o) for o in crowd]
         if any(i is not None and i.dtype.names for i in ids) and any(i is None or not i.dtype.names for i in ids):
             raise ValueError("Give born throughout the motion of a swarm")
@@ -187,7 +186,9 @@ def joined(crowd, ids, every):
             field[moving] = getattr(one, k)[stays]
             setattr(whole, k, field)
         whole.ids, whole.count = every, len(every)
-        if every.dtype.names: whole.ids, whole.born = every["copy"], every["born"]
+        if every.dtype.names:
+            whole.ids = every["copy"]
+            whole.born = every["born"] if one.born.ndim==1 else np.column_stack([every[k] for k in every.dtype.names[1:]])
         whole.low, whole.high = low.copy(), high.copy()
         yield whole
 
@@ -242,7 +243,7 @@ def bend(opening, middle, closing, u, height):
     camera_distance = np.linalg.norm(target-eye)
     if drift*pixels > camera_distance or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
         return "the camera turns sharply"
-    if abs(off(ca.roll, cm.roll, cb.roll))*height > 57:                    # a corner that would land a dot away
+    if abs(off(ca.spin,cm.spin,cb.spin))*height>57 or reach(cm.matrix(1)[:2,:3]-ca.between(cb,u).matrix(1)[:2,:3])*height>2:
         return "the camera rolls sharply"
     p, q, r = (np.asarray(getattr(s, "lamps", ()), float).reshape(-1, 4, 4) for s in (a, m, b))
     if not len(p) == len(q) == len(r):
@@ -441,7 +442,8 @@ class Drawing(Reader):
         if self.renderer is None:
             self._create_renderer()
             self.__enter__()
-        pixels = self(t)
+        checks = []
+        pixels = self(t, checks)
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
         read = self.read()                                                    # whoever asked hears which files it took
@@ -449,7 +451,7 @@ class Drawing(Reader):
         def picture():
             out, count, before = pixels(), self.counts(), self.counted
             self.counted = count
-            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}, read
+            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}, read, checks
         return picture
 
     def take(self, item, answer):
@@ -463,13 +465,17 @@ class Drawing(Reader):
     def pictures(self, times):
         """The pixels at each time, whoever draws them. Afterwards the report tells about all of them."""
         total, facts = dict.fromkeys(self.counts(), 0), self.facts
-        gathered = [{} for _ in facts]
+        gathered, titles = [{} for _ in facts], []
         with closing(flow(self, times)) as made:
-            for pixels, more, counts, read in made:
+            for pixels, more, counts, read, checks in made:
+                titles.append(checks)
                 heard(read)
                 for mine, some in zip(gathered, more): mine.update(some)
                 for k, v in counts.items(): total[k] = total.get(k, 0)+v
                 yield pixels
+        if self.action == "render" and any(titles):
+            from .titles import advice
+            if found := list(advice(titles, self.plan["fps"])): self.report["found"] = found
         self.weather, self.framed, self.held, self.slow = self.facts = gathered
         for (time, name), grasps in sorted(self.held.items(), key=lambda h: h[0]):
             from .grasp import summarize
@@ -567,13 +573,13 @@ class Drawing(Reader):
             scene._static_token = self.laid.setdefault(tuple(id(o.mesh) for o in scene.objects), object())
         return scene, camera
 
-    def __call__(self, t):
+    def __call__(self, t, checks=None):
         pixels = self.exposure(t)
         words = self.words if self.memory else self.titles(t)
         if not words:
             return pixels
         from .titles import over
-        return lambda: over(pixels(), words)
+        return lambda: over(pixels(), words, checks)
 
     def titles(self, t):
         """The words at the time of the frame itself. Its poses may all lie to either side."""
@@ -831,11 +837,46 @@ def sheer(scene):
     return False
 
 
+def lights(shot, start=0., end=None):
+    end = shot.data["duration"] if end is None else end
+    ends = [start, *(c["at"] for c in shot.data.get("cuts", ()) if start < c["at"] < end), end]
+    times = {t for a,b in zip(ends,ends[1:]) for t in (a,(a+b)/2,b-1e-4*(b-a))}                # a lamp can come on later
+    return (shot.frame(t, still=True)[0] for t in sorted(times))
+
+
 def lit(shot):
     """Whether surfaces take their light from the sky or from lamps, in any shot of the film."""
-    ends = [0.,*(cut["at"] for cut in shot.data.get("cuts",())),shot.data["duration"]]
-    times = {t for a,b in zip(ends,ends[1:]) for t in (a,(a+b)/2,b-1e-4*(b-a))}                # a lamp can come on later
-    return any(getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) for scene in (shot.frame(t,still=True)[0] for t in sorted(times)))
+    return any(getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) for scene in lights(shot))
+
+
+def shines(scene):
+    """Light that a Photo path can reach. Ambient is a fill only in the other looks."""
+    if scene.sun.power and any(scene.sun.color) or any(scene.horizon) or any(scene.zenith): return True
+    if any(any(lamp[2][:3]) for lamp in getattr(scene, "lamps", ())): return True
+    if len(sky := getattr(scene, "atmosphere", ())):
+        if sky[2, 3] or getattr(scene, "stars", 0): return True
+        for color in sky[12:11+3*int(sky[0, 0]):3]:
+            if color[3] and any(color[:3]): return True
+    for one in scene.objects:
+        if hasattr(one, "bulb"): continue
+        mat = one.material
+        if hasattr(one, "records"):
+            r = one.records
+            if np.any((r[:, 19] > 0) & r[:, 24:27].any(1)): return True
+        elif getattr(mat, "emission", 0) and any(mat.linear_rgb()): return True
+        if getattr(mat, "matter", 0):
+            from .matter import recipes
+            base, top, _ = recipes[mat.matter-32]
+            if base["glow"] or top and recipes[top][0]["glow"]: return True
+        mesh = vars(one.mesh)
+        paint = vars(mesh.get("rest", one.mesh)).get("paint")
+        if paint and (paint.unlit or any(paint.numbers[8:11])): return True
+    return False
+
+
+def unlit(shot, start=0., end=None):
+    if "SKY" in getattr(shot, "hooks", ()) or any(shines(s) for s in lights(shot, start, end)): return
+    return "Photo may come out black. Ambient light does not light surfaces in Photo. Add a lamp, a bright sky or something that glows."
 
 
 def gathers(shot, plan, settings, film, draft, free=True):
@@ -885,6 +926,8 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan,action)
+    if plan["lighting"] == "paths" and (note := unlit(shot)):
+        plan["note"] = (plan.get("note", "")+" "+note).strip()
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"
@@ -1094,7 +1137,7 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     if action == "render" and (getattr(shot, "blows", None) or hasattr(shot, "struck")):
         from .notice import backward
-        if wrong := backward(shot, 0, count/fps): report["found"] = wrong          # watch has only the picture to go by
+        if wrong := backward(shot, 0, count/fps): report.setdefault("found", []).extend(wrong)
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
     result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times","found")
