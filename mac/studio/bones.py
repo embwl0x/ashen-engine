@@ -470,7 +470,7 @@ class Binding:
         return out
 
 
-TIP, BESIDE, LONG = 1., 0., .45                 # how far in from the middle of an elbow the skin turns, in halves of its thickness: over the tip of the bone and beside it. And how far along the arm the tip goes
+TIP, BESIDE, LONG = .6, 0., .45                 # how far in from the middle of an elbow the skin turns, in halves of its thickness: over the tip of the bone and beside it. And how far along the arm the tip goes
 
 
 def hinge_lines(s, move):
