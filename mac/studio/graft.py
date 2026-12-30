@@ -6,11 +6,15 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
 
 from . import cuff, daylit, kit, wrist as worn
 from .bones import Limb, smooth, split
 from .muscles import CHANGE
 from .photo_hands import DIGITS, unit
+from .steps import spin
+
+ALONE = 5., 6.                                      # centimetres past the wrist: from there each point turns about itself
 
 
 @cache
@@ -177,6 +181,28 @@ def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
         folds.append(rows)
     g.w, g.folds, g.colour = w, folds, colour
     g.joints, g.keys, g.fan = made.joints*scale @ F.T+wrist, keys, fan
+    recentred(g, wrist, height)
+
+
+def recentred(g, wrist, height):
+    """The archive's folds take every skin point as its own centre. Near the wrist the centre is the wrist, and the ball
+    of the thumb reaches down there: its folds bring back what the other centre takes away."""
+    away = (g.p-wrist)*(1-smooth(*ALONE, height))[:, None]
+    for d, rows in enumerate(g.folds):
+        own = g.w[:, 1+3*d:4+3*d]
+        at = np.flatnonzero((own.sum(1) > .002) & (height < ALONE[1]))
+        if not len(at): continue
+        w = np.column_stack((1-own[at].sum(1), own[at])); slot = np.full(len(g.p), -1)
+        for u, (stop, ids, go, light) in enumerate(rows, 1):
+            R = [np.eye(3)]
+            for turn in g.keys[d, u]: R.append(R[-1] @ spin(turn))
+            q = Rotation.from_matrix(R).as_quat(); q *= np.where(q[:, 3:] < 0, -1, 1)
+            Q = Rotation.from_quat(w @ q)
+            back = Q.inv().apply(np.einsum("nb,bij,nj->ni", w, np.array(R), away[at]))-away[at]
+            every = np.union1d(ids, at); slot[every] = np.arange(len(every))
+            shift, lit = np.zeros((len(every), 3)), np.zeros(len(every))
+            shift[slot[ids]] = go; lit[slot[ids]] = light; shift[slot[at]] += back
+            rows[u-1] = stop, every, shift, lit
 
 
 def slender(g, wrist, down):
@@ -291,8 +317,8 @@ def bind(s, p, l, g, arm, first, sleeve, piece):
         s.bind["weight"][band] = [65535, 0, 0, 0]
     at = np.r_[arm, g.at]; t = (p[at]-wrist) @ down/k
     # Share the turn through the crease, including both layers of a rolled hem.
-    # Leave the skin under a rigid strip on the forearm too.
-    bend = smooth(-.4 if g.band else -5., 5., t)
+    # Leave the skin under a rigid strip on the forearm too, and bend right past it, or the heel of the hand turns into a hose.
+    bend = smooth(*((-.4, 2.6) if g.band else (-5., 5.)), t)
     a = np.flatnonzero(t[:len(arm)] > -5.5)
     s.bind["bone"][arm[a]] = [fore, fore+1, 0, 0]
     w = np.rint(65535*bend[a]).astype(int)
@@ -307,8 +333,8 @@ def bind(s, p, l, g, arm, first, sleeve, piece):
     weights[:, 0] += 65535-weights.sum(1)
     s.bind["bone"][g.at], s.bind["weight"][g.at] = bones[top], weights
     # The archive's folds are residuals with the skin point itself as centre.
-    # Only the wrist needs a common centre, through the whole turn of the cuff.
-    s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(5., 6., t[len(arm):])[:, None]
+    # Only the wrist needs a common centre, through the whole turn of the cuff. recentred() makes up for it.
+    s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(*ALONE, t[len(arm):])[:, None]
     if g.band:
         b = g.band.at
         s.bind["bone"][b, 0], s.bind["weight"][b, 0], s.bind["middle"][b] = fore, 65535, wrist

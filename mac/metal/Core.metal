@@ -7334,6 +7334,15 @@ struct CoreEdges {
         if (none(z)) return true;
         return part && distance(point(float2(q)+.5f,z),view.eyeAndPlane.xyz)-away > back;
     }
+    bool shut(float2 at, float2 past, bool part) const { return !over(at,part) && !over(at+past,part); } // a loose hair closes nothing
+    float open(float2 at, float2 way, float far, float past, bool part) const { // how many dots of that way are open
+        for (int s=1; s<=4; ++s) if (shut(at+way*(.25f*far*float(s)),way*past,part)) {
+            float in = .25f*far*float(s-1), out = .25f*far*float(s);
+            for (int u=0; u<3; ++u) { const float half_ = .5f*(in+out); if (shut(at+way*half_,way*past,part)) out = half_; else in = half_; }
+            return .5f*(in+out);
+        }
+        return far;
+    }
 };
 
 inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &view, float reach, uint2 at) {
@@ -7342,7 +7351,7 @@ inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &
     if (e.none(far)) return float2(0.f);
     const float2 mid = float2(at)+.5f; const float3 here = e.point(mid,far);
     e.away = distance(here,view.eyeAndPlane.xyz);
-    const float dot_ = max(length(e.point(mid+float2(1.f,0.f),far)-here),1e-7f), wide = reach/dot_; // metres in a dot, and dots to look
+    const float dot_ = max(length(e.point(mid+float2(1.f,0.f),far)-here),1e-7f), wide = reach/dot_, chink = max(.05f*wide,1.f); // metres in a dot, dots to look, and how wide what is open has to be
     float2 best = reach;
     for (int k=0; k<48; ++k) {
         const float a = 6.2831853f*float(k)/48.f; const float2 way = float2(cos(a),sin(a));
@@ -7353,7 +7362,12 @@ inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &
                 if (!e.over(way*r,part)) { in = r; continue; }
                 float out = r;
                 for (int s=0; s<4; ++s) { const float half_ = .5f*(in+out); if (e.over(way*half_,part)) out = half_; else in = half_; }
-                best[part] = min(best[part],.5f*(in+out)*dot_); break;
+                const float edge = .5f*(in+out), half_ = .5f*chink; const float2 mouth = way*(edge+half_), across = float2(-way.y,way.x);
+                const float open_ = min(e.open(way*edge,way,chink,half_,part),e.open(mouth,across,half_,half_,part)+e.open(mouth,-across,half_,half_,part)); // a chink between two fingers lets in only as much as it is wide
+                const float closed = saturate(1.f-open_/chink);
+                best[part] = min(best[part],edge*dot_+reach*closed*closed);
+                if (closed <= 0.f) break;
+                in = r;
             }
         }
     }
