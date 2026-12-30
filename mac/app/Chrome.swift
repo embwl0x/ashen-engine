@@ -345,12 +345,13 @@ struct Recipient: View {
                 if gone { Text(label+" is away. Send to someone else or wait?").fixedSize(horizontal: false, vertical: true) }
                 if face.mail.supports.contains(note.home) || to != nil {
                     Menu {
+                        if let makers = note.makers, let first = makers.first { pick("Whoever drew it: "+(makers.lazy.compactMap { face.mail.sessions[$0.id] }.first ?? first).name, nil, note, gone) }
+                        else { Button("Whoever drew it: not known") {}.disabled(true) }
+                        pick("Whoever is free", [], note, gone)
+                        Divider()
                         ForEach(face.mail.people, id: \.id) { person in
                             pick(person.name+drew(person.id)+person.state, [person], note, gone)
                         }
-                        Divider()
-                        if note.makers?.isEmpty == false { pick("Whoever drew it", nil, note, gone) }
-                        pick("Whoever is free", [], note, gone)
                     } label: { Text(gone ? "Send to…" : label+drew(to?.id)).lineLimit(1) }
                     .menuStyle(.borderlessButton).fixedSize()
                 } else { Text(label+drew(to?.id)) }

@@ -95,7 +95,9 @@ def pull(path, start=True):
 def show(file, name=None):
     """What an agent wants the person at the app to see. A picture also goes to the ones it looked at, where it waits for an app that is not open."""
     file = Path(file).expanduser().resolve(strict=True)
-    if file.is_dir() or file.suffix.lower() in (".mp4", ".mov", ".m4v", ".py", ".json"): return pull(file)
+    if file.is_dir() or file.suffix.lower() in (".mp4", ".mov", ".m4v", ".py", ".json"):
+        if file.suffix.lower() in (".mp4", ".mov", ".m4v"): who.made(file, first=True)
+        return pull(file)
     from PIL import Image
     with Image.open(file) as image:
         image = image.convert("RGB")

@@ -86,11 +86,11 @@ struct Note: Codable {
     }
 
     /// Who gets the notes about what somebody drew, when the person picked another than who drew it. [] is whoever is free.
-    /// It stays until the person picks again, and says nothing about what others drew.
+    /// It stays until the person picks again, and says nothing about what others drew. Where nobody knows who that was, it holds for the folder.
     private static var picks: [String: [Session]] = UserDefaults.standard.data(forKey: "picks").flatMap { try? PropertyListDecoder().decode([String: [Session]].self, from: $0) } ?? [:] {
         didSet { UserDefaults.standard.set(try? PropertyListEncoder().encode(picks), forKey: "picks") }
     }
-    private var drawer: String { (makers ?? []).map(\.id).sorted().joined(separator: " ") }
+    private var drawer: String { makers?.isEmpty == false ? makers!.map(\.id).sorted().joined(separator: " ") : (take.path as NSString).deletingLastPathComponent }
     var pick: [Session]? { get { Note.picks[drawer] } nonmutating set { Note.picks[drawer] = newValue } }
 
     static func of(_ path: String) -> Note? {

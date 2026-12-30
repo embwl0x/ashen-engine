@@ -34,6 +34,16 @@ class Notes(unittest.TestCase):
         self.file.write_text('{"says":"here"}')
         self.addCleanup(listen.unsaid)
 
+    def test_a_film_belongs_to_whoever_shows_it_unless_somebody_drew_it(self):
+        films = [self.root/n for n in ("drawn.mp4", "brought.mp4")]
+        for f in films: f.write_bytes(b"film")
+        def maker(f): return json.loads((self.live/"made"/who.digest(str(f))).read_text())["who"][0]["id"]
+        who.made(films[0])
+        with patch.dict(os.environ, CODEX_THREAD_ID="two"), patch.object(who, "HERE", None), patch.object(live, "pull"):
+            two = who.current()[0]["id"]
+            for f in films: live.show(f)
+        self.assertEqual([maker(f) for f in films], [self.one[0]["id"], two])
+
     def test_old_mailbox_and_two_sessions(self):
         self.assertFalse(list(listen.SAID.glob("*.json")))
         (listen.SAID/"2.json").write_text('{"to":[0.2,0.4]}')
