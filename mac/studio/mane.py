@@ -262,13 +262,11 @@ def kept(here, code):
     except (OSError, EOFError, ValueError, KeyError, BadZipFile): return None      # none yet, or cut off while it was written
 
 
-def moved(here, old, new):
-    """Its body has other places now and its head the very same, so its hair stays on it."""
-    from .shared import whole
-    if (m := kept(here, old)) is None: return False
-    m["key"] = np.array(str(m["key"]).partition(" ")[0]+" "+new.partition(" ")[2])
-    with whole(here/"mane.npz") as file: np.savez(file, **m)
-    return True
+def moved(here, old, new, was, now):
+    """The hair of a figure whose body has other places now, `now` for `was`, or None where what it grows on is not the very same."""
+    if (m := kept(here, old)) is None: return None
+    on = np.unique(np.concatenate([np.ravel(m[k]).astype(int) for k in ("near", "on", "loose", "bloom", "fold") if k in m]))
+    return {**m, "key": np.array(str(m["key"]).partition(" ")[0]+" "+new.partition(" ")[2])} if np.array_equal(was[on], now[on]) else None
 
 
 def spots(here, d):

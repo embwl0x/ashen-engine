@@ -252,7 +252,7 @@ Where many pictures meet, no two agree on every strand and seam. Once the figure
 
 First come two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face.
 
-The last round shows the figure with its arms up, once from ahead and once from behind for each arm. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these four only as an arm goes up. Their contribution fades as the arm lowers.
+The last round shows the figure with its arms up: once from the front, and for each arm from ahead, from behind and from the side with the arm straight up. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these seven only as an arm goes up. Their contribution fades as the arm lowers.
 
 Leave one out with `null` if you like the figure better without it.
 

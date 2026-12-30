@@ -224,6 +224,7 @@ def fitted(here, name, figure, say):
             if crisp: all_["crisp"] = crisp
             if swing is not None: all_["seen"]["own"][:, 1], all_["swing"] = swing
             with whole(here/"worn.npz") as new: np.savez(new, **all_)
+        around.whole_armed(here)
         found, fit = laid.judged(); put(page, laid.page(found)); now = dict(fit=fit, each=laid.each, found=found, around={n: a for n, a in said(here/"reading.json")["around"].items()}); put(file, json.dumps(now)+"\n")
     out = dict(fit=now["fit"], found=[{k: v for k, v in q.items() if k != "at"} | {"closer": say(near=q["near"])} for q in now["found"]], overlay=str(page)); [q.pop("near") for q in out["found"]]; old = here/"before"/"fit.json"
     if old.is_file():
@@ -242,8 +243,9 @@ def kept(here, z, reading, *, hands=False):
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = None
     if figure.rest.join is not None and (here/"raised.npz").is_file():
-        posed = touch.posed(here, reading["around"])
+        posed = touch.fitting(here, reading["around"])
         if all((here/"around"/n).is_file() for n in posed): figure.coat.raised = touch.kept(here, len(figure.rest.positions), touch.told(here, str(z["key"]), posed))
+        if figure.whole_arms and figure.coat.raised: walls, tags = figure.rest.join; n = np.frombuffer(walls, np.int32).copy(); n[39] = 2; figure.rest.join = n.tobytes(), tags      # pictures show how one goes over into the other, so no colour has to be guessed there
     if (here/"lean.npz").is_file():
         with np.load(here/"lean.npz") as d: figure.lean = lean.Lean({k: d[k] for k in d.files if k != "names"}, figure)
     return figure
