@@ -13,7 +13,7 @@ from . import clay, ways
 from .crew import every, once
 from .once import lasting
 from .schema import Problem
-from . import cast as players, moves, steps
+from . import capture, cast as players, moves, steps
 from .hair import Worn
 from .hairwords import restyled, styled
 from .sculpt import Figure, norm, rotate
@@ -251,7 +251,11 @@ class Crowd:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
         self.offset,self.aside,self.beside = 0,None,{}
-        actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
+        # Ordinary words are dealt out among the crowd. With a recording everyone takes the sequence.
+        asked = item.get("do","walk" if self.lanes else "idle")
+        sequence = asked if isinstance(asked,list) else [asked]
+        if not any(map(capture.recorded,sequence)): sequence = None
+        actions = np.atleast_1d("idle" if sequence else asked)
         moves = rng.choice(actions,n).astype(object)
         # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
         if self.lanes and len(actions)>1:
@@ -348,7 +352,9 @@ class Crowd:
                     self.base[i,3] = 0
                 self.stature[i] = height*self.size[i,2]
                 move = q.get("do",w.pop("do",move))
+                if sequence and "do" not in q: w,move = dict(w,moves=sequence),"idle"
                 who = {"dressed":w}
+            elif sequence: raise Problem("cast","Use a measured crowd for a recording, or put do on each figure or sculpture")
             moves[i] = move
             rate = pace[i]*(2.6 if move=="run" else 1) if move in ("walk","run") else 0
             key = json.dumps(who,sort_keys=True),move,beats[i],rate

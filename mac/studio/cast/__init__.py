@@ -8,7 +8,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import clay, body, doing, head as faces, face as features, hair, haircut, hairwords, human, led, sculpt, steps, tress
+from .. import capture, clay, body, doing, head as faces, face as features, hair, haircut, hairwords, human, led, sculpt, steps, tress
 from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
@@ -243,7 +243,8 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         q,walks = phrase(None if seat is None else (seat[2],behind))
         (x,y),face = q["home"]
         if seat is not None: x,y = x+seat[0],y+seat[1]-behind
-        goal.update(_led=(1,q),_walks=walks,to=[x,y,0],heading=face)
+        if q.get("recorded"): turn = {}
+        goal.update(_led=(q.get("share",1),q),_walks=walks,to=[x,y,0],heading=face)
     if not flesh: return b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or None)
     for k,g in held.items():
@@ -293,9 +294,13 @@ def gait(key):
     period = dict(walk=beat,run=.66*beat).get(move,3.2) if not word else doing.rounds(word,w["seed"])[0]*(1 if word in ("idle","sit","dance",*doing.DANCES) else beat)
     if isinstance(track,list): period = track[-1]["at"]
     if actions: period = max((q.get("to",0) for q in actions if isinstance(q,dict)),default=0)
+    recorded = actions and any(map(capture.recorded,actions))
+    if recorded: period = capture.timeline(actions)[-1][1]
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
     stride = 2*w.get("step",0)
-    if not stride and (actions or move in ("walk","run")):
+    walks = actions or move in ("walk","run")
+    if recorded: walks = any((q if isinstance(q,str) else q["move"]) in ("walk","run") for q in actions)
+    if not stride and walks:
         stride = kept(("stride",key[0]),"m",lambda:[tread(w)])[0][0]*(1.57 if move=="run" else 1)
     return float(beat),float(period),stride
 
@@ -322,7 +327,9 @@ class Loop:
         self.period,self.step = pace[1],pace[2] if move in ("walk","run") and not w.get("moves") else 0
         self.alone = bool(w.get("moves") or any(k in w for k in ("mouth","feel","speech","look","together")) or any("sculpture" in q for q in w["wear"]))
         self.far = json.dumps(plainly(w,pace)),move,pace
-        if w.get("moves"): self.route = route(w["moves"],pace)
+        if w.get("moves"):
+            sizes = capture.measured(figure(w,125)) if any(map(capture.recorded,w["moves"])) else None
+            self.route = route(w["moves"],pace,sizes)
 
     def key(self,j,head,seed=None,first=0):
         """What level() needs. Far away people who dress alike ask for the same."""
@@ -542,14 +549,21 @@ def filled(b,v,t,p,n,transforms,between,when):
 def advance(leg,t):
     start,at,yaw,speed,rate = leg
     dt = t-start
+    if isinstance(speed,dict):
+        item,sizes = speed["take"],speed["sizes"]
+        (x,y),face = capture.pose(item,sizes,dt/rate)["home"]
+        return at+rotate(z=yaw)@[x,y,0],yaw+face
     angle = rate*dt
     return at+rotate(z=yaw+angle/2)@[0,-speed*dt*np.sinc(angle/360),0],yaw+angle
 
 
-def route(actions,pace):
+def route(actions,pace,sizes=None):
     """Integrate each straight or circular leg from its own starting point."""
     beat,period,stride = pace
     actions = [dict(move=q) if isinstance(q,str) else q for q in actions]
+    if any(map(capture.recorded,actions)):
+        actions = [{**(dict(move="idle",_take=q) if capture.recorded(q) else q),"from":a,"to":b}
+                   for a,b,q in capture.timeline(actions)]
     spans = [(q.get("from",0),q.get("to",period),q) for q in actions]
     cuts = sorted({0,period,*(t for a,b,_ in spans for t in (a,b) if 0<t<period)})
     legs = []
@@ -558,6 +572,7 @@ def route(actions,pace):
         speed = rate = 0
         for a,b,q in spans:
             if a<=start<b:
+                if "_take" in q: speed,rate = dict(take=q["_take"],sizes=sizes),b-a
                 if q["move"]=="turn": rate += q.get("by",90)/max(.001,b-a)
                 if q["move"] in ("walk","run"): speed = stride/beat
         legs.append((start,at,yaw,speed,rate))
@@ -596,7 +611,7 @@ def acted(style,move,pace,seed,block=0):
     keys = last_key(period)+1 if actions else max(14 if step else 8,2*len(track) if isinstance(track,list) else 0)
     indices = np.arange(keys) if not actions else np.arange(max(0,block*drape.LONG-drape.OVER),min(keys,(block+1)*drape.LONG+1))
     if actions:
-        path = route(actions,pace)
+        path = route(actions,pace,capture.measured(b) if any(map(capture.recorded,actions)) else None)
         actions = path[0]
     frames,travel = [],[]
     spans = [(q["move"],q.get("from",0),q.get("to",period),led.how(q)) for q in actions or () if q["move"] not in ("turn",*faces.EYE_MOVES)]
@@ -622,6 +637,15 @@ def acted(style,move,pace,seed,block=0):
                 if start<=t<end and act not in ("walk","run"): act,phase = m,(t-start)/beat
             going = max((float(steps.ease(a,a+.3,t)*(1-steps.ease(q-.3,q,t))) for m,a,q,_ in spans if m in ("walk","run")),default=0)
             phrase = partial(moved,t,going) if plays(w,act) or act in ("walk","run") and (going<1 or words) else None
+            if any("_take" in q for q in actions):
+                item = actions[np.searchsorted(path[1],t,side="right")]
+                if "_take" in item:
+                    a,z = item["from"],item["to"]
+                    q = capture.pose(item["_take"],capture.measured(b),(t-a)/(z-a))
+                    q["home"] = (np.zeros(2),0.)
+                    # Ease to the standing pose where another phrase takes over.
+                    q["share"] = (steps.ease(a,min(z,a+.3),t) if a else 1.)*(steps.ease(z,max(a,z-.3),t) if z<period else 1.)
+                    act,phrase = "idle",lambda seat:(q,0)
         f = performance(b,w,act,phase,(beat if actions else period,stride),phrase)
         if actions:
             at,yaw = along(path,u*period)

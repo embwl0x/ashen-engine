@@ -721,6 +721,10 @@ class Check:
 
     def moves(self, moves):
         if isinstance(moves, (tuple,list)):
+            from .capture import recorded, timeline
+            if any(map(recorded,moves)):
+                self.times.update(t for a,b,_ in timeline(moves) for t in (a,b))
+                return
             for move in moves:
                 if isinstance(move,dict):
                     self.times.update(move[k] for k in ("from","to","at") if isinstance(move.get(k),(int,float)))

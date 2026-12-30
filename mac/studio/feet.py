@@ -30,14 +30,24 @@ def figure(mover, do, pose, heading, seconds):
     """A figure or a sculpture that walks, runs, dances or hops."""
     from .doing import until
     from .moves import steered
+    from . import capture
     if not mover.walkers or not do: return []
     do,way = steered(do,pose)
     long = until(seconds)
     known = mover.__dict__.setdefault("trod",{})
     key = json.dumps(do,default=float),heading,long
     if key not in known:
-        walked = [(t,side,hard,mover.sole(do,t,heading,side,spot)) for t,side,hard,spot in footfalls(mover,do,heading,long)]
-        known[key] = sorted([*walked,*mover.landings(do,long,heading)],key=lambda row: row[0])
+        if any(map(capture.recorded,do)):
+            steps = []
+            for a,b,q in capture.timeline(do):
+                if a>=long: break
+                if capture.recorded(q): hits = capture.landings(q,mover.built[0],b-a)
+                else: hits = figure(mover,[{**q,"from":0.,"to":b-a}],None,heading,b-a)
+                steps.extend((a+t,s,g,mover.sole(do,a+t,heading,s)) for t,s,g,_ in hits if a+t<long)
+            known[key] = sorted(steps,key=lambda q:q[0])
+        else:
+            walked = [(t,side,hard,mover.sole(do,t,heading,side,spot)) for t,side,hard,spot in footfalls(mover,do,heading,long)]
+            known[key] = sorted([*walked,*mover.landings(do,long,heading)],key=lambda row: row[0])
     turn = rotate(z=way or 0)
     return [(t,side,hard,turn@spot) for t,side,hard,spot in known[key] if t<seconds]
 

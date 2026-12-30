@@ -940,6 +940,7 @@ class Body(SimpleNamespace):
         path = rows[0][1].get("_path")
         if led and path and (not path.support or leads(led[0],below)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
+        if led and led[1].get("recorded"): told.append((led[0],dict(reach_l=True,reach_r=True)))
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
             told.append((weight,dict(seat=target)))

@@ -73,6 +73,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Coats, shoes, fabric and hair | [Dress a walker](CHARACTERS.md#dressing-a-walker) · [Tailor](examples/tailor.json) · [Parting](examples/parting.json) | `describe wear shirt`, `describe fabric denim`, `describe hair bob` |
 | Sew panels, wrap a scarf or soak a coat | [Selvedge](examples/selvedge.json) · [Downpour](examples/downpour.json) | `describe wear "a long raincoat, too big, soaked"` |
 | Walk, turn, sit, stand or carry weight | [Routes](CHARACTERS.md#direct-a-route) · [Windwalk](MOVEMENT.md) | `render arrival --footsteps` |
+| Motion capture or text to motion | [Recorded moves](CHARACTERS.md#recorded-moves) · [Motion files](CONNECT.md#motion-files) | `bring FILE.bvh` or `describe mocap` |
 | Reach, grip, drink or lift together | [Deeds](CHARACTERS.md#deeds) · [Interval](examples/interval.py) · [Carrier](examples/carrier.request.json) | `describe verb drink` or `inspect pickup --at 1.45` |
 | Time a dance to music | [Deeds](CHARACTERS.md#deeds) · [In time with music](PICTURES.md#in-time-with-music) | `describe person.do.bpm` |
 | Fingers and wrist | [Inspect a hand](CHARACTERS.md#inspect-a-hand) | `call < examples/gesture.request.json` |

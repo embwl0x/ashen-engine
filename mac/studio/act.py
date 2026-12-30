@@ -989,7 +989,16 @@ def deeds(settings,props,h=1.75,notice=None,verbs=VERBS):
         verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
         if "run" not in settings.get("verbs",{}): verbs["run"] = dict(verbs["run"],speed=1.8)
     do = settings.get("do","wait")
-    return [read(w,verbs,notice,h,props) for w in ([do] if isinstance(do,str) else do)]
+    rows = []
+    for w in ([do] if isinstance(do,str) else do):
+        row = read(w,verbs,notice,h,props)
+        if "move" in row:
+            from .capture import duration
+            if "rig" in settings: raise ValueError("Recorded moves need a human skeleton")
+            if not rows and row.get("at",0)>0: rows.append(dict(by=row["at"]))
+            row = dict(play="capture",_take=row,seconds=duration(row))
+        rows.append(row)
+    return rows
 
 
 def speech(rows,starts,base):
@@ -1043,7 +1052,7 @@ def keeps(row,beats,held):
 GRIP = {"touch","grasp","carry","swing","offer"}
 PART = GRIP | {"thing","recipient","site","handles","hand","back","transport","release","sip","tilt","turns",
                "at","by","seconds","speed","tired","impaired","route","run","approach","sitting","rungs","flight","gravity","bpm","beat"}
-FOOTWORK = PART | {"play","land","big","side","seat","travel","foot_l","foot_r","_walks"}
+FOOTWORK = PART | {"play","land","big","side","seat","travel","foot_l","foot_r","_walks","_take"}
 
 
 def moves_prop(row):
@@ -1312,6 +1321,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         total = approach+row.get("seconds",span if "by" in row else SHORT.get(row.get("play"),span))
         return total,waits,step,approach,span
     def duration(row,total,waits,kg):
+        if "_take" in row: return total/settings.get("tempo",1)
         speed = row.get("speed",1)*settings.get("tempo",1)
         strain = age+.64*row.get("tired",0)
         speed /= 1+.24*row.get("impaired",0)+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
@@ -1339,6 +1349,9 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         return limits
     starts,initial_heading = [0.],heading
     for i,row in enumerate(rows):
+        if "_take" in row:
+            start = max(start,row["_take"].get("at",0))
+            starts[i] = start
         owner = who,i,t
         facts = book.setdefault(i,{})
         hold = None
@@ -1459,7 +1472,12 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             if start+duration(row,full,waits,kg)<book["limits",kg].get(i,np.inf): total = full
         end = row.get("by",start+duration(row,total,waits,kg))
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
-        if i+1<len(rows): starts.append(end)
+        if i+1<len(rows):
+            cue = rows[i+1].get("_take",{}).get("at",end)
+            if cue<end:
+                if cue<=start or "_take" in row or "by" in row: raise ValueError("Start the recorded move after the preceding deed")
+                end = cue
+            starts.append(cue)
         if props_only is None and i+1==until: return starts
         if path:
             # Waits are in seconds. Only movement and any following sit share the change of pace.
@@ -1585,7 +1603,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             for time,leg,gain,foot in led.landings(b,row,end-start,seed,pins,clock):
                 if time>t-start: break
                 plant(time,leg,gain,foot)
-        if t<end or i==len(rows)-1 or i==props_only: break
+        if i==len(rows)-1 or t<starts[i+1] or i==props_only: break
         yield end
         if "end" not in facts: facts["end"] = at(end)
         before = facts["end"]

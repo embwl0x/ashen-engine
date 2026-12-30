@@ -8,7 +8,7 @@ import zlib
 
 import numpy as np
 
-from . import doing, photo_hands
+from . import capture, doing, photo_hands
 from .doing import twist
 from .schema import MOVE, MOVES, validate
 from .sculpt import rotate
@@ -223,7 +223,12 @@ class Mover:
         two, W = len(self.walkers) == 2, q["turn"]; trunk = self.limb(self.trunk).joints; n = max(1, len(trunk)-1); much = 1 if two else GENTLE; line = [part(W["pelvis"], (1-walking)*much), *(part(W[k], much) for k in ("low_back", "back", "chest"))]; before = I
         for k in range(n):
             x = 3*k/max(n-1, 1) if n > 1 else 1.5; i = min(int(x), 2); R = line[i] @ part(line[i].T @ line[i+1], x-i); add(turn, self.trunk+(f".{k}" if k else ""), before.T @ R); before = R
-        if self.neck: R = part(W["neck"] @ spin(self.side*8), much); add(turn, self.neck, before.T @ R); before = R
+        if self.neck:
+            rest = spin(self.side*8)
+            if q.get("recorded"):
+                line = self.limb(self.neck).joints
+                if len(line)>1 and np.linalg.norm(line[-1]-line[0])>1e-7: rest = doing.align(line[-1]-line[0],UP)
+            R = part(W["neck"] @ rest, much); add(turn, self.neck, before.T @ R); before = R
         if self.head: add(turn, self.head, before.T @ part(W["head"], much))
         self.gazes(turn, *q["eyes"])
         for k in self.tails: add(turn, k+".*", spin(-UP*1.5*twist(W["pelvis"], UP)))
@@ -238,11 +243,17 @@ class Mover:
             else: c = self.f.start[self.f.up[i]]+self.f.grown[i]; root = R[c] @ j[0]+T[c]
             root = root+go; joint, elbow, wrist = (at[own+k] for k in ("_arm", "_forearm", "_hand")); to = wrist-joint; bones = np.diff(j, axis=0); size = np.linalg.norm(bones, axis=1); turned = lambda R0, d, way: spin(between(R0 @ d, way)) @ R0; hung = lambda d: spin(between(-UP, d)).T
             far = root+to*size[:2].sum()/(np.linalg.norm(elbow-joint)+np.linalg.norm(wrist-elbow)); far = far+(wrist-far)*(1-walking)*(len(self.walkers) == 2)
+            if q.get("recorded"): far = root+to
             if n < 2: rows = [turned(W[own+"_arm"] @ hung(bones[0]), bones[0], far-root)]
             else:
-                pole = (elbow-joint)-to*((elbow-joint) @ to)/max(to @ to, 1e-9); e, c = doing.weight.bent(root, far, size[0], size[1], pole); up, low = (turned(W[own+k] @ hung(b), b, d) for k, b, d in (("_arm", bones[0], e-root), ("_forearm", bones[1], c-e))); rows = [up, low]
+                if q.get("recorded"): rows = [W[own+k] @ hung(b) for k,b in zip(("_arm","_forearm"),bones)]
+                else:
+                    pole = (elbow-joint)-to*((elbow-joint) @ to)/max(to @ to, 1e-9); e, c = doing.weight.bent(root, far, size[0], size[1], pole); up, low = (turned(W[own+k] @ hung(b), b, d) for k, b, d in (("_arm", bones[0], e-root), ("_forearm", bones[1], c-e))); rows = [up, low]
                 if n > 2:
-                    palm = self.palms.get(name); hand = W[own+"_hand"] @ (facing(-UP, -s*self.right, bones[2], palm).T if palm is not None else hung(bones[2])); along = low @ bones[1]/size[1]; rows[1] = spin(along*.6*twist(hand @ low.T, along, s*float(q["twist"][int(own == "right")]))) @ low; rows += [hand]*(n-2)      # the forearm does most of the rolling
+                    palm = self.palms.get(name); hand = W[own+"_hand"] @ (facing(-UP, -s*self.right, bones[2], palm).T if palm is not None else hung(bones[2]))
+                    if not q.get("recorded"):
+                        along = low @ bones[1]/size[1]; rows[1] = spin(along*.6*twist(hand @ low.T, along, s*float(q["twist"][int(own == "right")]))) @ low
+                    rows += [hand]*(n-2)
             for k, r in enumerate(rows): new[name+(f".{k}" if k else "")] = base.T @ r; base = r
             for k, v in new.items(): old = turn.get(k, I); done[k] = v if w > .9999 else old @ part(old.T @ v, w)
             for f in self.fingers.get(name, ()):
@@ -338,11 +349,75 @@ class Mover:
                     turn.update(self.curl(k, float(much), float(spread)))
         return turn
 
+    def recorded(self, item, u):
+        sizes, _, Q = self.built
+        q = capture.pose(item, sizes, u)
+        xy, face = q["home"]
+        q["turn"] = {k:Q @ R @ Q.T for k,R in q["turn"].items()}
+        q["at"] = {k:self.middle_of+Q @ v for k,v in q["at"].items()}
+        turn = {}
+        self.takes(turn,q,0.)
+        body = self.rides(turn,q,np.zeros(3),0.,0.)
+        R,T = self.f.turns(turn)
+        for leg in self.walkers:
+            i = self.f.named[leg.name]
+            parent = self.f.start[self.f.up[i]]+self.f.grown[i]
+            before = R[parent]
+            side = "left" if self.sided(leg.name)>0 else "right"
+            W = q["turn"]
+            if leg.ankle == 2:
+                rows = [W[side+k] @ doing.align(b,-UP) for k,b in zip(("_thigh","_shin"),leg.bones)]
+            else:
+                rows = leg.bend(before @ leg.joints[0]+T[parent]+body,q["at"][side+"_foot"],W[side+"_thigh"])
+            if leg.foot:
+                # A foot in a picture may point across the page even when the body faces us.
+                flat = (leg.joints[-1]-leg.rest)*[1,1,0]
+                rest = doing.align(flat,self.ahead) if np.linalg.norm(flat)>.01*leg.long else I
+                rows += [W[side+"_foot"] @ rest]+[W[side+"_toes"] @ rest]*(leg.foot-1)
+            for k,r in enumerate(rows):
+                turn[leg.name+(f".{k}" if k else "")] = before.T @ r
+                before = r
+        self.holds(turn,q,body,0.)
+        if q["digits"]:
+            R,_ = self.f.turns(turn)
+            for arm,fingers in self.fingers.items():
+                for finger in fingers:
+                    digit = next((d for d in FINGERS if d in finger.replace("little","pinky")),None)
+                    ways = q["digits"].get((int(self.sided(arm)<0),digit),())
+                    i = self.f.named[finger]
+                    old = R[self.f.start[self.f.up[i]]+self.f.grown[i]]
+                    for k,(bone,way) in enumerate(zip(np.diff(self.limb(finger).joints,axis=0),ways)):
+                        r = R[self.f.start[i]+k]
+                        new = doing.align(r @ bone,Q @ way) @ r
+                        turn[finger+(f".{k}" if k else "")] = old.T @ new
+                        old = new
+        self.led = True
+        return turn,body+spin(-UP*face) @ (Q @ [*xy,0]+self.middle_of)-self.middle_of,face
+
+    def sequence(self, rows, t, heading, life, put):
+        # Carry the path of every completed move, including turns, into the next.
+        place, angle, previous = np.zeros(3), 0., None
+        for a,b,item in rows:
+            at = np.clip(t-a,0,b-a)
+            if capture.recorded(item): turn,go,face = self.recorded(item,at/(b-a))
+            else: turn,go,face = self.at([{**item,"from":0.,"to":b-a}],at,heading,life,put)
+            angle += face
+            place += spin(UP*angle) @ go
+            now = turn,spin(-UP*angle) @ place,angle
+            if t<b:
+                if previous and at<.35: now = self.blend(previous,now,at/min(.35,b-a))
+                break
+            previous = now
+        self.went = now[1]*[1,1,0]
+        return now
+
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
         walks, faces, asked, slides, skated, told, turn, high, rolls, core, on = [], [], [], [], [], [], {}, 0., None, None, 1.
-        for item in listed(do):
+        items = listed(do)
+        if any(map(capture.recorded,items)): return self.sequence(capture.timeline(items),t,heading,life,put)
+        for item in items:
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
             if name not in self.able: raise ValueError(f"This figure cannot {name!r}. It can "+", ".join(self.able))
             if b <= a: raise ValueError(f"{name} ends at {b} but starts at {a}. Put `to` after `from`")

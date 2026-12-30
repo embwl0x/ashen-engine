@@ -77,12 +77,13 @@ class Node:
         return found if kind is None else found.astype(kind)
 
 
-def binary(data):
+def binary(data, budget=None):
     version = struct.unpack_from("<I", data, 23)[0]
     head, wide = ("<QQQB", 25) if version >= 7500 else ("<IIIB", 13)
     total = len(data)
 
     def values(at, count, end):
+        nonlocal budget
         found = []
         for _ in range(count):
             if at >= end:
@@ -96,6 +97,9 @@ def binary(data):
             elif code in ARRAYS:
                 count_, packed, size = struct.unpack_from("<III", data, at)
                 at += 12
+                if budget is not None:
+                    budget -= count_*np.dtype(ARRAYS[code]).itemsize
+                    if budget < 0: raise Broken("Too many values for a motion file")
                 size = size if packed else count_*np.dtype(ARRAYS[code]).itemsize
                 if at+size > end:
                     raise Broken("The file is damaged: an array runs past its entry")
@@ -143,7 +147,7 @@ def binary(data):
 TOKEN = re.compile(rb'(?:\s|;[^\n]*\n)*(?:"([^"]*)"|([A-Za-z_][\w|]*):|\*(\d+)|([-+.\d][^\s,{}]*)|([A-Za-z_]\w*)|([,{}]))')
 
 
-def text(data):
+def text(data, budget=None):
     """The same tree from a file saved as text."""
     root = Node("")
     open_, last, at, expect = [root], None, 0, None
@@ -164,6 +168,9 @@ def text(data):
                 if close < 0:
                     raise Broken("The file is damaged: an array does not end")
                 raw = data[at:close]
+                if budget is not None:
+                    budget -= 8*(1+raw.count(b","))
+                    if budget<0: raise Broken("Too many values for a motion file")
                 real = re.search(rb"[.eEnN]", raw)
                 try:
                     found = np.array(raw.split(b","), "f8") if raw.strip() else np.empty(0)
@@ -424,14 +431,14 @@ def settings(node):
 
 
 class File:
-    def __init__(self, data):
+    def __init__(self, data, budget=None):
         if data[:21] == MAGIC:
             if len(data) < 40:
                 raise Broken("The file is damaged or not complete")
-            self.version, root = binary(memoryview(data))
+            self.version, root = binary(memoryview(data), budget)
             self.form = "binary"
         elif b"FBXHeaderExtension" in data[:4096] or data[:200].lstrip().startswith(b"; FBX"):
-            self.version, root = text(data)
+            self.version, root = text(data, budget)
             self.form = "text"
         else:
             raise Broken("This is not an .fbx file")
@@ -716,7 +723,7 @@ def faces(file, geo, points, channels):
     return out
 
 
-def clips(file, models, channels, second, stem):
+def clips(file, models, channels, second, stem, budget=None):
     """Every animation of the file, each with all its curves in one table."""
     at = {m.id: i for i, m in enumerate(models)}
     n, out = len(models), []
@@ -742,6 +749,10 @@ def clips(file, models, channels, second, stem):
                         continue
                     linked = set()
                     for c, slot in file.under(node, "AnimationCurve"):
+                        if budget is not None and slot in axis:
+                            times = c.node.numbers("KeyTime")
+                            budget -= len(times) if times is not None else 1
+                            if budget<0: raise Broken("Too many animation keys for a motion file")
                         if slot in axis and (keys := curve(c, second, packed)):
                             linked.add(slot)
                             rows.append((base+axis[slot], k, keys))
@@ -832,12 +843,13 @@ def form(file, geo, at, channels):
                 skin=skins(file, geo, at, len(P)), looks=faces(file, geo, len(P), channels))
 
 
-def read(data, path):
-    file = File(data)
+def read(data, path, *, motion=False):
+    file = File(data, 64 << 20 if motion else None)
     header = file.root.get("FBXHeaderExtension")
     other = header.get("OtherFlags") if header is not None else None
     second = 141120000 if file.version >= 8000 and (other is None or other.value("TCDefinition") != 127) else TICKS
     models = file.of("Model")
+    if motion and len(models) > 512: raise Broken("Keep at most 512 nodes in a motion file")
     if not models:
         raise Broken("There is nothing to see in this file: it has no models")
     at = {m.id: i for i, m in enumerate(models)}
@@ -850,7 +862,7 @@ def read(data, path):
             name = c.name.split(".")[-1]
             names.append(name if name not in names else c.name)
             amounts.append(c.real("DeformPercent"))
-    moves = clips(file, models, channels, second, path.stem)
+    moves = clips(file, models, channels, second, path.stem, 2000000 if motion else None)
     first = 9*len(models)+len(channels)
     animated = {k-first for c in moves for k in c["channel"] if k >= first}
     visible = np.array([m.real("Visibility", 1.) for m in models])
