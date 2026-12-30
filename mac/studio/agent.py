@@ -79,7 +79,7 @@ ACTIONS = {
                 "impacts":{"type":"boolean","description":'Hear blows, dropped props and broken or built pieces land. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
-    "bring": ("Bring in a 3D model or a whole scene of another program (.glb, .gltf, .fbx, .usd, .obj, .stl, .ply or any kind Ashen was taught) with its pictures, bones and clips, or what was changed in a scene that Ashen sent out, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
+    "bring": ("Identify a motion file (.bvh, .npz, .npy or a skeleton clip) for person.do. Bring in a 3D model or a whole scene of another program (.glb, .gltf, .fbx, .usd, .obj, .stl, .ply or any kind Ashen was taught) with its pictures, bones and clips, or what was changed in a scene that Ashen sent out, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, on the command line also of a folder of them, or the name of a figure or place already brought in."},
                "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .usd, .obj, .stl or .ply file or of any other kind, or the name of a model already brought in. For a kind Ashen does not know yet the answer says how to teach it. A helper that generates a file from words, such as an AI text to motion or text to 3D model, comes in the same way: ./run.sh agent bring 'WORDS' --with NAME."},
                "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a folder of pictures: the side each one shows, in degrees, such as {\"back.jpg\": 180}, null leaves one out, and in \"worn\" the things it carries, such as {\"worn\": [{\"name\": \"pouch\", \"deep\": 3, \"faces\": 90, \"seen\": {\"right-90.jpg\": [[x,y],[x,y],[x,y],[x,y]]}}]}, the corners of each face in pixels. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
@@ -250,6 +250,10 @@ def own_pictures(data, old, path="$"):
     """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
     for where, _ in new_files(data, old, path, "piece"):
         raise Problem(where,"Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
+    from .capture import recorded
+    for where, name in new_files(data, old, path, "move"):
+        if recorded(dict(move=name)):
+            raise Problem(where,"Add motion files on the command line with ./run.sh agent edit, then use the revision it returns")
     things = data.get("objects") if isinstance(data, dict) else None
     from .models import LOCAL_IMPORT, NAME
     for where, model in new_files(things, old, path+".objects", "model") if LOCAL_IMPORT else ():
@@ -365,7 +369,7 @@ def run(action, params, *args, **how):
             result.setdefault("machine", machine.told())
     if (said := heard(local=how.get("local", False))):
         result["person_watching"] = said
-    if not how.get("backend") and (said or action == "capabilities"):
+    if not how.get("backend") and (any("again" not in note for note in said) or action == "capabilities"):
         result["listen"] = HOW
     if (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):
         result["update"] = out

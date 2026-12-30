@@ -239,16 +239,17 @@ def clear(b,p,rows):
     for suffix,s in SIDE:
         arm,fore,hand = b.arms[s]
         if not len(fore): continue
-        if any("reach"+suffix in r or "hand"+suffix in r or "lap" in r for _,r in rows):
+        reach = sum(w for w,r in rows if "reach"+suffix in r or "hand"+suffix in r or "lap" in r)
+        if reach:
             if n is None: n = normals(p,b.triangles)
             other = Body(points=p[~arm],normals=n[~arm])
             d,i = other.tree.query(p[fore],distance_upper_bound=.045)
             near = np.isfinite(d)
             a,i = fore[near],i[near]
             push = .001-((p[a]-other.points[i])*other.normals[i]).sum(1)
-            p[a] += other.normals[i]*np.clip(push,0,.018)[:,None]
+            p[a] += other.normals[i]*np.clip(push,0,.018)[:,None]*min(1,reach)
         for w,row in rows:
-            if "hold"+suffix not in row: continue
+            if not w or "hold"+suffix not in row: continue
             if "touch" in row:
                 # Settle the soft tips on the surface after skinning. Keep the knuckle fixed.
                 w = sum(a*q.get("touch",0) for a,q in rows)
@@ -936,10 +937,18 @@ class Body(SimpleNamespace):
         else: M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
         if led:
             for k,_ in SIDE: keep["hand"+k] = max(keep["hand"+k],has("hand"+k))      # what is held may only be known once the body stands
-            if led[0]: M,T = lead(self,M,T,*led,origin,world,turn or {},keep,ground)
+            args = self,M,T,*led,origin,world,turn or {},keep,ground
+            if led[0]: M,T = lead(*args)
+            if led[0] and led[1].get("recorded"):
+                # Somebody else's arms went round somebody else's body. Here they go round this one.
+                from .bounds import around
+                from .capture import bones
+                free = {k:led[0]*(1-keep["hand"+k]) for k,_ in SIDE}
+                M,T = around(self,M,T,free,*bones(*args))
         path = rows[0][1].get("_path")
         if led and path and (not path.support or leads(led[0],below)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
+        if led and led[0] and led[1].get("recorded"): told.extend((w,{"reach"+k:True}) for k,w in free.items() if w)
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
             told.append((weight,dict(seat=target)))

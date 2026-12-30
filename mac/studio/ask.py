@@ -1089,6 +1089,12 @@ def hairstyle(name,explicit):
 
 def ask(question, most=3, backend=None):
     """The best answers to a question in plain words."""
+    if re.search(r"\b(mocap|bvh|motion[ -]capture|text[ -]to[ -]motion)\b",question,re.I):
+        from .capture import use
+        return dict(about="Run agent bring FILE for a recording. Put it in do on a person, figure, jointed sculpture or measured crowd.",
+                    formats="BVH, GLB, glTF, FBX, NPZ and NPY", use=use("climb.bvh"),
+                    sequence=["wave",{"move":"clip.glb","clip":"Run","from":1,"to":4,"speed":1,"at":3},"walk to bob"],
+                    timing="from and to trim source seconds. at starts on the shot clock. speed multiplies playback. See CHARACTERS.md.")
     head,_,cut = question.lower().partition(" ")
     if head=="hair" and cut and not named_cut(cut): return hairstyle(cut,True)
     from .urban import TOWNS, ROOMS

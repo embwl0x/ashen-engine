@@ -1830,6 +1830,7 @@ WHOLE inline float3 coreWorn(bool stands, const CoreWornAt in, const device Core
         if (!stands) return best;
         shining = float4(best,.75f); return own; // a body of light takes on only a little of the light it stands in
     }
+    own *= min(1.f,.97f/max(max(own.x,max(own.y,own.z)),1e-3f)); // a look that makes it lighter keeps its colour, whether one picture shows it or two
     if (stands) {
         shining = float4(own,shining.w*(known*(1.f-over.w)*coreLamp(own,wide,close_)+shining.x)); // and what a raised arm wears brought its own
         return own;

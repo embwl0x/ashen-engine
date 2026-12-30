@@ -4,6 +4,7 @@
 
 The names say which side each picture shows, such as `front.jpg`, `right-90.jpg` or `back_left_135.png`. Ashen works out
 the rest, says which side it has not seen and hands over the words to have that picture drawn."""
+from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
 from itertools import chain, count, islice
@@ -269,7 +270,8 @@ def beside(name, figure, here, moves):
     from .figures import stage, views
     from .render import glimpse
     from .scene import Shot
-    some = sorted((q for q in figure.pictures if not q["close"] and not q.get("above")), key=lambda q: q["side"]); some = [some[i] for i in np.unique(np.linspace(0, len(some)-1, min(6, len(some))).round().astype(int))]
+    has = [q for q in figure.pictures if (here/"around"/q["name"]).is_file()]
+    some = sorted((q for q in has if not q["close"] and not q.get("above")), key=lambda q: q["side"]); some = [some[i] for i in np.unique(np.linspace(0, len(some)-1, min(6, len(some))).round().astype(int))]
     plan = stage(name, figure, [{"life": 0} for _ in some]); far = -plan["camera"]["eye"][1]
     for i, q in enumerate(some): item = plan["objects"][f"figure_{i}"]; item["rotation"] = [0, 0, q["side"]-float(np.degrees(np.arctan2(item["position"][0], far)))]      # turned so the lens sees exactly that side
     drawn = close_to(glimpse(Shot(plan), at=0, size="hd", quality="film"))
@@ -285,7 +287,7 @@ def beside(name, figure, here, moves):
         d = ImageDraw.Draw(im); [d.text((im.width*(i+.5)/len(said), im.height-8), s, font=font(17), fill="white", stroke_width=3, stroke_fill="black", anchor="mb") for i, s in enumerate(said)]; return im
     rows = [top, drawn]
     if "head" in figure.named:
-        near = [q for q in figure.pictures if q["close"] and not q.get("above")]; faces = sorted({min(near, key=lambda q: abs(turned(q["side"]-a)))["name"]: 0 for a in (-90, -45, 45, 90)}) if near else []; faces = sorted((q for q in near if q["name"] in faces), key=lambda q: q["side"]); sides = [q["side"] for q in faces] if len(faces) > 2 else [-90, -45, 45, 90]; w = drawn.width/len(sides)
+        near = [q for q in has if q["close"] and not q.get("above")]; faces = sorted({min(near, key=lambda q: abs(turned(q["side"]-a)))["name"]: 0 for a in (-90, -45, 45, 90)}) if near else []; faces = sorted((q for q in near if q["name"] in faces), key=lambda q: q["side"]); sides = [q["side"] for q in faces] if len(faces) > 2 else [-90, -45, 45, 90]; w = drawn.width/len(sides)
         if len(faces) > 2:
             tiles = Image.new("RGB", (drawn.width, int(w)))
             for i, q in enumerate(faces): im = ImageOps.exif_transpose(Image.open(here/"around"/q["name"])).convert("RGB"); tiles.paste(ImageOps.fit(im, (int(w)-6, int(w)), centering=(.5, .2)), (int(i*w)+3, 0))
@@ -318,9 +320,15 @@ def copied_picture(p):
     data = BytesIO(); im.save(data, "JPEG", quality=96, subsampling=0); return data.getvalue()
 
 
+def finished(here, reading):
+    """It was made of these pictures, its face has been tried, and nothing stopped halfway."""
+    if (here/"undone").is_file() or not (here/"worn.npz").is_file(): return False
+    with np.load(here/"worn.npz") as z: return ("does" in z.files or "acts" in z.files) and str(z["key"]) == key(here, counted(here, reading))
+
+
 def keep_looks(here, looks, was):
-    """Only an unchanged copy we wrote can be replaced or taken away. Keep its predecessor."""
-    folder = here/"looks"; old = here/"before"/"looks"; copies = {}; save = {}; move = []
+    """Only an unchanged copy we wrote can be replaced or taken away. Keep its predecessor. A look that never came from the folder stays."""
+    folder = here/"looks"; old = here/"before"/"looks"; copies = {p.stem: None for p in folder.glob("*.jpg") if not p.is_symlink()} if was is None else {w: k for w, k in was.items() if k is None and (folder/f"{w}.jpg").is_file()}; was = was or {}; save = {}; move = []
     for w, data in zip(looks, together(copied_picture, looks.values())):
         p = folder/f"{w}.jpg"; key = sha256(data).hexdigest()
         if p.is_symlink(): raise Problem("picture", f"{p} is a link. Put a real picture in its place")
@@ -355,9 +363,9 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         def saved():
             with np.load(here/"worn.npz") as z: return kept(here, z, reading, hands="hands" in z)
         return dict(figure=name, ready=True, found=moving.kept(here, name, reading, saved, ask), next=say(), do="Run each closer to see the named moment.")
-    old = dict((reading or {}).get("around", {})); out = (reading or {}).get("without", []); sides = {*old, *out}; was = (reading or {}).get("looks")
+    had = deepcopy(reading); old = dict((reading or {}).get("around", {})); out = (reading or {}).get("without", []); sides = {*old, *out}; was = (reading or {}).get("looks")
     if not fresh and reading and reading.get("from") and Path(reading["from"]).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path, sides))      # by its name, with what has come into its folder since
-    pending = {}
+    pending = {}; knew = set((was if was is not None else {p.stem: 0 for p in (here/"looks").glob("*.jpg")}))
     if fresh:
         files = pictures_in(path, sides)
         if not files: raise Problem("picture", f"There are no pictures in {path.name}. Put a PNG, JPEG or WebP of each side in it, named by side, such as front-0.jpg, right-90.jpg and back-180.jpg")
@@ -365,7 +373,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         if len(names) < len(files): raise Problem("picture", f"Two pictures in {path.name} have the same name before the ending. Give each a name of its own")
         changed = {n: p for n, p in names.items() if not reading or not (to := here/"around"/n).is_file() or to.stat().st_mtime < p.stat().st_mtime}
         pending = dict(zip(changed, together(copied_picture, changed.values())))
-        reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old[n] if n in old else sided(here, n) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {}), **{k: reading[k] for k in ("hair",) if k in (reading or {})}}
+        reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old[n] if n in old else sided(here, n) for n in names if n not in out} | {n: a for n, a in old.items() if n not in names and n not in (reading or {}).get("folder", ()) and (here/"around"/n).is_file()}, "without": out, "folder": sorted(names), **({"worn": worn} if (worn := (reading or {}).get("worn")) else {}), **{k: reading[k] for k in ("hair",) if k in (reading or {})}}
     if height: reading["height"] = height
     if "hair" in (change := dict(change or {})):
         if not isinstance(hair := change.pop("hair"), bool): raise Problem("set.hair", "Use true for hair with a shape of its own, or false for hair as flat as it is painted")
@@ -380,10 +388,13 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     if not reading["around"]: raise Problem("set", f"That leaves no picture to work from. Take one back by giving its side in degrees, such as set {json.dumps({min(reading['without']): 0})}, or put more sides in the folder first")
     if fresh:
         (here/"around").mkdir(parents=True, exist_ok=True)
-        if near is None: reading["looks"] = keep_looks(here, looks_in(path, sides), was or {})
+        if near is None: reading["looks"] = keep_looks(here, looks_in(path, sides), was)
         elif was is not None: reading["looks"] = was
         for n, data in pending.items(): put(here/"around"/n, data)
-    if old: touch.dated(here, old)
+    looks = reading.get("looks"); taught = looks is not None and (knew != set(looks) or any(k and k != (was or {}).get(w) for w, k in looks.items())); facts = lambda q: {k: v for k, v in q.items() if k not in ("looks", "folder", "from")}
+    done = had is not None and not pending and not taught and facts(reading) == facts(had) and finished(here, reading)      # whole, and nothing new to learn from: it stays as it is, with what was made on it since
+    if not done: put(here/"undone", "")
+    if old and not done: touch.dated(here, old)
     put(file, json.dumps(moved(reading, HERE, INSIDE), indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
     if unsaid or len(reading["around"]) < 4 or sum(not n.startswith(touch.START) for n in reading["around"]) > MOST:
         names = sorted(reading["around"]); across = min(6, max(1, len(names))); page = Image.new("RGB", (across*300, -(-len(names)//across)*340)); d = ImageDraw.Draw(page)
@@ -402,11 +413,13 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         parts = getattr(laid, "ranked", None)
         if parts: tale = "Look at all of it: each part of the body on your picture and beside it on the figure, the least alike first, with how unlike they are, from 0 to 1. Mind what is another shape, doubled, cut off or missing. A hand held another way in one picture is no fault. `parts` has a `closer` look at each."
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
-    fits = fitted(here, name, figure, say)
-    touch.sleeve(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
-    touch.lift(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
-    for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
-    mane.grow(here, reading.get("hair"), tell)
+    fits = fitted(here, name, figure, say) if not done or (here/"fit.json").is_file() else {}
+    if not done:
+        touch.sleeve(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
+        touch.lift(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
+        for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
+    if not done or not (here/"mane.npz").is_file(): mane.grow(here, reading.get("hair"), tell)
+    (here/"undone").unlink(missing_ok=True)
     figure = figures.load(name); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     answer["moving"] = moving.kept(here, name, reading, lambda: figure, ask)

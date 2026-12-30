@@ -1,6 +1,7 @@
 """Open notes wait in takes/.live/said, addressed ones in takes/.live/for/ADDRESS.
 An answer takes open notes from here, a listener from every checkout. Addressed notes follow the session.
 A claimed note carries the number of that process until the answer is out. Should the process end before, the note waits again.
+A command cannot know whether anybody reads what it prints. What it said lies in takes/.live/told/ADDRESS and is said again, until a listener takes it.
 Only what comes with Python is used here, so that waiting costs next to nothing."""
 import argparse
 from contextlib import suppress
@@ -18,7 +19,10 @@ from . import who
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
+TOLD = SAID.parent/"told"
+AGAIN = 600                                  # seconds that answers go on repeating a note
 HELD = []                                    # notes that this process has and has not given to anybody yet
+SAYS = []                                    # those of them that are said in the answer of a command
 WEEK = 7*86400                               # seconds that the pictures of a note stay after they were made
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
@@ -164,22 +168,43 @@ def tidy(folder):
         pass
 
 
+def told():
+    """What answers already said to this session, with the seconds since then."""
+    people = who.current()
+    for root in checkouts()[0] if people else ():
+        for one in people:
+            for file in sorted((root/TOLD/one["id"]).glob("*.json")):
+                with suppress(OSError, ValueError):
+                    note = json.loads(file.read_text())
+                    yield {k: note[k] for k in ("says", "file", "at", "spot", "seen") if k in note} | {"again": True}, file, time.time()-file.stat().st_mtime
+
+
 def heard(*, local=False):
-    return [] if os.environ.get("ASHEN_NOTES") == "leave" else understood(take(waiting()), local=local)
+    if os.environ.get("ASHEN_NOTES") == "leave": return []
+    people = who.current()
+    prints = who.reads(people) and not people[0].get("client")          # a connection's answer always reaches its agent
+    before = [note for note, _, age in told() if age < AGAIN] if prints else []
+    new = take(waiting())
+    if prints: SAYS.extend(mine for _, mine in new)
+    return understood(new, local=local)+before
 
 
 def given():
     """The answer with the notes is out."""
     for mine in HELD:
+        with suppress(OSError, ValueError):
+            if mine in SAYS: who.write(ROOT/TOLD/who.current()[0]["id"]/(mine.stem+".json"), json.loads(mine.read_text()))
         with suppress(OSError): mine.unlink(missing_ok=True)
     for folder in {mine.parent for mine in HELD}: tidy(folder)
     HELD.clear()
+    SAYS.clear()
 
 
 def unsaid():
     """The answer went out without the notes, so they wait for the next."""
     for mine in HELD: back(mine)
     HELD.clear()
+    SAYS.clear()
 
 
 def near(path):
@@ -275,7 +300,12 @@ def main(words):
         return 1
     for end in ENDS: signal.signal(end, lambda sig, _: sys.exit(128+sig))
     with who.listening(args.name):
-        notes = wait(seconds)
+        before = list(told())
+        notes = wait(0 if before else seconds)
+    if before:
+        HELD.extend(file for _, file, _ in before)
+        return send(json.dumps({"person_watching": understood(notes, 60, local=True)+[note for note, *_ in before],
+                                "next": "The notes with again came with an earlier answer. Do what is still open, then run ./run.sh agent listen in the background again."}, separators=(",", ":")))
     if notes:
         return hand(notes, next="Do what they say first. Then run ./run.sh agent listen in the background again to hear what they say next.")
     return hand([], waited=seconds, next="Nobody said anything in this time. Run it again to go on listening.")

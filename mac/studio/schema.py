@@ -325,9 +325,12 @@ for field, spec in PERSON["properties"].items():
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
 SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "small_wave", "cheer", "point", "beckon", "clap", "shrug", "talk", "bow", "look", "nod", "sit", "rise", "blink", "wink", "glance", "hop", "dance", "groove", "two_step", "salsa", "charleston", "bounce", "sway", "skate", "flap", "fly")
-MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"units":"degrees","description":"For turn: degrees, counterclockwise from above. For glance: degrees the eyes go to its left, below nought to its right."},
+MOVE = {"description":"Choose a move or give a motion file. For a file, from and to trim the source and at sets the shot time.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"units":"degrees","description":"For turn: degrees, counterclockwise from above. For glance: degrees the eyes go to its left, below nought to its right."},
     "bpm":{**number(20,300),"description":"For dances, nod, hop, cheer, clap and skate: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."},
     "speed":{**number(0,12),"description":"For skate: metres a second. 0 stays on the spot."}, "arms":{**choice("with","against"),"description":"For skate: whether each arm swings with the leg on its side or against it. Default with."}}, "move")]}
+CAPTURE = record({"move":{"type":"string","pattern":r"(?i).+\.(bvh|glb|gltf|fbx|npz|npy)$"}, "clip":{"type":"string"},
+                  "from":number(0,86400), "to":number(0,86400), "at":number(0,86400), "speed":{"type":"number","exclusiveMinimum":0}}, "move")
+MOVE["anyOf"].append(CAPTURE)
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
               "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
@@ -399,7 +402,7 @@ DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"n
                    bpm={**number(20,300),"description":"For dances, nod, hop, cheer and clap: beats a minute of the music. Without it each dance has a pace of its own. beat is a second of the shot at which one of them falls."},
                    approach={"type":"number"},by={"type":"number","units":"s"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
-DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DEED)
+DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DEED,CAPTURE)
 PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},
                             verbs={"type":"object","additionalProperties":DEED},do=dict(either("One deed or a list in order",WORD,series(DEEDS,1)),examples=[["wave"]]),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
@@ -1161,7 +1164,7 @@ OBJECT = {"on":ON, "pivot":XYZ, "land":LAND,**TRANSFORM, **PLANT, "ground":GROUN
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
           "blinks": {**array(number(0,3600),0,200), "description":"Seconds at which eyes in a place close. Without it they blink by themselves."},
           "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes, or of the shapes of a sculpture, by name. 0 is off and 1 as it was made. Up to 2 goes further and below 0 the other way."},
-          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"For crowds mix actions by name. For a figure or sculpture: one move, or a list of moves with from and to in seconds. They add up."},
+          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"Mix crowd actions by name or add moves on a figure or sculpture. With a motion file, play the list in order."},
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
@@ -1338,7 +1341,11 @@ def check_crowd(item,path):
     count = item.get("count",len(item.get("places",())) or 40)
     if "places" in item and len(item["places"]) != count:
         raise Problem(path+".places","Give one place for each person or omit count")
-    if "do" in item: validate(item["do"],ACTS,path+".do")
+    if "do" in item:
+        from .capture import recorded
+        actions = item["do"] if isinstance(item["do"],list) else [item["do"]]
+        if any(map(recorded,actions)): validate(actions,array(MOVE,1,12),path+".do")
+        else: validate(item["do"],ACTS,path+".do")
     if "who" in item and "cast" in item: raise Problem(path,"Give who or cast, or change one in except")
     change = item.get("except",{})
     for k,v in change.items():

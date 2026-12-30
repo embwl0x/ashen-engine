@@ -33,7 +33,8 @@ Only what somebody changed comes back. `changed` says it in words, such as `crat
 | `.ply` | yes | yes | Shapes with a color at every point, for scans and MeshLab |
 | `.blend` | with Blender | with Blender | Everything Blender can pass on |
 | `.abc` | with Blender | with Blender | Shapes, cameras and movement, no materials |
-| `.dae`, `.bvh`, `.x3d`, `.svg`, `.3mf` | with Blender, where that version opens them | teach it | |
+| `.bvh`, `.npz`, `.npy` | yes | teach it | [Recorded moves](CHARACTERS.md#recorded-moves) |
+| `.dae`, `.x3d`, `.svg`, `.3mf` | with Blender, where that version opens them | teach it | |
 | Any other | teach it | teach it | What you teach |
 
 Where the table says Blender, Ashen starts the one on this computer by itself, out of sight. Set `BLENDER` to the path of another. Without Blender, save the file as `.glb` where it came from.
@@ -41,6 +42,19 @@ Where the table says Blender, Ashen starts the one on this computer by itself, o
 To go straight from one file to another, try `./run.sh agent export robot.fbx --format glb`.
 
 Blender, Godot, Unity and Unreal have [live links](#both-programs-at-once). The other programs named here read these files too, but were not tried.
+
+## Motion files
+
+`./run.sh agent bring dance.bvh` reads the joints and movement directly. A GLB, glTF or FBX with just bones and animation gives clip names and lengths. With a mesh it opens as a model. Either way you can put the file in [a move](CHARACTERS.md#recorded-moves) and choose a `clip`. Ashen samples these clips at about 60 frames a second.
+
+For NumPy give `fps` and either `joint_names` in column order or `parents` with −1 for a root. Use plain arrays in an NPZ or put the details for `dance.npy` in `dance.json`. Include a standing `rest_positions` array of joints × 3 if the first pose is hard to read. Give toes or side names to tell left from right. A count such as 30 or 77 alone can't tell Ashen the joint order.
+
+Many models that turn words into movement leave their joints unnamed but share one body. Ashen knows its 22, 24, 52 and 55 joints, as positions or as turns (`poses`, or `root_orient` and `pose_body` with `trans`). If a model can write BVH, take that. It says everything itself.
+
+- `positions` holds world points, frames × joints × 3. This is the default for NPY.
+- For `local_rotations` or `global_rotations` give frames × joints × 3 × 3 matrices, or four numbers with `quaternion_order` set to `xyzw` or `wxyz`. For rotation vectors in radians use `local_rotvecs` or `global_rotvecs`. Include `parents` and either `joint_offsets` or `rest_positions`. Add `root_translation` for travel. For NPY set `"array":"local_rotations"` or the corresponding name in the JSON.
+
+Keep a move within 96 MiB, 512 joints, 90,000 frames and 2,600,000 joints × frames. For larger files export just the stretch you need.
 
 ## A model that makes things from words
 

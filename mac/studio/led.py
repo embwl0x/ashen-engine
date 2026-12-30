@@ -92,6 +92,10 @@ def leads(much, fixed): return share(much, fixed) >= .5
 def landings(b, row, long, seed, pins, clock):
     """A contact belongs to the dance only while it leads the feet."""
     if not hasattr(b, "sizes"): b.sizes = sizes(b)
+    if "_take" in row:
+        from .capture import landings, measured
+        yield from sorted(landings(row["_take"], measured(b), long))
+        return
     for t, side, gain, point in doing.landings(b.sizes, ((row["play"], 0., long, how(row)),), long, seed):
         weights = influence(t, long, pins, clock(t))
         if leads(*weights): yield t, side, gain*share(*weights), point
@@ -99,6 +103,9 @@ def landings(b, row, long, seed, pins, clock):
 
 def deed(b, row, t, long, seed, pins, clock):
     """See the pose from the hips and chest so what is held comes along."""
+    if "_take" in row:
+        from .capture import measured, pose
+        return 1., pose(row["_take"], measured(b), t/long)
     much, fixed = influence(t, long, pins, clock)
     q = moment(b, ((row["play"], 0., long, how(row)),), t, seed)
     q["fixed"] = fixed
@@ -132,13 +139,27 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
         """Two bones bend so that the end comes where it belongs, with the knee or elbow on the side it has there."""
         follow(first)
         for n, tip, k in ((first, second, core[0]), (second, end, core[1])): towards(n, W[k] @ align(DOWN, j[tip]-j[n]).T, w)
+        if q.get("recorded") and w == 1 and not ground:
+            # These two directions already meet at the recorded bend. A straight limb has no pole to solve for.
+            follow(second)
+            follow(end)
+            return
         root = P[first]; joint = root+G[first] @ (j[second]-j[first]); far = joint+G[second] @ (j[end]-j[second])-root; pole = joint-root-far*((joint-root) @ far)/max(far @ far, 1e-9)
         P[second], P[end] = weight.bent(root, goal, np.linalg.norm(j[second]-j[first]), np.linalg.norm(j[end]-j[second]), pole)
         for n, tip in ((first, second), (second, end)): G[n] = align(G[n] @ (j[tip]-j[n]), P[tip]-P[n]) @ G[n]
 
     head = much*(1-keep["head"]); hips = .5*(j["thigh_l"]+j["thigh_r"])-j["pelvis"]
+    if q.get("recorded"):
+        # The first stretch of back rides on the pelvis. Aim what remains so the hip-to-neck line agrees.
+        trunk = W["chest"][:,2]
+        low = W["pelvis"] @ (j["spine_01"]-j["pelvis"]-hips)
+        across = low-trunk*(low @ trunk)
+        rest = j["neck_01"]-j["spine_01"]
+        way = trunk*np.sqrt(max(0,rest @ rest-across @ across))-across
+        W["low_back"] = W["back"] = W["chest"] = align(W["chest"] @ rest,way) @ W["chest"]
     for n, k in BACK.items():
         w, goal = head if n in ("neck_01", "head") else free if n == "pelvis" else much, W[k]
+        if q.get("recorded") and n == "neck_01": goal = goal @ align(j["head"]-j[n],-DOWN)
         if fixed and n != "pelvis": more = G[up[n]] @ own[n] @ q["turn"][BACK[up[n]]].T @ q["turn"][k]; goal = goal @ part(goal.T @ more, fixed)
         towards(n, goal, w)
         if n == "pelvis": P[n] = stood[n]*(1-free)+(origin+lift+world @ at[k]-G[n] @ hips)*free
@@ -155,11 +176,26 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
         way = at[side+"_hand"]-at[side+"_arm"]; far = max(fixed, float(ease(.8, .97, np.linalg.norm(way)/(np.linalg.norm(j[fore]-j[arm])+np.linalg.norm(j[hand]-j[fore]))))); follow(arm); there = there*(1-far)+(P[arm]+aside @ world @ way)*far
         limb(arm, fore, hand, (side+"_arm", side+"_forearm"), stood[hand]*(1-w)+there*w, w)
         G[hand] = was[hand] @ part(was[hand].T @ W[side+"_hand"] @ frame(DOWN, [0, -1, 0]) @ frame(j["middle_01"+k]-j[hand], j["index_01"+k]-j["pinky_01"+k]).T, w)
-        along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along, w*s*float(q["twist"][int(s < 0)]))) @ G[fore]      # the forearm does most of the rolling
+        if not q.get("recorded"):
+            along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along, w*s*float(q["twist"][int(s < 0)]))) @ G[fore]      # the forearm does most of the rolling
         if w:
             for n, R in close(j, k, s, G[hand], P[hand], np.clip(q["fingers"][int(s < 0)], 0, 1), None, b.pixels*.025, b.thickness[s]).items(): towards(n, G[up[n]] @ R, w)
+            for (index, digit), ways in q.get("digits",{}).items():
+                if index != int(s < 0): continue
+                for i,way in enumerate(ways):
+                    n = f"{digit}_0{i+1}"+k
+                    bone = j[f"{digit}_0{i+2}"+k]-j[n] if i<2 else j[n]-j[up[n]]
+                    G[n] = part(align(G[n] @ bone, world @ way),w) @ G[n]
     for k in list(b.legs)[2:]: limb("thigh"+k, "calf"+k, "foot"+k, ("pelvis", "pelvis"), stood["foot"+k], 0); G["foot"+k] = was["foot"+k]      # what no phrase knows of stays where it stands
     for n in names[1:]:
         if n not in G: G[n] = G[up[n]] @ own[n]
         if n not in P: follow(n)
-    M = np.array([G[n] for n in names]); return M, np.array([P[n]-G[n] @ j[n] for n in names])
+    M,T = np.array([G[n] for n in names]), np.array([P[n]-G[n] @ j[n] for n in names])
+    if q.get("recorded") and not ground:
+        # Seat the actual soles as in body.skeleton, including the toes where the foot rolls.
+        def floor(k):
+            sole,foot,ball = b.soles[k],"foot"+k,"ball"+k
+            return np.where(sole[:,1]<j[ball][1],(sole-j[ball]) @ G[ball][2]+P[ball][2],
+                            (sole-j[foot]) @ G[foot][2]+P[foot][2]).min()
+        T[:,2] += free*(origin[2]+q["lift"]-min(floor(k) for k,_ in SIDE))
+    return M,T

@@ -359,6 +359,11 @@ def deed_frame(item):
     return turn,at-turn@item.get("position",(0,0,0))
 
 
+def walked(item,root):
+    local = joins.Frame(*root)
+    return joins.Frame(*frame).then(local) if (frame:=deed_frame(item)) else local
+
+
 def pose(data, time, *, weather=False):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
@@ -485,7 +490,7 @@ class Shot:
         self.models = {}
         self.places = {}
         self.cities,self.buildings,self.cars,self.crowds = {},{},{},{}
-        self.routes,self.deeds,self.sites = {},[],{}
+        self.routes,self.deeds,self.sites,self.attaching = {},[],{},[]
         self.triangles = surveyed = 0
         cache, cost, raised = {}, {}, {}
         sky = None
@@ -659,6 +664,8 @@ class Shot:
             from .pieces import actions
             self.actions = actions(data)
         self.hands,self.targets = set(),{}
+        self.people = {k for k,v in data["objects"].items() if v["shape"] in ("person","measured")}
+        self.walkers = {k for k in self.deeds if "rig" not in data["objects"][k]["person"]}
         if self.deeds: self.dependants()
         self.drops = dynamics.prepare(data,self.meshes,self.actions)
         if by_way:
@@ -950,26 +957,40 @@ class Shot:
             self.hands.update(self.targets[who][0])
 
     def frames(self,p,time):
-        # Most questions need only placements. Make a body only for a moving root or a joint.
+        # A passenger needs the walk, never the carrier's gaze.
+        def walk(key):
+            from .act import Hands,together
+            hands = Hands()
+            together(self,time,*self.cast(time),hands,only=key,root=True)
+            return walked(p["objects"][key],hands.made[key])
         def make(frames,key):
             wind = p.get("state",p["light"]).get("wind",(0,0))
             return self.stand(quiet(),p,time,wind,key,{},frames)
-        return joins.Frames({},joins.links(p),posed=p,make=make,time=time,moving=self.hands)
+        frames = joins.Frames({},joins.links(p),posed=p,make=make,time=time,moving=self.hands)
+        frames.active = self.attaching
+        if self.walkers:
+            from .act import Props
+            frames.walks = Props(self.walkers,walk)
+        return frames
 
     def cast(self,t,posed=None):
         """Only the tracks. A prop may be asked for while a track that follows it is being made."""
         from types import SimpleNamespace
         from .act import Props,Root
         items = (posed or self.data)["objects"]
+        def walk(k):
+            item = items[k] if posed else ways.standing(self.data,"objects",k,t)
+            return walked(item,roots[k].frame())
         def parent(k,item):
             if "on" in item or k in self.data.get("layout",{}):
                 frames = self.frames(posed,t) if posed else self.sample(t,self.near(k))
+                frames.walks = walks
                 return frames.parent(k)
             return joins.WORLD
         def space(k):
             item = items[k] if posed else ways.standing(self.data,"objects",k,t)
             outer = parent(k,item)
-            frame = deed_frame(item)
+            frame = deed_frame(item) if k in self.targets else None
             if outer is joins.WORLD: return frame
             if frame: outer = outer.then(joins.Frame(*frame))
             return outer.R[0],outer.T[0]
@@ -983,9 +1004,11 @@ class Shot:
                 if "do" in opts and "rig" not in opts:
                     # Whoever walks away is met where he has got to.
                     M,at = props.spaces[k] or (np.eye(3),np.zeros(3))
-                    feet = Root(t,self,k,*players[k],props)
-                elif (outer:=parent(k,item)) is not joins.WORLD:
-                    M,at = outer.R[0]@M,outer.R[0]@at+outer.T[0]
+                    feet = roots[k]
+                else:
+                    if item["shape"]=="person" and "rig" not in opts: feet = joins.travel(opts,t)[1]
+                    if (outer:=parent(k,item)) is not joins.WORLD:
+                        M,at = outer.R[0]@M,outer.R[0]@at+outer.T[0]
                 return SimpleNamespace(position=at,transform=M,actor=(feet,opts.get("height",1.75)))
             if k in self.models and k in self.hands:
                 from .model import vertices
@@ -1004,7 +1027,10 @@ class Shot:
                 if tracks: item = pose(dict(self.data,objects={k:item},tracks=tracks),t)["objects"][k]
             return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
         props,players = Props(items,raw),Props(self.targets,person)
-        props.spaces = Props(self.targets,space)
+        roots = Props(self.walkers,lambda k:Root(t,self,k,*players[k],props))
+        walks = Props(roots,walk)
+        props.people = self.people
+        props.spaces = Props(items,space)
         return props,players
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=None, raw=False):
@@ -1282,7 +1308,7 @@ class Shot:
                 return objects[only]
             lamps = {i:v["on"] for i,v in enumerate(p.get("lamps",{}).values()) if "on" in v}
             if frames:
-                frames.objects,frames.make = objects,None
+                frames.objects,frames.make,frames.walks = objects,None,()
                 frames.roots.update(roots)
             else: frames = joins.Frames(objects,{},roots,p)
             frames.parts = parts

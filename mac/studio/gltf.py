@@ -144,6 +144,10 @@ class File:
                 raise Broken(CLOSED["EXT_meshopt_compression"] if "meshopt" in str(self.root.get("extensionsUsed")) else "The file is damaged: some of its numbers are missing")
             return self.packed
         data = self.link(one["uri"], "file")
+        if hasattr(self, "budget"):
+            from .once import hangs, stamp
+            self.budget -= len(data) if isinstance(data, bytes) else hangs(stamp,data)[0]
+            if self.budget < 0: raise Broken("Keep motion buffers under 96 MB")
         return memoryview(data if isinstance(data, bytes) else data.read_bytes())
 
     def view(self, k):
@@ -391,7 +395,13 @@ def moves(file, nodes, begin, weights, stem):
                 where = [begin[0]+k for k in weights[node]]
             else:
                 continue
-            t, v, mode, slopes = curves(file, a["samplers"][whole(c["sampler"])], len(where))
+            sampler = a["samplers"][whole(c["sampler"])]
+            if hasattr(file, "budget"):
+                for key in ("input", "output"):
+                    acc = file.one("accessors", whole(sampler[key]))
+                    file.budget -= whole(acc["count"])*WIDE[acc["type"]]*40
+                if file.budget < 0: raise Broken("Too many animation keys for a motion file")
+            t, v, mode, slopes = curves(file, sampler, len(where))
             if path == "weights":
                 v, slopes = v*100, slopes*100
             if path == "rotation" and mode == 1:             # the short way round, at an even pace
@@ -582,11 +592,14 @@ def instances(file, node, notes):
 
 
 @careful
-def read(data, path):
+def read(data, path, *, motion=False):
     file = File(data, path)
     nodes, meshes, scenes = file.all("nodes"), file.all("meshes"), file.all("scenes")
     n, notes = len(nodes), []
-    if not n or not meshes:
+    if motion:
+        file.budget = 96 << 20
+        if n > 512: raise Broken("Keep at most 512 nodes in a motion file")
+    if not n or not meshes and not motion:
         raise Broken("There is nothing to see in this file: it has no shapes")
     above = np.full(n, -1)
     for i, node in enumerate(nodes):
@@ -625,8 +638,12 @@ def read(data, path):
     if leans:
         notes.append(f"{leans} nodes lean to one side, which is left out. Apply their transforms before you export if the shape looks wrong")
 
-    channels, names, amounts = poses(file, meshes, nodes)
+    channels, names, amounts = ({}, [], []) if motion else poses(file, meshes, nodes)
     clips, more = moves(file, n, (9*n, 9*n+len(names)+n), channels, path.stem)
+    if motion:
+        return Found(2, file.form, "", np.eye(4), [str(q.get("name", "")) for q in nodes], T, None,
+                     np.r_[np.column_stack((T["T"], T["R"], T["S"])).ravel(), np.ones(n), fourth],
+                     meshes, {}, None, clips=clips)
     skins = {}
     for k in {node["skin"] for node in nodes if "skin" in node and "mesh" in node}:
         one = file.one("skins", k)

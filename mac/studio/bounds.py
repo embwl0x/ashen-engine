@@ -22,6 +22,7 @@ CELL, ROUND, WAY = .0085, .06, 4.              # of the mesh span: how fine the 
 NEAR, HANGS = .012, .008                       # of the mesh span: how close an arm comes about it begins to give way, and how far off it swings by at ease
 DEEP = .008                                    # of the mesh span: what the smooth turn may leave. Chasing the last of it too jerks the arm
 HEED, MIND, STEPS, MOST = .2, .05, 8, .08      # how gently an arm gives way, how much it minds, in how many steps, and how far it goes in one
+ELBOW = .06                                    # what a turn costs that leaves the hand where it is, beside one that takes it along: an arm gives way with its elbow first
 TICK, EVEN = 20, .06                           # how often in a second the way round is looked for, and over how many seconds it is evened
 SWING, WIDER = (-24, -12, 0, 12, 24), 26       # degrees an arm at ease is tried ahead and back, and the most it is held out for what hangs at the hips
 
@@ -96,6 +97,11 @@ def felt(q, x, R, T, near=False):
     way = np.einsum("nij,nj->ni", R[q.bones[b[m]]], got[m, 1:4]); far[i] = d[m]; out[i] = way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9); return far, out
 
 
+def costs(tip):
+    """What it costs an arm to turn about its shoulder each way, when its hand has reached `tip` from there."""
+    h = tip/max(np.linalg.norm(tip), 1e-12); return np.eye(3)-(1-ELBOW)*np.outer(h, h)
+
+
 def shoulder(s, a, R, T):
     """The shoulder and the points of the arm relative to it."""
     first = s.start[a.limb]; J = R[first] @ s.limbs[a.limb].joints[0]+T[first]
@@ -129,26 +135,28 @@ def ways(s, q, R, T):
         for _ in range(STEPS):
             x = arm @ Rotation.from_rotvec(turn).as_matrix().T; d, way = felt(q, x+J, R, T, near=True); short = np.maximum(q.near+a.spare-d, 0); on = short > 0
             if not on.any() and not turn.any(): break
-            w = short[on]/q.near; along = np.cross(x[on], way[on])/long; go = np.linalg.solve((along*w[:, None]).T @ along+(HEED*w.sum()+MIND)*np.eye(3), (along*w[:, None]).T @ short[on]/long-MIND*turn)
+            w = short[on]/q.near; along = np.cross(x[on], way[on])/long; C = costs(x[0]); go = np.linalg.solve((along*w[:, None]).T @ along+(HEED*w.sum()+MIND)*C, (along*w[:, None]).T @ short[on]/long-MIND*C @ turn)
             size = np.linalg.norm(go); turn = turn+go*(MOST*np.tanh(size/MOST)/max(size, 1e-12))
         out[n] = turn @ R[s.start[s.up[a.limb]]+s.grown[a.limb]]
     return out
 
 
-def kept(s, q, R, T, about=None):
+def kept(s, q, R, T, about=None, whole=True):
     """The same bones with every arm outside the body. `about` gives what `ways` said round this moment and how much each
-    counts: there are often two ways round a thing, and an arm that looks a little back and ahead goes over from one into the other."""
+    counts: there are often two ways round a thing, and an arm that looks a little back and ahead goes over from one into the other.
+    Without `whole` that is all: what little is left inside gives way as cloth does, and the arm never jerks."""
     if about is None: turns = ways(s, q, R, T)
     else: at, share = about; turns = sum(w*k for w, k in zip(share, at))
     for a, turn in zip(q.arms.values(), turns):
         J, arm = shoulder(s, a, R, T)
         Q = Rotation.from_rotvec(R[s.start[s.up[a.limb]]+s.grown[a.limb]] @ turn).as_matrix()
         # Start with the smooth turn. Only points still inside have a say, the deepest most.
-        for step in range(2*STEPS):
+        step = 0
+        for step in range(2*STEPS*whole):
             x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); d = d+DEEP*q.near/NEAR; on = d < 0
             if not on.any(): break
             along = np.cross(x[on], way[on]); depth = -d[on]; w = (depth/depth.max())**2
-            go = (along*w[:, None]).T @ depth/max(w @ (along*along).sum(1), 1e-12)
+            easy = along @ np.linalg.inv(costs(x[0])); go = (easy*w[:, None]).T @ depth/max(w @ (along*easy).sum(1), 1e-12)
             Q = Rotation.from_rotvec(go*min(1.05, MOST/max(np.linalg.norm(go), 1e-12))).as_matrix() @ Q
         if step or turn.any(): R, T = turned(R, T, a, J, Q)
     return R, T
@@ -157,3 +165,49 @@ def kept(s, q, R, T, about=None):
 def evened(t):
     """The ticks round time t and how much each of them counts."""
     k = np.arange(int(np.ceil((t-3*EVEN)*TICK)), int(np.floor((t+3*EVEN)*TICK))+1); w = np.exp(-.5*((k/TICK-t)/EVEN)**2); return k, w/w.sum()
+
+
+def person(b):
+    """The body of a measured person as one limb for each bone, and what is solid of it."""
+    if "_solid" not in b.__dict__:
+        names = list(b.joints); up = [int(i) for i in b.parent]; ends = {"upperarm_l": "lowerarm_l", "upperarm_r": "lowerarm_r"}
+        limbs = [SimpleNamespace(name=k, kind="", joints=np.array([b.joints[k], b.joints[ends[k]]] if k in ends else [b.joints[k]], float)) for k in names]
+        s = SimpleNamespace(limbs=limbs, start=np.arange(len(names)+1), up=up, grown=[0]*len(names), order=range(len(names)), named={k: i for i, k in enumerate(names)}, mover=SimpleNamespace(arms=list(ends), trunk="pelvis"))
+        bone = np.argsort(-b.weights, 1)[:, :4]; b._solid = s, solid(s, b.points, b.normals, bone, np.take_along_axis(b.weights, bone, 1))
+    return b._solid
+
+
+def eased(b, s, q):
+    """How far out from straight down each arm of a person hangs when it just clears their own sides."""
+    if "_eased" not in b.__dict__:
+        many = len(s.limbs); R, T = np.repeat(np.eye(3)[None], many, 0), np.zeros((many, 3)); out = {}
+        for name, a in q.arms.items():
+            J, arm = shoulder(s, a, R, T); side = a.side[0]; hang = Rotation.align_vectors([[0, 0, -1.]], [b.joints["hand"+name[-2:]]-J])[0].as_matrix()
+            clear = [min(np.percentile(felt(q, arm @ (Rotation.from_euler("xy", [ahead, -side*x], degrees=True).as_matrix() @ hang).T+J, R, T)[0]-a.spare, 2) for ahead in (-15, 0, 15)) for x in range(0, 46, 3)]
+            out[name] = np.radians(np.interp(0, np.maximum.accumulate(clear)+1e-9*np.arange(16), np.arange(0, 46, 3)))
+        b._eased = out
+    return b._eased
+
+
+def opened(b, s, q, free, R, T):
+    """The bones with each arm held out as far as this body needs it to hang, less the higher it is raised."""
+    for name, a in q.arms.items():
+        J, _ = shoulder(s, a, R, T); chest = R[s.up[a.limb]]; side = a.side[0]
+        d = chest.T @ R[a.limb] @ (b.joints["lowerarm"+name[-2:]]-b.joints[name]); d = d/np.linalg.norm(d); low = np.clip(-d[2]/.8, 0, 1); need = eased(b, s, q)[name]
+        more = need-np.arctan2(side*d[0], max(-d[2], .2)); more = .5*(more+np.hypot(more, .06))*low*low*(3-2*low)
+        R, T = turned(R, T, a, J, Rotation.from_rotvec(chest @ [0, -side*more*free[name[-2:]], 0]).as_matrix())
+    return R, T
+
+
+def around(b, R, T, free, key, t, at):
+    """The bones of a person at second t of a recorded move, with the arms that are free taken round the body. `at` gives the
+    bones at another second of it, so the arms go round as evenly as they do on a figure."""
+    from .bones import Samples
+    if not any(free.values()): return R, T
+    s, q = person(b)
+    if not q: return R, T
+    weight = np.array([free[k[-2:]] for k in q.arms])[:,None]
+    def sample(k): return weight*ways(s, q, *opened(b, s, q, free, *at(k/TICK)))
+    ticks, share = evened(t)
+    got = b.__dict__.setdefault("_ways", Samples()).read(key, t, ticks, 100, sample)
+    return kept(s, q, *opened(b, s, q, free, R, T), (got, share), False)

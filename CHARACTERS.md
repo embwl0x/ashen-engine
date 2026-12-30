@@ -5,6 +5,7 @@ Start with `s.person(name="hero")` or put `"hero":{"shape":"person"}` in `object
 | For this shot | Use |
 | --- | --- |
 | A character acting with named props | [Deeds](#deeds) or [timed grasps](#pick-up-a-prop) for a prop the agent animates |
+| Motion capture or text to motion | [Recorded moves](#recorded-moves) |
 | A walk with exact distances | [Route](#direct-a-route) and [foot contacts](MOVEMENT.md#what-to-inspect) |
 | A talking close-up | [Frame the head](#frame-a-portrait), then time [mouth and voice](PERFORMANCE.md) |
 | A particular person | [Body](#measured-bodies), [face](#faces-and-feelings) and [clothes](#dressing-a-walker) |
@@ -12,6 +13,19 @@ Start with `s.person(name="hero")` or put `"hero":{"shape":"person"}` in `object
 | An animal | [Other joints](#other-joints) |
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
+
+## Recorded moves
+
+Try `./run.sh agent bring climb.bvh` for the length and lines to paste. Keep the file in reach. Put `"do":[{"move":"climb.bvh"}]` in `objects.hero.person` or write `s.person(do=[{"move":"climb.bvh"}])`. To join a named clip to two deeds, put Bob in the shot first.
+
+```python
+s.person(name="bob", pos=(2,-2,0))
+s.person(do=["wave", {"move":"clip.glb","clip":"Run","from":1,"to":4,"speed":1,"at":2}, "walk to bob"])
+```
+
+`from` and `to` are seconds in the recording. `at` starts it at a second of the shot. At `speed: 2` it takes half as long. Omit these to play the whole move once after the previous deed. It starts facing the character's way and scales travel to the length of the legs. Check the feet on level ground. A recorded climb doesn't find the rungs of a new ladder.
+
+Use the same `do` list on a human figure in `s.bring`, a jointed human in `s.sculpt` or a measured crowd such as `s.crowd(places=[[-1,0],[1,0]], do=[{"move":"dance.bvh"}])`. With a file, the list plays in order. Mix in those bodies' own moves such as `"wave"` and `"walk"`. Named targets like Bob belong to `s.person`. See [motion files](CONNECT.md#motion-files) for NumPy arrays and clips.
 
 ## Deeds
 

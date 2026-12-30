@@ -23,6 +23,13 @@ def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
         if way == "call": return {"action": "bring", "model": what, **q}
         return " ".join(["./run.sh agent bring", shlex.quote(str(path)), *(f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in q.items() if v is not None)])
     if kind not in (None, "model", "scene"): raise Problem("kind", "A file of another program is a model or a scene")
+    if kind is None and end in (".bvh",".npz",".npy",".glb",".gltf",".fbx"):
+        from . import capture, recording
+        if not own: return capture.bring(path)
+        if path.stat().st_size <= recording.LIMIT and (end == ".fbx" or not header(path)[1]):
+            try: move = capture.bring(path)
+            except Broken: move = None
+            if move: return move
     if own and kind != "scene":
         marks, things = header(path) if end in (".glb", ".gltf") else (False, 0)
         if not marks or kind == "model":

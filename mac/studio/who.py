@@ -152,13 +152,16 @@ def listening(name):
         with suppress(OSError): file.unlink(missing_ok=True)
 
 
-def made(path):
-    """The name may be used again by somebody else."""
+def made(path, *, first=False):
+    """The name may be used again by somebody else. `first` is for a file that came from another program: whoever brings it here has it, unless somebody drew it."""
     with suppress(Exception):
         if not path or not (who := current()): return
         path = os.path.realpath(path)
         key = digest(unicodedata.normalize("NFC", path))
         s = os.stat(path)
+        if first:
+            with suppress(OSError, ValueError, KeyError):
+                if json.loads((FOLDER/"made"/key).read_text())["stamp"] == [s.st_size, s.st_mtime_ns, s.st_ino]: return
         write(FOLDER/"made"/key, dict(path=path, who=who, stamp=[s.st_size, s.st_mtime_ns, s.st_ino]))
 
 
@@ -203,6 +206,8 @@ def sweep():
             if last.exists() and time.time()-last.stat().st_mtime < 3600: return
             last.touch()
             forget()
+        for old in FOLDER.glob("told/*/*"):
+            if time.time()-old.stat().st_mtime > 86400: old.unlink(missing_ok=True)
         for old in folder.iterdir():
             if old.name.startswith("."): continue
             with suppress(OSError, ValueError, KeyError, TypeError):
