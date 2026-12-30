@@ -3,7 +3,7 @@
 An ear is found by its own edge, its folds are as deep as they are dark, and it wears the colours of the one picture
 that looks straight at it. So nothing that crosses it in another picture is ever painted on it."""
 import numpy as np
-from scipy.ndimage import distance_transform_edt as beyond, gaussian_filter as blur, gaussian_filter1d, label, map_coordinates
+from scipy.ndimage import binary_opening, distance_transform_edt as beyond, gaussian_filter as blur, gaussian_filter1d, label, map_coordinates
 from scipy.spatial import cKDTree
 from . import knobs
 from .threads import together
@@ -131,12 +131,26 @@ def home(p, ears, rgb, mask, view, tell=lambda *_: None):
     return go
 
 
-def painted_out(pictures, views, leaves, fill, through, room=.3):
+def behind(q, v, ears, bits, s, room=4, most=14):
+    """What a picture from behind shows of the ears beside the hair. Hair that stands out further than it does there would have that painted on. Skin that goes on into a neck or a bare head is no ear."""
+    row = bits[np.linspace(0, len(bits)-1, q.wide).astype(int)][None]; rgb = np.concatenate((q.rgb.astype(float), row)); on = q.mask > .5
+    at = q.on(v(ears)); y, x = np.nonzero(on); top = y < at[:, 1].min(); none = np.zeros(on.shape, bool)
+    if top.sum() < 500: return none, none
+    like = skinlike(rgb, np.concatenate((on, np.ones((1, q.wide)))), np.stack((np.arange(q.wide), np.full(q.wide, q.tall)), 1), np.stack((x[top], y[top]), 1)[::97])
+    if like is None: return none, none
+    tint = lambda c: (lambda t: t-t.mean(-1, keepdims=True))(np.log(np.maximum(c, 0)+.04)); own = np.median(tint(bits), 0); own, much = own/max(np.linalg.norm(own), 1e-6), np.linalg.norm(own); t = tint(q.rgb); hair = like[:-1] < .4; like = like[:-1]*smooth(.12, .3, t @ own/max(much, 1e-6))*smooth(.75, .9, t @ own/np.maximum(np.linalg.norm(t, axis=-1), .05))      # and not of a flower or a pearl beside it, for skin is no white
+    parts, n = label(blur(like, .04*s) > .55, np.ones((3, 3))); size = np.bincount(parts.ravel(), minlength=n+1)/s**2; some = np.flatnonzero((size > .05) & (size < most)); near = cKDTree(at[::7]); far = np.full(n+1, np.inf); y, x = np.nonzero(np.isin(parts, some[some > 0]))
+    if not len(y): return none, none
+    np.minimum.at(far, parts[y, x], near.query(np.stack((x, y), 1))[0]/s); rim = np.isin(parts, np.flatnonzero(far < room)); away = beyond(~rim); petal = binary_opening(~hair & ~rim & (q.rgb @ GREY > .9*np.median(bits @ GREY)), np.ones((3, 3))); return (away < .25*s) & ~petal, hair      # up to the petals, not into them
+
+
+def painted_out(pictures, views, leaves, fill, through, room=.3, ears=(), face=()):
     """Pictures without the ears they show, and without what glasses have behind them, so that none is painted a second time on what lies there."""
     from PIL import Image, ImageDraw
     mid = np.mean([l[0][:, 0].mean() for l in leaves]) if leaves else 0
+    front = min((k for k in views if k in pictures and pictures[k].close and pictures[k].over is None and views[k].eye[1] < -.8), key=lambda k: views[k].eye[1], default=None); bits = None if front is None or not len(ears) or not len(face) else np.stack([sample(pictures[front].rgb[..., e], pictures[front].on(views[front](face))) for e in range(3)], 1)      # the skin of the face
     def clean(k):
-        q, v = pictures[k], views[k]; s = float(np.exp(v.v[3])); all_ = np.zeros((q.tall, q.wide), bool)
+        q, v = pictures[k], views[k]; s = float(np.exp(v.v[3])); all_ = np.zeros((q.tall, q.wide), bool); beside = ~all_
         for p, n, f, _ in leaves:
             if (p[:, 0].mean()-mid)*v.eye[0] <= 0 and abs(v.eye[0]) > .3 or v.eye[1] > .2 or q.empty: continue      # the head is before it, or it is seen from behind, and such a picture paints nothing beside an ear
             hole = Image.new("L", (q.wide, q.tall)); draw = ImageDraw.Draw(hole); u = q.on(v(p))
@@ -146,8 +160,9 @@ def painted_out(pictures, views, leaves, fill, through, room=.3):
         ear = all_
         if all_.any(): all_ = ear = beyond(~all_) < room*s
         if getattr(q, "hook", None) is not None: all_ = all_ | (beyond(~q.hook) < room*s if q.hook.any() else q.hook); q.hook = None
+        if bits is not None and q.close and v.eye[1] > .8 and not q.empty and (got := behind(q, v, ears, bits, s))[0].any(): rims, beside = got; all_ = all_ | rims; ear = ear | rims
         if not all_.any(): return
-        parts = label(all_, np.ones((3, 3)))[0]; hair = np.isin(parts, np.setdiff1d(parts[ear], 0)); rest = all_ & ~hair; known = ~all_ & (q.mask > .5); inner = ~all_ & (beyond(q.mask > .5) > room*s); rgb = q.rgb.astype(float)      # round an ear is hair, and that runs on as it does beside it, but for the light along the outline
+        parts = label(all_, np.ones((3, 3)))[0]; hair = np.isin(parts, np.setdiff1d(parts[ear], 0)); rest = all_ & ~hair; known = ~all_ & (q.mask > .5); inner = ~all_ & beside & (beyond(q.mask > .5) > room*s); rgb = q.rgb.astype(float)      # round an ear is hair, and that runs on as it does beside it, but for the light along the outline
         if rest.any(): rgb = fill(rgb, rest, known)
         q.rgb = through(rgb, hair, inner, s).astype("f4")
     together(clean, [k for k in pictures if k in views])
