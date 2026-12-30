@@ -256,8 +256,9 @@ class Mover:
         for q in self.tails: add(turn, q+".*", spin(UP*12*np.sin(beat)*go))
         if not two:
             self.nods(turn, spin(-self.side*4*np.cos(2*beat+.6)*go) @ spin(UP*2*np.sin(beat)*go)); return np.array([.01*np.sin(beat), 0, -.03+.012*np.cos(2*beat)])*go, spin(self.ahead*1.8*np.sin(beat)*go) @ spin(self.side*1.2*np.cos(2*beat)*go)
-        shift = np.array([.022*np.sin(beat+.25)*(1-.6*quick), 0, 0]); hips = spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.ahead*4*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.5, 8)*go)
-        self.spine(turn, spin(UP*mix(11, 17)*np.cos(beat)*go) @ spin(-self.ahead*3.6*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.2, 5)*go)); self.nods(turn, spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.side*mix(1.5, 9)*go))
+        shift = np.array([.022*np.sin(beat+.25)*(1-.6*quick), 0, 0]); c, d = np.cos(beat), np.sin(beat); nod = 2.4*np.sin(2*beat-.25)*quick      # a runner's shoulders lead the hips round, and the trunk gives twice in a stride, as each foot lands
+        hips = spin(UP*mix(-5*c, 3.5*c+1.2*d)*go) @ spin(self.ahead*mix(4*np.sin(beat+.35), 4.4*np.sin(beat-.37))*go) @ spin(-self.side*mix(1.5, 5)*go)
+        self.spine(turn, spin(UP*mix(11*c, 5.5*c-5.8*d)*go) @ spin(-self.ahead*mix(3.6*np.sin(beat+.35), 5.7*d)*go) @ spin(-self.side*(mix(1.2, 4)+nod)*go)); self.nods(turn, spin(-UP*mix(5*c, 8*c-3*d)*go) @ spin(self.side*(mix(1.5, 6)+nod)*go))
         for arm in self.arms:                                            # an arm swings against the leg on its side
             leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*(3-17*b)*(1-quick)*go)); w = quick*go; hung = turn[arm]; turn[arm] = spin(self.side*(-25-22*b)*w) @ hung
             if len(self.limb(arm).joints) > 2:
