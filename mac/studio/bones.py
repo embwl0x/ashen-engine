@@ -187,8 +187,8 @@ class Skeleton:
 
     def standing(self, t, do=(), pose=None, life=0., heading=None):
         """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone. Its arms go round its body."""
-        R, T = self.placed(t, do, pose, life, heading)
-        if not self.solid: return R, T
+        solid = self.solid; R, T = self.placed(t, do, pose, life, heading)      # what it wears says how its arms hang, so that comes first
+        if not solid: return R, T
         if not (do or life or isinstance(pose, (list, tuple))): return bounds.kept(self, self.solid, R, T)
         ticks, share = bounds.evened(t); key = json.dumps([do, pose, life], default=lambda v: np.asarray(v).tolist()), heading; every = self.__dict__.setdefault("_ways", {}); known = every[key] = every.pop(key, {})
         for k in ticks:
