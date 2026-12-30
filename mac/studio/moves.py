@@ -583,10 +583,13 @@ class Mover:
             w, quick, speed, full, every = path.read(t, path.go, path.quick, path.haste, path.full, path.every); w = w*walking; gait = self.goes(speed, quick)
             if w and gait.knee:
                 now = [(gait.at_phase(*rounds[leg.name]), q[2]-hip[2], np.linalg.norm((hip+body-q)[:2]), min(self.reaches[leg.name], np.linalg.norm(leg.rest-leg.joints[0])), leg.rest[2]-leg.joints[0][2]) for leg, _, hip, q, *_ in feet]
-                ride, roll, rise = gait.ride(*np.array(now).T, full*every, every); body[2] += w*(ride+down+high-body[2])
+                ride, roll, rise = gait.ride(*np.array(now).T, full*every, every); body[2] += w**.4*(ride+down+high-body[2])      # the hips come down before the first long step lands
                 for i, (more, up) in enumerate(zip(w*roll, w*rise)):         # a foot that was put somewhere stays there
                     leg, before, hip, q, yaw, foot, toes = feet[i]
                     if not isinstance(yaw, dict): back = leg.rest-leg.ball; heel = foot @ spin(-self.side*min(15., np.degrees(more/max(abs((foot @ back) @ self.ahead), .05*self.long)))) if leg.size > .03*leg.long else foot; feet[i] = leg, before, hip, q+spin(UP*yaw) @ (heel-foot) @ back+UP*up, yaw, heel, toes
+            for i, (leg, before, hip, q, yaw, foot, toes) in enumerate(feet):      # a foot in the air comes along higher. It never pulls the hips down
+                if isinstance(yaw, dict) or skates or leg.name not in rounds or (air := (rounds[leg.name][0]-rounds[leg.name][1])/(1-rounds[leg.name][1])) <= 0: continue
+                k = .004*self.long; short = hip[2]+body[2]-q[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2)); feet[i] = leg, before, hip, q+UP*float(ease(0, .12, air)*(1-ease(.85, 1, air)))*k*np.logaddexp(0, min(500., short/k+2)), yaw, foot, toes
             k = (.004 if not self.straight else .0002+.0038*min(1., go))*self.long; body[2] -= k*np.logaddexp(0, min(500., (body[2]-min(room()))/k))
         for leg, before, hip, q, yaw, foot, toes in feet:
             if isinstance(yaw, dict): down = q-hip-body; tip, top = foot @ self.ahead, foot @ UP; knee = np.array(yaw["knee"], float) if "knee" in yaw else tip*np.hypot(*tip[:2])-top*tip[2]; own = facing(-UP, self.ahead, down, knee); rows = leg.bend(hip+body, q, own)+[foot, *[toes]*(leg.foot-1)][:leg.foot]

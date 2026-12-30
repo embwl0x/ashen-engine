@@ -124,7 +124,7 @@ class Gait:
     def ride(self, v, up, flat, long, rest, stride, seconds, size=1., fall=9.81):
         """How far the hips are from where they are at rest, and how much higher each ankle has to come, as its heel rises and with all of its foot.
 
-        The hips ride on the leg that carries them, as high above the ground between the feet as its knee holds them. The next leg takes over as it has landed. Where no leg carries they fall
+        The hips ride on the leg that carries them, as high above the ground between the feet as its knee holds them. Where no leg carries they fall
         freely and come down on the heel, the knee bent as the gait lands it. Then each leg gives and pushes just as much as the fall asks, hardest as it lands
         and less and less as it runs out behind the body. A leg does not hold the hips back as it leaves or while it is in the air: its foot comes along.
 
@@ -139,11 +139,13 @@ class Gait:
         w = ease(0,.1,v)*(1-ease(leave-.1,leave,v))
         w = np.where(w.sum(0)>0,w,v==v.min(0))
         w = w/w.sum(0)
-        high = (w*(up+reach(np.minimum(v,.5),flat))).sum(0)
         land = rest+.05*long*np.sin(np.radians(self.roll(0.)))+reach(0., self.over*abs(stride)-.03*long)
         air = ease(np.minimum(on,.499),.5,v.min(0))
         next_ = (v==v.max(0))
         landing = (1-air)*(w*land).sum(0)+air*(next_*land).sum(0)/next_.sum(0)
+        # In a walk they are lowest as a heel lands and highest as they pass over the foot, and go from one to the other as a pendulum does, without a jolt from leg to leg.
+        lift = long*np.where((tip := np.radians(self.roll(v))) > 0, .05, -.16)*np.sin(tip); step = up-lift-rest; step = step*ease(.02, .05, np.abs(step)/long)      # the ground under a foot, where it is not level
+        low = land-.01*long; high = (w*(low+step+(rest+reach(.17, 0.)-low)*(1-np.cos(4*np.pi*v))/2)).sum(0)
         high = (1-fly)*high+fly*(landing+bounce(v)-bounce((v-v[0]) % 1))
         # Fast runs settle at about 50 degrees of knee flexion in support. A long
         # requested stride must not turn the free fall into an ever deeper crouch.
