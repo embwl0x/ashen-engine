@@ -120,6 +120,7 @@ def take(files):
             if not isinstance(note, dict): raise ValueError
             note.pop("line", None)
             note.pop("recipient", None)
+            if file.parent.parent.name == TOLD.name: note["again"] = True
             out.append((note, mine))
             HELD.append(mine)
         except OSError:
@@ -238,11 +239,11 @@ class Watch:
 
 
 def wait(seconds=None):
-    """The notes that are here or the first to come, or none when the time is over."""
+    """The notes that are here or the first to come, or none when the time is over. What an answer said already comes too, for not every answer is read."""
     end = time.monotonic()+seconds if seconds is not None else None
     while True:
         all, books = checkouts()
-        folders = list(mailboxes(all))
+        folders = [*mailboxes(all), *(root/TOLD/one["id"] for root in all for one in who.current() if (root/TOLD).is_dir())]
         watch = Watch(folders+books)      # before the look, so that nothing slips through
         try:
             left = None if end is None else max(0, end-time.monotonic())
@@ -299,13 +300,9 @@ def main(words):
         print(json.dumps({"error": "Problem", "path": "action", "message": "A person can point at a picture and say something only in the Ashen app on a Mac. There is nobody to listen to here."}))
         return 1
     for end in ENDS: signal.signal(end, lambda sig, _: sys.exit(128+sig))
-    with who.listening(args.name):
-        before = list(told())
-        notes = wait(0 if before else seconds)
-    if before:
-        HELD.extend(file for _, file, _ in before)
-        return send(json.dumps({"person_watching": understood(notes, 60, local=True)+[note for note, *_ in before],
-                                "next": "The notes with again came with an earlier answer. Do what is still open, then run ./run.sh agent listen in the background again."}, separators=(",", ":")))
+    with who.listening(args.name): notes = wait(seconds)
+    if any(note.get("again") for note, _ in notes):
+        return hand(notes, next="The notes with again came with an earlier answer. Do what is still open, then run ./run.sh agent listen in the background again.")
     if notes:
         return hand(notes, next="Do what they say first. Then run ./run.sh agent listen in the background again to hear what they say next.")
     return hand([], waited=seconds, next="Nobody said anything in this time. Run it again to go on listening.")

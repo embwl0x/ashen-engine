@@ -26,7 +26,7 @@ import time
 import numpy as np
 
 from . import who
-from .listen import alive
+from .listen import alive, checkouts
 from .shared import ENGINE, ROOT
 
 FOLDER = ROOT/"takes"/".live"
@@ -63,14 +63,14 @@ def sweep():
         pass
 
 
-def remember(picture, name):
-    """Put a picture with the ones a person can go back to, and let the oldest go."""
+def remember(picture, name, by=None):
+    """Put a picture with the ones a person can go back to, and let the oldest go. `by` drew it, or whoever is at work."""
     past = FOLDER/"past"
     past.mkdir(parents=True, exist_ok=True)
     word = re.sub(r"[^\w. -]+", "", name or "")[:60]
     kept = past/f"{time.time_ns()//1000000}-{word or 'look'}.jpg"
     os.replace(picture, kept)
-    who.made(kept)
+    who.made(kept, by)
     for old in sorted(past.glob("*.jpg"))[:-PAST]:
         old.unlink(missing_ok=True)
     return kept
@@ -95,9 +95,11 @@ def pull(path, start=True):
 def show(file, name=None):
     """What an agent wants the person at the app to see. A picture also goes to the ones it looked at, where it waits for an app that is not open."""
     file = Path(file).expanduser().resolve(strict=True)
+    who.sweep()
     if file.is_dir() or file.suffix.lower() in (".mp4", ".mov", ".m4v", ".py", ".json"):
-        if file.suffix.lower() in (".mp4", ".mov", ".m4v"): who.made(file, first=True)
-        return pull(file)
+        pull(file)
+        if file.suffix.lower() in (".mp4", ".mov", ".m4v"): who.made(file, shown=True)
+        return
     from PIL import Image
     with Image.open(file) as image:
         image = image.convert("RGB")
@@ -105,7 +107,7 @@ def show(file, name=None):
     FOLDER.mkdir(parents=True, exist_ok=True)
     fresh = FOLDER/f"{os.getpid()}.show"
     image.save(fresh, "JPEG", quality=92)
-    pull(remember(fresh, name or file.stem), start=False)
+    pull(remember(fresh, name or file.stem, who.maker(file, [root/"takes/.live" for root in checkouts()[0]])), start=False)
 
 
 def opened(file):

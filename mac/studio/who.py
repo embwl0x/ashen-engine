@@ -146,23 +146,36 @@ def listening(name):
     file = FOLDER/"listening"/str(os.getpid())
     try:
         with suppress(Exception):
+            (FOLDER/"told").mkdir(exist_ok=True)
             if HERE: write(file, dict(who=HERE))
         yield
     finally:
         with suppress(OSError): file.unlink(missing_ok=True)
 
 
-def made(path, *, first=False):
-    """The name may be used again by somebody else. `first` is for a file that came from another program: whoever brings it here has it, unless somebody drew it."""
+def told(path):
+    """A file, where what is known of it is kept, and what tells it from another of its name."""
+    path = os.path.realpath(path)
+    s = os.stat(path)
+    return path, digest(unicodedata.normalize("NFC", path)), [s.st_size, s.st_mtime_ns, s.st_ino]
+
+
+def maker(path, folders=()):
+    """Who drew a file, in any of these checkouts, or None. Who only showed it did not."""
+    with suppress(OSError):
+        _, key, stamp = told(path)
+        for folder in dict.fromkeys((FOLDER, *folders)):
+            with suppress(OSError, ValueError, KeyError, TypeError):
+                if (d := json.loads((folder/"made"/key).read_text()))["stamp"] == stamp and not d.get("shown"): return d["who"]
+
+
+def made(path, by=None, *, shown=False):
+    """The name may be used again by somebody else. `shown` is for a file that came from another program: whoever brings it here has it until it turns out who drew it."""
     with suppress(Exception):
-        if not path or not (who := current()): return
-        path = os.path.realpath(path)
-        key = digest(unicodedata.normalize("NFC", path))
-        s = os.stat(path)
-        if first:
-            with suppress(OSError, ValueError, KeyError):
-                if json.loads((FOLDER/"made"/key).read_text())["stamp"] == [s.st_size, s.st_mtime_ns, s.st_ino]: return
-        write(FOLDER/"made"/key, dict(path=path, who=who, stamp=[s.st_size, s.st_mtime_ns, s.st_ino]))
+        if not path or not (who := by or current()): return
+        path, key, stamp = told(path)
+        if shown and maker(path): return
+        write(FOLDER/"made"/key, dict(path=path, who=who, stamp=stamp, **({"shown": True} if shown else {})))
 
 
 def forget():
@@ -174,7 +187,9 @@ def forget():
             d = json.loads(file.read_text())
             around = file.parent.name == "around"
             pid = int(file.name) if file.parent.name == "listening" else d.get("pid")
-            if not pid or not (p := process(pid)): continue
+            if not pid or not (p := process(pid)):
+                if file.parent.name == "listening": file.unlink(missing_ok=True)
+                continue
             start = p[2]/1e6
             if (abs(start-d["began"]) < 1e-6 if around else start <= d.get("began", file.stat().st_mtime)+.001):
                 keep.update(one["id"] for one in ([d] if around else d["who"]))
@@ -208,6 +223,8 @@ def sweep():
             forget()
         for old in FOLDER.glob("told/*/*"):
             if time.time()-old.stat().st_mtime > 86400: old.unlink(missing_ok=True)
+        for box in FOLDER.glob("told/*"):
+            with suppress(OSError): box.rmdir()                          # only an empty one goes
         for old in folder.iterdir():
             if old.name.startswith("."): continue
             with suppress(OSError, ValueError, KeyError, TypeError):
