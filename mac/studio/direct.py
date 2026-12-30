@@ -817,7 +817,7 @@ class Stage:
             carry = self.airs(name or self.unnamed(),wind,True)
             wind,lag = ride(self.t,wind,carry,rotate(z=heading),"do" in settings or "rig" in settings)
         if "do" in settings or "rig" in settings:
-            from .act import acted
+            from .act import Root,acted
             from .lens import hold
             key,held = ("actor",seat),getattr(self,"lenses",{})
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
@@ -845,7 +845,7 @@ class Stage:
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
                 self.deed_seats[actor] = seat
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
-            one.actor = pos,settings.get("height",1.75)
+            one.actor = pos if "rig" in settings else Root(pos,self.t,settings,seed,pos,heading,props),settings.get("height",1.75)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True

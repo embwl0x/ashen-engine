@@ -949,7 +949,7 @@ class Shot:
     def cast(self,t,posed=None):
         """Only the tracks. A prop may be asked for while a track that follows it is being made."""
         from types import SimpleNamespace
-        from .act import Props
+        from .act import Props,Root
         items = (posed or self.data)["objects"]
         def raw(k):
             item = items[k] if posed else ways.standing(self.data,"objects",k,t)
@@ -957,7 +957,12 @@ class Shot:
             at,M = placed(item)
             mesh = self.meshes[k]
             if item["shape"] in ("person","measured"):
-                return SimpleNamespace(position=at,transform=M,actor=((0,0,0),item.get("person",{}).get("height",1.75)))
+                opts,feet = item.get("person",{}),(0,0,0)
+                if "do" in opts and "rig" not in opts:
+                    # Whoever walks away is met where he has got to.
+                    at,M = np.zeros(3),np.eye(3)
+                    feet = Root(placed(item)[0],t,*person(k),props)
+                return SimpleNamespace(position=at,transform=M,actor=(feet,opts.get("height",1.75)))
             if k in self.models and k in self.hands:
                 from .model import vertices
                 from ashen_core import Mesh
