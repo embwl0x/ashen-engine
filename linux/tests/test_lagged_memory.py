@@ -29,7 +29,7 @@ class Lagged(unittest.TestCase):
             self.assertEqual(lag(body, t), lag(skeleton(), t))
             body.trailing(t, pose=kept, life=.6)
         self.assertLessEqual(len(body._seen), 64)
-        self.assertGreaterEqual(len(body._seen[next(k for k in body._seen if '"at": 0' in k[0])]), 90)     # the pose that stays keeps its moments
+        self.assertGreaterEqual(len(body._seen[next(k for k in body._seen if '"at": 0' in k[0])][1]), 90)     # the pose that stays keeps its moments
         self.assertEqual([np.asarray(part).tobytes() for part in body.trailing(1., pose=kept, life=.6)], first)
 
 
