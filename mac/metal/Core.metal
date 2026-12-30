@@ -2569,23 +2569,28 @@ inline float3 glassKeeps(float3 tint, float wall, float c, float inside = -1.f) 
     const float depth = wall/max(.12f,c);
     return glassFilter(tint,inside<0.f ? depth : wall>0.f ? min(inside,depth) : inside);
 }
-inline float3 paneLight(const device CoreObject &o, CoreMet hit, float3 dir) {
-    if (!pathPane(o)) return 0.f;
-    const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
-    const float c = saturate(abs(dot(s.normal,dir)));
-    return glassKeeps(s.albedo,coreOptics(o.albedo.w).z,c)*(1.f-glassMirrors(c,1.f/pathIndex(pathWater(o))));
-}
 #endif
 
-// What light keeps as it goes straight through one wall of glass. `into` is where the ray went into the solid, or -1.
-WHOLE inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thread float &into) {
-#if ASHEN_PATHS
-    return paneLight(o,hit,dir);
-#else
+// Where a ray went into a solid, and which way it looks there.
+struct GlassWay { float at = -1.f; float3 n = 0.f; };
+
+// What light keeps as it goes straight through one wall of glass.
+WHOLE inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thread GlassWay &into) {
     const float wall = coreOptics(o.albedo.w).z;
     const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
-    const float slant = dot(s.normal,dir), from = into;
-    into = slant < 0.f ? hit.distance : -1.f;
+    const float slant = dot(s.normal,dir);
+#if ASHEN_PATHS
+    const float c = saturate(abs(slant)), through = 1.f-glassMirrors(c,1.f/pathIndex(pathWater(o)));
+    if (pathPane(o)) return through*glassKeeps(s.albedo,wall,c);
+    const GlassWay from = into;
+    into.at = slant<0.f ? hit.distance : -1.f;
+    into.n = s.normal;
+    if (slant<0.f) return through;
+    // A window sends light on as it came, for its two sides lie parallel. Any other solid bends it off this line.
+    return from.at<0.f || dot(from.n,s.normal)>-.9995f ? 0.f : through*glassKeeps(s.albedo,wall,c,hit.distance-from.at);
+#else
+    const float from = into.at;
+    into.at = slant < 0.f ? hit.distance : -1.f;
     if (wall > 0.f) return glassFilter(s.albedo,.5f*wall/max(.12f,abs(slant))); // half of it at each of its two faces
     return slant < 0.f ? float3(1.f) : glassFilter(s.albedo,from < 0.f ? .006f : hit.distance-from);
 #endif
@@ -2606,7 +2611,7 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
     r.min_distance = .00035f*scale;
     r.max_distance = length(delta)-r.min_distance;
     float3 visibility = float3(1.f);
-    float into = -1.f;
+    GlassWay into;
     for (int i=0; i<16; ++i) {
         auto hit = coreMeet(r,sceneAS);
         if (hit.type == intersection_type::none) return visibility;
@@ -2728,7 +2733,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
 #if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE || ASHEN_SHEER
     // A ray goes on through a hole in a leaf, and now and then through gauze. One that
     // gathers light from all around goes straight on through glass as well.
-    float into = -1.f;
+    GlassWay into;
     for (int k=0; k<8 && hit.type != intersection_type::none; ++k) {
         const device CoreObject &o = mesh[hit.geometry_id];
 #if ASHEN_FOLIAGE

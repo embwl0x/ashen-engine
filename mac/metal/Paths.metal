@@ -146,10 +146,13 @@ WHOLE inline CoreMet meets(float3 from, float3 dir, float cone, CoreWorld world,
     return hit;
 }
 
-// Only a thin wall lets a straight path through. Solid glass is reached by following the bends.
+// Only a pane or a window lets a straight path through. Other glass is reached by following the bends.
 WHOLE inline float3 reaches(float3 from, float3 dir, float far, CoreWorld world, const device CoreObject *mesh, uint lamp, uint facet) {
     ray r;
     r.origin = from; r.direction = dir; r.min_distance = 0.f; r.max_distance = far;
+#if ASHEN_GLASS
+    GlassWay into;
+#endif
     float3 share = 1.f;
     for (int k=0;k<16;++k) {
         const CoreMet hit = coreMeet(r,world);
@@ -163,7 +166,7 @@ WHOLE inline float3 reaches(float3 from, float3 dir, float far, CoreWorld world,
             const float open = opens(o,hit,dir,.004f*hit.distance);
             if (open>0.f) share *= open;
 #if ASHEN_GLASS
-            else if (optics.x>0.f) share *= optics.x*paneLight(o,hit,dir);
+            else if (optics.x>0.f) share *= optics.x*glassPast(o,hit,dir,into);
 #endif
             else return 0.f;
             if (max3(share.r,share.g,share.b)<1e-4f) return 0.f;
@@ -396,6 +399,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         CoreMet at = {};
         at.type = intersection_type::none;
         bool rested = false, turned = false, lens = true;
+        struct { float3 n = 0.f; float chance; bool turned, lens; } came; // how a path was when it went into glass
         const int glows = int(view.room.z);
         const CoreAir air = pathAir(view.eyeAndPlane.xyz,way,far,view);
 #if ASHEN_MIST
@@ -434,12 +438,15 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     body *= lost; face *= lost;
                     l = way;
                 } else {
-                    lens = false;
+                    // A window sends it on as it came. The lamps behind have been asked straight through it, see glassPast.
+                    const bool window = inside && dot(came.n,s.n)<=-.9995f;
+                    if (!inside) came = {s.n,chance,turned,lens};
+                    lens = window && came.lens;
+                    turned = !window || came.turned;
+                    chance = window ? came.chance : 0.f;
                     l = refract(way,h,eta);
                     if (dot(l,l)<.5f) l = reflect(way,h);
                     else into = inside ? -1.f : total;
-                    turned = true;
-                    chance = 0.f;
                 }
                 p += (dot(l,s.face)>0.f ? 1.f : -1.f)*step*s.face;
             } else {

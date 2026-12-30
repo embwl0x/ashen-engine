@@ -1401,7 +1401,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 delta = goal-place
                 if sitting: delta -= .19*h*norm(M[:,1])
                 angle = np.degrees(np.arctan2(delta[0],-delta[1]))
-                distance = np.linalg.norm(delta[:2])-(0 if sitting else row["approach"]*size)
+                # A prop is near enough at arm's length. Before a person one leaves them room as well.
+                distance = np.linalg.norm(delta[:2])-(0 if sitting else (row["approach"]+.17*bool(person))*size)
                 turn = (angle-heading+180)%360-180
                 finish = (np.degrees(np.arctan2(M[1,0],M[0,0]))-angle+180)%360-180 if sitting else 0
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
