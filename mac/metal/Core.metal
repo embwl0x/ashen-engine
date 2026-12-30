@@ -533,11 +533,11 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
                 const float3 e = min(min(ga,float3(n)-1.f-ga),min(gt,float3(n)-1.f-gt));
                 inside = belongs*smoothstep(0.f,5.f,min(e.x,min(e.y,e.z))); share = raised > 0.f ? inside*smoothstep(-k,-.6f*k,tag == 1 ? fa.w : ft.w) : 0.f;
             }
-            const float mine = own*smoothstep(0.f,.6f*k,abs(fa.w-ft.w)); // where they meet, both lie on the very same surface
+            const float mine = own*smoothstep(0.f,.12f*k,abs(fa.w-ft.w)); // where they meet, both lie on the very same surface
             if (tag == 1) ft.w -= mine; else fa.w -= mine;
             const float apart = tag == 1 ? fa.w-ft.w : ft.w-fa.w;
             if (t == 6) { // the colour is of the place and not of the surface, so where one takes over from the other there is no line
-                const float broad = .5f*k, sewn = join.way[a].w, w = inside*max(raised*(1.f-sewn)*(1.f-smoothstep(.15f*broad,broad,abs(apart))),tag == 1 ? hid*(1.f-tone.w) : max(hid*raised,sewn*smoothstep(.6f,1.f,hid)));
+                const float broad = .12f*k, sewn = join.way[a].w, w = inside*max(raised*(1.f-sewn)*(1.f-smoothstep(.15f*broad,broad,abs(apart))),tag == 1 ? hid*(1.f-tone.w) : max(hid*raised,sewn*smoothstep(.6f,1.f,hid)));
                 if (w <= 0.f) break;
                 const float small = float(few-1)/float(n.x-1); float4 c = mix(coreTone(tones+2*a*few*few*few,few,ga*small),coreTone(tones+(2*a+1)*few*few*few,few,gt*small),mix(tag == 1 && raised <= 0.f ? 1.f : smoothstep(-broad,broad,fa.w-ft.w),tag == 1 ? 1.f-smoothstep(.8f,1.f,hid) : 0.f,sewn));
                 const float3 out = high-join.joint[a].xyz; const float3 way = normalize(transpose(R)*(A*join.lift[a].w*normalize(float3(join.way[a].xyz)))+float3(0,0,.8f));
@@ -545,7 +545,7 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
                 if (w > tone.w) tone = float4(c.xyz,w);
                 break;
             }
-            const float h = saturate(.5f+.5f*(ft.w-fa.w)/k), f = mix(ft.w,fa.w,h)-k*h*(1.f-h)-.6f*min(apart,0.f); // under the other one it stays under
+            const float h = saturate(.5f+.5f*(ft.w-fa.w)/k), f = mix(ft.w,fa.w,h)-k*h*(1.f-h)+min(.35f*k,-3.f*min(apart,0.f)); // under the other one it stays under
             const float3 g = mix(ft.xyz,fa.xyz,h);
             if (share > 0.f && apart < k) p -= share*clamp(f,-.5f*k,.5f*k)*g/max(dot(g,g),.25f);
         }
