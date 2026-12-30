@@ -9,6 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import chain, count, islice
 import json
+import os
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -179,7 +180,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     join = dict(zip(("join", "tags"), (np.frombuffer(j[0], "u1"), j[1]))) if (j := figure.rest.join) is not None else {}
     face = (out["piece"] == 0) & (out["seen"]["own"][:out["skin"], 0, 1] > 0)
     fit = any(around.graft.plans(figure, out, figure.rest.positions, out["colour"][:out["skin"]][face]))
-    with whole(file) as new: np.savez(new, key=code, **({"hands": True} if fit else {}), height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece", "lugs")})
+    with whole(file) as new: np.savez(new, key=code, **({"hands": True} if fit else {}), height=figure.height, by_hand=figure.by_hand, odd=json.dumps(made["odd"]), chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece", "lugs")})
     if (perform or hands) and fit:
         del figure, made, out, field, coats
         with np.load(file) as z: return kept(here, z, reading, hands=True)
@@ -241,7 +242,7 @@ def kept(here, z, reading, *, hands=False):
     z = mane.worn(here, z, 2*65536 if hands else 0)
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["whole_arms"] = "whole_arms" in z and bool(z["whole_arms"]); out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     coats = touch.sleeved(here, out, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), str(z["key"]), reading["around"])
-    figure = Around(dict(out=out, hands=hands, coats=coats, bind=z["bind"], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
+    figure = Around(dict(out=out, hands=hands, coats=coats, bind=z["bind"], odd=json.loads(str(z["odd"])) if "odd" in z else [], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = None
     if figure.rest.join is not None and (here/"raised.npz").is_file():

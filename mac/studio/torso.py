@@ -43,3 +43,6 @@ def shaped(field, limbs, tell):
     for grid, F in [G for G in (field.body, field.top, field.near) if G is not None]:
         p = grid.at; i = np.flatnonzero((np.abs(p[:, 0]-mid) < 14.5) & (p[:, 2] > z[0]) & (p[:, 2] < high+2) & (p[:, 1] < deep)); p = p[i]; at = [(p[:, 0]-mid-x[0])/STEP, (p[:, 2]-z[0])/STEP]; own, steep_ = (map_coordinates(v, at, order=1, mode="nearest") for v in (g, long_)); d = np.clip((own-p[:, 1])/steep_, -3, 4)
         w = smooth(q[2]-q[5]-3.5, q[2]-q[5]-.5, p[:, 2])*(1-smooth(high-4, high+1, p[:, 2])); far = np.abs(p[:, 0]-mid)+2*smooth(q[2]+3, q[2]+7, p[:, 2]); more = d-np.clip(F.ravel()[i], -3, 4); F.ravel()[i] += (w*more*np.where(more < 0, 1-smooth(7.5, 10.5, far), 1-smooth(12, 14.5, np.abs(p[:, 0]-mid)))).astype(F.dtype)      # how wide it is the outlines know
+    for wall in field.trunk[1] if getattr(field, "trunk", None) else ():       # and the ribs go on from there to the side, not from the shelf
+        side, zs, _, step, lo = wall[:5]; v, q_ = np.meshgrid(np.arange(len(lo))*step, zs, indexing="ij"); own = map_coordinates(g, [(side*v-x[0])/STEP, (q_-z[0])/STEP], order=1, mode="nearest")
+        much = smooth(7.5, 10.5, v)*smooth(q[2]-q[5]-3.5, q[2]-q[5]-.5, q_)*(1-smooth(high-4, high+1, q_)); wall[4] = lo+much*np.maximum(own+.6-lo, 0)
