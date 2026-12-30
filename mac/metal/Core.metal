@@ -1627,7 +1627,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) own += where[c]; // where no picture ever saw it, a hand, or a lock of loose hair
     out.own = own > .5f;
     for (int c=0; c<3; ++c) out.hollow += where[c]*max(0.f,float(char4(mine[c]->own).y))/127.f;
-    for (int c=0; c<3; ++c) out.slim += where[c]*max(0.f,-float(char4(mine[c]->own).y))/127.f;
+    for (int c=0; c<3; ++c) { const float y = float(char4(mine[c]->own).y); out.slim += y > -126.5f ? where[c]*max(0.f,-y)/126.f : 0.f; } // -127 only says that no picture saw it
     for (int c=0; c<3; ++c) out.sheer += where[c]*max(0.f,float(char4(mine[c]->own).z))/127.f;
     for (int c=0; c<3; ++c) out.glow += where[c]*exp2(float(char4(mine[c]->own).w)/32.f);
     const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
