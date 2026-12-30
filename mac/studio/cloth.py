@@ -4,6 +4,7 @@ import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+import weakref
 from functools import cache
 from pathlib import Path
 
@@ -39,7 +40,7 @@ class _Touch(ct.Structure):
     _fields_ = [(k, ct.c_size_t) for k in ("skin_points", "skin_faces")] + \
                [(k, PTR) for k in ("skin_from", "skin_to", "skin", "flat")] + \
                [(k, ct.c_float) for k in ("apart", "away", "slide")] + \
-               [("every", ct.c_int), ("left", ct.c_uint32)]
+               [("every", ct.c_int), ("left", ct.c_uint32), ("kept", PTR)]
 
 
 def linux_status(name="cloth"):
@@ -75,6 +76,14 @@ def _native(touch):
     call = (Library(lib._name) if touch and sys.platform == "linux" else lib).ashen_cloth
     call.argtypes, call.restype = [ct.POINTER(_Step)], None
     return call
+
+
+def _forget(kept):
+    if kept[0]:
+        call = library().ashen_cloth_forget
+        call.argtypes, call.restype = [PTR], None
+        call(kept[0])
+        kept[0] = None
 
 
 @cache
@@ -151,6 +160,21 @@ class Cloth:
         self.angle = np.zeros(len(self.hinges), "f4")
         if len(self.hinges):
             _angles()(len(self.hinges), self.p.ctypes.data, self.hinges.ctypes.data, self.angle.ctypes.data)
+        self._kept = [None]
+        weakref.finalize(self, _forget, self._kept)
+
+    def __getstate__(self):
+        """The kept trees are a pointer into this process and are built again where they are needed."""
+        return {k: v for k, v in vars(self).items() if k != "_kept"}
+
+    def __setstate__(self, state):
+        vars(self).update(state)
+        self._kept = [None]
+        weakref.finalize(self, _forget, self._kept)
+
+    def forget(self):
+        """Drop what is kept between steps to find contacts faster. The next step builds it again."""
+        _forget(self._kept)
 
     def step(self, time, seconds, *, pins=None, bodies=None, skin=None, seat=None, wind=(0, 0, 0), steps=24):
         pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
@@ -168,7 +192,7 @@ class Cloth:
             if self.body is not None and len(self.body) != len(body): raise Problem("cloth.skin", f"The skin had {len(self.body)} points in the step before and has {len(body)} now")
             if not np.isfinite(body).all(): raise Problem("cloth.skin", "Every point of the skin needs a place")
             was = body if self.body is None else self.body
-            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0)
+            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0, self._kept[0])
         if seat is not None: seat = rows(seat, 4, len(self.p), "cloth.seat", f"Give the way out and the room for each of the {len(self.p)} particles")
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
@@ -177,7 +201,7 @@ class Cloth:
                   *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))), self.rub,
                   len(self.hinges), at(self.hinges), at(self.angle), at(self.bend))
         _native(touch is not None)(ct.byref(s))
-        if touch is not None: self.body, self.left = body, touch.left
+        if touch is not None: self.body, self.left, self._kept[0] = body, touch.left, touch.kept
         self.pins, self.bodies, self.seat = pins, bodies, seat
         if not np.isfinite(self.p).all(): raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
