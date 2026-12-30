@@ -3,8 +3,10 @@
 On only with a context of OpenGL 4.3 or newer: ASHEN_CARD_HAIR=1 for hair and ASHEN_CARD_FACES=1 for large parts with
 faces, such as thick hair or clothes, of ASHEN_CARD_FROM points and more (2 million unless set). ASHEN_CARD_KEEP is
 how many MiB of parts at rest stay on the card (2048 unless set). With ASHEN_CARD_SHAPES=1 the card also adds shapes such
-as a smile to the parts it takes; else this side mixes them. Everything else goes the usual way, as it does when this is off. Skin and eyes stay
-on this side, for the lids are found on the posed skin. The pictures differ from the usual way only in the last bits of
+as a smile to the parts it takes; else this side mixes them. With ASHEN_CARD_SKIN=1 as well as ASHEN_CARD_FACES=1 it
+also takes large skin: the lips are measured on the card and it hands back the skin around the eyes, where the lids are
+found. Eyes, and skin without that setting, stay on this side. Everything else goes the usual way, as it does when this
+is off. The pictures differ from the usual way only in the last bits of
 the numbers, and the same card gives the same picture every time."""
 from copy import copy
 import ctypes as ct
@@ -12,6 +14,8 @@ from functools import cache
 from operator import is_
 import os
 from pathlib import Path
+from types import SimpleNamespace
+import weakref
 
 import moderngl
 import numpy as np
@@ -21,6 +25,7 @@ SOURCE = Path(__file__).with_name("hair.glsl")
 MOVING = np.dtype([("point", "f4", 3), ("open", "f4"), ("normal", "f4", 3), ("pad", "f4")])
 LOOK = np.dtype([("bind", "u4", 9), ("surface", "f4", 6), ("still", "f4", 3), ("spare", "f4", 2)])
 CHANGE = np.dtype([("at", "u4"), ("push", "f4", 3), ("tilt", "f4", 3), ("tint", "f4", 3)])      # Change in hair.glsl
+AROUND = .02             # metres around the eyes at rest within which a skin is read back for the lids
 PIECE = 1 << 20          # rows that one dispatch takes, fewer where the card allows only smaller blocks
 KEPT = 2 << 30           # bytes of rows and points at rest that stay on the card
 FACES = 2_000_000        # points from which a part with faces is worth bending on the card; small ones cost little here
@@ -52,10 +57,17 @@ def _sent():
 def mixable(rest, card):
     """The part as it was made, where `card` adds the shapes of `rest` to it itself, else None."""
     from studio.shapes import Formed
-    if not (card.shapes and isinstance(rest, Formed) and "changes" in vars(rest) and getattr(rest, "alive", 0) != 11):
+    if not (card.shapes and isinstance(rest, Formed) and ("changes" in vars(rest) or hasattr(type(rest), "card_changes"))
+            and getattr(rest, "alive", 0) != 11):
         return None
     base = rest.base
     return None if isinstance(base, Formed) else base
+
+
+def _changes(formed):
+    """The shapes of a part as (how much, points, steps, normals, colours). A kind of Formed that keeps them its own way
+    gives them by card_changes; the arrays of a shape have to be the same ones from pose to pose."""
+    return formed.card_changes() if hasattr(type(formed), "card_changes") else formed.changes
 
 
 def _lacking(normals):
@@ -77,7 +89,7 @@ def _turned(lacking, changes):
 def proxy(mesh, card=None):
     """A posed mesh that stays at rest on this side. The card bends it while the rows are laid out."""
     from studio.flatten import once_for
-    rest, formed = mesh.rest, None
+    rest, formed, changes = mesh.rest, None, None
     if card is not None and (base := mixable(mesh.rest, card)) is not None:
         rest, formed = base, rest       # the card adds its shapes to the part as it was made
     rest.positions, rest.normals        # a shaped part makes them on first use: on itself, so that every pose shares them
@@ -89,10 +101,10 @@ def proxy(mesh, card=None):
         out.__dict__.pop("open", None)
         if "open" in vars(formed):
             out.open = formed.open
-        out.mixes = formed.changes
+        out.mixes = changes = _changes(formed)
         out.rest_normals = rest.normals         # what the card mixes from
         # The rows are laid out by which points lack a side, and a shape can give one to a point of the part at rest.
-        if len(lacking := once_for(rest.normals, _lacking)) and len(turned := _turned(lacking, formed.changes)):
+        if len(lacking := once_for(rest.normals, _lacking)) and len(turned := _turned(lacking, changes)):
             out.__dict__["normals"] = card.sided(rest.normals, turned)
     out.card = rest, np.ascontiguousarray(mesh.bones, "f4"), mesh.bind
     return out
@@ -123,7 +135,7 @@ def takes(item, card):
     if alive == 11:
         if not card.hair:
             return False
-    elif alive not in (0, 12) or not card.faces or len(rest.positions) < card.smallest or not sculpted(rest) or not card.holds(rest):
+    elif alive not in ((0, 9, 12) if card.skin else (0, 12)) or not card.faces or len(rest.positions) < card.smallest or not sculpted(rest) or not card.holds(rest):
         return False
     bones, bind = mesh.bones, mesh.bind
     if bones.shape[1:] != (18, 4) or len(bind) != len(rest.positions) or bind.dtype.itemsize != 36 or bind["bone"].max(initial=0) >= len(bones):
@@ -142,6 +154,7 @@ class CardHair:
     def __init__(self, ctx):
         self.ctx = ctx
         self.hair, self.faces, self.shapes = (os.environ.get(f"ASHEN_CARD_{kind}") == "1" for kind in ("HAIR", "FACES", "SHAPES"))
+        self.skin = self.faces and os.environ.get("ASHEN_CARD_SKIN") == "1"
         self.smallest = int(os.environ.get("ASHEN_CARD_FROM") or FACES)
         self.keeps = int(os.environ["ASHEN_CARD_KEEP"]) << 20 if os.environ.get("ASHEN_CARD_KEEP") else KEPT
         source = SOURCE.read_text()
@@ -150,6 +163,7 @@ class CardHair:
         self.program = ctx.compute_shader(source)
         self.bend, self.rows = (build("BEND_POINTS"), build("FACE_ROWS")) if self.faces else (None, None)
         self.mix = build("MIX") if self.shapes else None
+        self.pick = build("PICK") if self.skin else None
         self.limit = ctx.info.get("GL_MAX_SHADER_STORAGE_BLOCK_SIZE", 16 << 20)      # what OpenGL 4.3 guarantees
         self.piece = max(64, min(PIECE, self.limit//LOOK.itemsize//64*64))
         self.rest, self.held, self.pool, self.prints, self.slots, self.sides = {}, 0, {}, {}, {}, {}
@@ -169,7 +183,7 @@ class CardHair:
             buffer.release()
         self.rest, self.pool, self.held, self.prints, self.slots, self.started, self.sides = {}, {}, 0, {}, {}, None, {}
         self.ends.release()
-        for program in (self.program, self.bend, self.rows, self.mix):
+        for program in (self.program, self.bend, self.rows, self.mix, self.pick):
             if program:
                 program.release()
 
@@ -331,6 +345,42 @@ class CardHair:
             offset += part.nbytes
         return (topology, offsets), [topology]
 
+    def _around(self, still, corners, eye):
+        """The faces of a skin that a lid can be found on: those with a corner within AROUND of the box the eye takes up
+        at rest. Their points, their corners counted among those points, and how many there are."""
+        low, high = np.min(eye, axis=0)-AROUND, np.max(eye, axis=0)+AROUND
+        still = np.asarray(still, "f4")
+        close = ((still > low) & (still < high)).all(1)
+        faces = np.asarray(corners, "u4").reshape(-1, 3)
+        points, among = np.unique(faces[close[faces].any(1)], return_inverse=True)
+        if not len(points):
+            points, among = np.zeros(1, "u4"), np.zeros(0, "u4")
+        buffer = self.ctx.buffer(np.ascontiguousarray(points, "u4"))
+        return (buffer, np.ascontiguousarray(among, "u4").ravel(), len(points)), [buffer]
+
+    def _picked(self, j, k, job, eye, bent):
+        """Have the card gather the posed points of a skin around one eye, right after it has bent them."""
+        mesh = job["mesh"]
+        still, told = mesh.still, np.asarray(getattr(eye, "still", eye.positions), "f4")
+        box = tuple(np.round(np.r_[told.min(0), told.max(0)], 3).tolist())       # to a millimetre, well inside AROUND
+        picked, among, count = self._kept(self._around, (still, mesh.corners, told), told=(id(still), id(mesh.corners), box))
+        out = self._buffer(("near", j, k), count*12)
+        for slot, buffer in ((5, bent), (6, picked), (2, out)):
+            buffer.bind_to_storage_buffer(slot)
+        for base in range(0, count, self.piece):
+            n = min(self.piece, count-base)
+            self.pick["count"].value, self.pick["base"].value = n, base
+            self.pick.run((n+63)//64)
+        return out, among
+
+    def around(self, mesh, eye):
+        """The posed points and corners of the faces of a skin near an eye, or None where the card was not asked for them.
+        The skin stays at rest on this side, so what looks for the lids takes these in its place."""
+        for job in self.started[0] if self.started else ():
+            if job["mesh"] is mesh and (found := job.get("near", {}).get(id(eye))):
+                out, among = found
+                return SimpleNamespace(positions=np.frombuffer(out.read(), "f4").reshape(-1, 3), corners=among)
+
     def _drop(self, key):
         if found := self.rest.pop(key, None):
             self.held -= found[2]
@@ -374,8 +424,9 @@ class CardHair:
         same jobs takes what this one made."""
         self.started = None
         self.token += 1
-        groups = []
-        for j, job in enumerate(jobs):
+        groups = [None]*len(jobs)
+        # Skins first, for this side waits for their points near the eyes before it goes on.
+        for j, job in sorted(enumerate(jobs), key=lambda pair: not pair[1].get("eyes")):
             mesh, first, share = job["mesh"], job["first"], job["share"]
             hair = getattr(mesh, "alive", 0) == 11
             points = len(mesh.positions)
@@ -414,9 +465,14 @@ class CardHair:
                     self.bend["count"].value, self.bend["base"].value = n, base
                     self.bend.run((n+63)//64)
                 self.ctx.memory_barrier(moderngl.SHADER_STORAGE_BARRIER_BIT)
+                if eyes := job.get("eyes"):
+                    job["near"] = {id(eye): self._picked(j, k, job, eye, bent) for k, eye in enumerate(eyes)}
+                    self.ctx.memory_barrier(moderngl.BUFFER_UPDATE_BARRIER_BIT)
                 program = self.rows
                 program["starts_at"].value, program["met_at"].value, program["firsts_at"].value = offsets[1:]
                 program["shared_open"].value = job["opened"]
+                program["skin"].value = getattr(mesh, "alive", 0) == 9
+                program["lips"].value = job["lips"]
                 self._set(program, job, wide)
                 topology.bind_to_storage_buffer(6)
                 sizes = [min(self.piece, job["rows"]-base) for base in range(0, job["rows"], self.piece)]
@@ -435,11 +491,11 @@ class CardHair:
                 a += n
             if a != job["rows"]:
                 raise RuntimeError("The card has other rows than the layout")
-            groups.append((done, ends))
+            groups[j] = done, ends
         self.ctx.memory_barrier(BARRIERS)
         _sent()
         self.started = list(jobs), wide, groups
-        self.used = 3*len(jobs)+sum(len(vars(job["mesh"]).get("mixes") or ()) for job in jobs)     # kept for this pose, at most
+        self.used = 3*len(jobs)+sum(len(vars(job["mesh"]).get("mixes") or ())+len(job.get("near", ())) for job in jobs)     # kept for this pose, at most
 
     def put(self, jobs, wide, vertices, still):
         """Copy what run made into the rows of the buffers that are drawn."""

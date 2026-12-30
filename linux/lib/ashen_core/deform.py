@@ -221,7 +221,15 @@ class Spread:
             if size and cards(item):
                 self.told[start] = self._job(item, start, _rows(item, wide, True, data))
             start += size
+        for job in self.told.values():
+            if getattr(job["mesh"], "alive", 0) == 9:       # the lids of its eyes are found on it, see openness.lidded
+                job["eyes"] = [item.mesh for item in items if getattr(item.mesh, "alive", 0) == 10 and not hasattr(item, "records")
+                               and self._placed(item) == self._placed(job["item"])]
         return list(self.told.values())
+
+    @staticmethod
+    def _placed(item):
+        return np.column_stack((item.transform, item.position)).tobytes()
 
     def room(self, item, size):
         """How many rows the corners of an item need, in all its copies."""
@@ -334,6 +342,10 @@ class Spread:
             _native().ashen_spread(_at(points), _at(normals), _at(surface), _at(rest), _at(corners), None if first is None else _at(first), ct.c_int64(size), _at(place[k]), _at(turn[k]),
                                    _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)),
                                    None if share is None else _at(share))
+            if card and job["lips"]:
+                from studio.head import moving_mouth
+                if moving_mouth(surface[corners[0 if first is None else first[0]]][None])[0]:
+                    vertices[a, 9:11] = -1, .5      # the renderer reads this row for the look of the part, and the card writes it anew
         return "complete" if card else True
 
     @staticmethod
@@ -353,7 +365,10 @@ class Spread:
         _, bones, bind = mesh.card
         place, turn = self._places(item)
         opened = self.lifelike and self.still is not None
-        return dict(item=item, mesh=mesh, bind=bind, bones=bones, first=first,
+        from studio.head import lips
+        from studio.sculpt import Figure
+        inside = isinstance(mesh, Figure) and not hasattr(mesh, "rule") and not hasattr(mesh, "damp") and once_for(mesh.surface, lips) is not None
+        return dict(item=item, mesh=mesh, bind=bind, bones=bones, first=first, lips=inside,
                     share=getattr(mesh, "open", (None, None))[1] if opened else None, opened=opened,
                     rows=len(mesh.corners) if first is None else len(first), start=start, place=place[0], turn=turn[0],
                     row=np.ascontiguousarray(row, "f4")[0])
