@@ -191,7 +191,7 @@ class Skeleton:
 
     def aimed(self, total, go, put):
         """The joints with every hand where it was put. An arm that goes up takes its shoulder along, so each hand aims as much short of its point as its own shoulder will carry it."""
-        out = self.mover.hands(dict(total), go, put) if put else total; reach = [k for k, q in put.items() if "at" in q and k in self.named] if self.whole_arms else (); was = 0.
+        out = self.mover.hands(dict(total), go, put) if put else total; reach = [k for k, q in put.items() if "at" in q and k in self.risen]; was = 0.
         for _ in range(4 if reach else 0):
             R, T = self.turns(out); up = (self.shoulders(R, T)[0]-T)[[self.start[self.named[k]] for k in reach]]
             if np.abs(up-was).max() < 5e-4: break
