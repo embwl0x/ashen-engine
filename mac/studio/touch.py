@@ -284,12 +284,15 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
         new = np.clip(new/np.exp(gain), 0, 1); worn = new if bare is None else np.clip(bare*np.exp(np.clip(np.log((new+.004)/(now+.004)), -1.6, 1.6)), 0, 1)      # the glow round a figure of light is added as it is drawn, so its coat must not have it too
         off = np.abs(rim(new, c)-rim(now, c))*(rim(new, c) < 2.5); good = 1-smooth(.3, .8, gaussian_filter(off, 6)); step = maximum_filter(front, 27).ravel()[cell][on]-deep[on]; lean = np.sqrt(np.maximum(1-faces[on]**2, 0))/np.maximum(faces[on], .15)
         ok = smooth(.55, .95, see(good)[on])*(1-smooth(0, 1., step-1.2-1.4*lean))      # nothing from where its outline was drawn elsewhere, and nothing beside the edge of what lies before it
-        W[:, j] = ok*free[on]*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.22, .6, faces[on])*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b)); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
+        away = 1. if bare is not None else smooth(.2*long, .4*long, np.linalg.norm(p-J[1], axis=1))      # round the point of an elbow no other picture sees any better. A figure of light has nothing but glow along its edge
+        if bare is not None: ok *= smooth(.6, 2.4, see(rim(new, c))[on])
+        W[:, j] = ok*free[on]*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.1+.12*away, .34+.26*away, faces[on])*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b)); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
         dark = np.where(worn < .0031308, worn*12.92, 1.055*np.maximum(worn, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S]); tell(n, "light", np.exp(gain).round(2), "places", int((W[:, j] > .3).sum()))
     much = np.minimum(W.max(1)/.6, 1); few = slice(None, None, 4); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
     like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
-    share = (W**6)/np.maximum((W**6).sum(1, keepdims=True), 1e-30); keep = much > .004
+    lead = (W*np.array([1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
+    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004
     return dict(on=on[keep], at=AT[keep], face=np.round(255*share[keep]*much[keep, None]).astype("u1"), start=np.array(start, "f4")), coats
 
 
