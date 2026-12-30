@@ -382,7 +382,7 @@ class Back:
                 p = pose(laid, float(t))
                 if shot.drops: apply_drops(shot.drops, p, float(t))
                 p["local"] = {k: p.get(k, {}) for k in ("camera", "views", "lamps")}
-                if shot.joined or shot.flights: placement(shot, p, t, ())
+                placement(shot, p, t, ())
                 return p
             now = [at(t) for t in times]
             def samples(i):
@@ -396,10 +396,19 @@ class Back:
             known = ways.names(laid)+list(laid.get("lamps", {}))
             left = ways.names(ways.lay(self.data))+list(self.data.get("lamps", {}))
             loose = set()
-            for path in {*whose, "camera"}-{"light"}:
+            volumes = self.data.get("volumes",{})
+            for path in sorted({*whose, "camera", *("volumes."+k for k in volumes)}-{"light"}):
                 item = self.item(path)
                 if item and "on" in item and ways.under(item["on"], known)[0] != ways.under(item["on"], left)[0]:
-                    del item["on"]; loose.add(path)
+                    if path.startswith("volumes."):
+                        from .nature import loose_volume
+                        name = path.partition(".")[2]
+                        frame = shot.sample(0.).find(item["on"])
+                        for j,pair in enumerate(zip(frame.R,frame.T)):
+                            volumes[self.free(name,volumes,"volume") if j else name] = loose_volume(item,pair)
+                        self.notes.append(f"{name} stays where {item['on']} carried it at the start. Volumes have no motion tracks.")
+                    else:
+                        del item["on"]; loose.add(path)
             for path, i in whose.items():
                 kind, _, key = path.partition(".")
                 if kind == "light": self.sunned(i)
@@ -587,6 +596,22 @@ class Back:
         t = next(((t, v) for c in self.clips for n, w, t, v in c.tracks if n == i and w == "fov"), None)
         fov = np.degrees(np.interp(times, *t) if t else np.full(len(times), self.stage.nodes[i].eye["fov"])); return T, T-back*far[:, None], tilted(back, right), fov, back, right
 
+    def lean(self,path,times,roll):
+        # Recover the authored roll relative to the path we actually wrote.
+        from .view import follow
+        from .scene import sample
+        own = self.item(path)
+        tracks = {k:self.data.get("tracks",{}).get(path+"."+k) for k in ("eye","target")}
+        if not any(tracks.values()): return roll
+        def read(t):
+            return {k:sample(row,t,self.data.get("ease")=="smooth") if row else own[k] for k,row in tracks.items()}
+        angles = []
+        for t in times:
+            camera = read(t)
+            follow(self,t,path,camera,read,(t for row in tracks.values() if row for t,_ in row))
+            angles.append(camera.get("roll",0))
+        return np.unwrap(roll-angles,period=360)
+
     def looked(self, path, i, times, was, written, parent, loose):
         own = self.item(path)
         get = lambda k, d: np.array([q.get(k, d) for q in was], float); eye, at = get("eye", 0), get("target", 0); far = np.linalg.norm(eye-at, axis=1); done = []
@@ -608,6 +633,7 @@ class Back:
                 far = np.linalg.norm(T-to, axis=1)
             for field, v in (("eye", T), ("target", to)):
                 self.put(path, field, times, v, [q[field] for q in written], 2e-3*max(1., far.min()))
+            roll = self.lean(path,times,roll)
             self.put(path, "roll", times, roll, [q.get("roll", 0) for q in written], .05, lambda v: round(float(v[0]), 3))
             done.append("moved")
         if self.put(path, "fov", times, fov, get("fov", 45), .05, lambda v: round(float(v[0]), 3)): done.append("zoomed")
@@ -802,6 +828,7 @@ class Back:
         else: views = self.data.setdefault("views", {}); name = self.free(n.name, {*views, "camera"}, "view"); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
         self.eyes_of[i] = path.partition(".")[2] or "camera"
         for field, v, near, form in (("eye", T, 1e-3, rounded), ("target", to, 1e-3, rounded), ("fov", fov[:, None], .05, lambda v: round(float(np.clip(v[0], 3, 140)), 3))): self.put(path, field, times, v, v+1e3, near, form)
+        roll = self.lean(path,times,roll)
         if np.abs(roll).max() > .1: self.put(path, "roll", times, roll, roll+1e3, .05, lambda v: round(float(v[0]), 3))
 
     def lights_up(self):

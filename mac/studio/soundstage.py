@@ -48,9 +48,9 @@ def sample(shot,t):
             drivers.append((at,[x for _,x in keys] if keys else at[:1]))
         elif key in shot.crowds:
             people = shot.crowds[key]
-            feet,facing,_ = people.places(t,turn,at,lambda name:shot.where(name,t))
+            feet,facing,lap = people.places(t,turn,at,lambda name:shot.where(name,t))
             feet = people.travelled(feet.reshape(-1,3),facing.reshape(-1,3,3),t)
-            scene.crowds[key] = people,feet.reshape(len(at),-1,3)[:,people.present].reshape(-1,3)
+            scene.crowds[key] = people,feet.reshape(len(at),-1,3)[:,people.present].reshape(-1,3),np.tile(lap[people.present],len(at))
         else:
             nature.add_falls(scene,t,shot.meshes[key].falls,turn,at)
     if "water" in p: nature.add_water(scene,t,p["water"])
@@ -63,12 +63,26 @@ def sample(shot,t):
     return scene,camera,drivers
 
 
-def heard(times,relative,right):
+def continuous(there,laps):
+    return there[:-1]&there[1:]&(laps[:-1]==laps[1:])
+
+
+def heard(times,relative,right,same=None):
     distance = np.linalg.norm(relative,axis=-1)
     side = np.sum(relative*right,axis=-1)/np.maximum(.1,distance)
     level = 1/(1+(distance/4)**2)**.77
     # Positive on approach. A cut or a new lap never enters this derivative.
-    ratio = 1-np.clip(np.gradient(distance,times,axis=0)/343,-.35,.35)
+    if same is None or same.all():
+        speed = np.gradient(distance,times,axis=0)
+    else:
+        # One-sided at a boundary, silent motion for an isolated sample.
+        i,j = np.nonzero(same)
+        step = (distance[i+1,j]-distance[i,j])/(times[i+1]-times[i])
+        speed = np.zeros_like(distance)
+        speed[i,j] = speed[i+1,j] = step
+        i,j = np.nonzero(same[:-1]&same[1:])
+        speed[i+1,j] = (distance[i+2,j]-distance[i,j])/(times[i+2]-times[i])
+    ratio = 1-np.clip(speed/343,-.35,.35)
     return level,.88*side,distance,ratio
 
 
@@ -96,23 +110,28 @@ class Listener:
         right = np.array([c.matrix(1)[0,:3] for _,c,_ in self.frames])
         self.right = right/np.linalg.norm(right,axis=1)[:,None]
         self.cues = []
-        self.road,self.voices = np.zeros((2,4,len(t)))
+        self.road,self.voices = np.zeros((2,2,4,len(t)))
         self.wind = np.zeros(len(t))
         self.shot = shot
 
-    def bed(self,bed,values,weight):
+    def bed(self,bed,values,weight,same):
         gain,pan,dist,ratio = values
         energy = (gain*weight)**2
-        for total,x in zip(bed,(1,pan,dist,ratio)): total += (energy*x).sum(1)
+        for (total,left),x in zip(bed.transpose(1,0,2),(1,pan,dist,ratio)):
+            part = energy*x
+            total += part.sum(1)
+            # Hold just the discontinuous voices up to the change.
+            left[1:] += np.where(same,0,part[:-1]-part[1:]).sum(1)
 
     def cars(self,points,there,laps,width=2,motor=True):
         t = self.t
         relative = points-self.eye[:,None]
-        values = heard(t,relative,self.right[:,None])
+        same = continuous(there,laps)
+        values = heard(t,relative,self.right[:,None],same)
         dist = values[2]
         weight = min(1.25,.7+.16*width) if motor else .32
         near = there&(dist<15)
-        self.bed(self.road,values,weight*there*np.clip((dist-6)/9,0,1))
+        self.bed(self.road,values,weight*there*np.clip((dist-6)/9,0,1),same)
         for j in np.flatnonzero(near.any(0)):
             # A street can end and begin again at the far side of town.
             close = np.flatnonzero(near[:,j])
@@ -138,33 +157,25 @@ class Listener:
 
     def crowd(self,groups):
         """A column for each numbered person, even when somebody leaves or joins halfway through."""
-        width = max(people.count for people,_ in groups.values())
-        first,feet = next(iter(groups.values()))
-        copies = len(feet)//first.present.sum()
-        points = np.zeros((len(self.t),copies*width,3))
-        there = np.zeros(points.shape[:2],bool)
         casts = {}
-        for j,(people,feet) in groups.items():
-            if people not in casts:
-                ids = np.flatnonzero(people.present)
-                cols = (np.arange(copies)[:,None]*width+ids).ravel()
-                casts[people] = cols,np.zeros(len(self.t),bool)
-            cols,active = casts[people]
-            points[j,cols],there[j,cols],active[j] = feet,True,True
-        # An arrival has no speed from the origin, nor a departure back to it.
-        j,k = np.nonzero(there[1:] & ~there[:-1])
-        points[j,k] = points[j+1,k]
-        j,k = np.nonzero(there[:-1] & ~there[1:])
-        points[j+1,k] = points[j,k]
-        for people,(cols,active) in casts.items():
-            self.people(people,points[:,cols],active[:,None])
+        for j,(people,feet,lap) in groups.items():
+            casts.setdefault(people,[]).append((j,feet,lap))
+        for people,rows in casts.items():
+            n = len(self.t)
+            points = np.zeros((n,len(rows[0][1]),3))
+            laps = np.zeros(points.shape[:2],int)
+            active = np.zeros((n,1),bool)
+            for j,feet,lap in rows:
+                points[j],laps[j],active[j] = feet,lap,True
+            self.people(people,points,active,laps)
 
-    def people(self,people,points,there):
+    def people(self,people,points,there,laps):
         t = self.t
         relative = points-self.eye[:,None]
-        values = heard(t,relative,self.right[:,None])
+        same = continuous(there,laps)
+        values = heard(t,relative,self.right[:,None],same)
         dist = values[2]
-        self.bed(self.voices,values,there)
+        self.bed(self.voices,values,there,same)
         # Each group shares a clock. Read it only for those close enough to hear a heel.
         period,phase = np.zeros((2,people.count))
         for ids,frames,cycle,offset,_ in people.groups:
@@ -190,8 +201,10 @@ class Listener:
                 at = (k-2*phase[i])*beat
                 if not t[0]<=at<t[-1]: continue
                 ix = np.searchsorted(t,at)
+                hold = ix>0 and t[ix]>at and not same[ix-1,j]
+                if hold: ix -= 1
                 if not steps[ix,j]: continue
-                g,p,d,q = (float(np.interp(at,t,x[:,j])) for x in values)
+                g,p,d,q = (float(x[ix,j] if hold else np.interp(at,t,x[:,j])) for x in values)
                 if d>=6: continue
                 self.cues.append(Made(kind="footstep",at=float(at),gain=round(.25*g*g,5),pan=round(p,4),
                     pitch=(-1)**k*.55,duration=min(.28,float(t[-1]-at)),path=[[0,1,p,d,q]]))
@@ -232,10 +245,13 @@ class Listener:
             # Use the centre of each walk. Short sidesteps around other feet do not change its clock.
             people = copy(people)
             people.aside = None
-            p = np.array([people.places(u,np.eye(3)[None],np.zeros((1,3)),None)[0][0] for u in self.t])
+            p = np.empty((*there.shape,3))
+            laps = np.empty(there.shape,int)
+            for j,u in enumerate(self.t):
+                p[j],_,laps[j] = people.places(u,np.eye(3)[None],np.zeros((1,3)),None)
             if mesh.street_z:
                 p[...,2] += mesh.street_z(p[...,:2].reshape(-1,2)).reshape(p.shape[:2])
-            self.people(people,world(p)[:,people.present],there[:,people.present])
+            self.people(people,world(p)[:,people.present],there[:,people.present],laps[:,people.present])
         if self.road.any() or self.voices.any():
             self.wind = np.maximum(self.wind,np.clip((self.eye[:,2]-origin[:,2]-6)/32,0,1))
 
@@ -268,10 +284,17 @@ class Listener:
             gain,*rest = heard(t,points-self.eye,self.right)
             if max(weight): self.cues.append(moving("ocean",t,(gain*np.array(weight)*.54,*rest)))
         for bed,hz,end_hz,strength in ((self.road,90,260,.30),(self.voices,360,880,.09)):
-            power,*sums = bed
-            if not power.any(): continue
-            gain = strength*np.tanh(np.sqrt(power)*.46)
-            self.cues.append(moving("noise",t,(gain,*(x/np.maximum(power,1e-12) for x in sums)),hz=hz,end_hz=end_hz))
+            total,left = bed
+            if not total[0].any(): continue
+            at = np.flatnonzero(left.any(0))
+            when = np.insert(t,at,t[at])
+            power,*sums = np.insert(total,at,(total+left)[:,at],axis=1)
+            gain = strength*np.tanh(np.sqrt(np.maximum(0,power))*.46)
+            cue = moving("noise",when,(gain,*(x/np.maximum(power,1e-12) for x in sums)),hz=hz,end_hz=end_hz)
+            # Put the old value immediately before the new one, after rounding the key times.
+            for i in at+np.arange(len(at)):
+                cue["path"][i][0] = float(np.nextafter(cue["path"][i][0],-np.inf))
+            self.cues.append(cue)
         if self.road.any() or self.voices.any():
             wind = np.array([np.linalg.norm(s.get("wind",(0,0)))/9 for s in states])+.34*self.wind
             if wind.any(): self.cues.append(moving("wind",t,(np.minimum(1,wind),t*0,t*0,t*0+1)))

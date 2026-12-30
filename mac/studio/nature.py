@@ -292,6 +292,29 @@ def add_falls(scene, t, falls, turns, places):
             add_volume(scene, t, "falls", size=(width, width, height), **dict(fall, pos=turn @ fall["pos"]+at, flow=flow))
 
 
+def volume_frame(row,pos,size,frame):
+    pos,sz = np.asarray(pos,float),np.broadcast_to(np.asarray(size,float),(3,))
+    if row["slab"] and not np.ndim(size):
+        # A scalar sizes the preset. A vector already gives its dimensions in metres.
+        sz = np.array([2*row["radius"]*size,2*row["spread"]*size,row["height"]*size**.65])
+    flow = row["flow"]
+    if frame is not None:
+        R,T = frame
+        pos,sz,flow = R@pos+T,np.linalg.norm(R,axis=0)*sz,R@flow
+    return pos,sz,flow
+
+
+def loose_volume(item,frame):
+    row = {**VOLUME_BASE,**VOLUMES.get(item.get("like") or item.get("kind"),{}),**item}
+    size = item.get("size",1.)
+    pos,sz,flow = volume_frame(row,item.get("pos",item.get("position",(0,0,0))),size,frame)
+    out = {k:v for k,v in item.items() if k not in ("on","pos","position")}
+    if row["slab"] and not np.ndim(size):
+        # A vector uses the world height, a scalar the preset scale, to dilute the fog.
+        out["density"] = item.get("density",1.)*max(.35,sz[2]/max(row["height"],1e-3))/max(.35,size**.35)
+    return dict(out,position=pos.tolist(),size=sz.tolist(),flow=flow.tolist())
+
+
 def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=None, height=None,
                density=1., sigma=None, heat=None, spread=None, color=None, flow=None, scatter=None,
                wisp=None, hug=None, soot=None, lip=None, drop=None, slab=None, power=None, fire_color=None, seed=0, frame=None):
@@ -316,14 +339,7 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
             row[k] = v
     r0, h0, sig0, spr0 = float(row["radius"]), float(row["height"]), float(row["sigma"]), float(row["spread"])
     is_slab = bool(row["slab"])
-    pos, sz = np.asarray(pos, float), np.broadcast_to(np.asarray(size, float), (3,))
-    if is_slab and not np.ndim(size):
-        # A scalar sizes the preset. A vector already gives its dimensions in metres.
-        sz = np.array([2*r0*size, 2*spr0*size, h0*size**.65])
-    if frame is not None:
-        R,T = frame
-        pos,sz = R@pos+T,np.linalg.norm(R,axis=0)*sz
-        row["flow"] = R@row["flow"]
+    pos,sz,row["flow"] = volume_frame(row,pos,size,frame)
     if is_slab:
         r_base, v_height, v_spread = max(.2, .5*sz[0]), max(.15, sz[2]), max(.2, .5*sz[1])
         sig_v = sig0 * float(density) / max(.35, (float(sz[2]) / max(h0, 1e-3)) if np.ndim(size) else float(size) ** .35)
@@ -1081,7 +1097,13 @@ def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, wa
 
 def stage_float(self, obj, sink=True, velocity=None):
     """Float a placed object or group on GPU water waves so it bobs, pitches, rolls and leaves a wake."""
+    from .joins import members
     items = obj.values() if isinstance(obj, dict) else obj if isinstance(obj, (list, tuple)) else (obj,)
+    if isinstance(obj,str):
+        placed = dict(zip(self.meshes,self.scene.objects))
+        group = members(self.scene,obj)
+        if not group: raise ValueError(f"No group called {obj}")
+        items = [placed[k] for k in group]
     party = object()
     options = (sink, None if velocity is None else tuple(float(x) for x in velocity))
     for item in items:
