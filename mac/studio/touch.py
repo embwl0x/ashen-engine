@@ -7,6 +7,7 @@ both show the same thing where they meet. The third shows the arms up, to the si
 import json
 from contextlib import contextmanager
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -99,7 +100,7 @@ def rounds(figure, at):
     """Every view worth drawing over, round by round: its name, its camera and what is asked for."""
     k = figure.height/170; out = [[(what, dict(side=side, tip=tip, far=FAR, at=[float(at[0]), float(at[1]), figure.chin+z], size=1/wide, band=[figure.chin+b for b in band], pull=pull), ask) for (what, side, tip), (z, wide), band, pull, ask in some] for some in VIEWS]
     arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]
-    if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
+    if figure.rest.join is not None and not plainly.needed() and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
     if (figure.piece == 5).any() and not plainly.needed(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER]); out.append([(f"seam-{'right' if j[0] < at[0] else 'left'}", round_a(j-[0, 0, 4], SEAM[0] if j[0] < at[0] else -SEAM[0], SEAM[1], SEAM[2]), "seam") for j in arms])
     return out
 
@@ -169,7 +170,7 @@ def spot(name, here, reading, place, at, eye, reach):
     made = load(name); near = np.linalg.norm(made.rest.positions/(made.height/170)-at, axis=1).argmin()
     if made.rest.worn.seen["own"][near, 0, 0] == -127: return None      # hands, glasses and loose hair wear their own colour, and no picture drawn over them shows
     (here/"over").mkdir(exist_ok=True); side = int(round(float(np.degrees(np.arctan2(-eye[0], -eye[1]))))); tip = round(float(np.degrees(np.arcsin(np.clip(eye[2], -1, 1)))), 1)
-    c = round_a(at, side, tip, reach); of = sha256(json.dumps([c, armed(here)]).encode()).hexdigest()[:4]; return drawn_over(name, made, here, reading, f"spot-{place.replace(' ', '-')}-{side % 360}-{of}", c, "spot")      # another look at the same place must not take the camera from under a drawing that is worn
+    c = round_a(at, side, tip, reach); of = sha256(json.dumps([c, armed(here)]).encode()).hexdigest()[:8]; return drawn_over(name, made, here, reading, f"spot-{place.replace(' ', '-')}-{side % 360}-{of}", c, "spot")      # another look at the same place must not take the camera from under a drawing that is worn
 
 
 def drawn_over(name, made, here, reading, what, c, ask, before=()):
@@ -278,12 +279,12 @@ def renumber(here, code, to, undo=None):
     from .sides import counted
     if not (here/"raised.npz").is_file() and not (here/"sleeves.npz").is_file() or not (here/"reading.json").is_file(): return
     names = counted(here, said(here/"reading.json"))["around"]
-    r = next((r for some in (fitting(here, names), lifts(here, names)) if (r := record(here, told(here, str(code), some))) is not None), None); z = worn_inside(here, str(code), names)
+    r = next((r for some in (fitting(here, names), lifts(here, names)) if (r := record(here, told(here, str(code), some))) is not None), None); z = held(here, str(code), names)
     if undo is not None:
         many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
     if z is not None:
         on = np.where(z["on"] < len(to), to[np.minimum(z["on"], len(to)-1)], -1); ok = on >= 0
-        with whole(here/"sleeves.npz") as file: np.savez(file, **{**z, "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})
+        lay(here, str(code), {**z, "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})
     if r is None: return
     r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair, which grows anew
     on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
@@ -308,7 +309,7 @@ def lift(here, name, figure, code, names, tell=lambda *a: None):
 
     `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
     names = sorted(fitting(here, names))
-    if not names or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
+    if not names or plainly.needed() or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
     keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
 
 
@@ -349,7 +350,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
         if bare is not None: ok *= smooth(.6, 2.4, see(inner)[on])
         W[:, j] = ok*free[on]*smooth(.1+.12*away, .34+.26*away, faces[on])*(1-smooth(.75, 1, np.linalg.norm(p-c["at"], axis=1)/c["pose"]["rest"]) if one else np.where(figure.piece[on] == 5, 1, 0)*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b))); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
         dark = np.where(worn < .0031308, worn*12.92, 1.055*np.maximum(worn, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S]); tell(n, "light", np.exp(gain).round(2), "places", int((W[:, j] > .3).sum()))
-    much = np.minimum(W.max(1)/.6, 1); few = slice(None, None, 4); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
+    much = np.minimum(W.max(1)/.6, 1); few = on % 4 == 0; few |= not few.any(); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
     like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     lead = (W*np.array([1.8 if rests(camera(here, n)) else 1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
@@ -371,24 +372,45 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
 
 
 def sleeve(here, name, load, code, names, tell=lambda *a: None):
-    """Put the pictures of bent arms and single spots on a figure that does not wear them yet. True when there is something new."""
-    from .shared import whole
-    up, names = len(fitting(here, names) or lifts(here, names)), inside(here, names)
-    if not names or plainly.needed() or worn_inside(here, code, names) is not None: return False      # OpenGL cannot tell where a bent arm lies
-    figure = load(); key = told(here, code, names); found, coats = sleeves(name, figure, here, names, tell)
+    """Put the pictures of bent arms and single spots on a figure that does not wear just these yet. True when there is something new. `load` gives the figure without any of them."""
+    fit, names = fitting(here, names), inside(here, names)
+    if not names or plainly.needed(): return False      # OpenGL cannot tell where a bent arm lies
+    key = told(here, code, names); z = held(here, code, names)
+    if z is not None and str(z["key"]) == key: return False
+    figure = load(); found, coats = sleeves(name, figure, here, names, tell); up = len(fit) if fit and figure.rest.join is not None else len(figure.coat.raised.pictures) if getattr(figure.coat, "raised", None) else 0
     if (over := len(figure.coat.pictures)+up+len(coats)-WEARS) > 0: raise Problem("picture", f"A figure wears up to {WEARS} pictures, and with these it would be {WEARS+over}. Take {over} of those that start with {START}spot- or some of its other pictures out of the folder and bring it again. Spots that do not touch share one, four at a time")
-    (here/"sleeves.npz").unlink(missing_ok=True)      # should this end halfway, nothing says that they belong together
-    for old in here.glob("sleeve-[0-9][0-9].png"): old.unlink()
-    for j, a in enumerate(coats): put(here/f"sleeve-{j:02d}.png", Image.fromarray(a), compress_level=1)
-    with whole(here/"sleeves.npz") as new: np.savez(new, key=key, **found)
-    return True
+    def packed(a): out = BytesIO(); Image.fromarray(a).save(out, "PNG", compress_level=1); return np.frombuffer(out.getvalue(), "u1")
+    lay(here, code, dict(found, key=key, sheets=[packed(a) for a in coats])); return True
+
+
+def lay(here, code, z):
+    """Sheets, places and what they are worn on go into one file, so there is never half of it."""
+    from .shared import whole
+    with whole(here/"sleeves.npz") as new: np.savez(new, **{q: v for q, v in z.items() if q not in ("sheets", "body")}, body=f"{code} {armed(here)}", **{f"sheet-{j:02d}": a for j, a in enumerate(z["sheets"])})
+    for old in here.glob("sleeve-[0-9][0-9].png"): old.unlink()      # they lay beside it once
+
+
+def held(here, code, names):
+    """What was last laid on just this body, whatever has come into its folder since, or None. It is worn until something else is whole."""
+    if not (here/"sleeves.npz").is_file(): return None
+    with np.load(here/"sleeves.npz") as file:
+        z = {q: file[q] for q in file.files if not q.startswith("sheet-")}; z["sheets"] = [file[q] for q in sorted(file.files) if q.startswith("sheet-")]
+    if "body" not in z:                                                    # one with its sheets beside it says only which pictures it was made of
+        names = inside(here, names)
+        if not all((here/"around"/n).is_file() for n in names) or str(z["key"]) != told(here, code, names): return None
+        z["sheets"] = [np.frombuffer(p.read_bytes(), "u1") for p in sorted(here.glob("sleeve-[0-9][0-9].png"))]
+    elif str(z["body"]) != f"{code} {armed(here)}": return None
+    return z if len(z["sheets"]) == len(z["start"]) and len({len(z[q]) for q in ("on", "at", "face", "shown") if q in z}) == 1 else None
+
+
+def settle(here, code, names):
+    """Before its pictures change, one that goes by them learns to go by the body it is worn on."""
+    if (z := held(here, code, names)) is not None and "body" not in z: lay(here, code, z)
 
 
 def worn_inside(here, code, names):
-    """What `sleeve` wrote for just this figure and these pictures, or None."""
-    names = inside(here, names)
-    if not names or not (here/"sleeves.npz").is_file() or not all((here/"around"/n).is_file() for n in names): return None
-    with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) and len(z["start"]) == len(list(here.glob("sleeve-[0-9][0-9].png"))) else None
+    """What a figure wears of pictures of bent arms and single spots, or None."""
+    return held(here, code, names) if inside(here, names) else None
 
 
 def sheets(here, code, names):
@@ -410,4 +432,4 @@ def sleeved(here, out, coats, code, names):
     face = row["face"].astype(int); face[:, :many] = np.round(face[:, :many]*(1-m[:, None])); face[:, many:] = z["face"]; best = face.argmax(1); face[np.arange(len(on)), best] += np.where(m > 0, 255-face.sum(1), 0); row["face"] = np.clip(face, 0, 255)
     row["at"][:, many:], row["see"][:, many:], row["own"][:, many:] = z["at"], 159, row["own"][:, many-1:many]; row["own"][:, 1] = np.round(row["own"][:, 1]*(1-m[:, None])); seen[on] = row      # 159 is as light as the picture itself
     even = out["even"].reshape(-1, 12, 4); one = np.zeros((more, 12, 4), "f4"); one[..., :3] = 1; first = len(out["start"]); rings = out["rings"].copy(); rings[0] = first+more
-    out.update(seen=seen, start=np.concatenate((out["start"], z["start"])).astype("f4"), even=np.concatenate((even[:first], one, even[first:])).reshape(-1, 4).astype("f4"), rings=rings); return [*coats, *(np.asarray(Image.open(p)) for p in sorted(here.glob("sleeve-[0-9][0-9].png")))]
+    out.update(seen=seen, start=np.concatenate((out["start"], z["start"])).astype("f4"), even=np.concatenate((even[:first], one, even[first:])).reshape(-1, 4).astype("f4"), rings=rings); return [*coats, *(np.asarray(Image.open(BytesIO(a.tobytes()))) for a in z["sheets"])]
