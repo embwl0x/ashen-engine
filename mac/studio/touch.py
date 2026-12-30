@@ -5,6 +5,7 @@ hair and clothes. Saved under the names given, they go back on the figure from t
 at the heights they were asked for, so a face that is right stays as it is. The second round is drawn over the first, so
 both show the same thing where they meet. The third shows the arms up, to the side and straight. It is worn only as an arm goes up."""
 import json
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def wanted(name, figure, reading, here):
     try:
         for what, c, ask in todo:
             up = "pose" in c; made.stance = mover.stance = was if up else {"turns": {}}      # its arms where they were in the pictures
-            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back, **({"arms": now} if (now := armed(here)) else {})} if up else {}), **({"with": on} if on else {})}))
+            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back, "who": made.mover.built[1], **({"arms": now} if (now := armed(here)) else {})} if up else {}), **({"with": on} if on else {})}))
             near = [n for n, _ in sorted(level, key=lambda q: abs((q[1]-c["side"]+180) % 360-180))[:2]]; first = f" Give it the same seams and folds as {out[-1]['save_as']}, drawn just before, which I give you too." if up and out and out[-1]["side"]*c["side"] > 0 else ""
             out.append(dict(side=c["side"], save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(near)}, which I give you as well.{first} The same light and brightness, no bright rim round the figure, the same plain backdrop."))
     finally: made.stance, mover.stance = rest, was
@@ -117,13 +118,22 @@ def wanted(name, figure, reading, here):
 def light(c): return np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
 
 
+@contextmanager
+def performing(figure, who):
+    """The figure as the one that performed under a picture. Everybody does a cheer their own way, told apart by their joints, and new hands would make somebody else of them."""
+    mover, seen = figure.mover, ("_seen", "_asked", "_times"); was = mover.built; forget = lambda: [figure.__dict__.pop(k, None) for k in seen]
+    if who is None or who == was[1]: yield; return
+    try: mover._built = (was[0], who, *was[2:]); forget(); yield
+    finally: mover._built = was; forget()
+
+
 def lifted(name, figure, c, size=1024):
     """The figure as the camera of a view with a pose sees it: the picture, where every point of it lies there and how far ahead, and how much it faces the lens."""
     from .render import Drawing, resolve
     from .scene import Shot
     k = figure.height/170; mid = np.array(c["at"]); plan, right, up, out = seen_from(name, figure, c, c.get("back", [0, 0, 0]))
     how, settings = resolve({"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}, "preview", "hd", size, size, 1, 60); shot = Shot(plan); shot.meshes.update({q: figure for q in shot.meshes if q.startswith("figure")})
-    with Drawing(shot, how, settings, (size, size), action="preview") as draw: seen = np.asarray(draw(c["pose"]["at"])()).copy()[..., :3]; p, n = draw.renderer.bent(figure.rest); n = np.nan_to_num(n)      # a point without a face of its own faces nowhere
+    with performing(figure, c.get("who")), Drawing(shot, how, settings, (size, size), action="preview") as draw: seen = np.asarray(draw(c["pose"]["at"])()).copy()[..., :3]; p, n = draw.renderer.bent(figure.rest); n = np.nan_to_num(n)      # a point without a face of its own faces nowhere
     q = p/k-mid; near = q @ out; scale = c["far"]/(c["far"]-near); at = np.stack((.5+c["size"]*scale*(q @ right), .5-c["size"]*scale*(q @ up)), 1); toward = mid+out*c["far"]-p/k; toward /= np.linalg.norm(toward, axis=1, keepdims=True); return seen, at, near, (n*toward).sum(1)
 
 
