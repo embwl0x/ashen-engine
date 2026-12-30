@@ -409,7 +409,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         (here/"around").mkdir(parents=True, exist_ok=True)
         if near is None: reading["looks"] = keep_looks(here, looks_in(path, sides), was)
         elif was is not None: reading["looks"] = was
-        if pending and had: touch.settle(here, key(here, had), counted(here, had)["around"])
+        if pending and had: touch.settle(here, counted(here, had)["around"])
         for n, data in pending.items():
             if plainly.needed(): plainly.keep(opened(names[n]).convert("RGBA"), here/"around"/n)
             put(here/"around"/n, data)
@@ -445,6 +445,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         touch.lift(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
         for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
     if not done or reading.get("hair") or not (here/"mane.npz").is_file(): mane.grow(here, reading.get("hair"), tell)
+    if not done: touch.sleeve(here, name, plain, key(here, reading), counted(here, reading)["around"], tell)      # a new mouth can take away points they were laid on
     (here/"undone").unlink(missing_ok=True)
     figure = figures.load(name); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]

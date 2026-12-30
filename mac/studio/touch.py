@@ -261,8 +261,8 @@ def record(here, code):
 
 
 def adds(here, had, reading, new):
-    """Whether all that is new are pictures worn over the others, so a finished figure stays as it is under them."""
-    plain = lambda r: {**{k: v for k, v in r.items() if k not in ("looks", "folder", "from")}, "around": {n: a for n, a in r["around"].items() if n not in over}}
+    """Whether all that is new or gone are pictures worn over the others, so a finished figure stays as it is under them."""
+    plain = lambda r: {**{k: v for k, v in r.items() if k not in ("looks", "folder", "from")}, "without": [n for n in r.get("without", ()) if n not in over], "around": {n: a for n, a in r["around"].items() if n not in over}}
     over = {*inside(here, had["around"]), *inside(here, reading["around"])}; return {*new} <= over and plain(had) == plain(reading)
 
 
@@ -284,7 +284,7 @@ def renumber(here, code, to, undo=None):
         many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
     if z is not None:
         on = np.where(z["on"] < len(to), to[np.minimum(z["on"], len(to)-1)], -1); ok = on >= 0
-        lay(here, str(code), {**z, "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})
+        lay(here, str(code), {**z, **({} if ok.all() else {"key": ""}), "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})      # what lost some of its points is worn until it is laid again
     if r is None: return
     r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair, which grows anew
     on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
@@ -310,7 +310,7 @@ def lift(here, name, figure, code, names, tell=lambda *a: None):
     `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
     names = sorted(fitting(here, names))
     if not names or plainly.needed() or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
-    keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
+    fits(len(figure.coat.pictures)+len(names)); keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
 
 
 def sleeves(name, figure, here, names, tell=lambda *a: None):
@@ -350,7 +350,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
         if bare is not None: ok *= smooth(.6, 2.4, see(inner)[on])
         W[:, j] = ok*free[on]*smooth(.1+.12*away, .34+.26*away, faces[on])*(1-smooth(.75, 1, np.linalg.norm(p-c["at"], axis=1)/c["pose"]["rest"]) if one else np.where(figure.piece[on] == 5, 1, 0)*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b))); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
         dark = np.where(worn < .0031308, worn*12.92, 1.055*np.maximum(worn, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S]); tell(n, "light", np.exp(gain).round(2), "places", int((W[:, j] > .3).sum()))
-    much = np.minimum(W.max(1)/.6, 1); few = on % 4 == 0; few |= not few.any(); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
+    much = np.minimum(W.max(1)/.6, 1); few = on % 4 == 0; few |= not few.any(); tree = cKDTree(p[few]); mean = lambda q, r: (some := q[few], np.array([some[i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]))[1]; much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
     like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     lead = (W*np.array([1.8 if rests(camera(here, n)) else 1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
@@ -371,6 +371,11 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     return dict(on=on[keep], at=at, face=face, start=start, called=json.dumps(names), shown=shown), coats
 
 
+def fits(many):
+    """Say it before anything is written when a figure would wear more pictures than can be drawn."""
+    if (over := many-WEARS) > 0: raise Problem("picture", f"A figure wears up to {WEARS} pictures, and with these it would be {many}. Take {over} of those that start with {START}spot- or some of its other pictures out of the folder and bring it again. Spots that do not touch share one, four at a time")
+
+
 def sleeve(here, name, load, code, names, tell=lambda *a: None):
     """Put the pictures of bent arms and single spots on a figure that does not wear just these yet. True when there is something new. `load` gives the figure without any of them."""
     fit, names = fitting(here, names), inside(here, names)
@@ -378,7 +383,7 @@ def sleeve(here, name, load, code, names, tell=lambda *a: None):
     key = told(here, code, names); z = held(here, code, names)
     if z is not None and str(z["key"]) == key: return False
     figure = load(); found, coats = sleeves(name, figure, here, names, tell); up = len(fit) if fit and figure.rest.join is not None else len(figure.coat.raised.pictures) if getattr(figure.coat, "raised", None) else 0
-    if (over := len(figure.coat.pictures)+up+len(coats)-WEARS) > 0: raise Problem("picture", f"A figure wears up to {WEARS} pictures, and with these it would be {WEARS+over}. Take {over} of those that start with {START}spot- or some of its other pictures out of the folder and bring it again. Spots that do not touch share one, four at a time")
+    fits(len(figure.coat.pictures)+up+len(coats))
     def packed(a): out = BytesIO(); Image.fromarray(a).save(out, "PNG", compress_level=1); return np.frombuffer(out.getvalue(), "u1")
     lay(here, code, dict(found, key=key, sheets=[packed(a) for a in coats])); return True
 
@@ -403,8 +408,10 @@ def held(here, code, names):
     return z if len(z["sheets"]) == len(z["start"]) and len({len(z[q]) for q in ("on", "at", "face", "shown") if q in z}) == 1 else None
 
 
-def settle(here, code, names):
+def settle(here, names):
     """Before its pictures change, one that goes by them learns to go by the body it is worn on."""
+    if not (here/"sleeves.npz").is_file() or not (here/"worn.npz").is_file(): return
+    with np.load(here/"worn.npz") as body: code = str(body["key"])
     if (z := held(here, code, names)) is not None and "body" not in z: lay(here, code, z)
 
 
