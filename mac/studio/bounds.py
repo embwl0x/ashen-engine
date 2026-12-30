@@ -20,6 +20,7 @@ ROOM = 32 << 20                                # bytes for the field and the cel
 MANY = 160                                     # points that feel for it on each arm
 CELL, ROUND, WAY = .0085, .06, 4.              # of the mesh span: how fine the solid is kept, and how far round the body. And over how many cells the way out is evened, so it leads out of all that lies there and not from one thing into the next
 NEAR, HANGS = .012, .008                       # of the mesh span: how close an arm comes about it begins to give way, and how far off it swings by at ease
+DEEP = .008                                    # of the mesh span: what the smooth turn may leave. Chasing the last of it too jerks the arm
 HEED, MIND, STEPS, MOST = .2, .05, 8, .08      # how gently an arm gives way, how much it minds, in how many steps, and how far it goes in one
 TICK, EVEN = 20, .06                           # how often in a second the way round is looked for, and over how many seconds it is evened
 SWING, WIDER = (-24, -12, 0, 12, 24), 26       # degrees an arm at ease is tried ahead and back, and the most it is held out for what hangs at the hips
@@ -144,7 +145,7 @@ def kept(s, q, R, T, about=None):
         Q = Rotation.from_rotvec(R[s.start[s.up[a.limb]]+s.grown[a.limb]] @ turn).as_matrix()
         # Start with the smooth turn. Only points still inside have a say, the deepest most.
         for step in range(2*STEPS):
-            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); on = d < 0
+            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); d = d+DEEP*q.near/NEAR; on = d < 0
             if not on.any(): break
             along = np.cross(x[on], way[on]); depth = -d[on]; w = (depth/depth.max())**2
             go = (along*w[:, None]).T @ depth/max(w @ (along*along).sum(1), 1e-12)
