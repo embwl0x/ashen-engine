@@ -81,13 +81,31 @@ def without(names):
     return "leave out what does not belong with set "+json.dumps({n: None for n in names})
 
 
+def shown(q, whole):
+    """How much of the figure a picture shows from the top down, by how wide it is at every height beside one from across that shows all of it."""
+    a, b = ((p.mask[p.rows[0]:p.rows[-1]+1] > .5).sum(1)/len(p.rows) for p in (whole, q)); z = np.linspace(0, 1, 200); some = np.arange(.1, 1.05, .01); on = lambda at, w: np.interp(at, np.linspace(0, 1, len(w)), w)
+    return some[int(np.argmin([np.minimum(np.abs(on(z*s, a)-s*on(z, b))/np.maximum(on(z*s, a), .01), .5).mean() for s in some]))]
+
+
+def cropped(pictures):
+    """The pictures that the figure runs out of at the lower edge, where no whole one from about that side makes up for it. Head and shoulders alone are a close picture, which only the front cannot do with, and soles that touch the edge are all there."""
+    mine = {n: q for n, q in pictures.items() if not (q.empty or q.tip or q.over or q.bare)}; ends = {n for n, q in mine.items() if q.close or (q.mask[-2:] > .5).any()}; out = set()
+    def missing(n):
+        q = mine[n]; away = {m: abs(around.turned(o.side-q.side)) for m, o in mine.items() if m != n and m not in out and not o.close}
+        if min(away.values(), default=180) < 50: return False
+        across = max((m for m in away if m not in ends), key=away.get, default=None); much = shown(q, mine[across]) if across and away[across] > 130 else None
+        return much is None or not (much <= .5 and abs(q.side) > 50 or much > .97 and not q.close)
+    while more := {n for n in ends-out if missing(n)}: out |= more      # one that is cut off itself makes up for no other
+    return out
+
+
 def checked(pictures):
     """Say what is wrong with the pictures themselves, all of them at once, before anything is made of them."""
     odd = lambda what: sorted(n for n, q in pictures.items() if q.found.get("odd") == what); some = level(pictures)
     rest = lambda n: f", or {without(n)}" if len(pictures)-len(n) > 3 else ""
     if n := odd("plain"): raise Problem("set", f"The backdrop is not plain in {', '.join(n)}, or the edge cuts through the figure, so Ashen cannot tell one from the other. Use pictures that show all of it before one even colour, or PNGs with a transparent backdrop{rest(n)}")
     if n := odd("whole"): raise Problem("set", f"The figure falls to pieces in {', '.join(n)}: something else stands beside it, or part of it has the colour of the backdrop. Use a backdrop of another colour with nothing else before it{rest(n)}")
-    if n := sorted(n for n, q in some.items() if (own := q.mask > .5)[:2].any() or own[:, :2].any() or own[:, -2:].any()): raise Problem("set", f"The figure is cut off by the edge in {', '.join(n)}. Use pictures that show all of it with a margin around{rest(n)}")
+    if n := sorted({n for n, q in some.items() if (own := q.mask > .5)[:2].any() or own[:, :2].any() or own[:, -2:].any()}.union(cropped(pictures))): raise Problem("set", f"The figure is cut off by the edge in {', '.join(n)}. Use pictures that show all of it with a margin around{rest(n)}")
     if n := sorted(n for n, q in some.items() if len(q.rows) < LEAST): raise Problem("set", f"The figure is only {min(len(some[a].rows) for a in n)} pixels tall in {', '.join(n)}, too small to find its joints. Use pictures that show it at least 600 pixels tall{rest(n)}")
 
 

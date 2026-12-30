@@ -97,6 +97,24 @@ class FigureFromSeveralSides(unittest.TestCase):
         for q, side in zip(some.values(), (45, 135, -135, -45)): q.side = side
         with self.assertRaisesRegex(Problem, "straight from the front.*Add front-0.jpg.*To an image tool say: The same person"): plainly.stand(some)
 
+    def test_a_figure_cut_off_at_the_feet_is_said_at_once(self):
+        """Wide feet on the lower edge look like a close picture and narrow ones like a whole figure. Taken for either the build ran for long and ended in a bare error."""
+        from studio import plainly
+        from studio.schema import Problem
+        def cut(name, much): im, own = self.drawn[name]; y = np.flatnonzero(own.any(1)); return im.crop((0, 0, im.width, round(y[0]+much*len(y))))
+        for name in SIDES:
+            for much in (.98, .95, .8, .6):
+                with self.subTest(name, much=much), self.assertRaisesRegex(Problem, f"cut off by the edge in {name}.png. Use pictures that show all of it"): plainly.checked(self.pictures(**{name.split("-")[0]: cut(name, much)}))
+        every = {name.split("-")[0]: cut(name, .9) for name in SIDES}
+        with self.assertRaisesRegex(Problem, "cut off by the edge in back-180.png, front-0.png, left-90.png, right-90.png"): plainly.checked(self.pictures(**every))
+        with self.assertRaisesRegex(Problem, "cut off by the edge in front-0.png"): plainly.checked(self.pictures(front=cut("front-0", .25)))      # nothing tells where the legs of this one are
+        plainly.checked(self.pictures(back=cut("back-180", .25))); plainly.checked(self.pictures(front=cut("front-0", 1)))      # a close picture of the head, and soles that touch the edge
+        near = self.pictures()["front-0.png"]
+        for much in (.98, .95, .25):                                   # a whole one from halfway round makes up for it, as one from the front does for a close one
+            some = self.pictures(front=cut("front-0", much)); some["left-45.png"] = q = copy(near); q.side = -45; plainly.checked(some)
+        some = self.pictures(**{k: v for k, v in every.items() if k != "left"}, left=cut("left-90", .8)); some["left-45.png"] = q = copy(some["front-0.png"]); q.side = -45
+        self.assertFalse(some["left-90.png"].close); self.assertEqual(plainly.cropped(some), {*some})               # all of them, though a narrow one passes for whole
+
     def test_a_vase_is_no_person(self):
         from studio import plainly
         vase = seen(0, some=[((0, 0, 20), (0, 0, 60), 18, 30, SKIN), ((0, 0, 60), (0, 0, 150), 30, 9, SKIN)])[0]
