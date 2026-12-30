@@ -98,7 +98,7 @@ class Mover:
         self.legs, self.arms, self.wings, self.tails, self.lids, self.eyes = (find(k) for k in ("leg", "arm", "wing", "tail", "lid", "eye")); self.head, self.neck = (next(iter(find(k)), None) for k in ("head", "neck")); self.trunk = next(l.name for l in figure.limbs if not l.on)
         body = self.limb(self.trunk).joints; long = np.ptp(body, 0); ahead = np.array([0, -1., 0]); self.middle = body.mean(0)
         if self.head and np.hypot(*long[:2]) > long[2]: line = (body[-1]-body[0])*[1, 1, 0]; line /= np.linalg.norm(line); ahead = line*(np.sign((self.limb(self.head).joints[-1]-self.middle) @ line) or 1); ahead = np.round(ahead) if np.abs(ahead).max() > .97 else ahead
-        self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths = {}; self.led = 0.      # how far a move has the arms now
+        self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths = {}
         self.walkers = legs = [Leg(self.limb(n), ahead, self.side) for n in self.legs] if len(self.legs) > 1 else []; self.able = self.can()
         if not legs: return
         L = self.long = max(l.long for l in legs); two = len(legs) == 2; k = np.sqrt(L/.88); self.gait, self.fast = (WALK.at(1.18), RUN.at(3.1)) if two else (AMBLE, TROT); self.pace, self.dash, self.round, self.quick_round = np.array((1.18, 3.1, 1.09, .70) if two else (.72, 2.0, 1.25, .62))*k
@@ -163,16 +163,17 @@ class Mover:
     def built(self):
         """What weight.py has to know of this body: how long its limbs are, where its feet stand, and who it is."""
         if hasattr(self, "_built"): return self._built
-        body = self.limb(self.trunk).joints; size = {}; two = len(self.walkers) == 2; self.middle_of = np.zeros(3); self.leg_low = 0.
+        body = self.limb(self.trunk).joints; size = {}; two = len(self.walkers) == 2; middle = np.zeros(3); low_leg = 0.
         if two:
-            legs = self.walkers; first = [float(np.linalg.norm(l.bones[0])) for l in legs]; hips = np.array([l.joints[0] for l in legs]); homes = np.array([self.homes[l.name][0] for l in legs]); self.middle_of[:2] = homes.mean(0); size = dict(hips=np.linalg.norm(hips[0]-hips[1]), wide=np.linalg.norm(homes[0]-homes[1])/2, out=np.mean([abs(self.stance.get("feet", {}).get(l.name, (0, 0, 0))[2]) for l in legs]))
-            whole = np.mean([l.reach[0] if not l.stiff else first[0] for l in legs]); size |= dict(thigh=np.mean(first)*(.5 if legs[0].stiff else 1), ankle=np.mean([l.rest[2] for l in legs])); size["shin"] = whole-size["thigh"]; self.leg_low = size["ankle"]; foot = legs[0]; size |= dict(zip(("ball", "heel", "toe"), (max(float(abs((q-foot.rest) @ self.ahead)), .02*foot.long) for q in (foot.ball, foot.heel, foot.tip)))); low = hips.mean(0)[2]
+            legs = self.walkers; first = [float(np.linalg.norm(l.bones[0])) for l in legs]; hips = np.array([l.joints[0] for l in legs]); homes = np.array([self.homes[l.name][0] for l in legs]); middle[:2] = homes.mean(0); size = dict(hips=np.linalg.norm(hips[0]-hips[1]), wide=np.linalg.norm(homes[0]-homes[1])/2, out=np.mean([abs(self.stance.get("feet", {}).get(l.name, (0, 0, 0))[2]) for l in legs]))
+            whole = np.mean([l.reach[0] if not l.stiff else first[0] for l in legs]); size |= dict(thigh=np.mean(first)*(.5 if legs[0].stiff else 1), ankle=np.mean([l.rest[2] for l in legs])); size["shin"] = whole-size["thigh"]; low_leg = size["ankle"]; foot = legs[0]; size |= dict(zip(("ball", "heel", "toe"), (max(float(abs((q-foot.rest) @ self.ahead)), .02*foot.long) for q in (foot.ball, foot.heel, foot.tip)))); low = hips.mean(0)[2]
         else: whole = self.long if self.walkers else self.f.height*.5; size = dict(thigh=.5*whole, shin=.5*whole, ankle=.001); low = body[0][2]
         self.leg = float(size["thigh"]+size["shin"]); height = self.f.height if two else whole/.491; top = self.limb(self.neck).joints[0][2] if self.neck else body[-1][2]
         if two: size |= doing.back(low, max(top, low+.12*height))
         if two and self.neck: size["neck"] = max(self.limb(self.neck).joints[-1][2]-top, .01*height)
         if two and self.arms:
             arm = self.limb(self.arms[0]).joints; seg = np.linalg.norm(np.diff(arm, axis=0), axis=1); size |= dict(arm=seg[0], forearm=seg[1]) if len(seg) > 1 else dict(arm=seg[0]/2, forearm=seg[0]/2); size |= dict(collar=max(np.mean([abs((self.limb(a).joints[0]-body[-1]) @ self.right) for a in self.arms]), .02*height), drop=top-arm[0][2])
+        self.middle_of, self.leg_low = middle, low_leg
         about = zlib.crc32(np.round([len(self.f.limbs), self.f.height, *(l.joints[-1].sum() for l in self.f.limbs)], 3).tobytes()); self._built = doing.measures(height, **size), about, np.column_stack((self.right, -self.ahead, UP)); return self._built
 
     def lasts(self, word):
@@ -300,10 +301,6 @@ class Mover:
     # ---- all of it together -------------------------------------------------------------------------
     def place(self, q): return np.asarray(q, float)*.01
 
-    def has(self, item, t):
-        """How far a move is on at time t. It comes on and goes off softly."""
-        a, b = item.get("from", -1e9), item.get("to", 1e9); fade = min(.35, (b-a)/3); return float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
-
     def shown(self, name, q, turn, go):
         """Where a person holds a hand to show it so: the upper arm hangs, a little forward and out, and the forearm carries the
         hand almost straight. A palm that faces somebody has its fingers up, one that faces up or down has them ahead."""
@@ -312,15 +309,15 @@ class Mover:
         pole = np.array(q["elbow"], float) if "elbow" in q else out*.35+self.ahead*.3-UP; fore = unit(way+(out*.12+self.ahead*.1)*max(way[2], 0.)); elbow = R[b] @ j[0]+T[b]+go+unit(pole)*size[0]
         return {"elbow": pole, **q, "fingers": way}, elbow+fore*size[1]+way*size[2]
 
-    def hands(self, turn, go, put):
+    def hands(self, turn, go, put, went, busy):
         """Bring each arm to where its hand was put: `at` is the root of the fingers in centimetres, as the figure stands
         on the floor. `fingers` and `palm` are ways the hand points and faces, `elbow` the way the elbow goes and `grip` closes it.
         A hand that is only told how to point or face finds its own place, as a person shows it: elbow low, the forearm behind the hand. A move that uses the arms has them while it lasts."""
         for name, q in put.items():
             if name not in self.arms: continue
-            i = self.f.named[name]; l = self.f.limbs[i]; j = l.joints; n = len(j)-1; at = self.place(q["at"])+self.went if "at" in q else None
-            was = None
-            if at is None and n > 2 and self.led < 1 and ("palm" in q or "fingers" in q): was = dict(turn); q, at = self.shown(name, q, turn, go)
+            i = self.f.named[name]; l = self.f.limbs[i]; j = l.joints; n = len(j)-1; at = self.place(q["at"])+went if "at" in q else None
+            was = None; led = busy[int(self.sided(name) < 0)]
+            if at is None and n > 2 and led < 1 and ("palm" in q or "fingers" in q): was = dict(turn); q, at = self.shown(name, q, turn, go)
             if at is not None and n > 1:
                 b = self.f.start[self.f.up[i]]+self.f.grown[i]; out = self.sided(name)*self.right; high = at-go-self.f.turns(turn)[0][b] @ j[0]; high = np.degrees(np.arccos(np.clip(-high[2]/max(np.linalg.norm(high), 1e-6), -1, 1)))
                 if self.kinds.get(l.on) == "shoulder": turn[l.on] = spin(self.ahead*self.sided(name)*22*float(ease(60, 175, high))) @ turn.get(l.on, I)      # an arm that goes high takes its shoulder along
@@ -335,9 +332,9 @@ class Mover:
                     flat_ = palm if palm is not None else hinge; T2 = facing(h, flat_, d, np.array(q["palm"], float)) if "palm" in q and abs(np.array(q["palm"], float) @ d) < .98*np.linalg.norm(q["palm"]) else spin(between(T1 @ h, d)) @ T1
                     along = fore/C; a, b_ = (v-along*(v @ along) for v in (T1 @ flat_, spin(between(d, along)) @ T2 @ flat_)); roll = np.degrees(np.arctan2(np.cross(a, b_) @ along, a @ b_)); T1 = spin(along*roll*.6) @ T1; turn[name+".2"] = T1.T @ T2      # the forearm does most of the rolling
                 turn[name+".1"] = T0.T @ T1
-                if was is not None and self.led > 0:                     # on its way from what it shows into the move, or back
+                if was is not None and led > 0:                          # on its way from what it shows into the move, or back
                     for k in (l.on, name, name+".1", name+".2"):
-                        if k in turn: old = was.get(k, I); turn[k] = old @ part(old.T @ turn[k], 1-self.led)
+                        if k in turn: old = was.get(k, I); turn[k] = old @ part(old.T @ turn[k], 1-led)
             if "grip" in q:
                 spread = q["grip"].get("spread", 0.) if isinstance(q["grip"], dict) else 0.
                 for k in self.fingers.get(name, ()):
@@ -349,6 +346,10 @@ class Mover:
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
+        return self.moved(do, t, heading, life, put)[:3]
+
+    def moved(self, do, t, heading, life, put):
+        """The pose, with the ground covered and how busy each hand is."""
         walks, faces, asked, slides, skated, told, turn, high, rolls, core, on = [], [], [], [], [], [], {}, 0., None, None, 1.
         for item in listed(do):
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
@@ -366,12 +367,18 @@ class Mover:
             else: asked.append((name, a, b, own, item.get("by")))
         skated.sort(key=lambda q: max(0, q[0]))                          # one goes over into the next, however they are listed
         for *_, item in skated: rolls = rolling(rolls, item)
-        key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading, slides)); face = float(path.face(t)); go = glide = 0.; skates = None
-        if self.walkers: path.lay(t); go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
+        key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key); go = glide = 0.; skates = None
+        end = max([t, 0., *(b+2 for _, b, _ in (*walks, *slides) if b < 1e8)]) if told and self.walkers else t
+        if path is None or self.walkers and end+path.ahead > path.until:
+            path = Path(self, walks, faces, heading, slides)
+            if self.walkers: path.lay(end)
+            self.paths[key] = path      # nobody reads a path while it is being laid
+        face = float(path.face(t))
+        if self.walkers: go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
         if told:
             busy = self.busy(path, [*walks, *slides]) if self.walkers else []; on = self.stepping(busy, t); core = self.core(told, path, busy, t)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
-        self.led = max((self.has(item, t) for item in told if item["move"] not in ("idle", "look", "nod")), default=0.); eased = {}
+        led = core["soon"] if core else (0., 0.); eased = {}
         for arm, fingers in self.stance.get("photo_hands", {}).items():
             own = (put or {}).get(arm, {})
             if arm in turn and "grip" not in own:
@@ -390,7 +397,7 @@ class Mover:
             q, move, up = self.step(name, t if a < -1e8 else np.clip(t, a, b)-a, w, a > -1e8 and b < 1e8, by); shift, high = shift+move, max(high, up)
             for k in [k for k in turn if k.split(".")[0] in (*self.eyes, *self.lids) and k in q]: turn[k] = part(turn[k], 1-w)      # a lid that is given something to do leaves what it was doing
             for k, m in q.items(): add(turn, k, m)
-        put = put or {}; mine = put.get(self.trunk, {}); self.went = np.zeros(3); known = {self.trunk, *self.arms, *self.legs}
+        put = put or {}; mine = put.get(self.trunk, {}); went = np.zeros(3); known = {self.trunk, *self.arms, *self.legs}
         knows = lambda n: ("move", "turn") if n == self.trunk else ("at", "fingers", "palm", "elbow", "grip") if n in self.arms else ("at", "toes", "sole", "knee", "bend"); odd = [f"{n} {k}" for n, q in put.items() if n in known for k in q if k not in knows(n)]
         if odd: n = odd[0].split()[0]; raise ValueError(f"{odd[0].split()[1]!r} means nothing for {n}. It takes {', '.join(knows(n))}")
         lost = next((f"{k} of {n}" for n, q in put.items() for k in ("fingers", "palm", "elbow", "toes", "sole", "knee") if k in q and not np.any(q[k])), None)
@@ -399,10 +406,10 @@ class Mover:
         hips = hips @ rotate(*mine.get("turn", (0, 0, 0))).astype(float); turn[self.trunk] = hips @ turn.get(self.trunk, I); size = self.long if self.walkers else self.f.height*.5; body = (self.right*shift[0]+self.ahead*shift[1]+UP*(shift[2]+high))*size
         if core: self.takes(turn, core, on); body, high = self.rides(turn, core, body, high*size, on), high+max(0., min(core["at"][s+"_foot"][2] for s in ("left", "right"))-self.leg_low)/size
         if "move" in mine: body += self.place(mine["move"])
-        if not self.walkers: self.holds(turn, core, body, 0., eased) if core else None; return turn, body, face
+        if not self.walkers: self.holds(turn, core, body, 0., eased) if core else None; return turn, body, face, went, led
         self.stand(turn, path, t, body, high*size, go, put, skates, shift[2]*size, core, on); world, true = path.read(t, path.world, path.true); xy, h = core["home"] if core else (np.zeros(2), 0.); h = h*(1-on); near = next((q for x, q in reversed(core["gone"]) if x <= t), np.zeros(2)) if core else xy
         if core: self.holds(turn, core, body, on, eased)
-        turned, mid = true+np.radians(h), self.middle_of[:2] if core else xy; self.went[:2] = flat(world+near*on, -turned)+(1-on)*flat(xy, -np.radians(h))+flat(mid, -np.radians(h))-mid; body[:2] += self.went[:2]; return turn, body, face+h
+        turned, mid = true+np.radians(h), self.middle_of[:2] if core else xy; went[:2] = flat(world+near*on, -turned)+(1-on)*flat(xy, -np.radians(h))+flat(mid, -np.radians(h))-mid; body[:2] += went[:2]; return turn, body, face+h, went, led
 
     def busy(self, path, walks):
         """When the feet follow the path: from the start of each walk until both are home again."""

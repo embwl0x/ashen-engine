@@ -430,14 +430,14 @@ def waking(long, t):
 
 def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=True, face=None):
     """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot. `life` may be a function of time."""
-    late = None; now = life(t) if callable(life) else life
-    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading); late = late[1]
-    else: R, T = s.standing(t, do, pose, now, heading)
+    went = np.zeros(3); late = None; now = life(t) if callable(life) else life
+    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading, went=went); late = late[1]
+    else: R, T = s.standing(t, do, pose, now, heading, went=went)
     if face: R, T = s.faced(R, T, performed(face, t, s.limbs))
     if getattr(s, "ulnas", ()):
         for i in s.ulnas: photo_hands.forearm(s, i, R, T)
     if getattr(s, "risen", None): T, _ = s.shoulders(R, T)      # as when it is drawn
-    went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
+    went *= stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
         if late is not None: q = q+late[loose, :, 3]; Q = apart(np.concatenate((Q+late[loose, :, :3], q[:, :, None]), 2))[1]
