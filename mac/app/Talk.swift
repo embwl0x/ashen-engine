@@ -236,7 +236,7 @@ struct Director: View {
 
     private var all: some View {
         ScrollViewReader { roll in
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(spacing: 8) {
                     ForEach(talk.lines) { one in
                         Text(one.says).font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
