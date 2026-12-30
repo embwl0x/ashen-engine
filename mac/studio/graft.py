@@ -144,11 +144,13 @@ def fitted(q, wrist, down, palm, side, arm_skin, edge):
     fade = smooth(start+4.5, start, high(p))*(1-free)
     size = np.clip(theirs/np.maximum(mine, .1), .7, 1.4)
     size += ((theirs-(.12 if edge is not None else 0))/np.maximum(r, .1)-size)*smooth(start+1.2, start+.1, high(p))
-    p[:, :2] += (a*(size-1)[:, None]+c1-c0)*fade[:, None]
+    # The joint in an arm from pictures need not lie in its middle. The whole hand sits on the middle, with its heel
+    # and its fingers: a move that runs out along the palm leaves a slanting wrist without a heel, and a long hand.
+    p[:, :2] += a*((size-1)*fade)[:, None]+c1-c0
     f = triangles[keep[triangles].all(1)]
     ids, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3)
     if np.linalg.det(F) < 0: f = f[:, ::-1]
-    return SimpleNamespace(p=p[ids] @ F.T+wrist, f=f, ids=ids, F=F, scale=scale, palm=palm, start=start)
+    return SimpleNamespace(p=p[ids] @ F.T+wrist, f=f, ids=ids, F=F, scale=scale, palm=palm, start=start, wrist=F[:, :2] @ (c1-c0)+wrist)
 
 
 def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
@@ -182,8 +184,8 @@ def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
             rows.append((turns[u, 1] @ axis, a, (made.shape_go[m]*(scale*fade[a, None])) @ F.T, made.light[m]*fade[a]))
         folds.append(rows)
     g.w, g.folds, g.colour = w, folds, colour
-    g.joints, g.keys, g.fan = made.joints*scale @ F.T+wrist, keys, fan
-    g.hinge = wrist+HINGE*scale*down      # an arm in pictures ends at its watch or its sleeve, a hand turns further on
+    g.joints, g.keys, g.fan = made.joints*scale @ F.T+g.wrist, keys, fan
+    g.hinge = g.wrist+HINGE*scale*down      # an arm in pictures ends at its watch or its sleeve, a hand turns further on
     recentred(g, g.hinge, down)
 
 
@@ -446,7 +448,7 @@ def onto(s, o, p, surface, face):
         p[rest] = g.p[0]*k
         faces = cuff.hem(o, p, surface, k, g, skin, across, down, d, source, rest, hem, wrist)
         if b:
-            arm = np.r_[skin[d < 0], rest]
+            arm = np.r_[skin[d < 0], rest, to[(g.p-wrist) @ down < worn.LOWEST+1]]
             faces = np.vstack((faces, worn.wear(b, o, p, k, wrist, down, arm)))
         keep[slots] = False; added.append(faces.astype(o["f"].dtype))
         shade = o["seen"]["face"]

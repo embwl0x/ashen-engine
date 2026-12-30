@@ -7,6 +7,8 @@ from scipy.spatial import cKDTree
 
 from . import cuff
 
+LOWEST = .7                                         # a watch reaches down to here, just before the skin begins to bend. Any higher bares a long wrist
+
 
 def stitching(line, side, tree, turns, seen, pictures):
     """A fine pale thread can lie just outside the dark step and between mesh points."""
@@ -133,7 +135,7 @@ def lift(f, skin, p, c, t, across, axis, down, seen=None, pictures=()):
     faces = which.reshape(-1, 3)
     i, j = np.vstack(pairs).T; share = np.vstack(weights)
     shell = np.vstack((p[copy], p[i]+share*(p[j]-p[i])))
-    shell -= max(0., end.max()+.4)*down
+    shell -= max(0., end.max()-LOWEST)*down
     # Interpolate clean sections at the same angle, leaving the outline of the palm out of the wrist.
     at = np.flatnonzero((t > lo-.35) & (t < hi+.35))
     above, below = ((d > .35) & (d < .95) for d in (lo-t, t-hi))
