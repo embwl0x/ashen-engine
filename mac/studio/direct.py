@@ -397,7 +397,11 @@ class Stage:
         frames = self._frames()
         if bodies:
             # Cloth reads the actor's placement, never the camera or the props it carries.
-            moves = [(frames.parent(key),one) for key,one in frames.objects.items() if one.mesh.__dict__.get("person")]
+            actors = self.raw if self.before is not None else frames.objects
+            moves = [(frames.parent(key),one) for key,one in actors.items() if one.mesh.__dict__.get("person")]
+            if self.before is not None:
+                self.raw.spaces = {one.face_key:(f.R[0],f.T[0]) for f,one in moves
+                                   if f is not joins.WORLD and getattr(one,"face_key",None) in self.before}
             for frame,one in moves: frame.first(one)
             return
         view = vars(self.view).copy()
@@ -848,7 +852,8 @@ class Stage:
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
                 self.deed_seats[actor] = seat
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
-            one.actor = pos if "rig" in settings else Root(pos,self.t,settings,seed,pos,heading,props),settings.get("height",1.75)
+            if self.before is not None: props = self.raw
+            one.actor = pos if "rig" in settings else Root(self.t,self.script,seat,settings,seed,pos,heading,props),settings.get("height",1.75)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True
@@ -1669,7 +1674,8 @@ class Script:
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
         if before:
-            stage.raw,stage.before = self.sites["casting"][time] = {},{}
+            from .act import Cast
+            stage.raw,stage.before = self.sites["casting"][time] = Cast(),{}
         with redirect_stdout(sys.stderr): self.play(stage, time,bodies=True)
         if before: return stage.raw,stage.before
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))

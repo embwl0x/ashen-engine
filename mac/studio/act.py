@@ -828,25 +828,27 @@ def contacts(beats,props,animal=False):
 
 
 class Root:
-    """Where the feet of somebody who does something have got to at one moment, worked out when it is asked for. Two who go
-    to each other each head for where the other stood at first."""
-    def __init__(self,start,*call): self.start,self.call,self.at,self.asked = start,call,None,False
+    """Read one walk on the same clock as the cast, without posing the body or following its gaze."""
+    def __init__(self,t,*call): self.t,self.call,self.at = t,call,None
 
-    def __call__(self):
+    def __call__(self,company=None):
         if self.at is None:
-            if self.asked: return self.start
-            self.asked = True
-            try:
-                t,settings,seed,pos,heading,props = self.call
-                self.at = act(t,settings,seed,"#ffffff",pos,heading,Props(props,lambda k:copy(props[k])))[-2][1]
-            finally: self.asked = False
+            t = self.t
+            shot,who,settings,seed,pos,heading,props = self.call
+            hands = Hands()
+            hands.shot,hands.time = shot,t
+            if company and shot: hands.samples = company.samples
+            if t not in hands.samples: hands.samples[t] = props,{who:(settings,seed,pos,heading)}
+            hands.run({who:sequence(t,settings,seed,None,pos,heading,props,hands=hands,root=True,
+                                     source=(shot,who) if shot else None)})
+            self.at = hands.made[who]
         return self.at
 
 
-def focus_on(obj,level=.91):
+def focus_on(obj,level=.91,hands=None):
     if not hasattr(obj,"actor"): return obj.position
     feet,height = obj.actor
-    if callable(feet): feet = feet()
+    if callable(feet): feet = feet(hands)
     return obj.position+obj.transform@np.add(feet,[0,0,level*height])
 
 
@@ -1077,7 +1079,13 @@ def moves_prop(row):
     return row.get("transport") or "release" in row or any(q.keys() & GRIP for q in row.get("beats",[row]))
 
 
-class Props(dict):
+class Cast(dict):
+    """The deed frame of each actor, in scene coordinates."""
+    def space(self,who):
+        if hasattr(self,"spaces") and who in self.spaces: return self.spaces[who]
+
+
+class Props(Cast):
     """The unhandled objects of one instant. Read tracks only as they are needed."""
     def __init__(self,names,raw):
         self.names,self.raw = names,raw
@@ -1122,7 +1130,7 @@ class Hands:
                 q["delay"] = variation(d["actor"][1],base,q["heading"])
             q["actor"] = (*d["actor"][:3],opts)
         items = Props(items,lambda k,raw=items:self.read(raw,k,when,owner))
-        if k:=q.pop("person",None): q["aim"] = focus_on(items[k])
+        if k:=q.pop("person",None): q["aim"] = focus_on(items[k],hands=self)
         for field in ("support","seat"):
             if isinstance(k:=q[field],str):
                 p,m,s = grip_site(k,{},items[k])
@@ -1142,9 +1150,14 @@ class Hands:
 
     def read(self,items,name,when,own=None,*,who=None):
         # Holds are solved in the acting body's frame. Pass a prop between actors in scene coordinates.
-        spaces = getattr(items,"spaces",{})
         if own: who = own[0]
         obj = items[name]
+        if not self.shot and when!=self.time and hasattr(obj,"actor"):
+            # A standalone stage has fixed props, but its actors still walk.
+            feet,height = obj.actor
+            if isinstance(feet,Root):
+                obj = copy(obj)
+                obj.actor = Root(when,*feet.call),height
         for hold in reversed(self.holds.get(name,())):
             if hold.start>when or hold.owner==own: continue
             hand,d = hold.hand,hold.pose
@@ -1157,11 +1170,11 @@ class Hands:
             obj = copy(obj)
             put(obj,when,*change)
             source = self.sample(at)[0] if at!=when and hasattr(items,"spaces") else items
-            if frame:=getattr(source,"spaces",{}).get(hold.owner[0]):
+            if isinstance(source,Cast) and (frame:=source.space(hold.owner[0])):
                 R,T = frame
                 obj.position,obj.transform = R@obj.position+T,R@obj.transform
             break
-        if frame:=spaces.get(who):
+        if isinstance(items,Cast) and (frame:=items.space(who)):
             R,T = frame
             obj = copy(obj)
             obj.position,obj.transform = np.linalg.solve(R,obj.position-T),np.linalg.solve(R,obj.transform)
@@ -1285,7 +1298,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     return hands.made[None]
 
 
-def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,props_only=None,hands,since=-1,until=None):
+def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,props_only=None,hands,since=-1,until=None,root=False):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
     notice = {}
@@ -1318,10 +1331,10 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     relative = True
     steps,book,who = 0,{},None
     if source: shot,who = source
-    if source and until is None:
+    if source and until is None and not root:
         books = shot.sites.setdefault("deeds",{})
         entry = who,since
-        stamp = json.dumps((key,settings,pos,heading,seed,getattr(props,"spaces",{})),default=str),hands.cast
+        stamp = json.dumps((key,settings,pos,heading,seed,props.space(who) if isinstance(props,Cast) else None),default=str),hands.cast
         if entry not in books or books[entry][0]!=stamp: books[entry] = stamp,book
         else: book = books[entry][1]
     if "rows" not in book: book["rows"] = deeds(settings,props,h,notice,UNTIMED),notice
@@ -1381,8 +1394,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         if other:=row.get("recipient"):
             if other not in props or not hasattr(props[other],"actor"):
                 raise ValueError(f"Name a person to receive {name}. I couldn't find {other}.")
-            if "meet" not in row:
-                there = focus_on(hands.read(hands.sample(start)[0],other,start,who=who),.64)
+            if "meet" not in row and not root:
+                there = focus_on(hands.read(hands.sample(start)[0],other,start,who=who),.64,hands)
                 row = dict(row,meet=(place+[0,0,.64*h]+there)/2)
         person = None
         if name in props and hasattr(props[name],"actor"):
@@ -1428,7 +1441,9 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         if "approach" in row or row.get("sitting") and name and np.linalg.norm((P+M@spec["seat"]-place)[:2])>.31*h:
             distance,finish = h,0
             if person or name and ("approach" not in row or row.get("thing")):
-                goal = focus_on(hands.read(hands.sample(start)[0],person,start,who=who),0) if person else P+M@spec["seat"]
+                # At departure neither walker has taken a step. Only ask about earlier starts.
+                if root and person and start==t: return place
+                goal = focus_on(hands.read(hands.sample(start)[0],person,start,who=who),0,hands) if person else P+M@spec["seat"]
                 delta = goal-place
                 if sitting: delta -= .19*h*norm(M[:,1])
                 angle = np.degrees(np.arctan2(delta[0],-delta[1]))
@@ -1524,7 +1539,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             pins = led.support([wanted(q,settings,h) for q in beats] if beats else row,route,seat)
             # Beats fall in the seconds of the shot. Two who hold each other sway to the same side of the room.
             row = row|dict(beat=row.get("beat",start)-start,side="left" if "meet" in row and facing[0,0]<0 else row.get("side","right"))
-        d = dict(actor=actor,plan=plan,row=row,name=name,person=person,
+        d = dict(actor=actor,plan=plan,row=row,name=name,person=None if root else person,
                  held=held.name if held else None,place=place,heading=heading,support=support,seat=seat,
                  beats=beats,span=span,start=start,end=end,delay=delay,gravity=gravity,burden=burden,kg=kg,pins=pins,
                  carrying=carrying,approach=approach,flight=(land,air) if "flight" in row else None)
@@ -1544,13 +1559,13 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 p,m,s = hand.site
                 q["beats"] = climb([p+m@v for v in s["rungs"]],q["place"],rotate(z=q["heading"]),h)
                 q["span"] = q["beats"][-1]["at"]
-            target = focus_on(items[following]) if gaze and when>end-.48 and following in items else None
+            target = focus_on(items[following],hands=hands) if gaze and not root and when>end-.48 and following in items else None
             return hand,target,q
 
         def join(when,hand,made):
             previous = before
-            if start>since and before and when-start<.35 and "seam" not in facts and row.get("thing"):
-                target = focus_on(hands.read(hands.sample(start)[0],row["thing"],start,owner))
+            if not root and start>since and before and when-start<.35 and "seam" not in facts and row.get("thing"):
+                target = focus_on(hands.read(hands.sample(start)[0],row["thing"],start,owner),hands=hands)
                 previous = before[0],target,before[2]
             return carried(when,hand,d,made,previous,facts,at)
 
@@ -1610,13 +1625,13 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 point = place+facing@foot
                 planted.append((when,point))
                 if landings is not None: landings.append((when,leg,gain,point))
-        if path:
+        if path and not root:
             walked = min(t-start,step)
             for time,leg,gain,foot in treads(plan,walked):
                 if time>walked: break
                 landing = path.pose(time,plan["hips"])
                 plant(time,leg,gain,(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
-        if pins is not None and pins!=1:
+        if not root and pins is not None and pins!=1:
             def clock(dt): return span*phase_at(dt/(end-start),delay)
             for time,leg,gain,foot in led.landings(b,row,end-start,seed,pins,clock):
                 if time>t-start: break
@@ -1643,6 +1658,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             heading += path.heading
         start = end
 
+    if root: return stance(t,grip,None,root=True,**hands.pose(owner,d,relative,t)[1])
     if landings is not None: return book
     if props_only is not None: return
     yield float("inf")
@@ -1702,7 +1718,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
 
 
 def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,beats,span,start,end,delay,
-           gravity,burden,kg,carrying,approach,flight,pins,wrists=False,chair=None,launch=False,aim=None):
+           gravity,burden,kg,carrying,approach,flight,pins,wrists=False,chair=None,launch=False,aim=None,root=False):
     key,seed,home,settings = actor
     b = once(player,key)
     h = plan["height"]
@@ -1730,6 +1746,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
         way,turned = phrase[1]["home"]
         place,heading = place+facing@[*way,0],heading+turned
         facing = rotate(z=heading)
+    if root and not any("lift" in q for q in beats or [row]): return place
     carry = place+facing@carrying
     if launch: return carry-M@spec["hold"],M,facing@row.get("velocity",[0,0,0])
     if "transport" in row:
@@ -1764,6 +1781,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
         beat_time = release+(span-release)*f*f*(2-f)
     samples = goals(beats,beat_time)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
+    if root: return place+[0,0,val("lift")]
     def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
     look = place+facing@[0,-2,.91*h-.41*size*(seat is not None)]
     if "meet" in row: look = np.asarray(row["meet"])+facing@[0,-.35,.29]
