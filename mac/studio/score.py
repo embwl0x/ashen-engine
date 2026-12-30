@@ -205,6 +205,7 @@ def compose(s, seed, seconds, cuts):
             weights.append(w*(1.45 if i==0 else 1))
         return rng.choices(range(len(steps)),weights)[0]
 
+    pitched = any(part["role"]!="beat" for part in roles)
     last = {}
     melody_until = {}
     root = section = until = began = before = turned = 0
@@ -226,21 +227,23 @@ def compose(s, seed, seconds, cuts):
             root = 0 if peak else walk(root)
         if at>hit and at+bar*.65>=seconds:
             root = 0
-        elif at-turned>8 and len(steps)>2:                      # a chord that stays much longer is a drone
+        elif pitched and not peak and root==before and at-turned>8 and len(steps)>2:      # a chord that stays much longer is a drone
             root = next((r for r in (walk(root) for _ in range(9)) if r!=before),(before+3)%len(steps))
         if root!=before:
             before,turned = root,at
         length = stop-at
         # Harmonic rhythm can also change within a bar, particularly at cuts.
         half = at+length/2
-        split = length>1.5 and (any(abs(t-half)<.18*beat for t in cuts) or rng.random()<motion*.38)
+        split = length>1.5 and (length>9 or any(abs(t-half)<.18*beat for t in cuts) or rng.random()<motion*.38)
         changes = [(at,half if split else stop,root)]
         if split:
             root = walk(root)
+            if root!=before:
+                before,turned = root,half
             changes.append((half,stop,root))
         for j,(part,voice) in enumerate(zip(roles,voices)):
             role = part["role"]
-            if not peak and ((j==rest and at-began<9) or      # in a slow piece a few bars without a voice are a hole
+            if not peak and ((j==rest and stop-began<9) or     # in a slow piece a few bars without a voice are a hole
                               (at>hit and at>seconds-.32*bar and j>0)):
                 continue
             entrance = min(hit*.79,bar*3)*j/len(roles)

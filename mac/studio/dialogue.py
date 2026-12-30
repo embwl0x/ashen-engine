@@ -99,12 +99,12 @@ def spoken(line, field):
     return y
 
 
-def duck(blocks, dialogue, depth):
-    """Anticipate the start of each phrase and use the deeper dip at overlaps."""
-    pos = 0
+def duck(blocks, dialogue, depth, clips=None):
+    """Anticipate the start of each phrase and use the deeper dip at overlaps. `clips` says fifty times a second how much there is to hear of recordings."""
+    pos,places = 0,None if clips is None else np.arange(len(clips))
     for block in blocks:
         end = pos+len(block)
-        gain = np.ones(len(block))
+        gain = np.ones(len(block)) if clips is None else 1-depth*np.interp(np.arange(pos,end)*50/RATE,places,clips)
         for line in dialogue:
             a = round(line["at"]*RATE)
             b = a+round(line["duration"]*RATE)
