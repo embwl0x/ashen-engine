@@ -393,7 +393,7 @@ class Rig:
         # Give a large turn keys of its own so linear interpolation follows that curve.
         if self.hinges and len(times) > 1:
             q = L[:, self.hinges]; cosine = ((q[:-1]*q[1:]).sum((2, 3))-1)/2
-            steps = np.maximum(1, np.ceil(np.arccos(np.clip(cosine.min(1), -1, 1))/np.radians(10)).astype(int))
+            steps = np.maximum(1, np.ceil(np.arccos(np.clip(cosine.min(1), -1, 1))/np.radians(10)).astype(int)); steps = np.minimum(steps, np.maximum(1, np.diff(times)/(2*np.spacing(times[1:]))).astype(int))      # no two keys fall on one second
             if steps.max() > 1:
                 at = np.r_[0, steps.cumsum()]; more = np.setdiff1d(np.arange(at[-1]+1), at, assume_unique=True)
                 i = np.searchsorted(at, more)-1; u = (more-at[i])/steps[i]

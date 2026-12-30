@@ -151,12 +151,12 @@ def key(here, reading):
 def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     """The figure of a folder, made once and kept."""
     file = here/"worn.npz"
-    if hands and file.is_file():                       # fit the saved body, even without the pictures it came from
+    if hands and file.is_file() and not all((here/"around"/n).is_file() for n in reading["around"]):      # fit the saved body without the pictures it came from
         with np.load(file) as z: return kept(here, z, reading, hands=True)
     reading = counted(here, reading); code = key(here, reading)
     if file.is_file():
         with np.load(file) as z:
-            if str(z["key"]) == code: return kept(here, z, reading, hands=perform and "hands" in z)
+            if str(z["key"]) == code: return kept(here, z, reading, hands=hands or perform and "hands" in z)
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell, perform=perform, hands=hands)
@@ -179,7 +179,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     face = (out["piece"] == 0) & (out["seen"]["own"][:out["skin"], 0, 1] > 0)
     fit = any(around.graft.plans(figure, out, figure.rest.positions, out["colour"][:out["skin"]][face]))
     with whole(file) as new: np.savez(new, key=code, **({"hands": True} if fit else {}), height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
-    if perform and fit:
+    if (perform or hands) and fit:
         del figure, made, out, field, coats
         with np.load(file) as z: return kept(here, z, reading, hands=True)
     figure.wears = out["wears"]; figure.pictures = seen; figure.chin = chin if chin == chin else None
