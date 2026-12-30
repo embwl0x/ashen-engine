@@ -2,8 +2,14 @@
 
 weight.py works out how a body moves that does something, and here a figure takes that pose with the limbs it has. steps.py puts
 the feet of one that walks where they belong. Moves add up, so a figure can walk and wave."""
+import os
 from functools import partial
+from itertools import count
 import json
+import sys
+from threading import Lock
+from types import SimpleNamespace
+from weakref import WeakSet
 import zlib
 
 import numpy as np
@@ -11,6 +17,7 @@ import numpy as np
 from . import doing, photo_hands
 from .crew import each
 from .doing import twist
+from .machine import share
 from .schema import MOVE, MOVES, validate
 from .sculpt import rotate
 from .steps import AMBLE, RUN, SKATE, TROT, UP, WALK, Leg, Path, between, ease, flat, spin
@@ -22,7 +29,13 @@ FEET = {"sit", "rise", "hop", "dance", *doing.DANCES}
 GENTLE = .4                 # how much of what a person's trunk does one does that has other legs than two. Sensible.
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 SPEED, ARMS = (MOVE["anyOf"][1]["properties"][k] for k in ("speed", "arms"))
+CLOSE = 1/23              # seconds between poses that are samples of one motion. Poses at 24 or 23.976 a second are, also where their times were rounded.
 SWING = 1.                # how far into a round of skating a leg is furthest ahead, in radians
+
+
+def steady():
+    """Whether somebody asked for poses given close together to be passed through evenly. Only ASHEN_STEADY_BLEND=1 does."""
+    return os.environ.get("ASHEN_STEADY_BLEND") == "1"
 
 
 def part(R, w):
@@ -96,6 +109,15 @@ AHEAD = 32                  # moments missing at once from which the crew is ask
 def moved(figure, do, heading, life, t):
     """What the moves of a figure give at t, as `Mover.at` tells it. One item for the crew."""
     return figure.mover.at(do, t, heading, life)
+
+
+_movers, _asked, _one = WeakSet(), count(), Lock()
+
+
+def heavy(made):
+    """Bytes of one moment. Its arrays are so small that each takes more than its numbers do."""
+    held = [*made[0].values(), made[1]]; held += [v.base for v in held if getattr(v, "base", None) is not None]
+    return sum(map(sys.getsizeof, (made[0], *made[0], *held)))
 
 
 class Mover:
@@ -334,24 +356,40 @@ class Mover:
 
     def again(self, do, t, heading=None, life=0.):
         """What `at` gives where no joint is put in a place, kept for the moments looked back on. A pose that only turns
-        joints, as a head that follows something, does not change how the figure got there. Whoever gets it changes nothing in it."""
-        key = json.dumps(do), heading, life; known = self.recalled[key] = self.recalled.pop(key, {})
-        while len(self.recalled) > 8: del self.recalled[next(iter(self.recalled))]
-        if t not in known:
-            known[t] = self.at(do, t, heading, life)
-            while len(known) > 720: del known[next(iter(known))]
-        return known[t]
+        joints, as a head that follows something, does not change how the figure got there. Whoever gets it changes nothing in it.
+        All bodies share one room, and the walk that nobody asked for the longest makes way first."""
+        key = json.dumps(do), heading, life
+        with _one:
+            if key in self.recalled:
+                walk = self.recalled[key] = self.recalled.pop(key); walk.asked = next(_asked)
+                if t in walk.known: return walk.known[t]
+        made = self.at(do, t, heading, life)
+        self.keep(key, t, made)
+        return made
+
+    def keep(self, key, t, made):
+        """Put one moment in the room of all walks, and make way where it gets too full."""
+        with _one:
+            _movers.add(self); walk = self.recalled[key] = self.recalled.pop(key, None) or SimpleNamespace(size=0, known={}); walk.asked = next(_asked)
+            if t not in walk.known: walk.known[t] = made; walk.size += heavy(made)
+            while len(walk.known) > 240: walk.size -= heavy(walk.known.pop(next(iter(walk.known))))
+            full = sum(w.size for m in _movers for w in m.recalled.values())
+            while full > share(128 << 20):
+                m = min((m for m in _movers if m.recalled), key=lambda m: next(iter(m.recalled.values())).asked); k = next(iter(m.recalled))
+                if m.recalled[k] is walk: break
+                full -= m.recalled.pop(k).size
 
     def foresee(self, do, times, heading=None, life=0.):
         """Have what `again` will be asked for at these times worked out by the crew, where much of it is missing: the
-        first frame of a shot, a cut, a jump in time. What is kept already stays as it is."""
+        first frame of a shot, a cut, a jump in time. They are kept as `again` keeps them, in the same room."""
         if not (heading is None or isinstance(heading, (int, float))): return      # a way a scene tells stays in its process
-        known = self.recalled.get((json.dumps(do), heading, life), {}); missing = [t for t in times if t not in known]
+        key = json.dumps(do), heading, life
+        with _one:
+            walk = self.recalled.get(key); missing = [t for t in times if not walk or t not in walk.known]
         if len(missing) < AHEAD: return
         self.again(do, missing[0], heading, life)                   # what is laid out as far as asked is laid out here too
-        known = self.recalled[json.dumps(do), heading, life]
         alone = self.f.bare(); alone.__dict__.pop("drape", None)     # the moves do not ask what hangs
-        known.update(zip(missing[1:], each(partial(moved, alone, do, heading, life), missing[1:])))
+        for t, made in zip(missing[1:], each(partial(moved, alone, do, heading, life), missing[1:])): self.keep(key, t, made)
 
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
@@ -425,11 +463,14 @@ class Mover:
         else: feet = .5*(q["at"]["left_foot"]+q["at"]["right_foot"]); own = (q["at"]["pelvis"]-feet)*[GENTLE, GENTLE, 1]; own[2] = min(own[2]-self.leg, 0.)*GENTLE+max(0., feet[2]-self.leg_low)
         return body*walking+(own+UP*high)*(1-walking)
 
-    def blend(self, one, two, u):
+    def blend(self, one, two, u, gap=None):
         """Between two poses. The eyes and head go first, then the trunk, and an arm unrolls from its shoulder to its fingers. Feet
         that go somewhere else step there, one after the other, and the legs follow."""
         s = self.f; late = {"eye": 0, "head": 0, "neck": .03, "body": .06, "shoulder": .08, "arm": .10, "finger": .24}; ends = [(q, g, f, *s.turns(q)) for q, g, f in (one, two)]; turn = {}
-        def share(kind, more=0.): d = min(.26, late.get(kind, .1)+more); return float(ease(d, d+.74, u))
+        # Poses no more than a frame of film apart are samples of one motion: with ASHEN_STEADY_BLEND=1 go straight from one to
+        # the next. Easing between them would stop every bone at every pose, a hundred times a second.
+        calm = steady(); even = calm and gap is not None and gap < CLOSE
+        def share(kind, more=0.): d = min(.26, late.get(kind, .1)+more); return float(u) if even else float(ease(d, d+.74, u))
         for k in {**one[0], **two[0]}:
             name, _, n = k.partition("."); A, B = one[0].get(k, I), two[0].get(k, I); A, B = (m if np.ndim(m) == 2 else rotate(*m).astype(float) for m in (A, B)); w = share(self.kinds.get(name, "body"), .07*int(n) if n.isdigit() and name in self.arms else 0); turn[k] = A @ part(A.T @ B, w)
         w = share("body"); body = np.asarray(one[1])+(np.asarray(two[1])-one[1])*w; face = one[2]+(two[2]-one[2])*w
@@ -438,9 +479,19 @@ class Mover:
         for n, leg in enumerate(self.walkers):
             i = s.named[leg.name]; b = s.start[s.up[i]]+s.grown[i]; c = s.start[i]; m = max(1, len(leg.joints)-1); there = []
             for _, g, f, r, q in ends: r = (Z := spin(UP*(f-face))) @ r; q = (q+g) @ Z.T; g = 0; P = [r[c+min(k, m-1)] @ leg.joints[k]+q[c+min(k, m-1)]+g for k in range(leg.ankle+1)]; d = P[-1]-P[0]; d = d/np.linalg.norm(d); out = P[1]-P[0]; knee = r[c] @ self.ahead*.15*self.long+(out-d*(out @ d)); there.append((P[0], P[-1], knee, r[c:c+m]))
-            far = np.linalg.norm(there[1][1]-there[0][1]); turned = np.degrees(np.arccos(np.clip((np.trace(there[0][3][-1].T @ there[1][3][-1])-1)/2, -1, 1))); v = float(ease(.04+.30*(n % 2), .66+.30*(n % 2), u)); step = min(.16*self.long, .30*far+.0012*self.long*turned)*np.sin(np.pi*v) if far > .02*self.long or turned > 8 else 0.
+            far = np.linalg.norm(there[1][1]-there[0][1]); turned = np.degrees(np.arccos(np.clip((np.trace(there[0][3][-1].T @ there[1][3][-1])-1)/2, -1, 1))); v = float(u) if even else float(ease(.04+.30*(n % 2), .66+.30*(n % 2), u)); step = min(.16*self.long, .30*far+.0012*self.long*turned)*np.sin(np.pi*v) if not even and (far > .02*self.long or turned > 8) else 0.
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], there[0][1]+(there[1][1]-there[0][1])*v+UP*step, v, there))
-        room = [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]; k = .004*self.long; slack = .5*(1-np.cos(2*np.pi*u)); body = body.copy(); low = body[2]-k*np.logaddexp(0, min(500., (body[2]-min(room))/k)); body[2] += (low-body[2])*min(1, 6*slack)
+        room = [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]; k = .004*self.long; slack = .5*(1-np.cos(2*np.pi*u)); body = body.copy(); low = body[2]-k*np.logaddexp(0, min(500., (body[2]-min(room))/k))
+        if calm:
+            # Each of the two poses already stands as low as its own legs need. Come down only for what lies between them, so
+            # that nothing comes and goes at every pose: poses a few milliseconds apart would shake the body otherwise.
+            over = lambda hip, ankle, leg: hip[2]-ankle[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip-ankle)[:2]**2), (.3*leg.reach[0])**2))
+            give = lambda x: -k*np.logaddexp(0, min(500., x/k))
+            ends_over = [max(over(there[e][0], there[e][1], leg) for leg, *_, there in feet) for e in (0, 1)]
+            x = body[2]-min(room); part_ = lambda q: q[0]+(q[1]-q[0])*w
+            # Never higher above what the legs reach than the poses themselves are.
+            body[2] += min(give(x)-part_([give(q) for q in ends_over]), max(0., part_(ends_over))-x, 0.)
+        else: body[2] += (low-body[2])*min(1, 6*slack)
         for leg, before, hip, q, v, there in feet:
             ways = [facing(-UP, self.ahead, a-h, knee) for h, a, knee, _ in there]; way = ways[0] @ part(ways[0].T @ ways[1], v); way = spin(between(way @ -UP, q-hip-body)) @ way; rows = leg.bend(hip+body, q, way); held = [leg.bend(h, a, w) for (h, a, *_), w in zip(there, ways)]
             for k, r in enumerate(rows): own = [held[e][k].T @ there[e][3][k] for e in (0, 1)]; rows[k] = r @ own[0] @ part(own[0].T @ own[1], v)

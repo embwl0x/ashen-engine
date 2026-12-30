@@ -10,7 +10,6 @@ from hashlib import sha256
 import json
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -42,6 +41,7 @@ class Limb:
         s = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(points, axis=0), axis=1), 1e-6))] if len(points) > 1 else np.zeros(1)
         if len(points) > 1:
             u = np.concatenate([np.linspace(a, b, SPAN, endpoint=False) for a, b in zip(s[:-1], s[1:])]+[s[-1:]])
+            from scipy.interpolate import PchipInterpolator
             self.line, self.wide = PchipInterpolator(s, points)(u), PchipInterpolator(s, radii)(u)
         else:
             self.line, self.wide = np.repeat(points, 2, 0)+[[0, 0, 0], [0, 0, 1e-5]], np.repeat(radii, 2)
@@ -176,7 +176,7 @@ class Skeleton:
         """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone.
         `again` says that the same moment will be asked for with another pose, as `trailing` does."""
         if isinstance(pose, (list, tuple)):
-            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u) if b else ends[0]
+            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u, b["at"]-a["at"]-a.get("hold", 0)) if b else ends[0]
         else: made = self.turned(t, do, pose, life, heading, again)
         total, go, face = made; R, T = self.turns(total); F = rotate(0, 0, face).astype(float); return F @ R, (T+go) @ F.T
 

@@ -21,6 +21,7 @@ from copy import copy
 from functools import cache, lru_cache, partial
 from hashlib import sha256
 import importlib.util
+import math
 from math import gcd
 from pathlib import Path
 import re
@@ -34,8 +35,10 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, LIMIT, finishes, flatten, visible_ranges
+from studio.lifelooks import looks
+from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ranges
 from studio.matter import mirrors
+from studio.threads import together
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -79,8 +82,7 @@ PALETTE_ROWS, PALETTE_AT = 340, 3
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
 EYE_UNITS = dict(eyeMap=30, eyeFill=31)          # what stands before a face, for its eyes to mirror
 EYE_VIEW, EYE_SIDE = 130, 384                       # degrees across it, and dots
-
-
+FOUR = ((-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125))   # where four subframes look within a dot
 def sections(source, kind=()):
     """Split core.glsl into named sections. Returns {name: text}."""
     if isinstance(source, bytes):
@@ -441,9 +443,30 @@ def _short_bounds(points, starts, low, high):
     return low, high
 
 
+PIECE = 1 << 18  # vertices that one thread measures at a time
+
+
 def _bounds(vertices, starts):
     """Exact per-part bounds from the packed positions used by the GPU."""
     points = vertices[:, :3]
+    if len(points) <= 2*PIECE:
+        return _measured(points, starts)
+    # Cut long parts into pieces, give each thread some of them and put the parts together again. Taking the lesser of
+    # two lessers gives what one pass over both gives, so the number of threads changes nothing.
+    cuts = np.union1d(starts, np.arange(0, len(points), PIECE))
+    groups = np.unique(np.r_[0, np.searchsorted(cuts, np.arange(PIECE, len(points), PIECE)), len(cuts)])
+    edges = np.r_[cuts, len(points)]
+
+    def some(k):
+        a, b = groups[k], groups[k+1]
+        return _measured(points[edges[a]:edges[b]], cuts[a:b]-edges[a])
+
+    low, high = (np.concatenate(side) for side in zip(*together(some, range(len(groups)-1))))
+    whole = cuts.searchsorted(starts)
+    return np.minimum.reduceat(low, whole), np.maximum.reduceat(high, whole)
+
+
+def _measured(points, starts):
     # Keep the six strided reductions on the same small block of vertex rows.
     block = 9216  # 256 boxes, about 576 KiB at the standard vertex stride
     if len(points) <= block:
@@ -648,8 +671,19 @@ def _framebuffer_samples(ctx, target):
     return max(1, count.value)
 
 
+def _baked(surface):
+    """Whether a material made the surface. Only column 5 is read, which nothing repaints."""
+    return bool(np.any(surface[:,5] < -32))
+
+
+def _streaked(surface):
+    """Whether hair has streaks of its own."""
+    return bool((surface[:,5] < -11.42).any())
+
+
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
+    optional_looks = True            # see studio.lifelooks
 
     _spans = deque(maxlen=4096)
 
@@ -697,6 +731,24 @@ class Renderer:
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
         self._offsets = (np.column_stack((order(.754877666), order(.569840291))) + .5) / subframes - .5
+        if subframes == 4:
+            self._offsets = np.array(FOUR)
+        # The optional looks change lifelike pictures only.
+        asked = looks() if lifelike else {}
+        self._asked, self._taken = asked, {}
+        if "ASHEN_SOFT_FILTER" in asked and subframes > 1:      # one look at the middle of a dot has nothing to filter
+            wide = asked["ASHEN_SOFT_FILTER"]
+            if subframes == 4:
+                # Four looks are too few to draw a bell: the same turned square, as wide as a bell cut at 2.5 sigma.
+                self._offsets *= .9 * wide / math.sqrt((self._offsets ** 2).mean())
+            else:
+                # The same even points, thrown into a bell (Box-Muller, cut at 2.5 sigma). Thin strands then give less grain.
+                u = self._offsets + .5
+                far = wide * np.sqrt(-2 * np.log(1 - u[:, 0] * (1 - math.exp(-3.125))))
+                turn = 2 * math.pi * u[:, 1]
+                self._offsets = np.column_stack((far * np.cos(turn), far * np.sin(turn)))
+                self._offsets -= self._offsets.mean(0)     # no shift of the picture as a whole
+            self._taken["ASHEN_SOFT_FILTER"] = wide
         # Spread consecutive poses along the viewing ray. Gray code before
         # bit reversal keeps even and odd poses from occupying separate halves.
         # Rank the keys to cover non-power-of-two exposures too (128 poses max).
@@ -725,6 +777,8 @@ class Renderer:
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         if lifelike:
             defines["ASHEN_LIFELIKE"] = True
+            if "ASHEN_PEACH_FUZZ" in asked:                          # defines are whole numbers: thousandths
+                defines["ASHEN_PEACH_FUZZ"] = round(asked["ASHEN_PEACH_FUZZ"] * 1000)
         programs = dict(PROGRAMS)
         if self._screen:
             programs.update(SCREEN)
@@ -868,6 +922,8 @@ class Renderer:
                                                     "GL_MAX_TEXTURE_SIZE", "GL_MAX_SAMPLES")})
         if lifelike:
             self._device.update(lifelike=True)
+        if self._taken:
+            self._device.update(looks=dict(self._taken))
         if self._linear:
             self._device.update(lighting=lighting, lighting_method="screen space" if self._screen else "raster",
                                 diffuse_rays=self._rays, exposure=exposure, scene_format="RGBA16Float",
@@ -1376,11 +1432,11 @@ class Renderer:
         items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         made = [bool(getattr(o.material,"matter",0)) or (hasattr(o.mesh,"surface") and not hasattr(o.mesh,"damp")
-                and not hasattr(o,"drawn") and np.any(o.mesh.surface[:,5]<-32)) for o in moving]
+                and not hasattr(o,"drawn") and once_for(o.mesh.surface, _baked)) for o in moving]
         matter = any(made)
         plants = any(hasattr(item,"drawn") for item in moving)
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
-        combed = any(alive(o.mesh) == 3 and (o.mesh.surface[:,5] < -11.42).any() for o in moving)     # hair with streaks of its own
+        combed = any(alive(o.mesh) == 3 and once_for(o.mesh.surface, _streaked) for o in moving)     # hair with streaks of its own
         local, data = self._local or streets or plants or matter or combed, self._data or streets or matter or plants or nat
         # A picture that is half clear draws lots by the number of the triangle, counted in rows.
         share = self._share and not any(getattr(getattr(o.mesh, "paint", None), "veil", 0) for o in moving)
@@ -1535,6 +1591,13 @@ class Renderer:
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
 
+    def _tell_looks(self, life):
+        """Report the down of a face once skin that takes it is drawn: that of a sculpture. Generated people of a crowd
+        and everything else are drawn as ever."""
+        if "ASHEN_PEACH_FUZZ" in self._asked and any(str(name).split()[0] == "1" for name in life):
+            self._taken["ASHEN_PEACH_FUZZ"] = self._asked["ASHEN_PEACH_FUZZ"]
+            self._device.update(looks=dict(self._taken))
+
     def _sample(self, scene, camera, shadows, i, frame_time, geometry, shown):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
@@ -1548,10 +1611,7 @@ class Renderer:
         jitter = np.zeros(2)
         if total > 1:
             # The same centred patterns and thin-lens model as the Metal renderer.
-            if total == 4:
-                offset = ((-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125))[i]
-            else:
-                offset = self._offsets[i]
+            offset = self._offsets[i]
             jitter = 2 * np.asarray(offset) / self._size
             # Named subjects and Python focus points can move during the
             # shutter. An explicit diameter (including zero) overrides them.
@@ -1572,6 +1632,8 @@ class Renderer:
             vp[:2] -= np.outer(jitter, vp[3])
         if geometry is None:
             geometry = self._geometry(scene, shadows, camera, vp, shown=shown)
+        if self._asked:
+            self._tell_looks(geometry.life)
         reflection = shown is not None
         shown = shown if reflection else 0.0
         plane = shown if scene.reflection_z is None else float(scene.reflection_z)       # the water that wets a shore

@@ -459,6 +459,12 @@ def moving_mouth(s):
     return (s[:,3]<0)&(s[:,4]<0)&((abs(s[:,5]+9.43)<.065)|(abs(s[:,5]+2.43)<.065))
 
 
+def lips(s):
+    """Which points are of lips, as moving_mouth says, or None where there are none."""
+    inside = moving_mouth(s)
+    return inside if inside.any() else None
+
+
 def held_open(s,p,inside=None,unit=.001):
     """Measure one pose before its points are reordered or flattened into corners."""
     if inside is None: inside = moving_mouth(s)
