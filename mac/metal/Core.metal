@@ -84,7 +84,7 @@ struct CoreWorn {
 };
 struct CoreBind;
 struct CoreBone;
-struct CoreCloth { packed_float4 tone; float up, light; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, how far up the arm beside it is, and how much lighter a face gets there by what it does
+struct CoreCloth { packed_float4 tone; float up, light; packed_float2 hue; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, how far up the arm beside it is, how much lighter a face gets there by what it does, and how much further red and blue go than green
 struct CoreWear {            // one mesh in one pose
     const device CoreWorn *set;
     const device CoreSeen *seen;
@@ -613,7 +613,7 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
         float4 tone = 0.f;
         if (tags[i]) place = coreJoined(place,p,tags[i],join,grids,bones,tone);
         const uint beside = distance(p,join.joint[0].xyz) < distance(p,join.joint[1].xyz) ? 1 : 2;
-        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f,does.y ? tones[i].light : 0.f};
+        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f,does.y ? tones[i].light : 0.f,does.y ? float2(tones[i].hue) : float2(0.f)};
     }
     bent[i] = place;
     turned[i] = n;
@@ -708,7 +708,7 @@ kernel void coreAct(const device CoreChange *rows [[buffer(0)]], constant float 
                     uint i [[thread_position_in_grid]]) {
     const CoreChange c = rows[i];
     points[c.at] = float3(points[c.at])+amount*float3(c.move);
-    tones[c.at].light += amount*c.tilt[0];
+    tones[c.at].light += amount*c.tilt[0]; tones[c.at].hue = float2(tones[c.at].hue)+amount*float2(c.tilt[1],c.tilt[2]);
 }
 
 // Skin that stretches over a bend faces another way than its bones alone would turn it.
@@ -1562,7 +1562,8 @@ inline float2 coreTold(const device CoreObject &o, uint i) {
 // the side and is lit from the front. The eye is taken along with every turn of its bones since the pictures.
 WHOLE inline float3 coreSwing(bool stands, const device CoreObject &o, uint facet, float3 where, float3 eye, thread float &fold) {
     const device CoreWear &wear = *o.wear;
-    float light = 0.f; if (wear.tone) for (int c=0; c<3; ++c) light += where[c]*wear.tone[o.corners[3*facet+uint(c)]].light;
+    float light = 0.f; float3 hue = 0.f; // blood makes a fold in a face go warm, and pressed lips pale
+    if (wear.tone) for (int c=0; c<3; ++c) { const device CoreCloth &q = wear.tone[o.corners[3*facet+uint(c)]]; light += where[c]*q.light; hue.xz += where[c]*float2(q.hue); }
     if (wear.bind) for (int c=0; c<3; ++c) { // cloth is dark down in a fold and light along its crest, wherever its folds go
         const CoreBind b = wear.bind[o.corners[3*facet+uint(c)]];
         for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) {
@@ -1571,9 +1572,9 @@ WHOLE inline float3 coreSwing(bool stands, const device CoreObject &o, uint face
             else light += change;
         }
     }
-    if (stands && !wear.set->count.y) return exp(light); // in the light of a scene that of its pictures does not go round with the eye
-    if (!wear.kind.w) return exp(light);
-    const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each); // in blue light a shadow is a deeper blue: how far each color goes along
+    if (stands && !wear.set->count.y) return exp(light+hue); // in the light of a scene that of its pictures does not go round with the eye
+    if (!wear.kind.w) return exp(light+hue);
+    const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each+hue); // in blue light a shadow is a deeper blue: how far each color goes along
     float4 much = 0.f; float3 from = 0.f;
     for (int c=0; c<3; ++c) {
         const uint corner = o.corners[3*facet+uint(c)];

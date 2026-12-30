@@ -1064,7 +1064,7 @@ struct CoreRenderer {
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         const NSUInteger bytes = count*boneBytes + bodies*sizeof(uint32_t);
         mesh->toneOffset = mesh->boneOffset + (bytes + 255) / 256 * 256;
-        mesh->memory = reserve(rest->join || changed ? mesh->toneOffset + rest->count*6*sizeof(float) : mesh->boneOffset + bytes);
+        mesh->memory = reserve(rest->join || changed ? mesh->toneOffset + rest->count*8*sizeof(float) : mesh->boneOffset + bytes);
         char *rows = static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset;
         std::memcpy(rows, bones, count*boneBytes);
         if (bodies) std::memcpy(rows + count*boneBytes, body, bodies*sizeof(uint32_t));
@@ -1354,7 +1354,7 @@ struct CoreRenderer {
             check(b, "Could not encode shapes");
             for (Mesh *m : live) if (m->fresh && !m->changes.empty()) {
                 [b copyFromBuffer:m->rest->memory.data sourceOffset:0 toBuffer:m->memory.data destinationOffset:0 size:2*m->count*rowBytes];
-                [b fillBuffer:m->memory.data range:NSMakeRange(m->toneOffset, m->count*6*sizeof(float)) value:0];
+                [b fillBuffer:m->memory.data range:NSMakeRange(m->toneOffset, m->count*8*sizeof(float)) value:0];
             }
             [b endEncoding];
         }

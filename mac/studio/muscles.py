@@ -398,7 +398,7 @@ def finished(d, limbs, m, tell):
     return out, to, m.shown, m.lips
 
 
-ACT = np.dtype([("at", "<u4"), ("go", "<i2", 3), ("light", "<i2")])
+ACT = np.dtype([("at", "<u4"), ("go", "<i2", 3), ("light", "<i2"), ("hue", "<i2", 2)])      # hue: how much further red and blue go than green
 
 
 def toothed(b, t):
@@ -475,6 +475,7 @@ class Face:
         """`scale` is how many metres a centimetre of the figure is."""
         self.table = np.zeros(len(acts)+len(folds), CHANGE); face = self.table[:len(acts)]
         face["at"] = acts["at"]; face["p"] = acts["go"]*np.float32(scale/FINE); face["n"][:, 0] = acts["light"]*np.float32(1/FINE)
+        if "hue" in acts.dtype.names: face["n"][:, 1:] = acts["hue"]*np.float32(1/FINE)      # older ones know light alone
         if len(folds): self.table[len(acts):] = folds
         self.table.setflags(write=False)
         self.smile = float(does.get("smile", 0)); self.rows, a = {}, 0

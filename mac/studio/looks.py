@@ -322,7 +322,7 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     does = json.loads(str(d["does"])); limbs = json.loads(str(d["limbs"])); P = d["p"].astype("f4"); n0 = int(d["skin"]); rows, a = {}, 0
     for name, many in does["rows"]:
         q = d["acts"][a:a+many]; a += many
-        if name.endswith((HIGH, LOW, "_lid")): rows[name] = np.zeros((len(P), 4), "f4"); rows[name][q["at"]] = np.c_[q["go"], q["light"]]/FINE
+        if name.endswith((HIGH, LOW, "_lid")): rows[name] = np.zeros((len(P), 6), "f4"); rows[name][q["at"]] = np.c_[q["go"], q["light"], q["hue"]]/FINE
         else: rows[name] = q
     on = np.flatnonzero(np.any([(np.abs(v) > 0).any(1) for v in rows.values() if v.dtype != ACT], 0)); on = on[on < len(P)]; drawn_on = np.isin(on, np.concatenate([np.zeros(0, int), *lips.lids])); skin = on[(d["seen"]["own"][on].reshape(len(on), -1, 4)[:, 0, 0] != -127) | drawn_on]; drawn_on = np.isin(skin, on[drawn_on]); by_eye = np.zeros(len(skin), bool)
     for q in limbs:
@@ -334,16 +334,17 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     for i, q in enumerate(lips.lids): apart[q] = 1000*(i+1)
     under = np.zeros(len(P), "f4"); under[lips.at] = 1-lips.up      # lips that touch at rest each have their own light
     apart = P[skin]+apart[skin, None]-under[skin, None]*[0, 0, 1]; far, near = cKDTree(apart).query(apart, 32, workers=hands()); much = np.exp(-(far/.1)**2).astype("f4")+1e-3; much /= much.sum(1, keepdims=True); blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
+    def tint(q, s): q = np.log(q[..., :3].astype("f4")/255+.03); return gaussian_filter(q[..., ::2]-q[..., 1:2], (s, s, 0))      # how much further red and blue go than green: a fold in a face is warm, not grey
     lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
     def keep():
         out, names = [], []
         for name, v in rows.items():
-            if v.dtype != ACT: i = np.flatnonzero((np.abs(v[:, :3]).max(1) > .004) | (np.abs(v[:, 3]) > .01)); q = np.zeros(len(i), ACT); q["at"], q["go"], q["light"] = i, np.round(v[i, :3]*FINE), np.round(v[i, 3]*FINE); v = q
+            if v.dtype != ACT: i = np.flatnonzero((np.abs(v[:, :3]).max(1) > .004) | (np.abs(v[:, 3:]).max(1) > .01)); q = np.zeros(len(i), ACT); q["at"], q["go"], q["light"], q["hue"] = i, np.round(v[i, :3]*FINE), np.round(v[i, 3]*FINE), np.round(v[i, 4:]*FINE); v = q
             out.append(v); names.append((name, len(v)))
         d["acts"] = np.concatenate(out); does["rows"] = names; d["does"] = json.dumps(does)
         with whole(here/"worn.npz") as file: np.savez(file, **d)
     for r in range(rounds+1):
-        figure = load(here, known(here.name)); laid = Over(here, here.name, figure); front = does["front"]; view = laid.views[front]; size = float(np.exp(view.v[3])); tall, wide = laid.size[laid.names.index(front)][::-1]; share = smooth(*does["parts"], view(P[skin])[:, 1]); drawn = laid.drawn([front]*len(words), feel=words); off = {}; add = {k: np.zeros(len(skin), "f4") for k in rows}
+        figure = load(here, known(here.name)); laid = Over(here, here.name, figure); front = does["front"]; view = laid.views[front]; size = float(np.exp(view.v[3])); tall, wide = laid.size[laid.names.index(front)][::-1]; share = smooth(*does["parts"], view(P[skin])[:, 1]); drawn = laid.drawn([front]*len(words), feel=words); off = {}; add = {k: np.zeros((len(skin), 3), "f4") for k in rows}
         def seen(p):
             """Where the skin shows in the picture, and how far each place of it lies behind what is in front there."""
             u = view(p); deep = (p-view.mid) @ view.turn[1]; i = np.clip(u.astype(int), 0, [wide-1, tall-1]); front_ = np.full((tall, wide), np.inf, "f4"); np.minimum.at(front_, (i[:, 1], i[:, 0]), deep); return u[skin], deep[skin]+maximum_filter(-front_, 5)[i[skin, 1], i[skin, 0]]
@@ -351,32 +352,34 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             u, back_ = seen(P); still = laid.drawn([front])[front][0]; own = (see(blur(lips.rest*255, .02*size)[..., None], u)-see(blur(still, .02*size)[..., None], u))[:, 0]; clear = smooth(.3, .1, back_)*(1-see(lips.hidden[..., None], u)[:, 0])*~(drawn_on | any_lid); firm = np.flatnonzero(clear > .95); own -= np.median(own[firm]); own[firm] = own[firm][cKDTree(P[skin[firm]]).query(P[skin[firm]], 40, workers=hands())[1]].mean(1); moved = np.max([np.linalg.norm(v[skin, :3], axis=1) for v in rows.values() if v.dtype != ACT], 0) > .04; toward = np.zeros(len(P), "f4"); toward[lips.at] = smooth(.35, .7, (lips.ray*lips.n).sum(1)); toward[skin[drawn_on]] = 1; live = smooth(1.2, .3, cKDTree(P[skin[moved]]).query(P[skin], workers=hands())[0])*toward[skin][cKDTree(P[skin]).query(P[skin], 60, workers=hands())[1]].mean(1); live[drawn_on] = 1      # skin that turns away from the picture keeps its own light
             def beside(p, q, reach):
                 far, i = cKDTree(p[skin[firm]]).query(q, 40, workers=hands()); g = 1/(far+.05); return (own[firm][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
+            hue_ = see(tint(lips.rest*255, .03*size), u)-see(tint(still, .03*size), u); hue_ = (hue_-np.median(hue_[firm], 0))[firm][cKDTree(P[skin[firm]]).query(P[skin], 40, workers=hands())[1]].mean(1)
             own_ = clear*own+(1-clear)*beside(P, P[skin], 1.)                   # what lies hidden goes by what lies beside it
         def one(w):
-            shut_ = {n: float(np.clip(v, 0, 1)) for n, v in lids[w].items()}; p = posed(P, d["bind"], limbs, rows, [(w+HIGH, 1), (w+LOW, 1)]+[(n, v) for n, v in shut_.items() if v], lids[w]); u, back_ = seen(p); own = own_.copy(); m = drawn_on | any_lid; own[m] = beside(p, p[skin[m]], .6)
+            shut_ = {n: float(np.clip(v, 0, 1)) for n, v in lids[w].items()}; p = posed(P, d["bind"], limbs, rows, [(w+HIGH, 1), (w+LOW, 1)]+[(n, v) for n, v in shut_.items() if v], lids[w]); u, back_ = seen(p); own, plain = own_.copy(), np.ones(len(skin)); m = drawn_on | any_lid; own[m] = beside(p, p[skin[m]], .6)
             for q in limbs:                                                  # round a shut eye the picture alone counts, so that lid and skin meet unseen
-                if lids[w].get(q["name"]) == 1: own *= smooth(1.1, 2.1, np.linalg.norm(p[skin]-np.array(q["joints"][0]), axis=1)/q["radii"][0])
-            open_ = np.where(drawn_on, smooth(.12, .06, back_), smooth(.6, .3, back_))*(1-see(lips.hidden[..., None], u)[:, 0])
+                if lids[w].get(q["name"]) == 1: plain = plain*smooth(1.1, 2.1, np.linalg.norm(p[skin]-np.array(q["joints"][0]), axis=1)/q["radii"][0])
+            own *= plain; open_ = np.where(drawn_on, smooth(.12, .06, back_), smooth(.6, .3, back_))*(1-see(lips.hidden[..., None], u)[:, 0])
             there = blur(pictures[w]*255, .02*size); mine = blur(drawn[w][0], .02*size); raw = see(there[..., None], u)[:, 0]-see(mine[..., None], u)[:, 0]; step = raw-own; f = np.flatnonzero((open_ > .9) & ~m)
             soft = any_lid & ~drawn_on
             def round_(e, q, reach): far, i = cKDTree(p[skin[f]]).query(p[skin[q]], 40, workers=hands()); g = 1/(far+.05); return (e[f][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
             step = np.clip(step, -.8, .8); step[drawn_on] = np.clip(raw[drawn_on]-round_(raw, drawn_on, .6), -.8, .8)      # a shut lid ends in the tone of the skin round it
             far_, i_ = cKDTree(p[skin[soft]]).query(p[skin[soft]], 80, workers=hands()) if soft.any() else (None, None)
             if soft.any(): g_ = np.exp(-(far_/.18)**2); step[soft] = (step[soft][i_]*g_).sum(1)/g_.sum(1)
-            hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); return w, step*live, open_, shut_
+            hue = np.clip(see(tint(pictures[w]*255, .03*size), u)-see(tint(drawn[w][0], .03*size), u)-hue_*plain[:, None], -.5, .5)*open_[:, None]
+            hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); return w, np.c_[step, hue]*live[:, None], open_, shut_
         for w, step, open_, shut_ in together(one, words):
-            g = open_+1e-3; full = (g[near]*much).sum(1); step = ((step*g)[near]*much).sum(1)/full*smooth(.05, .5, full); step -= np.median(step[open_ > .9]); off[w] = round(float(np.abs(step[open_ > .9]).mean()), 3); left = np.ones(len(skin), "f4")
+            g = open_+1e-3; full = (g[near]*much).sum(1); step = np.stack([((c*g)[near]*much).sum(1) for c in step.T], 1)*(smooth(.05, .5, full)/full)[:, None]; step -= np.median(step[open_ > .9], 0); off[w] = np.abs(step[open_ > .9]).mean(0).round(3).tolist(); left = np.ones((len(skin), 1), "f4")
             for n, m in lidded.items():
-                if owner[n] == w: add[n] += np.where(m, step, 0); left[m] = 0
-            add[w+HIGH] += step*left*share; add[w+LOW] += step*left*(1-share)
+                if owner[n] == w: add[n] += step*m[:, None]; left[m] = 0
+            add[w+HIGH] += step*left*share[:, None]; add[w+LOW] += step*left*(1-share[:, None])
         if r == 0:
             for k, v in rows.items():
-                if v.dtype != ACT: v[skin, 3] *= live
+                if v.dtype != ACT: v[skin, 3:] *= live[:, None]
         tell("settled", r, off)
         if r == rounds: break
         for k, v in add.items():      # a lid drawn from a picture has its colour already
-            if rows[k].dtype != ACT: rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v, -2.2, np.where(drawn_on, .3, np.where(any_lid | by_eye, .2, 1.6 if not k.endswith(LOW) else .4+1.2*free(k))))
+            if rows[k].dtype != ACT: rows[k][skin, 4:] = np.clip(rows[k][skin, 4:]+.8*v[:, 1:], -.9, .9); rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v[:, 0], -2.2, np.where(drawn_on, .3, np.where(any_lid | by_eye, .2, 1.6 if not k.endswith(LOW) else .4+1.2*free(k))))
         for v in rows.values():                                                # the inside of a lip has the light of its edge
             if v.dtype != ACT:
-                for i, j in lips.behind: n = len(lips.rim)+2; q = np.where(j >= 0, v[lips.at[np.maximum(j, 0)], 3], 0); v[i, 3] = gaussian_filter1d(q.reshape(-1, n), .03*n, axis=1, mode="nearest").ravel() if len(q) % n == 0 else q
+                for i, j in lips.behind: n = len(lips.rim)+2; q = v[lips.at[np.maximum(j, 0)], 3:]*(j >= 0)[:, None]; v[i, 3:] = gaussian_filter1d(q.reshape(-1, n, 3), .03*n, axis=1, mode="nearest").reshape(-1, 3) if len(q) % n == 0 else q
         keep()
