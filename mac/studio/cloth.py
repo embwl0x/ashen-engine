@@ -33,7 +33,7 @@ class _Step(ct.Structure):
                [("wind", ct.c_float*3)] + \
                [(k, ct.c_float) for k in ("gust", "time", "seconds", "weight", "lift", "damping", "grip", "floor")] + \
                [("steps", ct.c_int), ("touch", PTR), ("seat_from", PTR), ("seat_to", PTR), ("rub", ct.c_float), ("hinges", ct.c_size_t),
-                ("hinge", PTR), ("angle", PTR), ("bend", PTR)]
+                ("hinge", PTR), ("angle", PTR), ("bend", PTR), ("hold", PTR)]
 
 
 class _Touch(ct.Structure):
@@ -109,6 +109,11 @@ def recording(counts):
         recordings.reset(token)
 
 
+# All that a step takes from the sheet itself. A sleeping sheet wakes when any of it no longer holds what it held.
+TAKEN = ("p", "freedom", "links", "rest", "give", "faces", "flat", "skin", "hinges", "angle", "bend", "hold",
+         "weight", "lift", "damping", "grip", "gust", "floor", "apart", "away", "slide", "rub")
+
+
 class Cloth:
     """A sheet or a bundle of strands.
 
@@ -131,11 +136,19 @@ class Cloth:
     hinges bend: each is the two ends of an edge and the point across it in the
     two triangles beside it, held at the angle of the start with compliance
     hinge_give in radians per newton metre. fabrics.fabric() makes them.
+
+    hold draws each particle towards its pin like a spring, in 1/s^2: it sags
+    9.81/hold metres under its own weight. 0 leaves it free.
+    step(sleep=) leaves the sheet as it is once nothing has moved faster than
+    that many metres a second for half a second and nothing around it moves. A
+    change of pins, bodies, skin, seat or wind wakes it, and so does a change of
+    anything it holds, such as freedom, rest or floor. Woken, it moves for half
+    a second at least.
     """
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
                  damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3, rub=0.,
-                 hinges=None, hinge_give=0):
+                 hinges=None, hinge_give=0, hold=0):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
         if self.p.ndim != 2 or self.p.shape[1] != 3: raise Problem("cloth.points", "Give particles as N rows of x, y, z")
@@ -153,6 +166,10 @@ class Cloth:
         if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all(): raise Problem("cloth.points", "Every particle needs a place")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor, self.rub = weight, lift, damping, grip, gust, floor, rub
         self.pins, self.bodies, self.body, self.seat = self.p.copy(), None, None, None
+        self.hold = np.ascontiguousarray(np.broadcast_to(np.float32(hold), len(self.p)))
+        if not (np.isfinite(self.hold).all() and (self.hold >= 0).all()):
+            raise Problem("cloth.hold", "hold is a number from 0 up for each particle")
+        self.steps, self.calm, self.asleep = 0, 0, None
         self.hinges = np.zeros((0, 4), "u4") if hinges is None else np.ascontiguousarray(hinges, "u4").reshape(-1, 4)
         if self.hinges.max(initial=0) >= len(self.p):
             raise Problem("cloth.hinges", f"Hinges count particles from 0 to {len(self.p)-1}")
@@ -176,9 +193,25 @@ class Cloth:
         """Drop what is kept between steps to find contacts faster. The next step builds it again."""
         _forget(self._kept)
 
-    def step(self, time, seconds, *, pins=None, bodies=None, skin=None, seat=None, wind=(0, 0, 0), steps=24):
+    def _still(self, seconds, pins, bodies, skin, seat, wind, sleep):
+        """Whether this step would change nothing worth seeing."""
+        if not sleep or self.calm < .5 or any(wind) or (seat is None) != (self.seat is None):
+            return False
+        if not self.steps and self.v.any() or not all(np.array_equal(getattr(self, name), was) for name, was in zip(TAKEN, self.asleep)):
+            return False
+        same = lambda a, b: a is b or a is not None and b is not None and a.shape == b.shape and np.abs(a-b).max(initial=0) <= 1e-5
+        if seat is not None and not same(np.asarray(seat, "f4").reshape(-1, 4), self.seat):
+            return False
+        return same(pins, self.pins) and same(bodies, self.bodies if self.bodies is not None else bodies) and (skin is None or same(np.asarray(skin, "f4").reshape(-1, 3), self.body))
+
+    def step(self, time, seconds, *, pins=None, bodies=None, skin=None, seat=None, wind=(0, 0, 0), steps=24, sleep=0):
         pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
         bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A capsule is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
+        if self._still(seconds, pins, bodies, skin, seat, wind, sleep):
+            self.v[:] = 0
+            self.steps = self.left = 0
+            return self.p
+        if not self.steps: self.calm = 0              # woken: what set it off may be too slow to show in one step
         before = bodies if self.bodies is None else self.bodies
         if len(before) < len(bodies): before = np.concatenate((before, bodies[len(before):]))      # one that joins has not moved
         at = lambda a: a.ctypes.data
@@ -199,10 +232,12 @@ class Cloth:
                   at(self.faces), at(before), at(bodies), (ct.c_float*3)(*wind), self.gust, time, seconds,
                   self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch),
                   *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))), self.rub,
-                  len(self.hinges), at(self.hinges), at(self.angle), at(self.bend))
+                  len(self.hinges), at(self.hinges), at(self.angle), at(self.bend), at(self.hold) if self.hold.any() else None)
         _native(touch is not None)(ct.byref(s))
         if touch is not None: self.body, self.left, self._kept[0] = body, touch.left, touch.kept
-        self.pins, self.bodies, self.seat = pins, bodies, seat
+        self.pins, self.bodies, self.seat, self.steps = pins, bodies, seat, steps
+        self.calm = self.calm+seconds if sleep and np.linalg.norm(self.v, axis=1).max(initial=0) < sleep else 0
+        if self.calm >= .5: self.asleep = [np.array(getattr(self, name)) for name in TAKEN]
         if not np.isfinite(self.p).all(): raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
 
