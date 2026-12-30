@@ -262,6 +262,18 @@ def kept(here, code):
     except (OSError, EOFError, ValueError, KeyError, BadZipFile): return None      # none yet, or cut off while it was written
 
 
+def following(here, d):
+    """The hair grown for this figure, gone along where its body has been changed since, or None where it was grown for another."""
+    code = whose(d)
+    if (m := kept(here, code)) is not None: return m
+    try:
+        with np.load(here/"mane.npz") as z: m = {k: z[k] for k in z.files}
+    except (OSError, ValueError, KeyError): return None
+    if str(m["key"]).split(" ")[1:-1] != code.split(" ")[1:-1]: return None      # other pictures, or other facets, so its places mean something else
+    if "roots" in m: on, i = np.unique(m["near"], return_inverse=True); m["p"] = m["p"]+(d["p"][on]-m["roots"])[i.ravel()].astype("f4")
+    return m
+
+
 def moved(here, old, new, was, now):
     """The hair of a figure whose body has other places now, `now` for `was`, or None where what it grows on is not the very same."""
     if (m := kept(here, old)) is None: return None
@@ -287,12 +299,12 @@ def grow(here, wish=None, tell=lambda *a: None):
     file = here/"mane.npz"
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in ("key", "p", "n", "f", "colour", "seen", "start", "piece", "skin", "rings", "chin")}; key = whose(d)
     if not wish: was = file.is_file(); file.unlink(missing_ok=True); return was
-    if kept(here, key): return False
+    if following(here, d): return False
     face = spots(here, d) if np.isfinite(d["chin"]) else None; made = grown(d, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), face) if face is not None else None
     if made is None: was = file.is_file(); file.unlink(missing_ok=True); return was
     seen = made.pop("seen"); lock = made.pop("lock", None); at = np.flatnonzero(lent(seen, made["f"]).ravel()); made["p"], made["n"] = made["p"].astype("f4"), np.round(made["n"]*127).astype("i1"); tell("hair", len(made["p"]), "points", len(made["f"]), "facets")
     if lock is not None: e = d["f"][(d["f"] >= made["loose"][0]).all(1) & (d["f"] <= made["loose"][-1]).all(1)]-made["loose"][0]; j = np.flatnonzero(lent(lock, e).ravel()); made["locks"], made["lock"] = j.astype("u4"), lock.ravel()[j]
-    with whole(file) as new: np.savez(new, key=key, many=len(seen), wears=at.astype("u4"), worn=seen.ravel()[at], **made)
+    with whole(file) as new: np.savez(new, key=key, roots=d["p"][np.unique(made["near"])], many=len(seen), wears=at.astype("u4"), worn=seen.ravel()[at], **made)
     return True
 
 
@@ -306,7 +318,7 @@ def lent(seen, f):
 def worn(here, d, spare=0):
     """What a figure wears with its hair on, or just as it is where none was grown for it. The hair comes last, so nothing before it changes its number."""
     if not (here/"mane.npz").is_file(): return d
-    d = {k: d[k] for k in d}; m = kept(here, whose(d))
+    d = {k: d[k] for k in d}; m = following(here, d)
     if m is None: return d
     if len(fold := m.get("fold", ())): d["seen"] = d["seen"].copy(); d["seen"]["own"][fold, 0, 3] = m["rim"]
     near, low = m["near"], d["seen"]; first = len(low); seen = np.zeros((first+len(near)+spare, low.shape[1]), low.dtype); seen[:first] = low; new = seen[first:first+len(near)]; new.reshape(-1)[m["wears"]] = m["worn"]; new["own"] = low["own"][near]; new["own"][:, 0, 3] = np.maximum(new["own"][:, 0, 3].astype(int)-20, -127); seen["see"][m["on"]] = m["see"] & 254 | low["see"][m["on"]] & 1; tone = d["colour"].copy()
