@@ -170,6 +170,7 @@ def person(value,i):
         if "age" in who: own["age"] = list(who["age"]) if isinstance(who["age"],tuple) else who["age"]
         if "like" in who:                        # a build has an age and a sex of its own. What was asked for goes before them
             asked = own|{k:q[k] for k in ("age","male") if k in q}
+            if isinstance(asked.get("age"),list): asked["age"] = asked["age"][0]+(asked["age"][1]-asked["age"][0])*(i*.618%1)
             q["body"] = {"like":who["like"],**({"sex":asked["male"]} if "male" in asked else {}),**({"age":asked["age"]} if "age" in asked else {}),**q.get("body",{})}
         value = {**own,**q}
     q = row(value,WHO)
