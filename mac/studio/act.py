@@ -97,7 +97,7 @@ def measured(verb,words,height):
         return dict(route=[dict(turn=angle)])
     m = re.fullmatch(AMOUNT+r"\s*(cm|m|metres?|meters?)?",words)
     if words and not m: return
-    distance = amount(m)*(.01 if m[2]=="cm" else 1) if m else height
+    distance = amount(m)*(.01 if m[2]=="cm" else 1) if m else height*(6 if verb=="run" else 1)          # a run of one step is none
     route = [dict(turn=TURNS[way])] if way in TURNS else []
     return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
 

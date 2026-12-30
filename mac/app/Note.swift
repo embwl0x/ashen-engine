@@ -166,6 +166,7 @@ struct Session: Codable, Equatable {
 struct Delivery: Equatable {
     let file: String, root: String, saved: String?, words: String, to: Session?
     var away: Bool { to?.here == false }
+    var directs: Bool { Reader.json(file)?["direct"] != nil }
 
     var line: String {
         if let saved { return saved }
@@ -177,12 +178,12 @@ struct Delivery: Equatable {
                           drawn: d["drawing"] != nil, old: d["changed"] != nil, thing: d["thing"] as? String)
     }
 
-    static func folder(_ root: String, _ to: Session?) -> String {
-        (to?.root ?? root)+"/takes/.live/"+(to.map { "for/"+$0.id } ?? "said")
+    static func folder(_ root: String, _ to: Session?, direct: Bool = false) -> String {
+        (to?.root ?? root)+"/takes/.live/"+(to.map { "for/"+$0.id } ?? (direct ? "direct" : "said"))
     }
 
     func hand(to other: Session?) -> Bool {
-        let folder = other == nil && Reader.json(file)?["direct"] != nil ? root+"/takes/.live/direct" : Delivery.folder(root, other)
+        let folder = Delivery.folder(root, other, direct: directs)
         try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let target = folder+"/"+(file as NSString).lastPathComponent
         let base = root+"/takes/.live/", stem = (file as NSString).deletingPathExtension

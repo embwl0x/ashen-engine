@@ -27,7 +27,7 @@ final class Looks: ObservableObject {
     @Published var talk: Talk?                        // somebody directs, and there may be no film yet
     @Published var wide = 640.0
     @Published var tall = 260.0                       // the room there is for what somebody says
-    var direct: () -> Void = {}, goLive: () -> Void = {}, tell: () -> Void = {}, roll: () -> Void = {}, fresh: () -> Void = {}, hear: () -> Void = {}
+    var direct: () -> Void = {}, goLive: () -> Void = {}, tell: () -> Void = {}, roll: () -> Void = {}, fresh: () -> Void = {}, hear: () -> Void = {}, typed: () -> Void = {}
     var lines = [String: String]()                    // older mailboxes carry only the note
     @Published var kept = Set(UserDefaults.standard.stringArray(forKey: "waiting") ?? []) {
         didSet { UserDefaults.standard.set(Array(kept), forKey: "waiting") }
@@ -118,7 +118,7 @@ struct Status: View {
                         Section(String(one.words.prefix(42))+" · "+(one.to?.name ?? "Whoever is free")) {
                             if one.away { Button("Keep waiting") { face.kept.insert(one.file) } }
                             if face.mail.supports.contains(one.root) || one.to != nil {
-                                ForEach(face.mail.people.filter { $0.id != one.to?.id }, id: \.id) { person in
+                                ForEach(face.mail.people.filter { $0.id != one.to?.id && ($0.directs || !one.directs) }, id: \.id) { person in
                                     Button("Send to "+person.name+person.state) { face.pass(one, person) }
                                 }
                             }
@@ -354,7 +354,7 @@ struct Recipient: View {
                         else { Button("Whoever drew it: not known") {}.disabled(true) }
                         pick("Whoever is free", [], note, gone)
                         Divider()
-                        ForEach(face.mail.people, id: \.id) { person in
+                        ForEach(face.mail.people.filter { $0.directs || face.note?.talk == nil }, id: \.id) { person in
                             pick(person.name+drew(person.id)+person.state, [person], note, gone)
                         }
                     } label: { Text(gone ? "Send to…" : label+drew(to?.id)).lineLimit(1) }

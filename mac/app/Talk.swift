@@ -58,6 +58,7 @@ final class Talk: ObservableObject {
             let when = d["when"] as? Double ?? 0
             if began == 0 || when > 0 && when < began { began = when }
             if let take = d["take"] as? String { takes.insert(take) }
+            if let old = d["past"] as? [String] { past.formUnion(old) }
             if let note = d["took"] as? String {
                 taken.insert(note)
                 if let one = d["by"] as? [String: Any], let who = Session.read([one], one["root"] as? String ?? home).first { by = who }
@@ -74,19 +75,28 @@ final class Talk: ObservableObject {
         return true
     }
 
-    @discardableResult func add(_ line: [String: Any]) -> Bool {
-        var line = line
-        line["when"] = (Date().timeIntervalSince1970*1000).rounded()/1000
-        try? Reader.files.createDirectory(atPath: Talk.folder(home), withIntermediateDirectories: true)
-        guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.withoutEscapingSlashes]) else { return false }
-        data.append(10)
-        let out = open(file, O_WRONLY | O_APPEND | O_CREAT, 0o644)
-        guard out >= 0 else { return false }
-        defer { close(out) }
-        guard data.withUnsafeBytes({ write(out, $0.baseAddress, $0.count) }) == data.count else { return false }
+    @discardableResult func add(_ rows: [String: Any]...) -> Bool { add(rows) }
+    private func add(_ rows: [[String: Any]]) -> Bool {
+        guard Talk.write(rows, file) else { return false }
         UserDefaults.standard.set(id, forKey: "directing."+home)
         read()
         return true
+    }
+    /// It lies there before the first word goes off, for whoever gets that answers here.
+    func begin() -> Bool { Reader.stamp(file) != nil || add(["past": past.sorted()]) }
+
+    private static func write(_ rows: [[String: Any]], _ file: String) -> Bool {
+        let now = (Date().timeIntervalSince1970*1000).rounded()/1000
+        var data = Data()
+        for row in rows {
+            guard let one = try? JSONSerialization.data(withJSONObject: row.merging(["when": now]) { $1 }, options: [.withoutEscapingSlashes]) else { return false }
+            data += one+[10]
+        }
+        try? Reader.files.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let out = open(file, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard out >= 0 else { return false }
+        defer { close(out) }
+        return data.withUnsafeBytes { Darwin.write(out, $0.baseAddress, $0.count) } == data.count
     }
 
     /// What was drawn for this talk: by the one who took it on, since it began.
@@ -112,8 +122,11 @@ final class Talk: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.seeks = false
-                for path in mine where self.takes.insert(path).inserted { self.others[path] = nil; self.add(["take": path]) }
-                if !mine.isEmpty { found() }
+                let new = mine.filter { self.takes.insert($0).inserted }
+                guard !new.isEmpty else { return }
+                new.forEach { self.others[$0] = nil }
+                _ = self.add(new.map { ["take": $0] })
+                found()
             }
         }
     }
@@ -121,7 +134,7 @@ final class Talk: ObservableObject {
     var isWaitingForMaker: Bool { let now = Date().timeIntervalSince1970; return others.values.contains { now-$0 < 20 } }
 
     /// Write a line into a talk that may not be the one that goes on now.
-    static func add(_ line: [String: Any], to id: String, in home: String) { Talk(id, home).add(line) }
+    static func add(_ line: [String: Any], to id: String, in home: String) { _ = write([line], folder(home)+id+".jsonl") }
 }
 
 /// Words that are spoken, turned into writing on this Mac. Nothing of it leaves the Mac. After a short rest what was said goes off, and it listens on.
@@ -215,11 +228,10 @@ final class Ear {
         wait(Ear.last) { $0.over() }
     }
     private func over() {
-        let said = words
-        task?.cancel()
+        let said = words, mine = round
         words = ""
         if !said.isEmpty { hears(said, true) }
-        next()
+        if mine == round { next() }
     }
 
     /// What was said up to now went off already, or somebody goes on by hand.
@@ -261,8 +273,7 @@ struct Director: View {
     var body: some View {
         VStack(spacing: 12) {
             if talk.whole { all } else { last }
-            line
-            foot
+            VStack(spacing: 12) { line; foot }.contentShape(Rectangle()).onTapGesture {}          // beside the buttons is not in the picture
         }
         .foregroundStyle(.white)
         .frame(width: face.wide)
@@ -315,8 +326,8 @@ struct Director: View {
                     .frame(width: 32, height: 32).background(.white.opacity(hears ? 0.16 : 0), in: Circle()).contentShape(Circle())
             }
             .buttonStyle(.plain).help(hears ? "Stop listening" : "Talk. What you say goes off when you pause").accessibilityLabel(hears ? "Stop listening" : "Talk")
-            TextField(hears ? "I am listening" : talk.isNew ? "A rainy street at night, somebody waits under a lamp" : "What should change?", text: $talk.words)
-                .textFieldStyle(.plain).font(.system(size: 15)).focused($typing).onSubmit(face.tell).onExitCommand { talk.words = "" }
+            TextField(hears ? "I am listening" : talk.isNew ? "A rainy street at night, somebody waits under a lamp" : "What should change?", text: Binding(get: { talk.words }, set: { if $0 != talk.words { talk.words = $0; face.typed() } }))
+                .textFieldStyle(.plain).font(.system(size: 15)).focused($typing).onSubmit(face.tell).onExitCommand { talk.words = ""; face.typed() }
             if talk.shows, talk.words.isEmpty {
                 Button(action: face.roll) { Text("Roll").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).frame(height: 28).background(.white.opacity(0.16), in: Capsule()).contentShape(Capsule()) }
                     .buttonStyle(.plain).help("Draw it for real")

@@ -64,7 +64,7 @@ final class Room: NSView, NSMenuItemValidation {
     private var bright = false, pointer = false, resume = false, unseen = false          // unseen: it played until nobody could see it
     private var wanted: String?                        // what an agent wants to show while somebody writes
     private var checkNotes: Timer?, posted: String?
-    private var directs: Float<Director>?, blank: Float<Blank>?, talking: Timer?, spoken: (before: String, put: String)?          // spoken: what stood in the line before somebody spoke, and with it
+    private var directs: Float<Director>?, blank: Float<Blank>?, talking: Timer?, spoken: String?          // spoken: what stood in the line before somebody spoke
     private let ear = Ear()
 
     override init(frame: NSRect) {
@@ -188,6 +188,7 @@ final class Room: NSView, NSMenuItemValidation {
         looks.tell = { [weak self] in self?.tell(self?.looks.talk?.words ?? "") }
         looks.roll = { [weak self] in self?.tell("Draw it for real", roll: true) }
         looks.fresh = { [weak self] in self?.blankSet() }
+        looks.typed = { [weak self] in self?.typed() }
         looks.hear = { [weak self] in self?.ear.toggle() }
         ear.turned = { [weak self] state in self?.hears(state) }
         ear.hears = { [weak self] words, over in self?.heard(words, over) }
@@ -1158,6 +1159,15 @@ final class Room: NSView, NSMenuItemValidation {
         if !App.quiet { window?.makeKey() }
     }
 
+    /// While somebody directs, a new note belongs to that film and goes to the same agent.
+    private func joined(_ note: Note) -> Note {
+        guard let talk = looks.talk, note.isEmpty || note.talk == nil else { return note }
+        var note = note
+        note.talk = talk.id
+        if note.waits == nil, let to = looks.mail.director(talk) { note.waits = [to] }
+        return note
+    }
+
     /// Open the field for a note, at its spot and at its second.
     private func unfold(_ note: Note, on take: Take) {
         if take.media.isEmpty, !note.isEmpty { stage.pause(on: note.frame) }
@@ -1168,8 +1178,7 @@ final class Room: NSView, NSMenuItemValidation {
             strip.set(time: at)
         }
         following = false
-        var note = note
-        if let talk = looks.talk { note.talk = talk.id; if note.waits == nil, let to = looks.mail.director(talk) { note.waits = [to] } }
+        let note = joined(note)
         looks.note = note
         let field = Float(rootView: Pointed(face: looks))
         addSubview(field)
@@ -1249,7 +1258,7 @@ final class Room: NSView, NSMenuItemValidation {
         guard pointed != nil else { return }
         let take = now(note)                             // the next word begins another note, about what is there now
         let pane = [stage.pane, stage.other].compactMap { $0 }.first { $0.take?.media == take.media } ?? stage.pane
-        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? pane.frame : nil), on: pane)
+        looks.note = joined(Note(take, note.spot, at: note.at ?? (take.isFilm ? pane.frame : nil), on: pane))
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
     private func begun() {
@@ -1336,7 +1345,7 @@ final class Room: NSView, NSMenuItemValidation {
         var out = own
         let addressed = looks.mail.supports.contains(to?.root ?? note.home)
         if addressed { out["line"] = line; out["recipient"] = to?.name }
-        if let id = note.talk { out["direct"] = id }
+        if let id = note.talk { out["direct"] = id; if looks.talk?.id == id { _ = looks.talk?.begin() } }
         if !note.isDrawn { own["file"] = (take.media as NSString).lastPathComponent }
         out["pixel"] = [Int((note.spot.x*Double(take.width)).rounded()), Int((note.spot.y*Double(take.height)).rounded())]
         notes.async { [weak self] in
@@ -1345,7 +1354,7 @@ final class Room: NSView, NSMenuItemValidation {
             if !take.path.hasPrefix(home+"/takes/"), let scene = Reader.source(take) {          // it lies somewhere else, so say where it was made
                 out["scene"] = scene; out["take"] = take.from; out["receipt"] = take.scene == nil ? nil : take.receipt
             }
-            let folder = Delivery.folder(home, to)
+            let folder = Delivery.folder(home, to, direct: note.talk != nil)
             let name = "\(Int(Date().timeIntervalSince1970*1000))."+note.id
             let pictures = addressed ? home+"/takes/.live/pictures" : folder
             let file = Folder.isEngine(home) ? Room.leave(out, folder+"/"+name, pictures+"/"+name, note) : nil
@@ -1752,21 +1761,23 @@ final class Room: NSView, NSMenuItemValidation {
     private func mailRoot(_ talk: Talk) -> String? { talk.to.map { looks.mail.sessions[$0.id]?.root ?? $0.root } }
 
     /// Send off what was said, with the picture it was said about.
-    private func tell(_ words: String, roll: Bool = false) {
+    private func tell(_ words: String, roll: Bool = false, spoken over: Bool = false) {
         guard let talk = looks.talk else { return }
         let says = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !says.isEmpty else { return }
         let id = UUID().uuidString, to = looks.mail.director(talk)
         talk.why = nil
         spoken = nil
-        ear.drop()
+        guard talk.begin() else { talk.why = "Nothing can be written in \((talk.home as NSString).abbreviatingWithTildeInPath). Your words are still here."; return }
+        if !over { ear.drop() }
+        if !roll { talk.words = "" }
         if talk.to == nil, let to { talk.to = to }
         var note: [String: Any] = ["says": says, "id": id, "direct": talk.id, "when": ISO8601DateFormatter().string(from: Date())]
         if roll { note["roll"] = true }
         if let to { note["recipient"] = to.name }
         if case .take = on, let take { note["file"] = take.media; if take.isFilm { note["at"] = (stage.pane.frame*1000).rounded()/1000 } }
         if case .live(let path) = on { note["drawing"] = path }
-        let folder = to.map { Delivery.folder($0.root, $0) } ?? talk.home+"/takes/.live/direct", file = folder+"/\(Int(Date().timeIntervalSince1970*1000)).\(id).json"
+        let folder = to.map { Delivery.folder($0.root, $0) } ?? Delivery.folder(talk.home, nil, direct: true), file = folder+"/\(Int(Date().timeIntervalSince1970*1000)).\(id).json"
         Writing.begin()
         notes.async {
             try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -1774,11 +1785,12 @@ final class Room: NSView, NSMenuItemValidation {
             let well = (try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]).write(to: URL(fileURLWithPath: new), options: .withoutOverwriting)) != nil && renamex_np(new, file, UInt32(RENAME_EXCL)) == 0
             if !well { unlink(new) }
             DispatchQueue.main.async {
+                if well { talk.add(["says": says, "id": id]) }
+                else {
+                    talk.why = "This could not be left for your agent."
+                    if !roll { talk.why! += " Your words are still here."; talk.words = talk.words.isEmpty ? words : words+" "+talk.words; self.typed() }
+                }
                 Writing.end()
-                if well {
-                    if !roll, talk.words == words { talk.words = "" }
-                    if !talk.add(["says": says, "id": id]) { talk.why = "Your agent gets this, but it could not be written down in \((talk.home as NSString).abbreviatingWithTildeInPath)." }
-                } else { talk.why = "This could not be left for your agent. Your words are still here." }
                 self.taken()
             }
         }
@@ -1792,12 +1804,13 @@ final class Room: NSView, NSMenuItemValidation {
     }
     private func heard(_ words: String, _ over: Bool) {
         guard let talk = looks.talk else { return }
-        if let spoken, talk.words != spoken.put { self.spoken = nil; ear.drop(); return }          // the person changes it by hand, and sends it so
-        let before = spoken?.before ?? talk.words, all = before.isEmpty ? words : before+" "+words
+        let before = spoken ?? talk.words, all = before.isEmpty ? words : before+" "+words
         talk.words = all
-        spoken = (before, all)
-        if over { tell(all) }
+        spoken = before
+        if over { tell(all, spoken: true) }
     }
+    /// Whoever writes by hand is not listened to. What was said up to there stays in the line.
+    private func typed() { spoken = nil; ear.stop() }
 
     // The controls come with the pointer and go with it.
 

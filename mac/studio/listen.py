@@ -82,16 +82,16 @@ def boxes(listening=False):
 def mailboxes(roots):
     for root in roots:
         yield root/SAID
+        if who.current():                        # there before the watch begins, or the first word wakes nobody
+            with suppress(OSError): (root/DIRECT).mkdir(exist_ok=True)
+            yield root/DIRECT
         folder = root/SAID.parent/"for"
         if not folder.is_dir():
             with suppress(OSError):
                 if root == ROOT or b"takes/.live/for/" in (root/"mac/studio/listen.py").read_bytes():
                     folder.mkdir(parents=True, exist_ok=True)
             if not folder.is_dir(): continue
-        for box in boxes(True)[1:]:
-            if box == DIRECT:                    # there before the watch begins, or the first word wakes nobody
-                with suppress(OSError): (root/box).mkdir(exist_ok=True)
-            yield root/box
+        for one in who.current(): yield folder/one["id"]
 
 
 def waiting(folders=None):

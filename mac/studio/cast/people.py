@@ -166,9 +166,12 @@ def person(value,i):
             if base:=portrait(name): return changed(base,q)
     from .. import body
     if isinstance(name,str) and name not in WHO and (who:=body.called(name)):
-        years = {} if "age" not in who else {"age":list(who["age"]) if isinstance(who["age"],tuple) else who["age"]}
-        if "like" in who: q = {"body":{"like":who["like"],**({"sex":who["sex"]} if "sex" in who else {}),**({} if isinstance(years.get("age"),list) else years)},**q}
-        value = {**({"male":who["sex"]} if "sex" in who else {}),**years,**q}
+        own = {"male":who["sex"]} if "sex" in who else {}
+        if "age" in who: own["age"] = list(who["age"]) if isinstance(who["age"],tuple) else who["age"]
+        if "like" in who:                        # a build has an age and a sex of its own. What was asked for goes before them
+            asked = own|{k:q[k] for k in ("age","male") if k in q}
+            q["body"] = {"like":who["like"],**({"sex":asked["male"]} if "male" in asked else {}),**({"age":asked["age"]} if "age" in asked else {}),**q.get("body",{})}
+        value = {**own,**q}
     q = row(value,WHO)
     mix = q.pop("mix",None)
     if not mix: return q
