@@ -509,11 +509,12 @@ def placed(pictures, views, sure, grid, cloud, tell, near, limit=None):
     front, back = [k for k in pictures if k in sure], [k for k in pictures if k not in sure]
     if len(front) > 2 and back:                                          # a face says to a hair where a picture was taken from and how large it is. One from behind has the same outline as one from the front across from it
         far = float(np.median([views[k].far for k in front])); F = grid.held(pictures, {k: views[k] for k in front}); F = F if limit is None else np.maximum(F, limit); held = grid.skin(F); held = held[cKDTree(cloud).query(held, workers=hands())[0] < 3]      # with few of them the outlines also leave something beside the head, where nobody is
+        if (held[:, 2] > near).sum() < 50: back = []
         def again(t): k, a, z = t; v = spun(views[k], side_now(views[k])+a, high); v = lean(pictures[k], View([*v.v[:3], v.v[3]+np.log(z), *v.v[4:]], far, v.mid), held, None, near, loose=(10, 1.2, 1.2, .15), rounds=30)[0]; return k, apart(pictures[k], v, held, near), v
         some = together(again, [(k, a, z) for k in back for a in (-8, 0, 8) for z in (1, 1.07)])
         stood_ = dict(zip(back, together(lambda k: apart(pictures[k], views[k], held, near), back)))      # what stands well already moves only for a clear gain, since few pictures from the front hold more than there is
         for k in back: _, e, views[k] = min([(k, .9*stood_[k], views[k]), *(g for g in some if g[0] == k)], key=lambda g: g[1]); pictures[k].solid = solid(pictures[k], views[k]); tell("from behind", k, round(side_now(views[k])), round(e, 3), "size", round(float(np.exp(views[k].v[3])), 2))
-        for k, (v, other) in looking(pictures, views, sure, grid, F, held, near, tell).items():
+        for k, (v, other) in (looking(pictures, views, sure, grid, F, held, near, tell) if back else {}).items():
             if other: pictures[k].odd = True
             else: views[k] = v; pictures[k].solid = solid(pictures[k], v)
     return dict(zip(pictures, together(lambda k: grid.known(k, pictures[k], views[k]), pictures)))
@@ -1742,11 +1743,16 @@ def tufted(locks, sides=3):
 
 def evened(colour, own_away, size):
     """What takes the light along an outline away, for every fifth of a centimetre inside it, so a picture can be seen from elsewhere. Every spot is held against what lies straight in from it: the outline of an arm beside dark hair is no light."""
-    d, on = -own_away/size, own_away < 0; y, x = np.nonzero(on & (d < .2*STEPS)); out = np.ones((STEPS, 3), "f4"); g = np.stack(np.gradient(gaussian_filter(own_away, max(1, .2*size))), -1)[y, x]
-    much = np.linalg.norm(g, axis=1); go = g*((2.8-d[y, x])*size/np.maximum(much, 1e-3))[:, None]; v, u = (np.clip(np.round(a-go[:, i]), 0, n-1).astype(int) for i, (a, n) in enumerate(((y, on.shape[0]), (x, on.shape[1])))); held = (much > .5) & (d[v, u] > 1.6) & (d[v, u] < 4); part = np.minimum(d[y, x]/.2, STEPS-1).astype(int); by = colour[v, u]/np.maximum(colour[y, x], 1e-4)
+    d, own = (-own_away/size).astype("f4"), own_away < 0; y, x = np.nonzero(own & (d < .2*STEPS)); out = np.ones((STEPS, 3), "f4")
+    if len(y) < 50: return out
+    g = np.stack(np.gradient(gaussian_filter(own_away.astype("f4"), max(1, .2*size))), -1)[y, x]; much = np.linalg.norm(g, axis=1); was = d[y, x]; reach = np.arange(.4, 4.01, .4); inner, last, open_ = [], was, much > .5; deep = np.zeros(len(y), "f4"); best = np.full((len(y), 3), np.nan, "f4")
+    for r in reach:                              # in steps, and no further once it comes out on the other side or into something else
+        v, u = (np.clip(np.round(a-g[:, i]/np.maximum(much, 1e-3)*r*size), 0, n-1).astype(int) for i, (a, n) in enumerate(((y, own.shape[0]), (x, own.shape[1])))); here = d[v, u]; open_ = open_ & (here > last+.1); last = here; c = colour[v, u]
+        inner.append(np.where((open_ & (here > 1.6))[:, None], c, np.nan)); more = open_ & (here > was+.6); deep, best = np.where(more, here, deep), np.where(more[:, None], c, best)
+    inner = np.stack(inner); some = np.isfinite(inner[..., 0]).any(0); best[some] = np.nanmedian(inner[:, some], 0); by = best/np.maximum(colour[y, x], 1e-4); held = np.isfinite(by[:, 0]); part = np.minimum(was/.2, STEPS-1).astype(int)      # a thin limb has its middle to go by
     for k in range(STEPS):
         m = held & (part == k)
-        if m.sum() > 50: out[k] = np.clip(np.median(by[m], 0), .12, 1.2)
+        if m.sum() > 50: out[k] = np.clip(np.median(by[m], 0), .12, 1.2)**(1-smooth(1.4, 2.3, .2*k+.1))      # and further in there is none of it
     return out
 
 
@@ -2151,6 +2157,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
             if h.fore is not None: too = np.searchsorted(at, twice[np.isin(twice, at)]); h.fore.sees = {o_: np.r_[v, v[too]] for o_, v in h.fore.sees.items()}
         laid_on = [(h, np.r_[at, len(p)+np.flatnonzero(again)], np.r_[far, far[np.searchsorted(at, twice[again])]], *rest) for h, at, far, *rest in laid_on for again in [np.isin(twice, at)]]      # those are on that arm too
         put = [tuple(np.concatenate((a, a[twice])) for a in one) for one in put]; mine = put[order.index(k)]; them = them[0], np.r_[them[1], mine[1][len(p):]], np.r_[them[2], mine[2][len(p):]]; over_ = np.concatenate((them[0], them[0][twice])); them = over_, *them[1:]; m = np.r_[m, np.ones(len(twice), bool)]
+        if field.kit is not None and field.kit.hid is not None: field.kit.hid = np.r_[field.kit.hid, field.kit.hid[twice]]
         p, n, piece, inner, arms, limb, sleeve = (np.concatenate((a, a[twice])) for a in (p, n, piece, inner, arms, limb, sleeve)); real = [np.concatenate((a, a[twice])) for a in real]; put[order.index(k)] = tuple(np.where(m[:, None] if a.ndim > 1 else m, b+[q.start, 0] if a.ndim > 1 else b, a).astype("f4") for a, b in zip(mine, them))
     some = [k for k in order if k in flatly and (pictures[k].close or not heads)]; some = list(dict.fromkeys(min(some, key=lambda k: abs(turned(side_now(views[k])-a))) for a in (0, 90, 180, -90)))      # loose hair as the four that show it best have it, in the same order every time
     tell("laid"); hair = [l for q in together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close], ears=[] if leaves is None else [v for v, *_ in leaves[0]], found=hits), some) for l in q or ()]; many = len(hair); drawn = {}

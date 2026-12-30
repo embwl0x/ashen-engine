@@ -292,7 +292,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     lead = (W*np.array([1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
-    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004
+    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004; all_ = np.zeros(len(P), bool); all_[on] = keep; by = np.asarray(figure.rest.corners).reshape(-1, 3); by = by[(by < len(P)).all(1)]; all_[by[all_[by].any(1)]] = True; keep = all_[on]; much = np.where(much > .004, much, 0)      # a triangle at the edge asks all its three corners where it lies
     return dict(on=on[keep], at=AT[keep], face=np.round(255*share[keep]*much[keep, None]).astype("u1"), start=np.array(start, "f4")), coats
 
 
@@ -302,6 +302,7 @@ def sleeve(here, name, figure, code, names, tell=lambda *a: None):
     names = inside(here, names); key = told(here, code, names)
     if not names or worn_inside(here, code, names) is not None: return False
     found, coats = sleeves(name, figure, here, names, tell)
+    (here/"sleeves.npz").unlink(missing_ok=True)      # should this end halfway, nothing says that they belong together
     for old in here.glob("sleeve-[0-9][0-9].png"): old.unlink()
     for j, a in enumerate(coats): put(here/f"sleeve-{j:02d}.png", Image.fromarray(a), compress_level=1)
     with whole(here/"sleeves.npz") as new: np.savez(new, key=key, **found)
@@ -312,7 +313,7 @@ def worn_inside(here, code, names):
     """What `sleeve` wrote for just this figure and these pictures, or None."""
     names = inside(here, names)
     if not names or not (here/"sleeves.npz").is_file() or not all((here/"around"/n).is_file() for n in names): return None
-    with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) else None
+    with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) and len(z["start"]) == len(list(here.glob("sleeve-[0-9][0-9].png"))) else None
 
 
 def sleeved(here, out, coats, code, names):

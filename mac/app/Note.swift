@@ -106,6 +106,8 @@ struct Note: Codable {
     }
     /// What was picked for this very note stays with it, whatever turns out about who drew the picture.
     var chosen: [Session]?
+    /// Whom this one note waits for. The next ones go where they went before.
+    var waits: [Session]?
     var pick: [Session]? { get { chosen ?? Note.picks[drawer] } set { chosen = newValue; Note.picks[drawer] = newValue } }
 
     /// Who was picked before anybody knew who drew it.
@@ -228,7 +230,7 @@ struct Mail {
         return all.max { ($0.1, $0.0.seen) < ($1.1, $1.0.seen) }?.0
     }
 
-    func recipient(_ note: Note) -> Session? { one(of: note.pick ?? note.makers ?? []) }
+    func recipient(_ note: Note) -> Session? { one(of: note.waits ?? note.pick ?? note.makers ?? []) }
 
     func one(of makers: [Session]) -> Session? {
         let all = makers.map { maker -> Session in

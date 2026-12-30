@@ -26,7 +26,7 @@ import time
 import numpy as np
 
 from . import who
-from .listen import alive, checkouts
+from .listen import alive, checkouts, number
 from .shared import ENGINE, ROOT
 
 FOLDER = ROOT/"takes"/".live"
@@ -56,21 +56,21 @@ def sweep():
     try:
         shutil.rmtree(FOLDER/"ran", ignore_errors=True)            # what an older Ashen noted here says too little
         for file in FOLDER.iterdir():
-            pid = file.name.partition(".")[0]
-            if pid.isdigit() and not alive(int(pid)):
+            pid = number(file.name.partition(".")[0])
+            if pid and not alive(pid):
                 file.unlink(missing_ok=True)
     except OSError:
         pass
 
 
-def remember(picture, name, by=None):
-    """Put a picture with the ones a person can go back to, and let the oldest go. `by` drew it, or whoever is at work."""
+def remember(picture, name, by=None, shown=False):
+    """Put a picture with the ones a person can go back to, and let the oldest go. `by` drew it, or whoever is at work, who may only have `shown` it."""
     past = FOLDER/"past"
     past.mkdir(parents=True, exist_ok=True)
     word = re.sub(r"[^\w. -]+", "", name or "")[:60]
     kept = past/f"{time.time_ns()//1000000}-{word or 'look'}.jpg"
     os.replace(picture, kept)
-    who.made(kept, by)
+    who.made(kept, by, shown=shown)
     for old in sorted(past.glob("*.jpg"))[:-PAST]:
         old.unlink(missing_ok=True)
     return kept
@@ -101,17 +101,19 @@ def show(file, name=None):
         if file.suffix.lower() in (".mp4", ".mov", ".m4v"): who.made(file, shown=True)
         return
     from PIL import Image
-    for _ in range(9):                                                     # by whoever drew the very picture that is shown
+    for _ in range(20):                                                    # by whoever drew the very picture that is shown
         stamp = who.told(file)
         with Image.open(file) as image: image = image.convert("RGB")
         by = who.maker(file, [root/"takes/.live" for root in checkouts()[0]])
-        if who.told(file) == stamp: break
+        if who.told(file) == stamp:
+            if by or not 0 <= time.time()-stamp[2][1]/1e9 < 2: break       # it was written this moment, and who did it is written after
+            time.sleep(.1)
     else: by = None
     image.thumbnail((3840, 3840))
     FOLDER.mkdir(parents=True, exist_ok=True)
     fresh = FOLDER/f"{os.getpid()}.show"
     image.save(fresh, "JPEG", quality=92)
-    pull(remember(fresh, name or file.stem, by), start=False)
+    pull(remember(fresh, name or file.stem, by, shown=not by), start=False)
 
 
 def opened(file):

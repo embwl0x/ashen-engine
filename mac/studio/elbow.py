@@ -73,7 +73,7 @@ class Elbows:
             q = (p[at]-j[1]).astype(float); up, low = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]), (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); t = 1-(w*(bind["bone"][at] == a)).sum(1); seat = bind["middle"][at]-j[1]
             x, y, z = q @ along, q @ inside, q @ side; ring = np.abs(x) < .3*l.radii[1]
             if ring.sum() < 30: continue
-            hand = np.sign(j[0] @ move.side-np.mean([q.joints[0] @ move.side for q in s.limbs if q.name in move.arms]))
+            pair = [q.joints[0] @ move.side for q in s.limbs if q.name in move.arms]; hand = np.sign(j[0] @ move.side-(np.mean(pair) if len(pair) > 1 else s.limbs[0].joints[-1] @ move.side))
             r = (np.percentile(y[ring], 98)-np.percentile(y[ring], 2))/2; far = 4.6*r; near = np.abs(x) < far
             # The arm as a smooth tube: what each place on it holds to, and which way it goes in a bend.
             tubes = [Tube(d, across(d, inside), q, 5*r, g) for d, g in ((up, -1), (low, 1))]; turn_ = np.arctan2(z, y) % (2*np.pi); u = np.clip((x[near]/far*.5+.5)*(ALONG-1)+.5, 0, ALONG-1).astype(int); v = (turn_[near]/(2*np.pi)*AROUND+.5).astype(int) % AROUND; cell = u*AROUND+v; many = np.bincount(cell, minlength=ALONG*AROUND).reshape(ALONG, AROUND)
@@ -86,7 +86,7 @@ class Elbows:
                 for n, bend in enumerate(BENDS[1:], 1):
                     D = shaped(P, T, C, tubes, r, up, low, np.cos(bend)*up+np.sin(bend)*across(up, ahead), bend, hand); move_ = lies(D)*keep[:, None]; some = np.abs(move_).max(1) > 2e-4*r
                     row = np.zeros(some.sum(), CHANGE); row["at"], row["p"] = at[some], move_[some]; rows.append(row); made[m, n] = first, len(row); first += len(row)
-            self.arms.append((a, up, low, inside, side, made))
+            self.arms.append((a, up, low, across(up, inside), across(up, side), made))
         self.rows = np.concatenate(rows) if rows else np.zeros(0, CHANGE)
 
     def now(self, R):
