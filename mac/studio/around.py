@@ -2455,6 +2455,33 @@ def healed(d):
     d["p"], d["n"] = p.astype(d["p"].dtype), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(d["n"].dtype)
 
 
+FLARE = .17                                      # how much further out a side may lie for every bit further up
+
+
+def flanked(d):
+    """Let the sides of a kept figure's trunk widen evenly up to the armpits. Below them pictures from all round cut its
+    corners to what they are. Above, the arm hung before them and the trunk was filled up, so it stood out in a ledge."""
+    p, n = d["p"].astype(float), d["n"].astype(float); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; piece = np.full(len(p), -1); piece[:len(d["piece"])] = d["piece"]; step, turns = .5, 90
+    for l in limbs:
+        if "arm" not in l["name"] or len(l["joints"]) < 3 or l.get("as") in ("finger", "ulna"): continue
+        a, b = np.array(l["joints"][:2], float); side = np.sign(b[0]-mid) or 1; tall = a[2]-b[2]
+        if tall < .5*np.linalg.norm(b-a): continue      # an arm held out hides nothing
+        low, top = a[2]-1.2*tall, a[2]-.1*tall; at = np.arange(low, top+step, step); i = np.flatnonzero((piece == 0) & (p[:, 2] > low-1) & (p[:, 2] < top+1) & ((p[:, 0]-mid)*side > -2)); row = (p[i, 2]-low)/step
+        core = i[np.abs(p[i, 0]-mid) < 5]; ends = np.array([(np.percentile(q, 2)+np.percentile(q, 98))/2 if len(q := p[core[np.abs(p[core, 2]-c) < 1], 1]) > 20 else np.nan for c in at]); ok = np.isfinite(ends)
+        if ok.sum() < 8: continue
+        middle = np.interp(p[i, 2], at, gaussian_filter1d(np.interp(at, at[ok], ends[ok]), 6, mode="nearest")); u, v = (p[i, 0]-mid)*side, p[i, 1]-middle; r = np.hypot(u, v); col = np.degrees(np.arctan2(u, v))/2      # from the middle of the back round to that of the chest
+        out = (n[i, 0]*side*u+n[i, 1]*v)/np.maximum(r, 1e-6) > .3; cell = np.clip(np.round(row), 0, len(at)-1).astype(int)*(turns+1)+np.clip(np.round(col), 0, turns).astype(int); size = (len(at), turns+1); soft = lambda q, w: gaussian_filter(q, (w/step, w), mode="nearest")
+        much, total = (np.bincount(cell[out], w, size[0]*size[1]).reshape(size) for w in (None, r[out])); far = soft(total, .8)/np.maximum(soft(much.astype(float), .8), 1e-9)
+        full = np.maximum(far, soft(grey_closing(far, (round(7/step), 15), mode="nearest"), .8)); even = full.copy()      # first the dents, or the side above one would start from its bottom
+        for k in range(1, len(at)): even[k] = np.minimum(full[k], even[k-1]+FLARE*step)
+        back = np.arange(turns+1)*2; part = (smooth(8, 25, back)*(1-smooth(105, 130, back)))[None]*(smooth(low, low+7, at)*(1-smooth(top-.3*(top-low), top, at)))[:, None]; even = far+(soft(even, 1.5)-far)*part
+        look = lambda q: map_coordinates(q, np.stack((row, col)), order=1, mode="nearest"); own, w = r-look(far), look(part)*(out | (r > look(far)-2.5)); to = look(even)+own+(np.clip(own, -.05, .05)-own)*w; k = np.where(r > look(far)-2.5, to/np.maximum(r, 1e-6), 1); p[i, 0] = mid+side*u*k; p[i, 1] = middle+v*k      # what is torn there comes back to the surface
+        # It faces the way the new surface does, with its own folds on top.
+        e = np.stack((side*u, v, 0*u), 1)/np.maximum(r, 1e-6)[:, None]; round_ = np.stack((side*v, -u, 0*u), 1)/np.maximum(r, 1e-6)[:, None]; slope = lambda q: (look(np.gradient(q, step, axis=0)), look(np.gradient(q, np.radians(2), axis=1))/np.maximum(r, .5)); (a0, b0), (a1, b1) = slope(far), slope(even)
+        n[i] += np.maximum((n[i]*e).sum(1), 0)[:, None]*((a0-a1)[:, None]*[0, 0, 1.]+(b0-b1)[:, None]*round_)
+    d["p"], d["n"] = p.astype(d["p"].dtype), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(d["n"].dtype)
+
+
 def sleeved(d):
     """Whether both arms of a kept figure have sleeves of their own all the way from the shoulder past the elbow."""
     limbs = json.loads(str(d["limbs"])); arms = [np.array(l["joints"], float) for l in limbs if "arm" in l["name"] and l.get("as") not in ("finger", "ulna")]
@@ -2477,11 +2504,12 @@ def whole_armed(here):
     from .shared import whole
     file, still = here/"worn.npz", here/"still.npz"
     with np.load(file) as z: d = {k: z[k] for k in z.files}
-    if "whole_arms" in d or not sleeved(d): return False
+    if "flanks" in d or not sleeved(d): return False
     old, was, tall = mane.whose(d), d["p"], float(d["height"]) if "height" in d else 1.7; figure = sides.kept(here, d, {"height": tall, "around": {}})
     if figure.saved_height != tall: figure = sides.kept(here, d, {"height": figure.saved_height, "around": {}})
-    k = figure.scale; d["bind"] = figure.bind[:len(was)].copy(); rounder(d); sleeker(d); elbowed(d, k); healed(d)
-    d["whole_arms"] = np.array(ARMED); figure.whole_arms = True; piece = np.full(len(was), 3); piece[:len(d["piece"])] = d["piece"]
+    k = figure.scale
+    if "whole_arms" not in d: d["bind"] = figure.bind[:len(was)].copy(); rounder(d); sleeker(d); elbowed(d, k); healed(d); d["whole_arms"] = np.array(ARMED)
+    flanked(d); d["flanks"] = np.array(1); figure.whole_arms = True; piece = np.full(len(was), 3); piece[:len(d["piece"])] = d["piece"]
     if (j := figure.joined(d["p"]*np.float32(k), d["n"], piece, d["colour"], any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(d["pictures"]))))) is not None: d["join"], d["tags"] = np.frombuffer(j[0], "u1"), j[1]
     before = None
     if still.is_file():                                                    # the face goes back to this one to learn another look, and must find the same arms
