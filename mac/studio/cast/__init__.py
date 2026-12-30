@@ -243,7 +243,7 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         q,walks = phrase(None if seat is None else (seat[2],behind))
         (x,y),face = q["home"]
         if seat is not None: x,y = x+seat[0],y+seat[1]-behind
-        if q.get("recorded"): turn = {}
+        if q.get("recorded"): turn = {k:turn[k] for k in (BONES.get(n,n) for n in track) if k in turn}
         goal.update(_led=(q.get("share",1),q),_walks=walks,to=[x,y,0],heading=face)
     if not flesh: return b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or None)
@@ -323,12 +323,17 @@ class Loop:
     """One person's move, made as finely as it is seen, with its seconds and its step."""
     def __init__(self,style,move,pace):
         w = json.loads(style)
+        recorded = w.get("moves") and any(map(capture.recorded,w["moves"]))
+        if recorded:
+            w["moves"] = capture.revised(w["moves"])
+            style = json.dumps(w)
+            pace = pace[0],capture.timeline(w["moves"])[-1][1],pace[2]
         self.own = style,move,pace
         self.period,self.step = pace[1],pace[2] if move in ("walk","run") and not w.get("moves") else 0
         self.alone = bool(w.get("moves") or any(k in w for k in ("mouth","feel","speech","look","together")) or any("sculpture" in q for q in w["wear"]))
         self.far = json.dumps(plainly(w,pace)),move,pace
         if w.get("moves"):
-            sizes = capture.measured(figure(w,125)) if any(map(capture.recorded,w["moves"])) else None
+            sizes = capture.measured(figure(w,125)) if recorded else None
             self.route = route(w["moves"],pace,sizes)
 
     def key(self,j,head,seed=None,first=0):

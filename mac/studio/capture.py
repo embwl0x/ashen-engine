@@ -1,5 +1,4 @@
 """A move belongs to no rig. Read where each bone points, then walk those directions in the other body's measures."""
-from functools import lru_cache
 from itertools import combinations
 import json
 from pathlib import Path
@@ -10,6 +9,7 @@ from scipy.spatial.transform import Rotation
 
 from . import recording
 from .doing import align
+from .once import ByteCache
 
 UP, DOWN, AHEAD = np.array([0.,0.,1.]), np.array([0.,0.,-1.]), np.array([0.,-1.,0.])
 SIDES = ("left", "right")
@@ -29,6 +29,29 @@ def frame(z, across):
     # At a vertical pole the other axis may go along the bone.
     y = unit(np.where((length(y)<1e-7)[...,None], np.cross(z, np.eye(3)[abs(z).argmin(-1)]), y))
     return np.stack((np.cross(y,z), y, z), -1)
+
+
+def direction(v):
+    """Bridge a lost marker with the directions on either side."""
+    good = length(v)>1e-8
+    if not good.any(): raise ValueError("Cannot find the direction of a bone of zero length")
+    v = unit(v)
+    if not good.all():
+        recording.fill(v,good)
+        if (length(v)<1e-8).any(): raise ValueError("Cannot tell which way a bone turns between opposite directions")
+        v = unit(v)
+    return v
+
+
+def carried(z, edge, start=0):
+    """Carry the cross axis by the shortest turn between successive bone directions."""
+    R = frame(z,edge)
+    x,y = R[:,:,0],R[:,:,1]
+    # Reflect across the bisector. Sum the roll relative to the temporary frames.
+    half = unit(z[1:]+z[:-1])
+    next_x = x[:-1]-2*dot(x[:-1],half)[:,None]*half
+    roll = np.r_[0,np.cumsum(np.arctan2(dot(next_x,y[1:]),dot(next_x,x[1:])))]
+    return R @ Rotation.from_rotvec((roll-roll[start])[:,None]*UP).as_matrix()
 
 
 def named(names):
@@ -74,9 +97,12 @@ def anatomy(names, up, p):
     for i, parent in enumerate(up):
         if parent >= 0: children[parent].append(i)
     def dist(i,j): return length(p[i]-p[j])
+    ends = {i for k,i in hints.items() if k.endswith(("_hand","_foot"))}
+    tips = {i for k,i in hints.items() if k.endswith(("_toes","_palm")) or k[-1].isdigit()}
     paths = {}
     for i in reversed(list(recording.order(up))):
-        paths[i] = max([(dist(i,j)+paths[j][0], [i]+paths[j][1]) for j in children[i]], default=(0,[i]))
+        paths[i] = (0,[i]) if i in ends else max([(dist(i,j)+paths[j][0], [i]+paths[j][1]) for j in children[i]],
+                                                 key=lambda q:(q[1][-1] in ends,q[0]),default=(0,[i]))
     forks = [i for i,c in enumerate(children) if len(c)>=3]
     def branches(i):
         return sorted(((dist(i,j)+paths[j][0], paths[j][1]) for j in children[i]), reverse=True)[:8]
@@ -115,17 +141,18 @@ def anatomy(names, up, p):
         roles = ("thigh","shin","foot") if leg else ("arm","forearm","hand")
         answer = {}
         for key, f in zip(roles, (.10,.46,.82) if leg else (.21,.55,.84)):
-            def cost(k):
-                hit = any(hints.get(s+"_"+key)==path[k] for s in SIDES)
-                return abs(d[k]/max(d[-1],1e-8)-f)-.14*hit
-            answer[key] = path[min(range(len(d)),key=cost)]
+            hit = next((hints[s+"_"+key] for s in SIDES if hints.get(s+"_"+key) in path),None)
+            answer[key] = hit if hit is not None else path[np.argmin(abs(d-f*d[-1]))]
         if not leg and not any(hints.get(s+"_hand") in path for s in SIDES):
             wrist = next((j for j in path if len(children[j])>=3),None)
             if wrist is not None: answer["hand"] = wrist
         for a,b in zip(roles,roles[1:]):
             if dist(answer[a],answer[b]) < .09*d[-1]: raise ValueError(f"Cannot separate {a} and {b} in the rest pose")
         end = answer[roles[-1]]
-        more = next((j for j in path[path.index(end)+1:] if dist(end,j)>.025*d[-1]),None)
+        after = path[path.index(end)+1:]
+        if end in ends:
+            after = [i for j in children[end] for i in paths[j][1] if i in tips or not names[j]]
+        more = next((j for j in after if dist(end,j)>.025*d[-1]),None)
         if more is not None: answer["toes" if leg else "palm"] = more
         return answer
     legs = [chain(v,True) for v in (x,y)]
@@ -221,19 +248,19 @@ class Take:
         p = {k:(v-hip[0])@basis/leg for k,v in p.items()}
         hip = (hip-hip[0])@basis/leg
         def delta(key): return basis.T @ turns[:,ids[key]] @ basis
-        def ray(a,b): return unit(p[b]-p[a])
+        def ray(a,b): return direction(p[b]-p[a])
         def directed(a,b,d,edge):
-            if turns is None: return frame(ray(a,b),edge) @ frame(d,edge).T
+            if turns is None: return carried(ray(a,b),edge) @ frame(d,edge).T
             rest_way = basis.T @ (rest[ids[b]]-rest[ids[a]])
             if length(rest_way)<1e-7: return delta(a)
             return delta(a) @ align(d,rest_way)
         shoulders = (p["left_arm"]+p["right_arm"])/2
-        spine = p.get("neck",shoulders)-hip
+        spine = direction(p.get("neck",shoulders)-hip)
         torso = frame(spine,p["left_arm"]-p["right_arm"])
         across = (rest[ids["left_thigh"]]-rest[ids["right_thigh"]])@basis
         rest_frame = frame(UP,across)
         pelvis = delta("root") @ rest_frame if turns is not None and "root" in ids else frame(spine,x@basis)
-        head = delta("head") @ rest_frame if turns is not None else frame(p["head"]-shoulders,torso[:,:,0])
+        head = delta("head") @ rest_frame if turns is not None else frame(direction(p["head"]-shoulders),torso[:,:,0])
         if "crown" in p: head = frame(ray("head","crown"),head[:,:,0])
         neck = directed("neck","head",UP,[1,0,0]) if "neck" in p else head
         # A standing neck leans forward with the head level on it. Many files start from one that is straight up, and there the
@@ -242,6 +269,8 @@ class Take:
             def lean(v, R): return np.degrees(np.arctan2(-dot(v,R[...,1]),dot(v,R[...,2])))
             had = lean(basis.T @ (rest[ids["head"]]-rest[ids["neck"]]), rest_frame)
             much = np.clip(np.median(lean(neck[:,:,2],torso)),0,NECK)-np.clip(had,0,NECK)
+            nod = np.degrees(np.arctan2(head[:,2,1],head[:,2,2]))
+            much = min(much,np.median(nod))
             if much>0: head = head @ Rotation.from_euler("x",-much,degrees=True).as_matrix()
         neck = frame(neck[:,:,2],torso[:,:,0])
         W = dict(pelvis=pelvis, low_back=torso, back=torso, chest=torso, neck=neck, head=head)
@@ -251,17 +280,23 @@ class Take:
         for index, side in enumerate(SIDES):
             a,e,w,m,u,k,f,t = (side+"_"+n for n in ("arm","forearm","hand","palm","thigh","shin","foot","toes"))
             W[side+"_collar"] = torso
-            for start,end in ((a,e),(e,w),(u,k),(k,f)):
-                W[start] = directed(start,end,DOWN,[1,0,0])
-                # Translations and nonuniform scales can change the direction even after the joint has turned.
-                way = ray(start,end)
-                if (length(way)<.5).any(): raise ValueError(f"Zero length {start} in the move")
-                if turns is None or np.max(length(-W[start][:,:,2]-way))>1e-5:
-                    W[start] = frame(-way,W[start][:,:,0])
+            for first,middle,last,sign in ((a,e,w,-1),(u,k,f,1)):
+                upper,lower = ray(first,middle),ray(middle,last)
+                if turns is None:
+                    bend = sign*np.cross(upper,lower)
+                    bent = np.flatnonzero(length(bend)>.02)
+                    i = bent[0] if len(bent) else 0
+                    edge = bend[i] if len(bent) else torso[0,:,0]
+                    W[first],W[middle] = carried(-upper,edge,i),carried(-lower,edge,i)
+                else:
+                    for start,end,way in ((first,middle,upper),(middle,last,lower)):
+                        W[start] = directed(start,end,DOWN,[1,0,0])
+                        # Translations and nonuniform scales can change the direction after the joint has turned.
+                        if np.max(length(-W[start][:,:,2]-way))>1e-5: W[start] = frame(-way,W[start][:,:,0])
             W[w] = directed(w,m,DOWN,AHEAD) if m in p else W[e]
             if m in p and turns is not None:
-                direction = basis.T @ (rest[ids[m]]-rest[ids[w]])
-                W[w] = delta(w) @ frame(direction,rest_frame @ AHEAD) @ frame(DOWN,AHEAD).T
+                palm = basis.T @ (rest[ids[m]]-rest[ids[w]])
+                W[w] = delta(w) @ frame(palm,rest_frame @ AHEAD) @ frame(DOWN,AHEAD).T
             finger = side+"_"
             if finger+"index0" in p and finger+"pinky0" in p and m in p:
                 W[w] = frame(ray(w,m),p[finger+"index0"]-p[finger+"pinky0"]) @ frame(DOWN,AHEAD).T
@@ -274,9 +309,9 @@ class Take:
                     self.curls[:,index,d] = np.clip(angle/np.radians(68*len(ways)),0,1)
             if t in p:
                 if turns is None:
-                    flat = unit(ray(f,t)*[1,1,0])
-                    pitch = np.percentile(ray(f,t)[:,2],50)
-                    W[f] = frame(ray(f,t),np.cross(UP,flat)) @ frame(unit(AHEAD+UP*pitch),[1,0,0]).T
+                    way = ray(f,t)
+                    pitch = np.median(way[:,2])
+                    W[f] = carried(way,np.cross(UP,way[0])) @ frame(unit(AHEAD+UP*pitch),[1,0,0]).T
                 else:
                     toe = basis.T @ (rest[ids[t]]-rest[ids[f]])
                     W[f] = delta(f) @ frame(UP,np.cross(UP,toe))
@@ -308,7 +343,11 @@ class Take:
                     R = W[s+part]
                     normal = np.median(R[:-1,2][down],axis=0)
                     if normal[2]>.6: W[s+part] = R @ align(UP,normal)
-        self.targets = lru_cache(4)(self.fit)
+        self.revision = object()
+
+    def targets(self, sizes):
+        key = self.revision,sizes
+        return fits.get(key) or fits.put(key,self.fit(sizes))
 
     def fit(self, sizes):
         """Rebuild the legs first. Move the pelvis with the supporting shoe so the knees keep their recorded bend."""
@@ -368,25 +407,33 @@ class Take:
         return root, feet, root[:,2]-floor
 
 
+takes, fits = ByteCache(256 << 20), ByteCache(64 << 20)
+
+
 def load(item):
+    from .once import hangs, hung, stamp, tracked
     path = Path(item["move"]).expanduser().resolve()
-    from .once import hangs, stamp
     side = hangs(stamp,path.with_suffix(".json")) if path.suffix.lower()==".npy" else None
     name = item.get("clip")
-    key = hangs(stamp,path),side
-    take, buffers = cached(path,key,name)
-    if any(hangs(stamp,p)!=old for p,old in buffers):
-        cached.cache_clear()
-        take, buffers = cached(path,key,name)
-        for p,_ in buffers: hangs(stamp,p)
-    return take
-
-
-@lru_cache(3)
-def cached(path, stamp, name):
-    from .once import tracked, stamp as modified
+    key = str(path),name,hangs(stamp,path),side
+    take = takes.get(key)
+    if take and all(hangs(stamp,p)==old for p,old in take.revision[-1]): return take
     (raw,_), asked = tracked(recording.read,path,name)
-    return Take(*raw), [(args[0],v) for (fn,args),v in asked.items() if fn is modified]
+    take = Take(*raw)
+    buffers = tuple((str(args[0]),hung(v,fn,*args)) for (fn,args),v in asked.items() if fn is stamp)
+    take.revision = *key,buffers
+    return takes.put(key,take)
+
+
+def revisions(actions):
+    return tuple(load(q).revision for q in actions or () if recorded(q))
+
+
+def revised(actions):
+    """Keep the file revision with the actions wherever the pose is remembered."""
+    rows = [actions] if isinstance(actions,dict) else actions
+    if not rows or not any(map(recorded,rows)): return actions
+    return [dict(q,_revision=load(q).revision) if recorded(q) else q for q in rows]
 
 
 def duration(item):
@@ -435,19 +482,19 @@ def pose(item, sizes, u):
             W[thigh], W[shin] = swing @ W[thigh], swing @ W[shin]
     digits = {k:[F @ unit(at(v)) for v in ways] for k,ways in take.digits.items()}
     lift = at(air)
-    return dict(recorded=True, source=(item,sizes,float(u)), at=points, turn=W, lift=lift, home=(xy[:2],yaw-origin), fingers=at(take.curls), digits=digits,
+    return dict(recorded=True, source=(item,sizes,float(u),take.revision), at=points, turn=W, lift=lift, home=(xy[:2],yaw-origin), fingers=at(take.curls), digits=digits,
                 twist=(0,0), eyes=(0,0), soon=(1,1), down=at(take.soles)<.055, sits=False, fixed=0)
 
 
-def bones(b, q):
-    """Which move this is, the second it is at, and the bones of a body at any second of it."""
-    from .led import SIDE, lead
-    item, sizes, u = q["source"]
+def bones(b, M, T, much, q, origin, world, turn, keep, ground):
+    """Sample the same blend, holds and local turns on either side of this instant."""
+    from .led import lead
+    item, sizes, u, revision = q["source"]
     long = duration(item)
-    still, zero = np.tile(np.eye(3),(len(b.joints),1,1)), np.zeros((len(b.joints),3))
-    keep = dict(body=0.,head=0.) | {"hand"+k:0. for k,_ in SIDE}
-    def at(t): return lead(b,still,zero,1.,pose(item,sizes,t/long),np.zeros(3),np.eye(3),{},keep,None)
-    return json.dumps(item,sort_keys=True,default=str), u*long, at
+    base = () if much==1 and not any(keep.values()) and not ground else (M.tobytes(),T.tobytes(),origin.tobytes(),world.tobytes(),ground)
+    key = revision,sizes,json.dumps((item,turn,keep),sort_keys=True,default=str),much,base
+    def at(t): return lead(b,M,T,much,pose(item,sizes,t/long),origin,world,turn,keep,ground)
+    return key,u*long,at
 
 
 def landings(item, sizes, long):
@@ -477,8 +524,10 @@ def timeline(actions):
         else:
             start = item.get("from",end)
             stop = item.get("to",start+ROUND.get(item["move"],(2.,))[0])
-        if rows and rows[-1][0]<start<end and not (recorded(rows[-1][2]) or "to" in rows[-1][2]): rows[-1] = rows[-1][0],start,rows[-1][2]      # a move of no given length ends where the next one starts
-        elif start<end or stop<=start: raise ValueError("Put moves in order, each after the one before it")
+        if rows and rows[-1][0]<start<end and not (recorded(rows[-1][2]) or "to" in rows[-1][2]):
+            end = start
+            rows[-1] = rows[-1][0],end,rows[-1][2]
+        if start<end or stop<=start: raise ValueError("Put moves in order, each after the one before it")
         if start>end: rows.append((end,start,dict(move="idle")))
         rows.append((start,stop,item))
         end = stop

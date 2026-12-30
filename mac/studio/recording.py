@@ -148,6 +148,22 @@ SHARED = [("pelvis",-1,(0,0,0)), ("left_hip",0,(.09,-.08,0)), ("right_hip",0,(-.
           ("right_elbow",17,(-.26,0,0)), ("left_wrist",18,(.25,0,0)), ("right_wrist",19,(-.25,0,0))]
 
 
+COUNTS = (22,24,52,55)
+REST = ("rest_positions","rest_joints")
+OFFSETS = ("offsets","joint_offsets","rest_offsets")
+
+
+def sided(p):
+    """In the shared order up the spine crossed with the toes' forward points left."""
+    hips = (p[:,1]+p[:,2])/2
+    left = np.cross(p[:,9]-hips,p[:,10]-p[:,7]+p[:,11]-p[:,8])
+    for i in (1,4,7,10,13,16,18,20):
+        side = np.sum((p[:,i]-p[:,i+1])*left,1)
+        good = side[np.isfinite(side)]
+        if not len(good) or np.median(good)<=0: return False
+    return True
+
+
 def shared(data):
     """Name the joints of the shared body. True where it had turns alone and got the bones they turn."""
     poses = data.get("poses")
@@ -155,17 +171,24 @@ def shared(data):
         poses = np.concatenate([np.asarray(data[k]).reshape(len(data[k]),-1) for k in ("root_orient","pose_body")],1)
     if poses is not None:
         poses = np.asarray(poses)
-        if poses.reshape(len(poses),-1).shape[1] < 66: raise ValueError("Give poses as frames by 22 or more joints by 3, in radians")
-        data["local_rotvecs"] = poses.reshape(len(poses),-1)[:,:66].reshape(-1,22,3)
-    if "joint_names" in data or "names" in data or any(k in data for k in ("parents","joint_parents","parent_indices")): return
+        if poses.ndim==2 and poses.shape[1] in (66,72,156,165): poses = poses.reshape(len(poses),poses.shape[1]//3,3)
+        if poses.ndim!=3 or poses.shape[-1]!=3:
+            raise ValueError("Give poses as rotation vectors [frames,joints,3] or 66, 72, 156 or 165 numbers per frame. For another body give joint_names and parents")
+        data["local_rotvecs"] = poses
+    if any(k in data for k in ("joint_names","names","parents","joint_parents","parent_indices")): return
     names, up, off = zip(*SHARED)
     known = False
     for k in POINTS+TURNS:
-        v = data.get(k)
-        if v is not None and np.ndim(v) >= 3 and np.shape(v)[1] in (22,24,52,55): data[k], known = np.asarray(v)[:,:22], True
+        if k not in data: continue
+        v = np.asarray(data[k])
+        if v.ndim<3 or v.shape[1] not in COUNTS: return
+        if k in POINTS and v.shape[2:]==(3,) and not sided(v[:,:22].astype(float)): return
+        data[k], known = v[:,:22], True
     if not known: return
     data.update(joint_names=np.array(names), parents=np.array(up))
-    if any(k in data for k in POINTS): return
+    for k in REST+OFFSETS:
+        if k in data and len(data[k]) in COUNTS: data[k] = data[k][:22]
+    if any(k in data for k in POINTS+REST+OFFSETS): return
     data["joint_offsets"] = np.array(off,float)
     return True
 
@@ -173,6 +196,11 @@ def shared(data):
 POINTS = ("global_joint_positions", "joint_positions", "global_positions", "positions", "posed_joints", "keypoints3d", "joints", "joints_xyz", "arr_0")
 TURNS = ("local_rotations", "local_joint_rotations", "local_rot_mats", "local_quaternions", "local_rotvecs",
          "global_rotations", "global_joint_rotations", "global_rot_mats", "global_quaternions", "global_rotvecs")
+
+
+def fill(v, good):
+    i,j = np.flatnonzero(good),np.flatnonzero(~good)
+    v[j] = np.stack([np.interp(j,i,x[i]) for x in v.T],1)
 
 
 def numpy_take(path):
@@ -188,13 +216,15 @@ def numpy_take(path):
     if source is None or source.ndim < 3:
         raise ValueError("Give positions [frames,joints,3], local_rotations or global_rotations. Found "+", ".join(data))
     frames, n = source.shape[:2]
-    names, parents = get("joint_names", "names"), get("parents", "joint_parents", "parent_indices")
-    if names is None and parents is None:
-        raise ValueError(f"{n} joints have no identity. Give joint_names in column order or parents (-1 for root). For .npy put them in {path.stem}.json. A .bvh of the same move names its joints itself")
     fps = get("fps", "frame_rate", "framerate", "mocap_framerate", "mocap_frame_rate")
-    if fps is None or fps.size != 1: raise ValueError("Give fps in frames per second with the joint arrays")
+    if fps is None or fps.size != 1:
+        where = f'put {{"fps": 30}} in {path.stem}.json' if path.suffix.lower()==".npy" else "save fps=30 with the arrays in the NPZ"
+        raise ValueError(f"Give the frame rate. For 30 frames per second {where}")
     fps = float(fps.item())
     bound(frames, n, fps)
+    names, parents = get("joint_names", "names"), get("parents", "joint_parents", "parent_indices")
+    if names is None and parents is None:
+        raise ValueError(f"{n} joints have no identity. Give joint_names in column order and parents (-1 for root). For .npy put them in {path.stem}.json. A .bvh of the same move names its joints itself")
     if names is not None and (names.shape != (n,) or names.dtype.kind not in "SU" or names.nbytes > 1<<20): raise ValueError(f"Give {n} joint_names as strings")
     names = names.astype(str).tolist() if names is not None else [""]*n
     up = [-1]*n
@@ -202,13 +232,23 @@ def numpy_take(path):
         if parents.shape != (n,) or parents.dtype.kind not in "iu": raise ValueError(f"Give {n} integer parents")
         up = parents.tolist()
         list(order(up))
-    rest = get("rest_positions", "rest_joints")
+    rest = get(*REST)
     if rest is not None and rest.shape != (n, 3): raise ValueError(f"Give rest_positions [{n},3]")
     if points is not None:
         if points.shape != (frames,n,3): raise ValueError("Give world positions [frames,joints,3]")
-        return names, up, fps, points[0] if rest is None else rest, points.astype(float), None
+        points = points.astype(float)
+        # Mend a marker before taking the first pose for rest or measuring a sole.
+        for i in order(up):
+            parent = points[:,up[i]] if up[i]>=0 else 0
+            v = points[:,i]-parent
+            good = ~np.isnan(v).any(1)
+            if up[i]>=0: good &= np.any(v!=0,1)
+            if good.any() and not good.all():
+                fill(v,good)
+                points[:,i] = parent+v
+        return names, up, fps, points[0] if rest is None else rest, points, None
     if parents is None: up = named_tree(names)
-    offsets = get("offsets", "joint_offsets", "rest_offsets")
+    offsets = get(*OFFSETS)
     if offsets is None and rest is not None: offsets = rest-np.where(np.array(up)[:,None] < 0, 0, rest[up])
     if offsets is None or offsets.shape != (n,3): raise ValueError(f"Rotations need joint_offsets [{n},3] or rest_positions")
     if values.shape[2:] == (3,3):
@@ -230,7 +270,11 @@ def numpy_take(path):
     rest, pos, turns = world(up, offsets.astype(float), pos, turns, local is not None)
     if lone:
         # The bones here stand along y. Where up is another way in the file, the first joint holds that turn all through.
-        tall = np.median(turns[:,0,:,1],0) if (said := get("up_axis")) is None else np.eye(3)["xyz".index(str(said)[-1])]
+        tall = np.median(turns[:,0,:,1],0)
+        if (said := get("up_axis")) is not None:
+            axis = said.astype(str).item().lower()
+            if not re.fullmatch("[+-]?[xyz]",axis): raise ValueError("Give up_axis as x, y or z with an optional sign")
+            tall = np.eye(3)["xyz".index(axis[-1])]*(-1 if axis.startswith("-") else 1)
         stand = align(np.eye(3)[1], np.eye(3)[abs(tall).argmax()]*np.sign(tall[abs(tall).argmax()]))
         rest, turns = rest @ stand.T, turns @ stand.T
     return names, up, fps, rest, pos, turns

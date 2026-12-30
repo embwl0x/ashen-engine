@@ -35,7 +35,7 @@ def figure(mover, do, pose, heading, seconds):
     do,way = steered(do,pose)
     long = until(seconds)
     known = mover.__dict__.setdefault("trod",{})
-    key = json.dumps(do,default=float),heading,long
+    key = json.dumps(do,default=float),heading,long,capture.revisions(do)
     if key not in known:
         if any(map(capture.recorded,do)):
             steps = []

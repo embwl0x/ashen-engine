@@ -13,7 +13,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Renderer
-from . import clay, doing, led, weight
+from . import capture, clay, doing, led, weight
 from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
@@ -1013,10 +1013,9 @@ def deeds(settings,props,h=1.75,notice=None,verbs=VERBS):
     for w in ([do] if isinstance(do,str) else do):
         row = read(w,verbs,notice,h,props)
         if "move" in row:
-            from .capture import duration
             if "rig" in settings: raise ValueError("Recorded moves need a human skeleton")
             if not rows and row.get("at",0)>0: rows.append(dict(by=row["at"]))
-            row = dict(play="capture",_take=row,seconds=duration(row))
+            row = dict(play="capture",_take=row,seconds=capture.duration(row))
         rows.append(row)
     return rows
 
@@ -1264,7 +1263,7 @@ def together(shot,t,props,players,hands,check=None,only=None,steps=None,until=No
         items,cast = hands.sample(at)
         settings,seed,pos,heading = cast[who]
         if "rig" in settings: continue
-        stamp.append((k,since.get(k),cast[who]))
+        stamp.append((k,since.get(k),cast[who],capture.revisions(settings.get("do"))))
         landings = steps.setdefault((who,at,since.get(k,-1)),[]) if steps is not None else None
         limit = limits.get(k) if only!=k else None
         if at<t and limit is None and steps is None: limit = max(known[k][0].values())
@@ -1334,7 +1333,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     if source and until is None and not root:
         books = shot.sites.setdefault("deeds",{})
         entry = who,since
-        stamp = json.dumps((key,settings,pos,heading,seed,props.space(who) if isinstance(props,Cast) else None),default=str),hands.cast
+        stamp = json.dumps((key,settings,pos,heading,seed,props.space(who) if isinstance(props,Cast) else None),default=str),hands.cast,capture.revisions(settings.get("do"))
         if entry not in books or books[entry][0]!=stamp: books[entry] = stamp,book
         else: book = books[entry][1]
     if "rows" not in book: book["rows"] = deeds(settings,props,h,notice,UNTIMED),notice

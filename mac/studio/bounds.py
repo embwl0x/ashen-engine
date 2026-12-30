@@ -188,13 +188,13 @@ def eased(b, s, q):
     return b._eased
 
 
-def opened(b, s, q, R, T):
+def opened(b, s, q, free, R, T):
     """The bones with each arm held out as far as this body needs it to hang, less the higher it is raised."""
     for name, a in q.arms.items():
         J, _ = shoulder(s, a, R, T); chest = R[s.up[a.limb]]; side = a.side[0]
         d = chest.T @ R[a.limb] @ (b.joints["lowerarm"+name[-2:]]-b.joints[name]); d = d/np.linalg.norm(d); low = np.clip(-d[2]/.8, 0, 1); need = eased(b, s, q)[name]
         more = need-np.arctan2(side*d[0], max(-d[2], .2)); more = .5*(more+np.hypot(more, .06))*low*low*(3-2*low)
-        R, T = turned(R, T, a, J, Rotation.from_rotvec(chest @ [0, -side*more, 0]).as_matrix())
+        R, T = turned(R, T, a, J, Rotation.from_rotvec(chest @ [0, -side*more*free[name[-2:]], 0]).as_matrix())
     return R, T
 
 
@@ -202,8 +202,11 @@ def around(b, R, T, free, key, t, at):
     """The bones of a person at second t of a recorded move, with the arms that are free taken round the body. `at` gives the
     bones at another second of it, so the arms go round as evenly as they do on a figure."""
     from .bones import Samples
+    if not any(free.values()): return R, T
     s, q = person(b)
-    if not q or not free: return R, T
-    ticks, share = evened(t); got = b.__dict__.setdefault("_ways", Samples()).read(key, t, ticks, 100, lambda k: ways(s, q, *opened(b, s, q, *at(k/TICK))))
-    use = [i for i, k in enumerate(q.arms) if k[-2:] in free]; names = list(q.arms); q = SimpleNamespace(**{**q.__dict__, "arms": {names[i]: q.arms[names[i]] for i in use}})
-    return kept(s, q, *opened(b, s, q, R, T), ([g[use] for g in got], share), False)
+    if not q: return R, T
+    weight = np.array([free[k[-2:]] for k in q.arms])[:,None]
+    def sample(k): return weight*ways(s, q, *opened(b, s, q, free, *at(k/TICK)))
+    ticks, share = evened(t)
+    got = b.__dict__.setdefault("_ways", Samples()).read(key, t, ticks, 100, sample)
+    return kept(s, q, *opened(b, s, q, free, R, T), (got, share), False)

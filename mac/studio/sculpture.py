@@ -28,6 +28,7 @@ from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, creased, held, keep, normals,
 from .crew import each, hands
 from .figures import font
 from .moves import listed
+from .capture import revised
 from .once import reads
 from .pictures import opened
 from .schema import MADE, Problem, validate
@@ -808,7 +809,7 @@ class Sculpture:
             if face: raise ValueError('This sculpture has no face to move. Give it a mouth, as in {"mouth": {"mouth": [x, y, z], "size": 2, "on": "head"}}')
             if do or pose: raise ValueError("This sculpture has no bones. Give it some with set: {\"bones\": {\"body\": [[x, y, z], [x, y, z]]}}")
             return ({**self.meshes, **self.shapes.formed(shapes)} if shapes else self.meshes), {}
-        life = self.living if life is None else life; do = do or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; wind = None if wind is None else [float(v) for v in wind]; moves = bool(do or life or wind or carry or isinstance(pose, list)); key = json.dumps([t if moves or heading or face else 0, do, pose, life, wind, face, shapes or None]), heading, carry
+        life = self.living if life is None else life; do = revised(do) or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; wind = None if wind is None else [float(v) for v in wind]; moves = bool(do or life or wind or carry or isinstance(pose, list)); key = json.dumps([t if moves or heading or face else 0, do, pose, life, wind, face, shapes or None]), heading, carry
         if self.last[0] != key:
             self.hung(); late = air = None
             if self.hangs and moves: late, air, R, T = self.bones.trailing(t, do, pose, life, heading, wind, carry)

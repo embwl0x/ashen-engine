@@ -73,7 +73,11 @@ def steered(do, pose):
     do = listed(do); own = sorted(pose, key=lambda q: q["at"]) if isinstance(pose, (list, tuple)) and any(q.get("move") in ("walk", "run") for q in do) else []
     if not any(q.get("heading") for q in own): return do, None
     own = own[max(sum(q["at"] <= 0 for q in own)-1, 0):]; way = [q.get("heading", 0) for q in own]
-    return do+[{"move": "turn", "from": min(a["at"]+a.get("hold", 0), b["at"]-.001), "to": b["at"], "by": k-h} for a, b, h, k in zip(own, own[1:], way, way[1:]) if k != h], way[0]
+    turns = [{"move": "turn", "from": min(a["at"]+a.get("hold", 0), b["at"]-.001), "to": b["at"], "by": k-h} for a, b, h, k in zip(own, own[1:], way, way[1:]) if k != h]
+    if any(map(capture.recorded,do)):
+        do[0]["_steer"] = turns
+        return do, way[0]
+    return do+turns, way[0]
 
 
 def timed(item, t):
@@ -396,21 +400,27 @@ class Mover:
                         new = doing.align(r @ bone,Q @ way) @ r
                         turn[finger+(f".{k}" if k else "")] = old.T @ new
                         old = new
-        return turn,body+spin(-UP*face) @ (Q @ [*xy,0]+self.middle_of)-self.middle_of,face
+        travel = spin(-UP*face) @ (Q @ [*xy,0]+self.middle_of)-self.middle_of
+        return turn,body+travel,face,travel,np.ones(2)
 
     def sequence(self, rows, t, heading, life, put):
         # Carry the path of every completed move, including turns, into the next.
         place, angle, previous, busy = np.zeros(3), 0., None, np.zeros(2)
+        steering = [(q["from"],q["to"],q["by"]) for _,_,item in rows for q in item.get("_steer",())]
         for a,b,item in rows:
             at = np.clip(t-a,0,b-a)
             had = busy
-            if capture.recorded(item): (turn,go,face),busy = self.recorded(item,at/(b-a)),np.ones(2)
+            if capture.recorded(item):
+                turn,go,face,travel,busy = self.recorded(item,at/(b-a))
+                face += sum(by*(ease(x,y,a+at)-ease(x,y,a)) for x,y,by in steering)
             else:
-                turn,go,face,_,busy = self.moved([{**item,"from":0.,"to":b-a}],at,heading,life,put)
+                turns = [{"move":"turn","from":max(0,x-a),"to":y-a,"by":by*(1-ease(x,y,a))}
+                         for x,y,by in steering if x<b and y>a]
+                turn,go,face,travel,busy = self.moved([{**item,"from":0.,"to":b-a},*turns],at,heading,life,put)
                 busy = np.array(busy)
             angle += face
-            place += spin(UP*angle) @ go
-            now = turn,spin(-UP*angle) @ place,angle
+            now = turn,spin(-UP*angle) @ place+go,angle
+            place += spin(UP*angle) @ travel
             if t<b:
                 if previous and at<.35:
                     u = at/min(.35,b-a)
