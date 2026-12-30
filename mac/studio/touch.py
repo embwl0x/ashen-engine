@@ -13,7 +13,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import plainly
 from .schema import Problem
 from .shared import put
 
@@ -38,6 +37,12 @@ ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms 
        "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: what the other pictures show of how they are made. Where those show a seam round the arm, one clear seam there, the seam under the sleeve and the side seam. Where those show none, none: the cloth and its pattern run on without a break from the chest and the back over the shoulder into the sleeve, and from the armpit down the side. Folds only as that cloth has them. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. An edge or a band across the top of the arm that no other picture shows is a fault of this one: paint it out. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
 
 FADE = 3.                                        # centimetres over which what a picture with the arms up shows gives way to the others
+
+
+def unable():
+    """Whether pictures over a pose can be neither drawn nor put on here."""
+    from . import plainly      # which needs what needs this
+    return plainly.needed()
 
 
 def bends(c): return "bend" in c.get("pose", {})
@@ -100,8 +105,8 @@ def rounds(figure, at):
     """Every view worth drawing over, round by round: its name, its camera and what is asked for."""
     k = figure.height/170; out = [[(what, dict(side=side, tip=tip, far=FAR, at=[float(at[0]), float(at[1]), figure.chin+z], size=1/wide, band=[figure.chin+b for b in band], pull=pull), ask) for (what, side, tip), (z, wide), band, pull, ask in some] for some in VIEWS]
     arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]
-    if figure.rest.join is not None and not plainly.needed() and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
-    if (figure.piece == 5).any() and not plainly.needed(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER]); out.append([(f"seam-{'right' if j[0] < at[0] else 'left'}", round_a(j-[0, 0, 4], SEAM[0] if j[0] < at[0] else -SEAM[0], SEAM[1], SEAM[2]), "seam") for j in arms])
+    if figure.rest.join is not None and not unable() and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
+    if (figure.piece == 5).any() and not unable(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER]); out.append([(f"seam-{'right' if j[0] < at[0] else 'left'}", round_a(j-[0, 0, 4], SEAM[0] if j[0] < at[0] else -SEAM[0], SEAM[1], SEAM[2]), "seam") for j in arms])
     return out
 
 
@@ -268,25 +273,45 @@ def adds(here, had, reading, new):
 
 def again(name, here, reading, laid):
     """A place that was looked at in one picture, ready to be drawn again, or None for a look at more than that."""
-    if (at := getattr(laid, "looked", None)) is None or not reading or plainly.needed(): return None
+    if (at := getattr(laid, "looked", None)) is None or not reading or unable(): return None
     if (out := spot(name, here, reading, *at)) is None: return {"no": "This part has a colour of its own, as hands, glasses and loose hair do. No picture drawn over it would show. What is wrong here is shape, or comes from the pictures the figure is made from."}
     return {**out, "when": "Only where the paint is wrong and the shape below it is right. Have an image tool draw it as `draw` says, compare it with `over`, save it in the folder under `save_as` and bring the figure again. It goes over what is there and changes nothing else."}
 
 
-def renumber(here, code, to, undo=None):
+def through(to, undo):
+    """Where each point of a figure goes that gives up the face it learned, `undo`, and learns another, `to`. Below 0 it goes nowhere."""
+    if undo is None: return to
+    many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); return back
+
+
+def combed(here, was, now, to):
+    """The hair of a figure whose points have other numbers now, `now` for `was`, just as it was grown, or None where some that it grows on are gone or lie elsewhere."""
+    from zlib import crc32
+    from . import mane
+    if (m := mane.following(here, was)) is None: return None
+    for k in ("near", "on", "loose", "bloom", "fold"):
+        if k not in m: continue
+        on = to[m[k].astype(int)]
+        if (on < 0).any() or not np.array_equal(was["p"][m[k]], now["p"][on]): return None
+        m[k] = on.astype(m[k].dtype)
+    m["key"] = np.array(str(m["key"]).partition(" ")[0]+" "+mane.whose(now).partition(" ")[2])
+    if "facets" in m: m["facets"] = np.array(crc32(np.ascontiguousarray(now["f"])))
+    if "roots" in m: m["roots"] = now["p"][np.unique(m["near"])]
+    return m
+
+
+def renumber(here, code, to):
     """Follow only this figure's points back through the old mouth and on through a new fit."""
     from .shared import said, whole
     from .sides import counted
     if not (here/"raised.npz").is_file() and not (here/"sleeves.npz").is_file() or not (here/"reading.json").is_file(): return
     names = counted(here, said(here/"reading.json"))["around"]
     r = next((r for some in (fitting(here, names), lifts(here, names)) if (r := record(here, told(here, str(code), some))) is not None), None); z = held(here, str(code), names)
-    if undo is not None:
-        many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
     if z is not None:
         on = np.where(z["on"] < len(to), to[np.minimum(z["on"], len(to)-1)], -1); ok = on >= 0
         lay(here, str(code), {**z, **({} if ok.all() else {"key": ""}), "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})      # what lost some of its points is worn until it is laid again
     if r is None: return
-    r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair, which grows anew
+    r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair that grows anew
     on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
     with whole(here/"raised.npz") as file: np.savez(file, **dict(r, on=on[i], seen=r["seen"][i]))
 
@@ -309,7 +334,7 @@ def lift(here, name, figure, code, names, tell=lambda *a: None):
 
     `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
     names = sorted(fitting(here, names))
-    if not names or plainly.needed() or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
+    if not names or unable() or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
     fits(len(figure.coat.pictures)+len(names)); keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
 
 
@@ -379,7 +404,7 @@ def fits(many):
 def sleeve(here, name, load, code, names, tell=lambda *a: None):
     """Put the pictures of bent arms and single spots on a figure that does not wear just these yet. True when there is something new. `load` gives the figure without any of them."""
     fit, names = fitting(here, names), inside(here, names)
-    if not names or plainly.needed(): return False      # OpenGL cannot tell where a bent arm lies
+    if not names or unable(): return False      # OpenGL cannot tell where a bent arm lies
     key = told(here, code, names); z = held(here, code, names)
     if z is not None and str(z["key"]) == key: return False
     figure = load(); found, coats = sleeves(name, figure, here, names, tell); up = len(fit) if fit and figure.rest.join is not None else len(figure.coat.raised.pictures) if getattr(figure.coat, "raised", None) else 0
