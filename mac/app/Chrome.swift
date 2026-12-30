@@ -115,7 +115,7 @@ struct Status: View {
                             if one.away { Button("Keep waiting") { face.kept.insert(one.file) } }
                             if face.mail.supports.contains(one.root) || one.to != nil {
                                 ForEach(face.mail.people.filter { $0.id != one.to?.id }, id: \.id) { person in
-                                    Button("Send to "+person.name) { face.pass(one, person) }
+                                    Button("Send to "+person.name+person.state) { face.pass(one, person) }
                                 }
                             }
                             if one.to != nil { Button("Whoever is free") { face.pass(one, nil) } }
@@ -346,10 +346,10 @@ struct Recipient: View {
                 if face.mail.supports.contains(note.home) || to != nil {
                     Menu {
                         ForEach(face.mail.people, id: \.id) { person in
-                            pick(person.name+drew(person.id)+(person.listening ? " · listening" : ""), [person], note, gone)
+                            pick(person.name+drew(person.id)+person.state, [person], note, gone)
                         }
                         Divider()
-                        pick("Whoever drew it", nil, note, gone)
+                        if note.makers?.isEmpty == false { pick("Whoever drew it", nil, note, gone) }
                         pick("Whoever is free", [], note, gone)
                     } label: { Text(gone ? "Send to…" : label+drew(to?.id)).lineLimit(1) }
                     .menuStyle(.borderlessButton).fixedSize()
@@ -362,7 +362,7 @@ struct Recipient: View {
     }
 
     private func pick(_ name: String, _ who: [Session]?, _ note: Note, _ gone: Bool) -> some View {
-        Toggle(name, isOn: Binding(get: { note.pick?.map(\.id) == who?.map(\.id) }, set: { _ in face.chooseTo(who, true, gone) }))
+        Toggle(name, isOn: Binding(get: { (note.pick ?? (note.makers?.isEmpty == false ? nil : []))?.map(\.id) == who?.map(\.id) }, set: { _ in face.chooseTo(who, true, gone) }))
     }
 }
 
