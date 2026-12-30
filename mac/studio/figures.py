@@ -388,7 +388,7 @@ def load(name, hands=False):
 
 
 def stamp(here, pictures):
-    files = [here/n for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "mane.npz")]
+    files = [here/n for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "sleeves.npz", "mane.npz")]
     for n in sorted(pictures): files.extend((here/"around"/n, here/"over"/(Path(n).stem+".json")))
     return tuple(p.stat().st_mtime_ns if p.is_file() else 0 for p in files)
 

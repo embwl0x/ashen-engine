@@ -318,7 +318,7 @@ def set_eyes(here, height, tell=lambda *a: None):
         coat = here/f"coat-{made[2]:02d}.png"; old = here/"before-eyes"
         old.mkdir(exist_ok=True)
         if not (old/"worn.npz").is_file() or not (old/"worn.npz").samefile(here/"worn.npz"):      # a retry after the coat was written must keep the first copy
-            for p in (coat, here/"raised.npz", here/"worn.npz"):
+            for p in (coat, here/"raised.npz", here/"sleeves.npz", here/"worn.npz"):
                 if p.is_file():
                     with whole(old/p.name) as copy: copy.hardlink_to(p)
         touch.renumber(here, d["key"], made[1])

@@ -64,7 +64,7 @@ struct CorePaint {
 
 // A figure that wears pictures taken all round it. Seen from where a picture was taken it is that picture,
 // and in between the nearest two share it.
-constant int coreWornMost = 48, coreWornSteps = 12; // even, or the numbers after the pictures lie elsewhere than Core.mm has them
+constant int coreWornMost = 52, coreWornSteps = 12; // even, or the numbers after the pictures lie elsewhere than Core.mm has them
 constant float coreGlow = 2.4f; // how many centimetres in from an outline its light reaches, in steps that are finest at its edge
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
