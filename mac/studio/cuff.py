@@ -49,7 +49,7 @@ def line(c, t, around, radius, hand, edge):
 def unit(v): return v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-8)
 
 
-def ring(f, p, d, axis):
+def cut(f, d):
     """Clip triangles to d < 0. Each crossing edge gives exactly one vertex of the new rim."""
     above = d < 0
     count = above[f].sum(1); at = np.flatnonzero((count > 0) & (count < 3))
@@ -62,15 +62,23 @@ def ring(f, p, d, axis):
     left, right = which.reshape(2, -1)
     i, j = pair.T; w = (d[i]/(d[i]-d[j]))[:, None]
     if (w <= 0).any() or (w >= 1).any(): return
-    rim = p[i]+w*(p[j]-p[i])
+    up = above[a]
+    def clipped(ids, border):
+        l, r = border[left], border[right]
+        return np.vstack((np.c_[ids[a], l, r][up], np.c_[l, ids[b], ids[c]][~up], np.c_[l, ids[c], r][~up]))
+    return pair, w, np.where(up, left, right), np.where(up, right, left), clipped
+
+
+def ring(f, p, d, axis):
+    result = cut(f, d)
+    if not result: return
+    pair, w, left, right, clipped = result
+    i, j = pair.T; rim = p[i]+w*(p[j]-p[i])
     x, y = (rim @ axis).T; angle = np.arctan2(y, x)
     order = np.argsort(angle)
     # Sewing in angular order must visit exactly the edges of a single loop.
     after = np.empty_like(order); after[order] = np.roll(order, -1)
     if not ((after[left] == right) | (after[right] == left)).all(): return
-    def clipped(ids, border):
-        l, r = border[left], border[right]; up = above[a]
-        return np.vstack((np.c_[ids[a], l, r][up], np.c_[l, ids[b], ids[c]][~up], np.c_[l, ids[c], r][~up]))
     return rim, pair, w, angle, clipped
 
 

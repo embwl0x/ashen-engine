@@ -2396,6 +2396,9 @@ class Around(Skeleton):
             p, s = fitted[3:5]
             extra = len(p)-len(piece)
             piece = np.pad(piece, (0, extra), constant_values=2)
+            if fitted[6]:
+                self.wristbands = np.concatenate(fitted[6])
+                for band in fitted[6]: piece[band] = max(kit.FIRST, int(piece.max())+1)
             if "join" in made:
                 walls, tags = made["join"]
                 made = dict(made, join=(walls, np.pad(tags, (0, extra))))

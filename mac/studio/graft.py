@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 from scipy.spatial import cKDTree
 
-from . import cuff, daylit, kit
+from . import cuff, daylit, kit, wrist as worn
 from .bones import Limb, smooth, split
 from .muscles import CHANGE
 from .photo_hands import DIGITS, unit
@@ -224,17 +224,26 @@ def mitten(s, o, p, j, owner, face):
     warm = warm == 1 and not o["rings"][1] and tone[0] > tone[1] > tone[2]
     d, source = cut if cut is not None else (t+1.8, None)
     arm_skin = p[skin].astype(float)/k
-    opening = cuff.opening(o["f"], arm_skin, skin, d, wrist, u, v)
-    if not opening: return
-    g = fitted(p[ids].astype(float)/k, wrist, down, palm, side, arm_skin, edge)
-    if g is None: return
-    plan = cuff.plan(opening, skin, g, wrist, down)
+    def fit():
+        opening = cuff.opening(o["f"], arm_skin, skin, d, wrist, u, v)
+        if not opening: return None, None
+        g = fitted(p[ids].astype(float)/k, wrist, down, palm, side, arm_skin, edge)
+        return g, cuff.plan(opening, skin, g, wrist, down) if g else None
+    g, plan = fit()
     if not plan: return
     at, arm, hand, *_ = plan; n, m = len(arm[0]), len(hand[0])
     # Match the spacing just beyond the cut. Reuse the mitten first, as for the sculpt.
     around = np.linalg.norm(np.cross(hand[0], down), axis=1).mean()*2*np.pi
     pitch = np.sqrt(around/max(1, (abs((g.p-wrist) @ down-g.start-.85) < .5).sum()))
     span = g.start+.35-(arm[0] @ down).mean()+(.1 if cut else 0)
+    # Keep the same grid (and all the other hand's indices) when fitting to the skin underneath.
+    band = None if cut else worn.lift(o["f"], skin, arm_skin, c, t, across, np.stack((u, -v), 1), down,
+                                      o["seen"][skin], s.coat.pictures if hasattr(s, "coat") else ())
+    if band:
+        under, seam = fit()
+        if seam: g, plan = under, seam
+        else: band = None
+    g.band = band
     g.grid = max(1, round(span/pitch)-1), max(24, round(around/pitch))
     g.extra = max(0, len(g.p)+int(np.prod(g.grid))+(4 if cut else 1)*n+m-len(ids))
     return g, ids, np.r_[rows, at, crossed], skin, bare, across, d, down, warm, source, plan
@@ -259,7 +268,8 @@ def bind(s, p, l, g, arm, first, sleeve, piece):
         s.bind["weight"][band] = [65535, 0, 0, 0]
     at = np.r_[arm, g.at]; t = (p[at]-wrist) @ down/k
     # Share the turn through the crease, including both layers of a rolled hem.
-    bend = smooth(-5., 5., t)
+    # Leave the skin under a rigid strip on the forearm too.
+    bend = smooth(-.4 if g.band else -5., 5., t)
     a = np.flatnonzero(t[:len(arm)] > -5.5)
     s.bind["bone"][arm[a]] = [fore, fore+1, 0, 0]
     w = np.rint(65535*bend[a]).astype(int)
@@ -276,6 +286,9 @@ def bind(s, p, l, g, arm, first, sleeve, piece):
     # The archive's folds are residuals with the skin point itself as centre.
     # Only the wrist needs a common centre, through the whole turn of the cuff.
     s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(5., 6., t[len(arm):])[:, None]
+    if g.band:
+        b = g.band.at
+        s.bind["bone"][b, 0], s.bind["weight"][b, 0], s.bind["middle"][b] = fore, 65535, wrist
 
     if sleeve: return ()
     # Two shallow creases across the compressed side of the wrist.
@@ -324,6 +337,11 @@ def onto(s, o, p, surface, face):
     chunks, wrists = [], []; offset = len(o["acts"]) if o.get("does") else 0
     # All saved indices (face, hair, cloth) stay put.
     next_ = len(p); extra = sum(plan[0].extra for plan in fits.values())
+    bands = []
+    for g, *_ in fits.values():
+        if b := g.band:
+            b.at = next_+extra+np.arange(2*len(b.p))
+            bands.append(b.at); extra += len(b.at)
     def extend(a): return np.concatenate((a, np.zeros((extra, *a.shape[1:]), a.dtype)))
     p, surface, s.bind = extend(p), extend(surface), extend(s.bind)
     o["n"], o["colour"] = extend(o["n"]), extend(o["colour"])
@@ -334,6 +352,7 @@ def onto(s, o, p, surface, face):
     for j, plan in fits.items():
         g, ids, slots, skin, bare, across, d, down, warm, source, hem = plan
         l = s.limbs[j]; wrist = l.joints[2]/k; prefix = l.name.split("_")[0]+"_"
+        if b := g.band: worn.transfer(b, o, p, surface, k)
         finish(g, o["colour"][ids], wrist, down, p[skin].astype(float)/k, o["colour"][skin], source is not None, warm)
         points = np.r_[ids, next_:next_+g.extra]; next_ += g.extra
         to = g.at = points[:len(g.p)]; rest = points[len(g.p):]
@@ -352,6 +371,9 @@ def onto(s, o, p, surface, face):
         p[to], o["n"][to], o["colour"][to] = g.p*k, g.n, g.colour
         p[rest] = g.p[0]*k
         faces = cuff.hem(o, p, surface, k, g, skin, across, down, d, source, rest, hem, wrist)
+        if b:
+            arm = np.r_[skin[d < 0], rest]
+            faces = np.vstack((faces, worn.wear(b, o, p, k, wrist, down, arm)))
         keep[slots] = False; added.append(faces.astype(o["f"].dtype))
         shade = o["seen"]["face"]
         shade[skin] = np.rint(shade[skin]*smooth(.1, -1.8, d)[:, None])
@@ -373,4 +395,4 @@ def onto(s, o, p, surface, face):
     o["f"] = np.vstack([o["f"][keep], *added])
     s.string(limbs, s.height)
     table = np.concatenate(chunks); table.setflags(write=False)
-    return curves, rows, table, p, surface, wrists
+    return curves, rows, table, p, surface, wrists, bands
