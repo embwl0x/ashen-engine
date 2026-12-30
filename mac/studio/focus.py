@@ -17,8 +17,10 @@ SOFT = .012                                       # how wide a far point of ligh
 # Parts of a body, the same words for a person, a figure, a sculpture and a model. For each the words a joint may carry, best
 # first, and how far it reaches in metres on somebody 1.75 m tall. What stands in one bracket belongs together.
 PARTS = {"head": ([("head",)], .155), "eyes": ([("eyes",), ("eye",)], .075), "chest": ([("chest",), ("spine",)], .31), "pelvis": ([("pelvis",), ("hips",)], .25),
-         "hand": ([("palm",), ("hand",)], .138), "foot": ([("foot", "ankle", "heel", "toe")], .17)}
-BODY = ("head", "eyes", "chest", "pelvis", "left_hand", "right_hand", "left_foot", "right_foot")
+         "hand": ([("palm",), ("hand",), ("wrist",)], .138), "palm": ([("palm",), ("hand",), ("wrist",)], .09),
+         "wrist": ([("wrist",), ("hand",), ("palm",)], .07), "foot": ([("foot", "ankle", "heel", "toe")], .17)}
+BODY = ("head", "eyes", "chest", "pelvis", "left_hand", "right_hand", "left_foot", "right_foot",
+        "left_palm", "right_palm", "left_wrist", "right_wrist")
 
 
 def split(name):
@@ -49,18 +51,21 @@ def part(joints, name):
         """The plainest name with this word in it, and of a spine the uppermost."""
         fits = [(k, w) for k, s, w in known if s == side and word in w]
         up = lambda w: int(w[-1]) if w[-1].isdigit() else 0
-        return min(fits, key=lambda q: -up(q[1]) if word == "spine" else len(q[1]), default=(None,))[0]
+        return min(fits, key=lambda q: -up(q[1]) if word == "spine" else (len(q[1]), up(q[1])), default=(None,))[0]
     for words in PARTS[word][0]:
         if own := [k for w in words for s in (("", "left", "right") if word == "eyes" else (side,)) if (k := called(w, s))]:
+            if word == "palm" and "palm" not in words and (middle := called("middle", side)):
+                return [middle]                     # where the fingers begin, as on everybody who walks
             return line(own[0]) if len(own) == 1 else own
-    first = called({"hand": "arm", "foot": "leg"}.get(word, "body"), side) if word not in ("head", "eyes") else None
+    first = called({"hand": "arm", "wrist": "arm", "palm": "arm", "foot": "leg"}.get(word, "body"), side) if word not in ("head", "eyes") else None
     limb = max(line(first), line(first, "_"), key=len)            # a figure and a sculpture have limbs, each a line of joints. A model made from one has them too, as left_arm_1
     if len(limb) < 2:
         return []
     spots = np.array([joints[k] for k in limb])
     if side:                                           # the last quarter of an arm or a leg
         left = np.cumsum(np.linalg.norm(np.diff(spots, axis=0), axis=1)[::-1])[::-1]
-        return [k for k, far in zip(limb, [*left, 0]) if far <= left[0]/4]
+        end = [k for k, far in zip(limb, [*left, 0]) if far <= left[0]/4]
+        return end[:1] if word == "wrist" else end
     top = spot(joints)
     upside = spots[0][2] > spots[-1][2] if top is None else np.linalg.norm(spots[0]-top) < np.linalg.norm(spots[-1]-top)
     return [limb[-1 if (word == "chest") != upside else 0]]

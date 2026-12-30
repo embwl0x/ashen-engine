@@ -1,6 +1,7 @@
 """The camera of Ashen Core, which can also lean to a side."""
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
+import math
 
 import numpy as np
 
@@ -23,20 +24,34 @@ def bearing(eye,target,up):
     return float(np.degrees(np.arctan2(right@up,level@up)))
 
 
+def vertical(eye,target,roll):
+    right,level = view_matrix(eye,target)[:2,:3]
+    r = np.radians(roll)
+    return right*np.sin(r)+level*np.cos(r)
+
+
 def follow(shot,time,view,camera,read,keys=()):
     """Fixed stations from the cut, never from the previous frame. Stay level until a tilt reaches a pole."""
     from .scene import Shot
     _,lo,hi = Shot.interval(shot,time)
+    hi = min(hi,math.nextafter(shot.data["duration"],-math.inf))
     paths = vars(shot).setdefault("_paths",{})
     key = view,lo,hi
     if key not in paths:
-        times = sorted({lo,hi,*np.arange(lo,hi,.25),*(t for t in keys if lo<t<hi)})
+        times = sorted({lo,hi,*(t for t in np.arange(lo,hi,.25) if t<hi),*(t for t in keys if lo<t<hi)})
         paths[key] = times,[],[]
     times,axes,ups = paths[key]
+    missed = set()
     while len(axes)<len(times) and (not axes or times[len(axes)-1]<=time):
         t = times[len(axes)]
-        q = read(float(t))
-        _,level,b = view_matrix(q["eye"],q["target"])[:3,:3]
+        try:
+            q = camera if t==time else read(float(t))
+            _,level,b = view_matrix(q["eye"],q["target"])[:3,:3]
+        except Exception:
+            if t==time: raise
+            # Skip an unavailable probe, including when subdivision asks for it again.
+            missed.add(times.pop(len(axes)))
+            continue
         up = None
         if axes:
             a = axes[-1]
@@ -44,7 +59,7 @@ def follow(shot,time,view,camera,read,keys=()):
             # Resolve fast tilts between stations without mistaking a pan for a pole crossing.
             mid = (times[len(axes)-1]+t)/2
             step = np.linalg.norm(a-b)
-            if step>.04 and (up is not None or min(np.linalg.norm(a[:2]),np.linalg.norm(b[:2]))<step+.045) and t-mid>1e-6:
+            if step>.04 and (up is not None or min(np.linalg.norm(a[:2]),np.linalg.norm(b[:2]))<step+.045) and t-mid>1e-6 and mid not in missed:
                 times.insert(len(axes),mid)
                 continue
             if up is None and abs(b[2])>.999:
@@ -57,7 +72,7 @@ def follow(shot,time,view,camera,read,keys=()):
         axes.append(b)
         ups.append(up)
     j = bisect_right(times,time)-1
-    if ups[j] is not None:
+    if j>=0 and ups[j] is not None:
         eye,target = camera["eye"],camera["target"]
         up = carry(axes[j],view_matrix(eye,target)[2,:3],ups[j])
         camera["_spin"] = camera.get("roll",0)
@@ -84,10 +99,7 @@ class Camera(ashen_core.Camera):
         eye,target = tuple(mix(self.eye,other.eye)),tuple(mix(self.target,other.target))
         roll = float(mix(self.roll,other.roll))
         if self._spin is not None or other._spin is not None:
-            def base(c):
-                right,level = view_matrix(c.eye,c.target)[:2,:3]
-                r = np.radians(c.roll-c.spin)
-                return right*np.sin(r)+level*np.cos(r)
+            def base(c): return vertical(c.eye,c.target,c.roll-c.spin)
             roll = float(mix(self.spin,other.spin))+bearing(eye,target,mix(base(self),base(other)))
         return replace(self,eye=eye,target=target,fov=float(mix(self.fov,other.fov)),roll=roll)
 

@@ -245,7 +245,7 @@ class Ready:
             shot.sites.clear()
             shot.sites.update(kept)
             shot.pieces.clear(); shot.airs.clear()
-            if moved or self.owed: shot.flights.clear()
+            if moved or self.owed: shot.reset_views()
         else:
             shot = self.shot = Shot(written(self.first.written, hand)) if hand else self.first
             shot.data["duration"] = max(shot.data["duration"], self.until)
