@@ -10,7 +10,6 @@ from __future__ import annotations
 import numpy as np
 from scipy.linalg import eigh, solve_banded
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
-from scipy.signal import lfilter
 
 RATE, G = 120, 9.81
 ROUND = 2.                                         # seconds laid out before and after what was asked for, for the lean into it and the settling, for a body of 1.70. Taller ones take longer, as pendulums do
@@ -107,6 +106,7 @@ def lagged(u, hz, calm, ahead=0):
     """A damped spring that is led by u. With `ahead` it sets out as much sooner as it would come too late, since a film knows what is coming."""
     w = 2*np.pi*hz; k = 2*RATE; a = np.array([k*k+2*calm*w*k+w*w, 2*w*w-2*k*k, k*k-2*calm*w*k+w*w]); b = np.array([1, 2, 1])*w*w/a[0]
     if ahead: u = sooner(u, 2*calm/w*ahead)
+    from scipy.signal import lfilter                          # it takes .15 s to load, and every helper comes through here
     return lfilter(b, a/a[0], u-u[:, :1], axis=1)+u[:, :1]
 
 

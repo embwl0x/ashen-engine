@@ -11,7 +11,6 @@ import json
 from threading import Lock
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -45,6 +44,7 @@ class Limb:
         s = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(points, axis=0), axis=1), 1e-6))] if len(points) > 1 else np.zeros(1)
         if len(points) > 1:
             u = np.concatenate([np.linspace(a, b, SPAN, endpoint=False) for a, b in zip(s[:-1], s[1:])]+[s[-1:]])
+            from scipy.interpolate import PchipInterpolator
             self.line, self.wide = PchipInterpolator(s, points)(u), PchipInterpolator(s, radii)(u)
         else:
             self.line, self.wide = np.repeat(points, 2, 0)+[[0, 0, 0], [0, 0, 1e-5]], np.repeat(radii, 2)
@@ -211,29 +211,31 @@ class Skeleton:
                     self._solid = q
         return self._solid
 
-    def standing(self, t, do=(), pose=None, life=0., heading=None, went=None, frame=None):
-        """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone. Its arms go round its body."""
-        solid = self.solid; R, T = self.placed(t, do, pose, life, heading, went)      # what it wears says how its arms hang, so that comes first
+    def standing(self, t, do=(), pose=None, life=0., heading=None, went=None, frame=None, again=False):
+        """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone. Its arms go round its body.
+        `again` says that the same moment will be asked for with another pose, as `trailing` does."""
+        solid = self.solid; R, T = self.placed(t, do, pose, life, heading, went, again)      # what it wears says how its arms hang, so that comes first
         if not solid: return R, T
         if not (do or life or isinstance(pose, (list, tuple))): return bounds.kept(self, solid, R, T)
         ticks, share = bounds.evened(t); key = json.dumps([do, pose, life], default=lambda v: np.asarray(v).tolist()), heading
 
         def way(k):
             at = k/bounds.TICK
-            return bounds.ways(self, solid, *((R, T) if at == t else self.placed(at, do, pose, life, heading)))
+            return bounds.ways(self, solid, *((R, T) if at == t else self.placed(at, do, pose, life, heading, None, again)))
         got = self.__dict__.setdefault("_ways", Samples()).read(key, t if frame is None else frame, ticks, 100, way)
         return bounds.kept(self, solid, R, T, (got, share))
 
-    def placed(self, t, do, pose, life, heading, went=None):
+    def placed(self, t, do, pose, life, heading, went=None, again=False):
         """Where its moves and poses alone would have every bone."""
         if isinstance(pose, (list, tuple)):
-            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading, went)]]; made = self.mover.blend(*ends, u) if b else ends[0]
-        else: made = self.turned(t, do, pose, life, heading, went)
+            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading, went)]]; made = self.mover.blend(*ends, u, b["at"]-a["at"]-a.get("hold", 0)) if b else ends[0]
+        else: made = self.turned(t, do, pose, life, heading, went, again)
         total, go, face = made; R, T = self.turns(total); F = rotate(0, 0, face).astype(float); return F @ R, (T+go) @ F.T
 
-    def turned(self, t, do, pose, life, heading, went=None):
+    def turned(self, t, do, pose, life, heading, went=None, again=False):
         """Every joint's turn in one pose, how far the body has gone and which way it faces."""
-        put = {k: v for k, v in (pose or {}).items() if isinstance(v, dict)}; total, go, face, travel, led = self.mover.moved(do, t, heading, life, put)
+        put = {k: v for k, v in (pose or {}).items() if isinstance(v, dict)}; total, go, face, travel, led = self.mover.again(do, t, heading, life) if again and not put else self.mover.moved(do, t, heading, life, put)
+        total = dict(total)
         if went is not None: went[:] = travel
         for k, v in (pose or {}).items():
             if k in put: continue
@@ -266,7 +268,7 @@ class Skeleton:
             (R, a), (_, b) = carry(0.), carry(-k/60); return R, 2*np.asarray(a)-b      # it was already on its way when the scene began
 
         def matrix(k):
-            R, T = self.standing(k/60, do, pose, life, heading, frame=t)
+            R, T = self.standing(k/60, do, pose, life, heading, frame=t, again=True)
             if carry: C, c = placed(k); R, T = C @ R, T @ C.T+c
             return np.concatenate((R, T[:, :, None]), 2)
         past = np.stack(self.__dict__.setdefault("_seen", Samples()).read(key, t, range(n+1, n+1-w.shape[1], -1), 240, matrix))

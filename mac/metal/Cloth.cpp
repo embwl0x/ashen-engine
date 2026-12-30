@@ -29,6 +29,9 @@ struct ClothStep {
     ClothTouch *touch;                      // null for a sheet that passes through itself and only knows capsules
     const float *seatFrom, *seatTo;         // the way out of the body under each pin, and how far past the pin there is room. Null without a body
     float rub;                              // how much of what a particle does unlike those beside it is lost in the threads, each small step
+    size_t hinges;                          // bending between two triangles, none unless a fabric asks for it
+    const uint32_t *hinge;                  // two ends of the shared edge, then the point across it in each triangle
+    const float *angle, *bend;              // angle at rest and compliance, radians per newton metre
 };
 
 // Eddies that drift with the air. Two scales are enough to break up a sheet.
@@ -79,6 +82,32 @@ static void part(V *p, const uint32_t *id, const float *freedom, V a, V b, float
     if (sum > 0) for (int i = 0; i < 3; ++i) p[id[i]] += push*(move[i]/std::max(sum, .25f));
 }
 
+extern "C" void ashen_cloth_forget(void *kept) { delete static_cast<contact::Touching *>(kept); }
+
+// The angle two triangles make at their shared edge and how it changes with each of the four points.
+static inline bool hinge(const V *x, float &angle, V *way) {
+    const V e = x[1]-x[0];
+    const float length = simd_length(e);
+    const V n1 = simd_cross(x[0]-x[2], x[1]-x[2]), n2 = simd_cross(x[1]-x[3], x[0]-x[3]);
+    const float a = simd_length_squared(n1), b = simd_length_squared(n2);
+    if (length < 1e-7f || a < 1e-18f || b < 1e-18f) return false;
+    const V u = n1/std::sqrt(a), v = n2/std::sqrt(b), m = n1/a, n = n2/b, along = e/length;
+    angle = std::atan2(-simd_dot(simd_cross(u, v), along), simd_dot(u, v));
+    way[0] = m*simd_dot(x[2]-x[1], along) + n*simd_dot(x[3]-x[1], along);
+    way[1] = m*-simd_dot(x[2]-x[0], along) - n*simd_dot(x[3]-x[0], along);
+    way[2] = m*length;
+    way[3] = n*length;
+    return true;
+}
+
+extern "C" void ashen_cloth_angles(size_t hinges, const float *position, const uint32_t *id, float *angle) {
+    for (size_t j = 0; j < hinges; ++j) {
+        V x[4], way[4];
+        for (int k = 0; k < 4; ++k) x[k] = load(position+3*id[4*j+k]);
+        if (!hinge(x, angle[j], way)) angle[j] = 0;
+    }
+}
+
 extern "C" void ashen_cloth(const ClothStep *input) {
     const ClothStep &c = *input;
     const float h = c.seconds/c.steps, stiff = 1.f/(h*h);
@@ -90,9 +119,17 @@ extern "C" void ashen_cloth(const ClothStep *input) {
     struct Capsule { contact::Box box; V a, b; float ra, rb; };
     std::vector<Capsule> bodies(c.faces ? c.bodies : 0);
     for (size_t i = 0; i < c.particles; ++i) { p[i] = load(c.position+3*i); v[i] = load(c.velocity+3*i); }
-    std::unique_ptr<contact::Touching> touching;
+    contact::Touching *touching = nullptr;
     int due = 0;
-    if (c.touch) touching = std::make_unique<contact::Touching>(*c.touch, c.particles, c.freedom, c.faces, c.face);
+    if (c.touch) {
+        touching = static_cast<contact::Touching *>(c.touch->kept);
+        if (touching && touching->fits(*c.touch, c.particles, c.faces, c.face)) touching->renew(*c.touch, c.freedom, c.face);
+        else {
+            delete touching;
+            touching = new contact::Touching(*c.touch, c.particles, c.freedom, c.faces, c.face);
+            c.touch->kept = touching;
+        }
+    }
     // Each particle against the middle of its neighbours, and that once more: a buzz from knot to knot goes, a fold and a swing stay.
     std::vector<V> odd(c.rub > 0 ? c.particles : 0), sum(odd.size());
     std::vector<float> beside(odd.size());
@@ -150,6 +187,22 @@ extern "C" void ashen_cloth(const ClothStep *input) {
             const V move = d*((length-c.rest[j])/(length*sum));
             p[a] += move*wa;
             p[b] -= move*wb;
+        }
+        for (size_t j = 0; j < c.hinges; ++j) {
+            const uint32_t *id = c.hinge+4*j;
+            V x[4], way[4];
+            for (int i = 0; i < 4; ++i) x[i] = p[id[i]];
+            float now;
+            if (!hinge(x, now, way)) continue;
+            float off = now-c.angle[j];
+            if (off > float(M_PI)) off -= float(2*M_PI);
+            else if (off < -float(M_PI)) off += float(2*M_PI);
+            float sum = 0;
+            for (int i = 0; i < 4; ++i) sum += c.freedom[id[i]]*simd_length_squared(way[i]);
+            if (sum <= 0) continue;
+            // Inverse mass is freedom over weight, so compliance is scaled by the weight to match.
+            const float move = -off/(sum+c.bend[j]*c.weight*stiff);
+            for (int i = 0; i < 4; ++i) p[id[i]] += way[i]*(move*c.freedom[id[i]]);
         }
         // Held in every small step, so what lies on the body rests there and does not tremble. A leg can push it back in, so it comes out once more after the legs.
         const auto sit = [&](bool rub) { if (c.seatFrom) for (size_t i = 0; i < c.particles; ++i) {
