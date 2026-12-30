@@ -259,7 +259,7 @@ class Back:
         if kind in ("objects", "groups"): return self.spot(key)
         return self.data.get(kind, {}).get(key) if key else self.data.setdefault(kind, {})
 
-    def put(self, path, field, times, now, was, near, form=rounded):
+    def put(self, path, field, times, now, was, near, form=rounded, keep=()):
         """One field of a thing: left as it is, set, or moved over time."""
         now, was = np.asarray(now, float).reshape(len(times), -1), np.asarray(was, float).reshape(len(times), -1)
         if np.abs(now-was).max() <= near: return False
@@ -269,7 +269,7 @@ class Back:
         if np.ptp(now, axis=0).max() > near:
             keys, wide = (range(len(times)) if self.data.get("ease") == "smooth" else thinned(times, now, near)), near
             if len(keys) > 128 and self.data.get("ease") == "smooth":
-                added = np.flatnonzero(~np.isin(times, self.grid))
+                added = np.flatnonzero(~np.isin(times, self.grid) | np.isin(times, keep))
                 keys = np.union1d(added, np.linspace(0, len(times)-1, max(2, 128-len(added))).round().astype(int))
                 self.notes.append(f"{name} has 128 keys, the most a track holds, so it moves a little smoother here")
             while len(keys) > 128: wide *= 1.5; keys = thinned(times, now, wide)
@@ -460,7 +460,7 @@ class Back:
         self.bring([i for i in new if not self.inside(i, new)], times, own); self.hear()
         self.cut(whose)
         if not self.data["objects"]: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
-        self.lean()
+        self.lean(None if self.foreign else shot)
         return self.data
 
     def cut(self, whose):
@@ -609,9 +609,25 @@ class Back:
         t = next(((t, v) for c in self.clips for n, w, t, v in c.tracks if n == i and w == "fov"), None)
         fov = np.degrees(np.interp(times, *t) if t else np.full(len(times), self.stage.nodes[i].eye["fov"])); return T, T-back*far[:, None], tilted(back, right), fov, back, right
 
-    def lean(self):
+    def lean(self,original=None):
         """Recover the authored roll once every camera, moving target and cut is in place."""
         from .scene import Shot, pose
+        def cuts(data): return {c["at"] for c in data.get("cuts",())}
+        keep = ()
+        if original and (changed:=cuts(original.data)^cuts(self.data)):
+            # Keep the old local up on both sides of a new or missing cut.
+            keep = [t for at in changed for t in (at-.0001,at) if t>=0]
+            times = np.union1d(self.grid,keep)
+            moved = {path for path,*_ in self.rolls}
+            for view in ["camera",*original.data.get("views",{})]:
+                path = "camera" if view=="camera" else "views."+view
+                if path in moved or self.item(path) is None: continue
+                tracks = {k:v for k,v in original.data.get("tracks",{}).items() if k in (path+".eye",path+".target",path+".roll")}
+                if not (tracks.keys() & {path+".eye",path+".target"}): continue
+                data = dict(original.data,objects={},tracks=tracks)
+                views = [original.view_at(pose(data,t),t,view=view,local=True) for t in times]
+                roll = np.array([v.get("roll",0) for v in views])
+                self.rolls.append((path,times,roll,[v.get("_spin",r) for v,r in zip(views,roll)]))
         shot = None
         for path,times,roll,was in self.rolls:
             names = (path+".eye",path+".target")
@@ -626,7 +642,7 @@ class Back:
                     angles.append(camera["roll"]-camera["_spin"] if "_spin" in camera else 0)
                 roll = np.unwrap(roll-angles,period=360)
             if was is None and np.abs(roll).max() <= .1: continue
-            self.put(path, "roll", times, roll, roll+1e3 if was is None else was, .05, lambda v: round(float(v[0]), 3))
+            self.put(path, "roll", times, roll, roll+1e3 if was is None else was, .05, lambda v: round(float(v[0]), 3), keep)
 
     def looked(self, path, i, times, was, written, parent, loose):
         own = self.item(path)
