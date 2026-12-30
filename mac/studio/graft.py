@@ -14,14 +14,24 @@ from .photo_hands import DIGITS, unit
 
 
 @cache
-def whole():
-    """The right hand and a piece of its forearm in centimetres: x to the index, y out of the palm, z along it. Every finger has the
-    turns of its joints from open to a fist, and for each how its skin folds and presses there."""
-    with np.load(Path(__file__).with_suffix(".npz")) as z: m = SimpleNamespace(**z)
-    m.p, m.joints, m.keys = (np.asarray(v, float) for v in (m.p, m.joints, m.keys)); m.t = m.t.astype(np.int64)[:, ::-1]; m.w = m.w.astype(float); m.turned = bool(m.turned)
-    m.fine = m.n.astype(float)-normals(m.p, m.t[:, ::-1])      # creases and nails finer than its points
-    m.extra = int(m.extra); m.light = m.light.astype(float)/60
-    m.tone = m.tone.astype(float); m.shape_at = m.shape_at.astype(np.int64); return m
+def mesh(left):
+    """Centimetres, x towards the thumb, y out of the palm, z along the hand."""
+    prefix = "left_" if left else ""
+    with np.load(Path(__file__).with_suffix(".npz")) as z:
+        return z[prefix+"p"].astype(float), z[prefix+"t"].astype(np.int64)
+
+
+@cache
+def whole(left=False):
+    """Only a wrist that can be sewn needs the weights and the eight folds per finger."""
+    p, t = mesh(left)
+    prefix = "left_" if left else ""
+    with np.load(Path(__file__).with_suffix(".npz")) as z:
+        m = SimpleNamespace(p=p, t=t, **{k: z[prefix+k] for k in ("joints", "keys", "w", "tone", "light", "shape_at", "shape_go", "shape_of")})
+    m.joints, m.keys, m.w = (v.astype(float) for v in (m.joints, m.keys, m.w))
+    m.light = m.light.astype(float)/60
+    m.tone = m.tone.astype(float)
+    return m
 
 
 def normals(p, f):
@@ -54,10 +64,8 @@ def complexion(o, p, surface, g):
     if each.any() and own.shape[1] > 1:
         front = -own[at, 1, 1:3].sum(1)/127
         face = face*np.exp(np.clip(front, -.7, .3)[:, None]*each)
-    # The two harmonics can each contribute at most their amplitude. Roll off all three colours together.
-    peak = np.linalg.norm(g.swing.reshape(-1, 2, 2).astype(float), axis=2).sum(1)/127
     calm = np.minimum(calm, np.percentile(face, 93, axis=0))
-    limit = np.maximum(calm, 1e-6)*np.exp(-np.minimum(peak, .3)[:, None]*each)
+    limit = np.maximum(calm, 1e-6)
     # One exposure for the whole hand, never a channel at a time, or pale pads turn grey beside pink creases.
     lit = np.percentile(g.colour, 97, axis=0)
     colour = g.colour*min(1., face.mean()/max(lit.mean(), 1e-6))
@@ -77,28 +85,29 @@ def complexion(o, p, surface, g):
         for _, i, _, light in finger: light -= np.maximum(light, 0)*(1-share[i])
 
 
-def fitted(q, colour, wrist, down, palm, side, arm_skin, arm_colour, hem, edge, warm):
+def fitted(q, wrist, down, palm, side, arm_skin, edge):
     """Lay it on a mitten. Everything is in the centimetres of the pictures."""
-    made = whole(); start = ((q-wrist) @ down).min()
     # Use one scale throughout the hand. A wider finger spacing with the same turns misses the thumb.
     far = np.linalg.norm(q-wrist, axis=1)
     tip = q[far > .97*far.max()].mean(0)
     along = unit(.2*down+.8*unit(tip-wrist))
     palm = unit(palm-along*(palm @ along))
-    index = np.cross(palm, along)*(-side)*(-1 if made.turned else 1)
+    index = np.cross(palm, along)*side
     F = np.column_stack((index, palm, along)); z = (q-wrist) @ F
     reach = z[:, 2].max(); band = z[(z[:, 2] > .45*reach) & (z[:, 2] < .58*reach)]
     if len(band) < 40 or not 4 < np.ptp(band[:, 0]) < 13 or np.ptp(band[:, 1]) > 8: return
-    scale = reach/made.p[:, 2].max()
-    p, joints = made.p*scale, made.joints*scale
-    start = -1.8 if edge is None else min(edge+.5, max(start, edge))
-    level = F.T @ down; high = lambda q: q @ level           # how far along the forearm, whichever way the hand leans
-    # Fit the heel to the measured outline, leaving the thumb and the pads free.
-    keep = high(p) > start-.6
+    start = -.6 if edge is None else max(-.6, edge)
+    level = F.T @ down; high = lambda q: q @ level
     ring = (arm_skin-wrist) @ F
     at = ring[np.abs(high(ring)-start) < .4, :2]
+    if len(at) < 40: return
+    points, triangles = mesh(side > 0)
+    scale = reach/points[:, 2].max()
+    p = points*scale
+    # Fit the heel to the measured outline, leaving the thumb and the pads free.
+    keep = high(p) > start-.6
     near = np.abs(high(p)-start) < .5
-    if len(at) < 40 or near.sum() < 10: return
+    if near.sum() < 10: return
     turns = np.linspace(-np.pi, np.pi, 25)
     def outline(q):
         radius, way = np.hypot(*q.T), np.arctan2(q[:, 1], q[:, 0])
@@ -112,23 +121,30 @@ def fitted(q, colour, wrist, down, palm, side, arm_skin, arm_colour, hem, edge, 
     free = smooth(1.25, 1.8, r/np.maximum(mine, .1))*smooth(start+.2, start+1.8, high(p))
     fade = smooth(start+4.5, start, high(p))*(1-free)
     size = np.clip(theirs/np.maximum(mine, .1), .7, 1.4)
-    size += ((theirs-(.12 if hem else 0))/np.maximum(r, .1)-size)*smooth(start+1.2, start+.1, high(p))
+    size += ((theirs-(.12 if edge is not None else 0))/np.maximum(r, .1)-size)*smooth(start+1.2, start+.1, high(p))
     p[:, :2] += (a*(size-1)[:, None]+c1-c0)*fade[:, None]
-    f = made.t[keep[made.t].all(1)]; ids, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3); p, w = p[ids], made.w[ids]
-    if (np.linalg.det(F) < 0) != made.turned: f = f[:, ::-1]
-    world = p @ F.T+wrist; around = normals(world, f); rough = around+made.fine[ids] @ F.T; rough /= np.maximum(np.linalg.norm(rough, axis=1, keepdims=True), 1e-9)
+    f = triangles[keep[triangles].all(1)]
+    ids, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3)
+    if np.linalg.det(F) < 0: f = f[:, ::-1]
+    return SimpleNamespace(p=p[ids] @ F.T+wrist, f=f, ids=ids, F=F, scale=scale, palm=palm, start=start)
+
+
+def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
+    """Bring the sculpt into this wrist frame, including the turns and the residuals after skinning."""
+    F, ids, scale, start = g.F, g.ids, g.scale, g.start
+    made = whole(np.linalg.det(F) > 0)
+    world, w = g.p, made.w[ids]
+    height = (world-wrist) @ down
+    g.n = normals(world, g.f)
     colour = pigment(made.tone[ids], colour, warm)
-    # Mirror the once- and twice-round terms that change sign with x.
-    swing = made.swing[ids].copy()
-    if side > 0: swing[:, [0, 3]] *= -1
     if not hem:
-        at = np.flatnonzero(high(p) < start+3.5)
+        at = np.flatnonzero(height < start+3.5)
         far, i = cKDTree(arm_skin).query(world[at], 40)
         h = np.exp(-(far/np.maximum(far[:, :1]+.2, .25))**2)
         skin = np.einsum("nkj,nk->nj", arm_colour[i], h)/h.sum(1, keepdims=True)
-        colour[at] += (skin-colour[at])*smooth(start+3.5, start+.2, high(p[at]))[:, None]
+        colour[at] += (skin-colour[at])*smooth(start+3.5, start+.2, height[at])[:, None]
     # The cut through the heel shares its entire turn with the arm, even under the thumb.
-    fade = smooth(start+.35, start+1.65, high(p))
+    fade = smooth(start+.35, start+1.65, height)
     w[:, 1:] *= fade[:, None]; w[:, 0] = 1-w[:, 1:].sum(1)
     # Rotations are axial vectors. Displacements are ordinary vectors.
     axial = F*np.sign(np.linalg.det(F))
@@ -143,8 +159,8 @@ def fitted(q, colour, wrist, down, palm, side, arm_skin, arm_colour, hem, edge, 
             a = there[m]
             rows.append((turns[u, 1] @ axis, a, (made.shape_go[m]*(scale*fade[a, None])) @ F.T, made.light[m]*fade[a]))
         folds.append(rows)
-    return SimpleNamespace(p=world, n=rough, f=f, w=w, folds=folds, swing=swing, colour=colour,
-                           joints=joints @ F.T+wrist, keys=keys, fan=fan, palm=palm, start=start, extra=int((ids >= len(made.p)-made.extra).sum()))
+    g.w, g.folds, g.colour = w, folds, colour
+    g.joints, g.keys, g.fan = made.joints*scale @ F.T+wrist, keys, fan
 
 
 def warmth(colours, face, wrist):
@@ -194,7 +210,8 @@ def mitten(s, o, p, j, owner, face):
         edge = np.percentile(t[~cloth], 10)
         if not o["seen"]["own"][skin, 0, 2].any():
             cut = cuff.line(c, t, np.arctan2(across @ v, across @ u), np.linalg.norm(across, axis=1), tone, edge)
-    if edge is not None and (cut is None or not -3. < edge < 3.4): return
+        if cut is None or not -3. < edge < 3.4: return
+        edge = min(edge, cuff.CREASE)
     warm = warmth(colours, face, o["colour"][bare] if edge is None else ())
     if not warm: return
     own = np.zeros(len(p), bool); own[ids] = True; span = own[o["f"]]
@@ -205,28 +222,25 @@ def mitten(s, o, p, j, owner, face):
     if len(crossed) and (((p[o["f"][crossed]]/k-wrist) @ down) > 4).any(): return
     side = np.sign(l.joints[0][0]-s.limbs[0].joints[-1][0]) or 1
     warm = warm == 1 and not o["rings"][1] and tone[0] > tone[1] > tone[2]
-    g = fitted(p[ids].astype(float)/k, colours, wrist, down, palm, side,
-               p[skin].astype(float)/k, o["colour"][skin], cut is not None, edge, warm)
+    d, source = cut if cut is not None else (t+1.8, None)
+    arm_skin = p[skin].astype(float)/k
+    opening = cuff.opening(o["f"], arm_skin, skin, d, wrist, u, v)
+    if not opening: return
+    g = fitted(p[ids].astype(float)/k, wrist, down, palm, side, arm_skin, edge)
     if g is None: return
-    # Detail splits an edge into two, adding one vertex and two triangles.
-    # Keep the same fit limits as the original mitten.
-    if len(g.p)-g.extra > len(ids) or len(g.f)-2*g.extra > len(rows): return
-    d, source = cut if cut is not None else (t-g.start, None)
-    plan = cuff.plan(o["f"], p[skin].astype(float)/k, skin, d, g, wrist, down, u, v)
+    plan = cuff.plan(opening, skin, g, wrist, down)
     if not plan: return
     at, arm, hand, *_ = plan; n, m = len(arm[0]), len(hand[0])
-    if len(ids)-len(g.p)+g.extra < (3 if cut else 1)*n+m: return
-    if len(rows)+len(at) < len(g.f)-2*g.extra+(7 if cut else 3)*n+2*m: return
     # Match the spacing just beyond the cut. Reuse the mitten first, as for the sculpt.
     around = np.linalg.norm(np.cross(hand[0], down), axis=1).mean()*2*np.pi
     pitch = np.sqrt(around/max(1, (abs((g.p-wrist) @ down-g.start-.85) < .5).sum()))
     span = g.start+.35-(arm[0] @ down).mean()+(.1 if cut else 0)
     g.grid = max(1, round(span/pitch)-1), max(24, round(around/pitch))
-    g.spare = max(0, int(np.prod(g.grid))+(4 if cut else 1)*n+m-len(ids)+len(g.p)-g.extra)
+    g.extra = max(0, len(g.p)+int(np.prod(g.grid))+(4 if cut else 1)*n+m-len(ids))
     return g, ids, np.r_[rows, at, crossed], skin, bare, across, d, down, warm, source, plan
 
 
-def bind(s, p, l, g, arm, first, rim, piece):
+def bind(s, p, l, g, arm, first, sleeve, piece):
     """The ulna stays with the elbow. Bring in the forearm roll, then bend about the wrist."""
     k = s.scale; elbow, wrist = l.joints[1:3]; down = unit(wrist-elbow)
     fore = s.start[s.named[l.name]]+1
@@ -244,11 +258,8 @@ def bind(s, p, l, g, arm, first, rim, piece):
         s.bind["bone"][band] = [fore, 0, 0, 0]
         s.bind["weight"][band] = [65535, 0, 0, 0]
     at = np.r_[arm, g.at]; t = (p[at]-wrist) @ down/k
-    # A bare wrist rolls into the bend on both sides. A sleeve stays straight through its turned edge.
-    if rim is None: bend = smooth(-5., 5., t)
-    else:
-        start = max(-1.95, float((rim @ down).max())+.05)
-        bend = np.clip((t-start)/3.9, 0, 1)
+    # Share the turn through the crease, including both layers of a rolled hem.
+    bend = smooth(-5., 5., t)
     a = np.flatnonzero(t[:len(arm)] > -5.5)
     s.bind["bone"][arm[a]] = [fore, fore+1, 0, 0]
     w = np.rint(65535*bend[a]).astype(int)
@@ -264,10 +275,9 @@ def bind(s, p, l, g, arm, first, rim, piece):
     s.bind["bone"][g.at], s.bind["weight"][g.at] = bones[top], weights
     # The archive's folds are residuals with the skin point itself as centre.
     # Only the wrist needs a common centre, through the whole turn of the cuff.
-    centre = max(2.8, start+2.) if rim is not None else 5.
-    s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(centre, centre+1., t[len(arm):])[:, None]
+    s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(5., 6., t[len(arm):])[:, None]
 
-    if rim is not None: return ()
+    if sleeve: return ()
     # Two shallow creases across the compressed side of the wrist.
     use = abs(t-.36) < 1.6
     ids, along = at[use], t[use]-.36; folds = []
@@ -285,14 +295,14 @@ def bind(s, p, l, g, arm, first, rim, piece):
     return folds
 
 
-def onto(s, o, p, surface, face):
-    """Plan both sides before changing either. Reuse the mitten slots so the rest of the pictures still line up."""
+def plans(s, o, p, face):
+    """Check each wrist independently, without changing the figure."""
     arms = [j for j, l in enumerate(s.limbs) if l.name in s.palms]
     if len(arms) != 2 or not {"head", "body", "left_leg", "right_leg"} <= s.named.keys(): return
-    if (o.get("does") or {}).get("finger_keys") or any(l.kind in ("ulna", "finger") or l.on in s.palms for l in s.limbs): return
+    if (o.get("does") or {}).get("finger_keys") or any(l.kind in ("ulna", "finger") for l in s.limbs): return
     if set(s.palms) != {"left_arm", "right_arm"} or any(len(s.limbs[j].joints) != 4 for j in arms): return
     if any(l.kind in ("wing", "tail") or l.name.split("_")[-1] in (*DIGITS, "ulna", "wing", "tail") for l in s.limbs): return
-    piece = o["piece"]; k = s.scale
+    piece = o["piece"]
     if not (piece == 2).any() or not len(o["f"]): return
     owner = np.full(len(piece), -1)
     for kind in ((2, 5) if (piece == 5).any() else (0, 2)):
@@ -300,30 +310,37 @@ def onto(s, o, p, surface, face):
         if not len(at): continue
         d = np.array([np.linalg.norm(p[at]-s.limbs[j].joints[2], axis=1) for j in arms])
         owner[at] = np.array(arms)[d.argmin(0)]
-    plans = [mitten(s, o, p, j, owner, face) for j in arms]
-    if not all(plans): return
+    for j in arms:
+        if any(l.on == s.limbs[j].name for l in s.limbs): continue
+        if plan := mitten(s, o, p, j, owner, face): yield j, plan
+
+
+def onto(s, o, p, surface, face):
+    """Reuse the mitten slots so the rest of the pictures still line up."""
+    fits = dict(plans(s, o, p, face))
+    if not fits: return
+    piece, k = o["piece"], s.scale
     first = s.start[-1]; limbs = list(s.limbs); curves, rows = {}, {}
     chunks, wrists = [], []; offset = len(o["acts"]) if o.get("does") else 0
     # All saved indices (face, hair, cloth) stay put.
-    next_ = len(p); extra = sum(plan[0].extra+plan[0].spare for plan in plans)
+    next_ = len(p); extra = sum(plan[0].extra for plan in fits.values())
     def extend(a): return np.concatenate((a, np.zeros((extra, *a.shape[1:]), a.dtype)))
     p, surface, s.bind = extend(p), extend(surface), extend(s.bind)
     o["n"], o["colour"] = extend(o["n"]), extend(o["colour"])
     if len(o["seen"]) < len(p): o["seen"] = extend(o["seen"][:next_])
     surface[next_:, 5] = -8
     keep = np.ones(len(o["f"]), bool); added = []
-    bones = s.bind["bone"]; bones[bones >= first] += 16*len(arms)
-    for j, plan in zip(arms, plans):
+    bones = s.bind["bone"]; bones[bones >= first] += 16*len(fits)
+    for j, plan in fits.items():
         g, ids, slots, skin, bare, across, d, down, warm, source, hem = plan
         l = s.limbs[j]; wrist = l.joints[2]/k; prefix = l.name.split("_")[0]+"_"
-        count = len(g.p)-g.extra
-        to = g.at = np.r_[ids[:count], next_:next_+g.extra]; next_ += g.extra
-        rest = np.r_[ids[count:], next_:next_+g.spare]; next_ += g.spare
+        finish(g, o["colour"][ids], wrist, down, p[skin].astype(float)/k, o["colour"][skin], source is not None, warm)
+        points = np.r_[ids, next_:next_+g.extra]; next_ += g.extra
+        to = g.at = points[:len(g.p)]; rest = points[len(g.p):]
         # These rows already carry the light in the photographs, including the hollows.
         row = np.zeros((len(to), o["seen"].shape[1]), o["seen"].dtype)
         row["own"][:, 0] = [-127, 68, 0, -26] if warm else np.median(o["seen"]["own"][bare, 0], 0)
         row["own"][:, 0, 0] = -127
-        if row.shape[1] > 1: row["own"][:, 1] = g.swing
         o["seen"][to] = row
         # In scene light the same face match as on the arm controls the skin's shine.
         flesh = float(warm)
@@ -338,8 +355,7 @@ def onto(s, o, p, surface, face):
         keep[slots] = False; added.append(faces.astype(o["f"].dtype))
         shade = o["seen"]["face"]
         shade[skin] = np.rint(shade[skin]*smooth(.1, -1.8, d)[:, None])
-        rim = hem[1][0] if source is not None else None
-        for joint, axis, chunk in bind(s, p, l, g, np.r_[skin, rest], first, rim, piece):
+        for joint, axis, chunk in bind(s, p, l, g, np.r_[skin, rest], first, source is not None, piece):
             wrists.append((joint, axis, np.array([0., 60.]), [(offset, len(chunk))]))
             chunks.append(chunk); offset += len(chunk)
         first += 16

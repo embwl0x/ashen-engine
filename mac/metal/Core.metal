@@ -69,7 +69,7 @@ constant float coreGlow = 2.4f; // how many centimetres in from an outline its l
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
-    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow or, from -1 to -126, how much light it takes from above because no picture lit it, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
+    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
 };
 #if ASHEN_WORN || ASHEN_RELIGHT
 #define CoreWornPicture texture2d<float>
@@ -1518,7 +1518,7 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
 
 #if ASHEN_WORN || ASHEN_RELIGHT
 constant float coreWornLit = 1.6f; // LIT in around.py
-struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, sheer, glow, lamp; bool own; };
+struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, sheer, glow; bool own; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -1527,11 +1527,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     CoreWornAt out = {};
     out.which = int4(-1);
     float own = 0.f;
-    for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) { // where no picture ever saw it, a hand, or a lock of loose hair
-        own += where[c];
-        const float dark = -float(char4(mine[c]->own).y);
-        if (dark > 0.f && dark < 127.f) out.lamp += where[c]*dark/126.f;
-    }
+    for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) own += where[c]; // where no picture ever saw it, a hand, or a lock of loose hair
     out.own = own > .5f;
     for (int c=0; c<3; ++c) out.hollow += where[c]*max(0.f,float(char4(mine[c]->own).y))/127.f;
     for (int c=0; c<3; ++c) out.sheer += where[c]*max(0.f,float(char4(mine[c]->own).z))/127.f;
@@ -3262,16 +3258,7 @@ WHOLE inline float3 coreDressed(bool stands, const device CoreObject &who, uint 
         finish.xy = coreTold(who,corner.x)*on.x+coreTold(who,corner.y)*on.y+coreTold(who,corner.z)*on.z; shining.w = 1.f-saturate(3.f*abs(finish.x));
     }
     float fold = 0.f;
-    float3 swing = coreSwing(stands,who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z,fold);
-    // A hand no picture showed has only its colour. It takes the light pictures are taken in, from above and from beside the camera,
-    // however it turns. Blood under the skin keeps its shadows warm.
-    const bool aglow = who.wear->set->count.y; const float lamp = stands ? 0.f : at_.lamp;
-    if (lamp > 0.f) {
-        float skin = -dot(on,float3(coreTold(who,corner.x).x,coreTold(who,corner.y).x,coreTold(who,corner.z).x));
-        swing *= exp((aglow ? .5f : 1.f)*lamp*(.42f*n.z+.75f*(saturate(dot(n,v))-.72f))*mix(float3(1.f),float3(.85f,1.05f,1.08f),skin));
-    }
-    float3 base = coreWorn(stands,at_,*who.wear,dye,coreRaised(who,facet,on,each),swing,1.f-abs(dot(n,v)),each,deep,shining);
-    if (lamp > 0.f && !aglow) base += lamp*min(float3(.1f),.35f*coreGloss(n,v,normalize(v+float3(0.f,0.f,1.1f)),.38f,float3(.035f)));
+    float3 base = coreWorn(stands,at_,*who.wear,dye,coreRaised(who,facet,on,each),coreSwing(stands,who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z,fold),1.f-abs(dot(n,v)),each,deep,shining);
     // A fold changes only brightness, even where one channel reaches white first.
     if (fold != 0.f) base *= min(exp(fold),.97f/max(max3(base.r,base.g,base.b),1e-3f));
     // The pictures supply the incident light. Keep it and the colours of the fitted rows.

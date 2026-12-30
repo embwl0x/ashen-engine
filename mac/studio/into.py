@@ -141,8 +141,20 @@ def opened(data, path, light=WATT):
         if (table := gltf.weights(file, has, count)) is not None:
             bones, weights = np.split(own(table), 2, axis=1)
         shapes = []
-        for to in part.get("targets", ()):
-            move, tilt = (np.nan_to_num(np.array(file.rows(to[k], 3, count))) if k in to else np.zeros((count, 3), "f4") for k in ("POSITION", "NORMAL")); move, tilt = own(move), own(tilt); index = np.flatnonzero(move.any(1) | tilt.any(1)); shapes.append((index, move[index], tilt[index]))
+        targets = part.get("targets", ())
+        if at is not None and targets:
+            # Flat shading duplicates each point at its corners. Index them once for all shapes.
+            order = np.argsort(at, kind="stable")
+            first = np.r_[0, np.bincount(at, minlength=count).cumsum()]
+        for to in targets:
+            index, move, tilt = file.shape(to, count)
+            if at is not None:
+                many = first[index+1]-first[index]
+                rows = np.repeat(np.arange(len(index)), many)
+                spots = order[np.arange(len(rows))+(first[index]+many-many.cumsum())[rows]]
+                sort = np.argsort(spots)
+                index, move, tilt = spots[sort], move[rows[sort]], tilt[rows[sort]]
+            shapes.append((index, move, tilt if "NORMAL" in to else None))
         return Piece(p, normal, f, int(look), own(uv), own(ink), bones, weights, shapes)
     made = {}
 

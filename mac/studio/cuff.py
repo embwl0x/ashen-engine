@@ -4,6 +4,8 @@ from scipy.spatial import cKDTree
 
 from .bones import smooth
 
+CREASE = .4      # furthest the sleeve can reach past the joint, in centimetres
+
 
 def line(c, t, around, radius, hand, edge):
     """Each narrow strip votes for the place that leaves most cloth above and most skin below.
@@ -40,7 +42,8 @@ def line(c, t, around, radius, hand, edge):
     source = (d < -.55) & (d > -1.35) & (share < .25) & (radius > 1.2)
     bare = (d > .45) & (radius > 1.2)
     if source.sum() < 60 or bare.sum() < 40 or np.mean(share[bare] > .55) < .7: return
-    return d, source
+    # Keep the photographed slope, but finish the sleeve at the wrist crease.
+    return d+max(0., (t-d).max()-CREASE), source
 
 
 def unit(v): return v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-8)
@@ -71,8 +74,8 @@ def ring(f, p, d, axis):
     return rim, pair, w, angle, clipped
 
 
-def plan(f, p, skin, d, g, wrist, down, u, v):
-    """Open both meshes and lace their rims together. Keep all indices outside the wrist."""
+def opening(f, p, skin, d, wrist, u, v):
+    """Check the arm before opening the sculpt."""
     # An arm assembled from panels can have two copies of the same edge.
     _, keep, which = np.unique(p, axis=0, return_index=True, return_inverse=True)
     index = np.full(max(int(f.max()), int(skin.max()))+1, -1, "i4"); index[skin] = keep[which.ravel()]
@@ -80,12 +83,18 @@ def plan(f, p, skin, d, g, wrist, down, u, v):
     use = (tri.min(1) >= 0) & (d[tri].max(1) >= 0)
     axis = np.stack((u, -v), 1)
     arm = ring(tri[use], p-wrist, d, axis)
+    if arm: return at[use], arm, axis, skin[index[skin]]
+
+
+def plan(opening, skin, g, wrist, down):
+    """Open the hand and lace the rims together. Keep all indices outside the wrist."""
+    at, arm, axis, shared = opening
     height = g.start+.35-(g.p-wrist) @ down
     hand = ring(g.f, g.p-wrist, height, axis)
-    if not arm or not hand: return
+    if not hand: return
     def sew(top, base, ids):
         return [arm[-1](skin, top), hand[-1](ids, base), ids[g.f[(height[g.f] < 0).all(1)]]]
-    return at[use], arm, hand, sew, skin[index[skin]]
+    return at, arm, hand, sew, shared
 
 
 def lace(a, x, b, y):

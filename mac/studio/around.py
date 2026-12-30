@@ -2389,9 +2389,10 @@ class Around(Skeleton):
         self.bind = made["bind"].astype(BIND, copy=False) if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
         self.palms = self.facing(p[:o["skin"]], o["piece"])
-        first = self.start[-1]
+        first, triangles = self.start[-1], len(o["f"])
         fitted = graft.onto(self, o, p, s, o["colour"][face]) if made.get("hands") else None
         if fitted:
+            self.hand_triangles = len(o["f"])-triangles
             p, s = fitted[3:5]
             extra = len(p)-len(piece)
             piece = np.pad(piece, (0, extra), constant_values=2)
@@ -2423,6 +2424,7 @@ class Around(Skeleton):
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
+        if fitted and self.rest.join is None: self.risen = {}
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
     def old_height(self, made, p):
@@ -2572,16 +2574,7 @@ class Around(Skeleton):
         for i in self.ulnas: photo_hands.forearm(self, i, R, T)
         if self.flexion: acts = [*acts, *photo_hands.flexion(self.flexion, R)]
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
-            T = np.array(T); C = R[self.start[self.order[0]+1]-1]
-            for l in self.limbs:
-                if l.name not in self.risen: continue
-                i = self.named[l.name]; s = slice(self.start[i], self.start[i+1]); a = l.joints[1]-l.joints[0]; d = C.T @ R[s.start] @ a; high, was = (np.degrees(np.arccos(np.clip(-v[2]/np.linalg.norm(v), -1, 1))) for v in (d, a))
-                out = 1-(d[1]**2+min(d[0]*np.sign(a[0]), 0)**2)/(d @ d); rise = .017*self.height*smooth(45., 150., high)*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = .048*self.height*up_, rise, up_
-            # Correcting the upper arm after forward kinematics also moves its children.
-            for i, child in enumerate(self.limbs):
-                if child.kind in ("finger", "ulna") and child.on in self.risen:
-                    parent = self.start[self.up[i]]
-                    T[self.start[i]:self.start[i+1]] += C @ self.risen[child.on]*broad[parent][1]
+            T, broad = self.shoulders(R, T)
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         B = self.told(t, R, T, late, swell, air, life)
         for b, v in broad.items(): B[b, 13, 1:] = v

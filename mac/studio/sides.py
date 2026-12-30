@@ -148,15 +148,15 @@ def key(here, reading):
     h = sha256(json.dumps([VERSION, reading["around"], *filter(None, [reading.get("worn")])], sort_keys=True).encode()); [h.update((here/"around"/n).read_bytes()) for n in sorted(reading["around"])]; [h.update(json.dumps(c).encode()) for n in sorted(reading["around"]) if (c := touch.camera(here, n))]; return h.hexdigest()
 
 
-def load(here, reading, tell=lambda *a: None, *, perform=False):
+def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     """The figure of a folder, made once and kept."""
     reading = counted(here, reading); code, file = key(here, reading), here/"worn.npz"
     if file.is_file():
         with np.load(file) as z:
-            if str(z["key"]) == code: return kept(here, z, reading, hands=perform and "hands" in z)
+            if str(z["key"]) == code: return kept(here, z, reading, hands=hands or (perform and "hands" in z))
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
-        if same: swapped(here); return load(here, reading, tell, perform=perform)
+        if same: swapped(here); return load(here, reading, tell, perform=perform, hands=hands)
     if not hasattr(around.native(), "ashen_picture_notice"): raise Problem("picture", "A figure from several pictures needs a Mac, which finds the figure in each picture by itself. Here bring in one picture at a time")
     names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names)))
     for n, q in some.items():
@@ -173,8 +173,10 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over else {}), **({"alone": True} if some[n].bare and n not in found["twins"] else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
     join = dict(zip(("join", "tags"), (np.frombuffer(j[0], "u1"), j[1]))) if (j := figure.rest.join) is not None else {}
-    with whole(file) as new: np.savez(new, key=code, hands=True, height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
-    if perform:
+    face = (out["piece"] == 0) & (out["seen"]["own"][:out["skin"], 0, 1] > 0)
+    fit = any(around.graft.plans(figure, out, figure.rest.positions, out["colour"][:out["skin"]][face]))
+    with whole(file) as new: np.savez(new, key=code, **({"hands": True} if fit else {}), height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
+    if perform and fit:
         del figure, made, out, field, coats
         with np.load(file) as z: return kept(here, z, reading, hands=True)
     figure.wears = out["wears"]; figure.pictures = seen; figure.chin = chin if chin == chin else None
@@ -230,8 +232,8 @@ def fitted(here, name, figure, say):
 
 
 def kept(here, z, reading, *, hands=False):
-    # Leave room for both hands while adding hair, avoiding a second copy of every camera row.
-    z = mane.worn(here, z, 2*around.graft.whole().extra if hands else 0)
+    # Each hand has 16-bit indices. Reserve its rows without opening either sculpt.
+    z = mane.worn(here, z, 2*65536 if hands else 0)
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, hands=hands, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), bind=z["bind"], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
