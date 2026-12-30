@@ -555,7 +555,7 @@ def write(note, words):
 def prepared(ready, ask, work):
     """Make the source and the take in this folder."""
     from .agent import TAKES, digest, save
-    from .quality import OPTIONS
+    from .quality import OPTIONS, PRESETS, STUDIO_FPS, angle
     from .reel import Home, along
     from .render import render
     ready.find(ask)
@@ -579,7 +579,11 @@ def prepared(ready, ask, work):
             fresh = type(shot)(scene)
         fresh.name = file.stem
         look = {k: v for k, v in ready.look.items() if k in OPTIONS and k != "codec"}
-        take = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd"}, sha[:20] if python else digest(scene), aside=work)["take"]
+        # A film may draw its shot at any rate. The kept one gets a usual one, and stays open just as long.
+        fps = max((k for k in STUDIO_FPS if k <= ready.fps+1e-6), default=STUDIO_FPS[0])
+        open_ = 0 if look.get("subframes") == 1 else angle(look.get("shutter", PRESETS[look.get("quality", "film")].get("shutter", 0)), ready.fps)
+        if open_ and abs(fps-ready.fps) > 1e-6: look["shutter"] = min(360, open_*fps/ready.fps)
+        take = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd", "fps": fps}, sha[:20] if python else digest(scene), aside=work)["take"]
     parts = along(original, ready.home.files | home.files, work/take) if python else None
     if parts is not None:
         # Keep the editable copy beside the same files as the take's own shot.py.

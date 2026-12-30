@@ -55,6 +55,21 @@ class Limb:
         return d*np.float32(min(1, self.flat*1.2)), along
 
 
+# The share of a turn that each of n stretches takes. A body breathes and sways by the same turns in every pose that looks
+# back over the same moments, so each is worked out once. The key is the whole of what goes in, so no other turn can get it.
+_shares = {}
+
+
+def shared_out(turn, n):
+    turn = np.asarray(turn, float)
+    key = n, turn.shape, turn.tobytes()
+    if (got := _shares.get(key)) is None:
+        if len(_shares) >= 40_000: _shares.clear()        # about 65 MB
+        got = _shares[key] = Rotation.from_rotvec(Rotation.from_matrix(turn).as_rotvec()/n).as_matrix()
+        got.flags.writeable = False
+    return got
+
+
 class Skeleton:
     """Limbs and how they hang together. `height` is in the units of the limbs."""
 
@@ -92,7 +107,7 @@ class Skeleton:
         R, T = np.zeros((self.start[-1], 3, 3)), np.zeros((self.start[-1], 3)); left = {k: v if np.ndim(v) == 2 else rotate(*v).astype(float) for k, v in (pose or {}).items()}
         for i in self.order:
             l = self.limbs[i]; n = max(1, len(l.joints)-1); spread = left.pop(l.name+".*", None)
-            if spread is not None: spread = Rotation.from_rotvec(Rotation.from_matrix(spread).as_rotvec()/n).as_matrix()
+            if spread is not None: spread = shared_out(spread, n)
             r, t = (R[b], T[b]) if self.up[i] >= 0 and (b := self.start[self.up[i]]+self.grown[i]) >= 0 else (np.eye(3), np.zeros(3))
             for k in range(n):
                 q = left.pop(l.name+(f".{k}" if k else ""), None); q = spread if q is None else q if spread is None else spread @ q
@@ -180,7 +195,10 @@ class Skeleton:
         """How far whatever hangs loose lags behind each bone, for short, middling and long things, and the air each bone feels.
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
-        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; seen = self.__dict__.setdefault("_seen", {}).setdefault(key, {}); n = int(np.floor(t*60)); f = t*60-n
+        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; every = self.__dict__.setdefault("_seen", {}); seen = every[key] = every.pop(key, {})
+        asked = self.__dict__.setdefault("_asked", {}); asked[key] = t; times = self.__dict__.get("_times", (t,)); self._times = times = times if times[-1] == t else (times[-1], t)
+        while len(every) > 64 and asked.get(old := next(iter(every))) not in times: every.pop(old, None); asked.pop(old, None)      # a pose that changes every moment never comes back. All that share these bones now or a moment ago stay, however many they are
+        n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 
         def placed(k):

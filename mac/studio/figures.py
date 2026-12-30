@@ -7,7 +7,8 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 
 The engine drafts the joints, measures how wide each limb is and works out what is in
 front. An agent only says where a joint is when the draft has it wrong."""
-from functools import lru_cache, partial
+from contextlib import suppress
+from functools import lru_cache, partial, reduce
 import json
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/figures", ROOT/"examples/figures"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 MOST = 1400                                       # pixels along the longer side of a working copy
+HERE = sys.platform == "linux"                    # what was tried on Linux only. A Mac reads and draws a picture as before
 
 # Where joints usually are: x across and y down in heights of the figure, then how wide. `near` is in widths of the trunk.
 _ARM = lambda s: [(.10*s, .23, .032), (.14*s, .37, .027), (.16*s, .48, .022), (.165*s, .53, .024)]
@@ -49,19 +51,47 @@ KINDS = {
                "tail": dict(on="body", points=[(.33, .36, .04), (.42, .34, .03), (.48, .30, .02)])},
     "thing": {"body": dict(points=[(0, .85, .2), (0, .5, .2), (0, .15, .2)])},
 }
+ROOM = r"OUT_OF_MEMORY|cannot create (buffer|framebuffer|renderbuffer|texture)|framebuffer is not complete"      # what OpenGL and moderngl say on a full card
 OPTIONS = ("points", "on", "near", "behind", "flat", "like", "shift", "back")
 INK = ("#ff5a5f", "#ffd166", "#4dd599", "#4cc9f0", "#c77dff", "#ff9f1c", "#a0e426", "#ff70a6", "#72ddf7", "#f4f1de")
 
 
 # ---- finding the figure -----------------------------------------------------------------
+def rim_of(h, w):
+    """The edge of a picture, where a figure seldom is."""
+    rim = np.zeros((h, w), bool); e = max(2, round(.03*h)); rim[:e] = rim[:, :e] = rim[:, -e:] = True; return rim
+
+
+def unlike(image, rim):
+    """What differs clearly from a plain backdrop, wherever it is, what is backdrop beyond doubt, and all that looks like it, a shadow
+    on it included. None where it is not plain. A head has other colours than the body and lies nearer to the rim. A shadow is the backdrop made darker and does not count."""
+    h, w = rim.shape; y, x = np.mgrid[:h, :w]; q = np.stack((x.ravel()/w, y.ravel()/h), 1); M = np.column_stack((np.ones(len(q)), q, q**2, q[:, :1]*q[:, 1:])); a = image.reshape(-1, 3); edge = rim.ravel()
+    back = M @ np.linalg.lstsq(M[edge], a[edge], rcond=None)[0]; off = np.abs(a-back).max(1); noise = np.sort(off[edge])[int(.93*edge.sum())]
+    if noise > .06: return None
+    part = a/np.maximum(back, .02); shade = (part.mean(1) > .35) & (part.mean(1) < 1) & (np.ptp(part, axis=1) < .1); bare = (off < max(.03, noise)).reshape(h, w); name, _ = label(bare | rim)
+    return binary_opening(((off > max(.12, 2.5*noise)) & ~shade).reshape(h, w)) & ~rim, bare & np.isin(name, np.unique(name[rim])), bare, shade.reshape(h, w)
+
+
+def trimmed(mask, clear, parts):
+    """A cut-out put right by a plain backdrop: with all that differs from it and touches the figure, without the backdrop between the limbs."""
+    if clear is None: return mask
+    more, bare, plain, shade = clear; name, _ = label(more | (mask > .5)); more = more & np.isin(name, np.unique(name[mask > .5]))
+    core = cover(mask.shape, {n: dict(q, points=[[*c[:2], .35*c[2]] for c in q["points"]]) for n, q in parts.items()}) < 0
+    way, _ = label(bare | plain | shade & (cover(mask.shape, parts) > 0)); inner, n = label(plain & ~bare)      # a shadow at the feet shuts in the backdrop between the legs, where no limb runs
+    if n: size, held = (np.bincount(inner[m], minlength=n+1) for m in (inner > 0, (inner > 0) & core)); out = np.isin(inner, np.unique(inner[(inner > 0) & np.isin(way, np.unique(way[bare]))])) & (held < .25*size)[inner]; bare = bare | out & (inner > 0)
+    if (bare & core).sum() > .05*core.sum(): bare = bare & (cover(mask.shape, parts) > 0)      # clothes in the colour of the backdrop: believe the limbs
+    return np.where(bare, 0, np.maximum(mask, gaussian_filter(more.astype(float), .8)))
+
+
 def outline(rgba):
     """The figure before anybody has said where it is: what differs from the rim of the picture, around its middle."""
     if rgba[..., 3].min() < .5: return rgba[..., 3]
     tall, wide = rgba.shape[:2]; k = max(1, round(tall/260)); small = np.stack([gaussian_filter(rgba[..., c], k*.6)[::k, ::k] for c in range(3)], -1); h, w = small.shape[:2]
-    y, x = np.mgrid[:h, :w]; feature = np.concatenate((small, np.stack((x, y), -1)/h*.35), -1); rim = np.zeros((h, w), bool); e = max(2, round(.03*h)); rim[:e] = rim[:, :e] = rim[:, -e:] = True
+    y, x = np.mgrid[:h, :w]; feature = np.concatenate((small, np.stack((x, y), -1)/h*.35), -1); rim = rim_of(h, w)
     d = cKDTree(feature[rim]).query(feature.reshape(-1, 5), 5, workers=hands())[0].mean(1).reshape(h, w)
     middle = np.exp(-(((x-w/2)/(.33*w))**2+((y-h*.52)/(.42*h))**2)**2); score = d*(.25+.75*middle); v = np.sort(score.ravel()); c = np.cumsum(v); n = np.arange(1, len(v)+1)
     split = v[np.argmax(n[:-1]*(n[-1]-n[:-1])*(c[:-1]/n[:-1]-(c[-1]-c[:-1])/(n[-1]-n[:-1]))**2)]; mask = score > split      # Otsu
+    if HERE and (clear := unlike(small, rim)): more, _ = label(mask | clear[0]); mask |= np.isin(more, np.unique(more[mask & (middle > .5)])) & (more > 0)
     for _ in range(3):
         name, m = label(binary_opening(mask, iterations=1));
         if m == 0: break
@@ -159,6 +189,7 @@ def joined(parts):
 def draft(rgba, kind):
     """A first reading of a picture nobody has read: the usual figure of its kind, slid onto this one."""
     mask = outline(rgba); f = Frame(mask); wide = (f.right-f.left)/f.H
+    if HERE and f.H < 64: raise Problem("picture", f"The figure is only {f.H:.0f} pixels tall in this picture, too small to find its joints. Use one that shows it at least 600 pixels tall")
     f.mask = mask; kind = kind or ("animal" if wide > .92 else "person"); usual = KINDS[kind]; P, bones, at = joined(usual); R = P[:, 2].copy(); P = P[:, :2]; starts = []
     if kind == "person":
         poses = {"down": None, "up": [(.2, .15), (.2, 0)], "out": [(.24, .24), (.38, .24)], "hip": [(.2, .36), (.1, .46)], "front": [(.14, .38), (.02, .32)]}
@@ -192,7 +223,7 @@ def draft(rgba, kind):
 
 def cover(shape, parts):
     """How far each pixel is outside the circles of a reading, in pixels."""
-    y, x = np.mgrid[:shape[0], :shape[1]]; q = np.stack((x.ravel()+.5, y.ravel()+.5), 1); P, bones, _ = joined(parts); return np.min([_far(q, P[a, :2], P[b, :2], P[a, 2], P[b, 2]) for a, b in bones], 0).reshape(shape)
+    y, x = np.mgrid[:shape[0], :shape[1]]; q = np.stack((x.ravel()+.5, y.ravel()+.5), 1); P, bones, _ = joined(parts); return reduce(np.minimum, (_far(q, P[a, :2], P[b, :2], P[a, 2], P[b, 2]) for a, b in bones)).reshape(shape)      # one at a time, for a large picture with many bones fills the memory
 
 
 def missed(mask, parts, H, least=.012):
@@ -250,16 +281,18 @@ def measure(reading, rgba):
         given_on = isinstance(reading["parts"][name], dict) and "on" in reading["parts"][name]
         if name == "body" or name in usual or given_on or q.get("behind"): continue
         q["on"] = min((n for n in own if n != name and (n in usual or n == "body")), key=lambda n: max(0., cover_at(own[n]["points"], q["points"][0][:2]))+(n != "body")*1e-3)
-    beyond = reading.get("background", []); found = outline(rgba); P, bones, at = joined(own); fixed = np.array([g for n in own for g in given[n]]); known = np.array([n in usual for n in own for _ in given[n]])
+    beyond = reading.get("background", []); found = outline(rgba); clear = None
+    if HERE and not beyond and rgba[..., 3].min() >= .5: clear = unlike(np.stack([gaussian_filter(rgba[..., c], .7) for c in range(3)], -1), rim_of(*rgba.shape[:2]))
+    P, bones, at = joined(own); fixed = np.array([g for n in own for g in given[n]]); known = np.array([n in usual for n in own for _ in given[n]])
     y, x = (np.clip(P[:, k].astype(int), 0, rgba.shape[1-k]-1) for k in (1, 0)); found = found if (gaussian_filter(found, .01*tall)[y, x] > .3).mean() > .7 else None    # an outline that misses the joints is not the figure's
     last = 0
     for core in (.35, .5, .6, .6, .6):                                              # widths from the cut-out, a better cut-out from the widths
-        mask = cut_out(rgba, own, found, core, beyond); f = Frame(mask); joints = np.array([c[:3] for q in own.values() for c in q["points"]])
+        mask = trimmed(cut_out(rgba, own, found, core, beyond), clear, own); f = Frame(mask); joints = np.array([c[:3] for q in own.values() for c in q["points"]])
         Q, R, _ = settle(f.grid, f.into(P[:, :2]), joints[:, 2]/f.H, bones, np.where(fixed, 0, .012), np.where(fixed, 0, np.where(known, .6, .9)), (8, 8), (.03, .012), rigid=.5); Q = f.out(Q)
         for n, k in at.items(): own[n]["points"] = [[*map(float, p), float(r*f.H), *c[3:]] for p, r, c in zip(Q[k], R[k], own[n]["points"])]
         change, last = np.abs(R/last-1).max() if np.ndim(last) else 1, R
         if change < .04: break
-    mask = cut_out(rgba, own, found, beyond=beyond)
+    mask = trimmed(cut_out(rgba, own, found, beyond=beyond), clear, own)
     trunk = np.array([c[:3] for c in own["body"]["points"]]); wide = trunk[:, 2].max(); flat = own["body"].get("flat", 1)
     for name, q in parts.items():                                      # a limb that crosses the body lies on it, or behind it
         behind = q.pop("behind", None); near = q.get("near", 0); near = near*wide if name in usual and "near" not in (reading["parts"][name] if isinstance(reading["parts"][name], dict) else {}) else near; q["near"] = near
@@ -348,6 +381,7 @@ def load(name):
     folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
+        if "around" in reading and HERE: raise Problem("figure", f"{name} was made from several pictures and needs a Mac to be drawn. Export it there with ./run.sh agent export {name}, then bring the file in here")
         if "around" in reading: mended(here); return worn(str(here), tuple((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "mane.npz")))
         if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], **files(here)))
         return build(here, reading, *measure(reading, picture(here)))
@@ -410,7 +444,14 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         while True:
             one, room = free()
             with alone(local(HOME/one), patience), alone(local(places.HOME/room), patience):
-                if (one, room) == free(): return step(one, room, whole, im, change, kind, height, way, near, ask)      # a picture called fox-2.png may have come first
+                if (one, room) != free(): continue                    # a picture called fox-2.png may have come first
+                known = (HOME/one/"reading.json").is_file()
+                try: return step(one, room, whole, im, change, kind, height, way, near, ask)
+                except Exception:                                     # a new picture that cannot be read leaves nothing here
+                    if HERE and fresh and not known and not (HOME/one/"reading.json").is_file():
+                        (HOME/one/"picture.png").unlink(missing_ok=True)
+                        with suppress(OSError): (HOME/one).rmdir()
+                    raise
 
 
 def step(name, room, whole, im, change, kind, height, way, near, ask):
@@ -423,7 +464,6 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         if height: raise Problem("height", "A place takes its scale from set eye, the metres from the floor to the camera")
         return places.advance(room, change, way, ask, whole if fresh else None, near)
     if near is not None: raise Problem("near", "Only a place, a sculpture and a figure from several pictures have a closer look")
-    if sys.platform == "linux": raise Problem("kind", "A figure from a picture is built and drawn on a Mac. On Linux a picture becomes a place: run this again with --kind place for a whole scene a camera flies through")
     if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [put(here/k, (shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
     if fresh and not own.is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); put(here/"picture.png", im)
     rgba, file = picture(here), here/"reading.json"; new = not file.is_file() or kind and said(file).get("kind") != kind
@@ -439,7 +479,11 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         elif isinstance(q, dict) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {k: v for k, v in {**reading["parts"][part], **q}.items() if v is not None}
         elif isinstance(q, list) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {**reading["parts"][part], "points": q}
         else: reading["parts"][part] = q
-    full, mask = measure(reading, rgba); write(file, reading); points = {n: q if isinstance(q, list) else q.get("points", q) for n, q in reading["parts"].items()}; sheet = here/"sheet.png"
+    try: full, mask = measure(reading, rgba)
+    except ValueError as exc:
+        if not HERE or not new or change or isinstance(exc, Problem): raise          # who sent points can put them right
+        raise Problem("picture", "Ashen cannot tell the figure from its background. Pass a picture with a plain or transparent background") from None
+    write(file, reading); points = {n: q if isinstance(q, list) else q.get("points", q) for n, q in reading["parts"].items()}; sheet = here/"sheet.png"
     tall = int(np.ptp(np.where(mask.max(1) > .5)[0])) if mask.max() > .5 else 0; soft = f" The figure is only {tall} pixels tall in this picture, so it will look soft up close. A larger picture makes it sharper." if tall < 400 else ""
     answer = dict(figure=name, look=str(sheet), kind=reading["kind"], points=points); example = next((n for n in points if n != "body"), "body")
     if new:
@@ -452,7 +496,13 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         spots = [q["spot"] for q in wrong if "spot" in q]; ground = dict(not_the_figure=say(set={"background": spots})) if spots else {}
         return dict(step="2 of 3: put these right", do="; ".join(q["say"] for q in wrong[:4])+". Look at the sheet, then run `next` for the engine's own fix or send better points with `change`."+(" If an uncovered spot is background, run `not_the_figure` instead." if spots else ""), change=say(set={example: points[example]}), **ground, next=say(set=fix), ready=False, **answer)
     figure = build(here, reading, full, mask); can = figure.mover.can(); liked = [m for m in ("wave", "walk", "hop", "dance", "look", "sway", "turn") if m in can][:4]
-    sides, moving = views(name, figure, liked); left = chart(rgba, mask, full["parts"], sides.height+moving.height); page = Image.new("RGB", (left.width+sides.width, left.height)); page.paste(left, (0, 0)); page.paste(sides, (left.width, 0)); page.paste(moving, (left.width, sides.height))
+    try: sides, moving = views(name, figure, liked)
+    except Exception as exc:
+        short, card = isinstance(exc, MemoryError), re.search(ROOM, str(exc))
+        if not HERE or not (short or card): raise
+        want = "there is not enough memory" if short else "the graphics card has not enough memory" if "MEMORY" in card[0] else f"the graphics card gave no room, most likely for want of memory ({exc}),"
+        raise Problem("look", f"The figure is built and kept, but {want} to draw it. Close other programs that take much of it and run the same line again{'' if short else ', or draw on another device as LINUX.md says'}") from None
+    left = chart(rgba, mask, full["parts"], sides.height+moving.height); page = Image.new("RGB", (left.width+sides.width, left.height)); page.paste(left, (0, 0)); page.paste(sides, (left.width, 0)); page.paste(moving, (left.width, sides.height))
     page.info["cells"] = [(0,0,*left.size,"original"),(left.width,0,*sides.size,"sides"),(left.width,sides.height,*moving.size,"moves")]
     put(sheet, page)
     from .agent import save

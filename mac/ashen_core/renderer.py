@@ -1152,6 +1152,7 @@ class Renderer:
     def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None, travel=None, *, shown):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
+        if travel is None: self._ring = {}        # a frame of its own draws over the last look kept
         horizon = vector(scene.horizon, "horizon")
         zenith = vector(scene.zenith, "zenith")
         direction = unit(scene.sun.direction, "sun direction")

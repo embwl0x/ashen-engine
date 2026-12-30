@@ -2,7 +2,7 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
-Use the local path to a PNG, JPEG or WebP. Mac and Linux OpenGL can build a place. Building and drawing a figure from pictures needs a Mac.
+Use the local path to a PNG, JPEG or WebP. Mac and Linux OpenGL can build a place, and a moving figure from one picture. A figure from several pictures needs a Mac. Linux uses no trained model. Nothing is uploaded.
 
 | The picture shows | It becomes | Try |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ For a person who holds up in a close-up from every side, use [several pictures](
 ./run.sh agent bring PICTURE
 ```
 
-On Mac open `look`, follow `do` and check the corrections in `next`. Once `ready` is true, `next` films the example. For the user’s shot [place the figure](#use-it-in-a-scene) and [check the movie](STUDIO.md#verify-a-take).
+Open `look`, follow `do` and check the corrections in `next`. Once `ready` is true, `next` films the example. For the user’s shot [place the figure](#use-it-in-a-scene) and [check the movie](STUDIO.md#verify-a-take).
 
 | Field | What it holds |
 | --- | --- |

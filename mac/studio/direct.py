@@ -866,7 +866,7 @@ class Stage:
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
         "wave", or a list of moves with `from` and `to` in seconds. `pose` turns single joints in degrees
         and `life=0` holds it still. `lit=True` puts it in the light of the shot.
-        `face` says what its face does: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
+        `face` says what the face of a figure from several pictures does: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
         `smile`, `brow`, `gaze` and `blink`, as `describe feel` and `describe speech` tell."""
         from .bring import bring
         from .figures import load
@@ -1343,7 +1343,7 @@ class Script:
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
         self.branches,self.cast_changes = set(),set()
-        if check or "person" in self.calls or "cuts" not in self.data:
+        if check or {"person", "bring"} & self.calls or "cuts" not in self.data:
             from .events import Timeline
             # Test both sides of time branches without searching every quarter second through arbitrary Python.
             end, marks = self.data["duration"], set()

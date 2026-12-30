@@ -3,6 +3,7 @@ from bisect import bisect_right
 from collections import deque
 from contextlib import closing, nullcontext, redirect_stdout, suppress
 from copy import copy
+from dataclasses import replace
 from itertools import combinations
 from functools import lru_cache, partial
 import sys
@@ -391,7 +392,7 @@ class Drawing(Reader):
 
     def show(self, shot):
         """Draw this shot from here on, or the same one after something in it was changed. What the chip holds stays there."""
-        self.passed, self.straights, self.heard = {}, {}, {}
+        self.passed, self.straights, self.heard, self.thin, self.asked = {}, {}, {}, {}, None
         self.paths, self.lenses, self.next_pose = {}, {}, None
         self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
         self.shot, plan = shot, self.plan
@@ -581,13 +582,15 @@ class Drawing(Reader):
         if t not in self.heard: self.heard[t] = getattr(self.shot.frame(t, still=True)[0], "titles", ())
         return self.heard[t]
 
-    def within(self, t):
+    def within(self, t, alone=False):
+        """The time round a frame that its exposure may show. `alone` it also ends where somebody could come or go."""
         lo, hi = self.shot.interval(t)[1:]
         reach = self.plan.get("shutter_seconds", 0)/2
-        if self.action == "preview" and reach and self.plan.get("subframes", 1)>1 and isinstance(self.shot, Script) and "cuts" not in self.shot.data:
+        if (alone or self.action == "preview") and reach and self.plan.get("subframes", 1)>1 and isinstance(self.shot, Script) and (alone or "cuts" not in self.shot.data):
             a,b = max(lo,t-reach),min(hi,t+reach)
-            inside = {at for at in self.shot.branches | self.shot.cast_changes if a<at<b}
-            for at in self.shot.hops(sorted({a,t,b} | inside)):
+            inside = {at for at in self.shot.branches | self.shot.cast_changes if a<at<b or alone and at==b}
+            if alone and np.nextafter(t,np.inf) in inside: inside.discard(t)       # what ends just after this moment is still there in it
+            for at in sorted(inside) if alone else self.shot.hops(sorted({a,t,b} | inside)):
                 if at <= t: lo = at
                 else: hi = min(hi, np.nextafter(at, -np.inf))
         return lo, hi
@@ -617,13 +620,22 @@ class Drawing(Reader):
                 self.paths[lo] = [path[round(i)] for i in np.linspace(0,len(path)-1,min(256,max(2,len(path))))]
             if not self.memory: self.next_pose = None                               # the walk may have found another lens for it
 
+    def told(self, lo, t, pose):
+        """Keep whether there is thin cloth at this moment."""
+        if (lo,round(t,6)) not in self.thin: self.thin[lo,round(t,6)] = sheer(pose[0])
+        return pose
+
     def look(self, place, lo, hi, t, then):
         """The poses of a frame and of the one after it, which is the next to be asked for."""
         self.cut = lo
-        here = self.next_pose[2] if self.next_pose and self.next_pose[:2]==(lo,t) else self.pose_at(t)
+        here = next((pose for pose in (self.next_pose,self.asked) if pose and pose[:2]==(lo,t)),None)
+        here = here[2] if here else self.pose_at(t)
+        if self.asked and self.asked[1]<=t: self.asked = None
+        self.told(lo,t,here)
         self.said[place] = getattr(here[0],"titles",())                          # stays as long as the look does
         self.near = {}
-        after = self.pose_at(max(t,min(then,hi-1.e-5)))                          # at a cut the next view is already another
+        then = max(t,min(then,hi-1.e-5))                                         # at a cut the next view is already another
+        after = self.asked[2] if self.asked and self.asked[:2]==(lo,then) else self.pose_at(then)
         self.next_pose = lo,then,after
         return here,after
 
@@ -637,7 +649,14 @@ class Drawing(Reader):
         self.cut = lo
         self.survey(t,lo,hi)
         self.near = {}
-        if self.memory:
+        # Each frame with thin cloth has looks of its own. All others share theirs with the frames around them, which have
+        # mostly told already what is in this one.
+        if self.memory and (lo,round(t,6)) not in self.thin:
+            shift = self.plan.get("from",0.); at = shift+round((t-shift)*self.plan["sampling_fps"])/self.plan["sampling_fps"]      # as the looks count it
+            self.asked = lo,at,self.told(lo,t,self.next_pose[2] if self.next_pose and self.next_pose[:2]==(lo,t) else self.pose_at(t))
+        apart = bool(self.memory) and self.thin[lo,round(t,6)]
+        if self.memory and not apart:
+            self.near = {}                                   # how finely the probe was cut is not for the looks
             fps = self.plan["sampling_fps"]
             shift = self.plan.get("from",0.)
             here = round((t-shift)*fps)                       # count from the trim, which can fall halfway between frames
@@ -651,11 +670,14 @@ class Drawing(Reader):
             pixels = renderer.recall(looks,here-first,interval*fps,self.paths[lo])
             self.words = self.said[(offset+here)%total]
             return pixels
+        if apart:
+            self.asked, self.next_pose, self.words = None, None, self.titles(t)
+            lo,hi = self.within(t,True)                          # who comes or goes within the exposure is there for all of it or not at all
         ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2
-        if self.running and interval and not keyed and (total>1 if self.draft else 2<total<9):
+        if self.running and interval and not keyed and (total>1 if self.draft else 2<total<9) and not apart:
             # What moves on a curve does so for a while, and each look costs poses. So one frame in eight answers for those after it.
             after = round(t*self.plan["fps"])%8
             if self.draft or not after or self.runs(max(lo, t-after/self.plan["fps"]), lo, hi):
@@ -667,7 +689,10 @@ class Drawing(Reader):
         if total>8 and interval and not keyed and not self.draft and hasattr(renderer,"sweep"):
             near, far = max(lo,t-interval/2), min(hi,t+interval/2)
             poses = [pose_at(near), pose_at(near+.4*(far-near)), pose_at(far)]
+            if apart and all(getattr(one,"near_fitted",False) for one,_ in poses):      # it moves along with a lens that comes nearer, and one does for all three
+                plane = min(c.near for _,c in poses); poses = [(one,replace(c,near=plane)) for one,c in poses]
             try:
+                if apart and not same_cast([one for one,_ in poses]): raise ValueError("things come and go")
                 ends = cast(poses)
                 if why := bend(*ends, .4, h):
                     raise ValueError(why)
@@ -787,6 +812,23 @@ def contact(pictures, words):
         sheet.paste(picture.resize((w, h), Image.Resampling.LANCZOS), (x, y))
         ImageDraw.Draw(sheet).text((x+size//2, y+size//3), word, font=font(size), fill="white", stroke_width=max(1, size//10), stroke_fill="black")
     return sheet
+
+
+def same_cast(scenes):
+    """Whether several moments hold the same things, copy for copy."""
+    first, *others = [[(getattr(o,"known_as",None), motion_ids(o)) for o in one.objects] for one in scenes]
+    def same(i, j): return i is j or i is not None and j is not None and i.dtype==j.dtype and np.array_equal(i,j)
+    return all(len(first)==len(one) and all(a==b and same(i,j) for (a,i),(b,j) in zip(first,one)) for one in others)
+
+
+def sheer(scene):
+    """Whether somebody here wears cloth one can see through. It covers a share of the looks at a dot, and one look has no share: it would be there in one frame and gone in the next."""
+    for thing in scene.objects:
+        mesh = getattr(thing,"mesh",None); worn = getattr(getattr(mesh,"rest",mesh),"worn",None)
+        if worn is None or worn.seen is None: continue
+        if not hasattr(worn,"sheer"): own = worn.seen["own"][:,0]; worn.sheer = bool(((own[:,2] > 0) & (own[:,2] < 127) & (own[:,0] != -127)).any())      # teeth and lids wear their own colour and hold still
+        if worn.sheer: return True
+    return False
 
 
 def lit(shot):

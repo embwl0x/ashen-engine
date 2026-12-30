@@ -256,7 +256,8 @@ class Brought(Skeleton):
         front = np.where(np.isfinite(deep), deep, 1e3); shows = (far < grey_erosion(front, 5)[y, x]+.02*self.height) & (facing > 0); part = np.where(sees[..., 0] >= 0, self.who[np.maximum(sees[..., 1], 0)], -1); r = max(3, round(self.k_tall/80)); kin = [{i, u, *(j for j, v in enumerate(self.up) if v == i)} for i, u in enumerate(self.up)]
         for i in range(len(self.limbs)):                               # not where another limb lies over this one, nor right beside that
             m = self.who == i; over = grey_erosion(np.where((part >= 0) & ~np.isin(part, list(kin[i])), front, 1e3), 2*r+1); shows[m] &= over[y[m], x[m]] > far[m]-.002*self.height
-        sure = binary_erosion(self.mask > .9, iterations=max(2, round(self.tall/300))); near = distance_transform_edt(~sure, return_distances=False, return_indices=True); clean = self.linear[near[0], near[1]]
+        solid = self.mask[self.mask > .5]; solid = .9*min(1, np.median(solid) if len(solid) else 1)      # a see-through cut-out is as solid as most of it
+        sure = binary_erosion(self.mask > solid, iterations=max(2, round(self.tall/300))); sure = sure if sure.any() else self.mask >= self.mask.max(); near = distance_transform_edt(~sure, return_distances=False, return_indices=True); clean = self.linear[near[0], near[1]]
         look = np.stack([map_coordinates(clean[..., k], [px[:, 1], px[:, 0]], order=1, mode="nearest") for k in range(3)], 1)
         inner = map_coordinates(sure.astype(float), [px[:, 1], px[:, 0]], order=1); trust = np.where(shows, smooth(.12, .45, facing), 0)*np.clip(inner*2-.5, 0, 1); colour = look.copy()
         clay = np.stack([gaussian_filter(clean[..., k], self.tall/150) for k in range(3)], -1); fine = (clean-clay)[sure]; grain = np.median(np.abs(fine.mean(1)))*1.4/np.maximum(clay[sure].mean(), 1e-3)
@@ -298,6 +299,9 @@ class Brought(Skeleton):
 
     def long(self, i):
         """How far along its limb every point lies, 0 to 1, round caps included."""
+        if not (self.who == i).any():
+            none = [q.name for k, q in enumerate(self.limbs) if not (self.who == k).any()]
+            from .schema import Problem; raise Problem("set", f"Nothing in the picture was found for {' and '.join(none)}. Clothes in the colour of the backdrop cannot be told from it. Look at the sheet and send points for every part, or use a picture on another backdrop")
         l = self.limbs[i]; v = np.gradient(l.line, axis=0); v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9); u = self.along*SPAN
         k = np.clip(np.round(u).astype(int), 0, len(l.line)-1); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l.line, axis=0), axis=1))]
         at = s[k]+np.einsum("ij,ij->i", self.p-l.line[k], v[k]); own = self.who == i; lo, hi = np.percentile(at[own], [0, 100]); return (at-lo)/max(hi-lo, 1e-9)

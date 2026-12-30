@@ -33,7 +33,7 @@ Start at a doorstep and fly to the skyline in one shot. Change the hour, the tra
 | “Build a market beside a waterfall.” | [Town and shops](STUDIO.md#draw-a-house-or-a-town) · [Land and water](STUDIO.md#land) · [Weather](STUDIO.md#world) |
 | “Have someone turn and say ‘Meet me at the lake.’” | [Mouth poses and voice](PERFORMANCE.md) · [Sound](SOUND.md) |
 | “Fly into this painting.” | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) |
-| “Make this drawing walk.” | [Figures from pictures](PICTURES.md) on Mac · [Sculpting](SCULPTING.md) on Mac and Linux |
+| “Make this drawing walk.” | [Figures from pictures](PICTURES.md) · [Sculpting](SCULPTING.md) on Mac and Linux |
 | “Use my model and give me the scene for Blender.” | [Model import](MODELS.md) · [Export a JSON scene or Python shot](CONNECT.md#there-and-back) |
 | “Open this scene in Blender, Godot, Unity or Unreal and keep both in step.” | [Connect other programs](CONNECT.md) |
 | “Cut from the lighthouse to the keeper.” | [Several shots with titles and sound](FILMS.md) · [The Lightkeeper](examples/lightkeeper/film.json) |
@@ -139,8 +139,8 @@ The additions by embw_l0x are under the [Apache License 2.0](LICENSE). Keep the 
 Three contributors brought Ashen to Linux.
 
 - [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters, cloth, places from pictures and spoken dialogue.
-- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
-- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate and let hair follow lines you draw.
+- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8, got X11 displays working and turned one picture into a figure on Linux.
+- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate, let hair follow lines you draw and made crowds that share a body lighter to draw.
 
 Their code is copyright of its authors.
 

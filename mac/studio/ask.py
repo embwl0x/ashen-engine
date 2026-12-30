@@ -271,7 +271,7 @@ def model_name():
 @with_models
 def unavailable(backend):
     from .agent import PLACE
-    out = {"figure":PLACE, "bring":PLACE} if backend else {}
+    out = {"figure":PLACE, "bring":PLACE} if backend and not getattr(backend,"places",False) else {}
     if not model_name(): out["model"] = "First run ./run.sh agent bring FILE.glb. Use the name it returns."
     return out
 

@@ -169,7 +169,7 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
     if python:
         if not local:
             raise NotHere("Ask about Python shots on the command line")
-    fps = receipt.get("fps", 60)
+    fps = receipt.get("fps") or receipt.get("plan", {}).get("sampling_fps", 60)      # a still says it in its plan
     if "frames" in receipt:
         at = min(receipt["frames"]-1, max(0, int((at+.0005)*fps)))/fps
     return "", ours(file)[0] if python else data((file if scene else take/"scene.json").read_text()), at, at, receipt.get("options", {}), fps, width/height

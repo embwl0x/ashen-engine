@@ -8,6 +8,7 @@ import json
 import math
 from operator import itemgetter
 import re
+import sys
 from weakref import WeakKeyDictionary
 import numpy as np
 
@@ -23,6 +24,11 @@ from .sculpt import rotate, triangle_count
 from .view import Camera, near_plane
 
 CUT_TIME = itemgetter("at")
+
+
+# Triangles of a lone figure from a picture, and of several together. With more, each comes in its coarser skin. On Linux the
+# processor bends and lays out all of them for every subframe.
+FINE = (2_000_000, 1_000_000) if sys.platform == "linux" else (4_000_000, 4_000_000)
 
 
 @dataclass(frozen=True)
@@ -639,7 +645,9 @@ class Shot:
         turns = {k:data.get("tracks",{}).get(f"objects.{k}.rotation") for k in data["objects"]}
         self.headings = {k:(lambda t, keys=keys: sample(keys,t,data.get("ease")=="smooth")[2]) for k,keys in turns.items() if keys}
         brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
-        self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>4000000
+        several = len(brought)>1 or any(isinstance(link,tuple) for k in self.meshes if data["objects"][k]["shape"]=="figure" for link in data.get("layout",{}).get(k,()))
+        times = lambda k: int(np.prod([len(link[0]) for link in data.get("layout",{}).get(k,()) if isinstance(link,tuple)],dtype=int)) if FINE[0]!=FINE[1] else 1      # Linux lays out every copy
+        self.coarse = sum(len(m.skins[0]["f"])*times(k) for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure")>FINE[several]
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
         self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())+sum(m.triangles for m in self.places.values())
         for key in data.get("layout",{}).keys() & cost.keys():
@@ -1400,6 +1408,7 @@ def opened(written, duration, sites, known, eyes):
 
 def whole_view(scene, camera, bends=False, automatic=True, extend=True):
     """Fit the planes to the scene. A shader can bring things closer, so never push near out when it bends them."""
+    scene.near_fitted = automatic
     if not automatic and not extend: return camera
     eye = np.asarray(camera.eye, float)
     objects = [o for o in scene.objects if getattr(o, "count", 1)]

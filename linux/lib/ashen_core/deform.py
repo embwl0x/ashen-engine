@@ -40,7 +40,7 @@ def pose_scene(scene):
                 shared[key] = posed(mesh)
             item = copy(item)
             item.mesh = shared[key]
-        elif isinstance(mesh, Bent) and "bind" not in vars(mesh):   # a figure from a picture brings its own and needs the Mac
+        elif isinstance(mesh, Bent):
             key = id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes()
             if key not in shared:
                 shared[key] = bent(mesh)
@@ -104,7 +104,7 @@ def posed(mesh):
 
 
 def bent(mesh):
-    """Bend a sculpture by its bones, as coreBend does on the Mac. The bones turn the run of a hair and the skin
+    """Bend a sculpture or a figure from a picture by its bones, as coreBend does on the Mac. The bones turn the run of a hair and the skin
     that stretches between them turns the rest. `still` is where each point was before."""
     from studio.clay import _at, _native
     rest = mesh.rest
@@ -126,8 +126,15 @@ def sculpted(mesh):
     return isinstance(mesh, Figure) and (hasattr(mesh, "seen") or hasattr(mesh, "own") or 9 <= getattr(mesh, "alive", 0) <= 12)
 
 
+def pictured(mesh):
+    """Whether this is a figure from a picture, bent into a pose."""
+    from studio.bring import PICTURE
+    from studio.sculpt import Figure
+    return isinstance(mesh, Figure) and hasattr(mesh, "still") and not getattr(mesh, "alive", 0) and bool((mesh.surface[:, 5] == PICTURE).all())
+
+
 class Spread:
-    """Lays out the corners of sculptures natively, for their millions of triangles change with every pose. `still` keeps
+    """Lays out the corners of sculptures and of figures from pictures natively, for their millions of triangles change with every pose. `still` keeps
     four more numbers for each corner. Skin has its place on the body at rest there, so its pores stay on it. Hair has the
     middle of its strand and half its width, to turn it to the eye. Lifelike corners also bring their openness.
 
@@ -152,7 +159,7 @@ class Spread:
 
     @staticmethod
     def lays(item):
-        return sculpted(item.mesh) and not getattr(item.material, "matter", 0)
+        return (sculpted(item.mesh) or pictured(item.mesh)) and not getattr(item.material, "matter", 0)
 
     def room(self, item, size):
         """How many rows the corners of an item need, in all its copies."""

@@ -242,7 +242,7 @@ The presets and sample defaults below are for Mac. On Linux use `standard`, `fil
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master`, `photo` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
 | `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film normally uses 4. A positive `--aperture` normally gives 8. For scene focus see [directing](DIRECTING.md#keep-one-clock-across-shots). For daylight or lamps see [fast motion](#fast-motion). |
-| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film, Photo and Linux High use 180°. The other presets use 0°. |
+| `--shutter` | `shutter` | 0–360 degrees, or a speed such as `1/1200` second. Positive values need at least two subframes. Film, Photo and Linux High use 180°. The other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
 | `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075, Photo 0.06. |
@@ -355,7 +355,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.crowd(400, path=[[-75,0],[75,0]], width=11)` | [Crowds](CHARACTERS.md#crowds) on a path, in an area or at places you give. |
 | `s.measured("wave", physique="athlete")` | Set [hand, foot and gaze targets](CHARACTERS.md#measured-bodies) on a measured body. |
 | `s.person(motion="walk", name="hero")` | Dress and direct one person. [Character controls and movement](CHARACTERS.md) |
-| `s.bring(figure,pos=(0,0,0),do=(),*,pose=None,life=1,lit=False,heading=0,scale=1,...)` | On Mac add a [figure from pictures](PICTURES.md) by name. Use the JSON moves and pose, `heading` in degrees and `coarse=True` for fewer triangles. |
+| `s.bring(figure,pos=(0,0,0),do=(),*,pose=None,life=1,lit=False,heading=0,scale=1,...)` | Add a [figure from pictures](PICTURES.md) by name. Use the JSON moves and pose, `heading` in degrees and `coarse=True` for fewer triangles. |
 | `s.model(model,pos=(0,0,0),clip=None,*,shapes=None,pose=None,heading=0,scale=1,...)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
 | `s.place(place,pos=(0,0,0),only=None,*,without=(),life=1,blinks=None,...)` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. The same place can stand in a shot more than once. |
 | `s.sculpt(sculpture,pos=(0,0,0),do=(),*,wear=None,pose=None,life=None,face=None,shapes=None,heading=0,scale=1,...)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. Use `face` for speech and expression, `shapes` for named blends from 0 to 1. A second one of the same name becomes `cup-2` unless you give it a `name`. |
@@ -964,7 +964,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_read` | `read SCENE` | Scene document |
 | `ashen_validate` | `validate SCENE` | Checks, `budget_triangles` and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
-| `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [whole scene](CONNECT.md) (`--kind scene`), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). On Linux omit `--kind` for a model file. Check `missing` before `next`. |
+| `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [whole scene](CONNECT.md) (`--kind scene`), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or a [moving figure](PICTURES.md). On Linux omit `--kind` for a model file. Check `missing` before `next`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
 | `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. On the CLI also try `export SHOT.py` after review. For scene audio add `--sound TAKE`. Read `left_behind` for omissions. |
 | `ashen_link` | `link SCENE` | One scene in Ashen and [another program at once](CONNECT.md#both-programs-at-once), such as Blender, Godot, Unity or Unreal. Send `set` to change it here, `wait` to hear what changed there. On the CLI `link NAME --live` keeps listening. |
@@ -994,6 +994,8 @@ H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip 
 ### Render at 120 fps
 
 Use 120 fps for fast motion or footage you plan to slow down in an editor. Each frame samples the scene at its own time. The movie duration and audio timing stay the same. At 120 fps a 180° shutter covers 1/240 second. Match `--fps` on previews and boards so motion blur agrees with the export.
+
+For an action camera look choose the speed of the shutter, such as `--fps 60 --shutter 1/1200 --subframes 9`. A train at 10 m/s then smears 8 mm during a frame instead of 83 mm at 180°.
 
 ```sh
 ./run.sh agent describe render fps

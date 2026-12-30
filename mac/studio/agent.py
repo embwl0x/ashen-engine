@@ -121,13 +121,13 @@ ACTIONS = {
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
-PLACE = "Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. Building or drawing a figure from pictures needs a Mac."
-IMPORT = ("Bring in a model, a scene or a picture. "+PLACE, {
+PLACE = "Building or drawing a figure from pictures needs OpenGL on Linux or a Mac."
+IMPORT = ("Bring in a model, a scene or a picture. One figure on a plain backdrop becomes a figure that walks and waves. Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. A figure from several sides needs a Mac.", {
     **ACTIONS["bring"][1],
-    "picture":{"type":"string","description":"A picture or the name of a saved place."},
-    "set":{"type":"object","description":"Change a model or a place."},
+    "picture":{"type":"string","description":"A picture or the name of a saved figure or place."},
+    "set":{"type":"object","description":"Change a model or a place, or put the joints of a figure right, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels of the picture."},
     "near":{"anyOf":ACTIONS["bring"][1]["near"]["anyOf"],"description":"A name or [x, y, width] in pixels of the picture."},
-    "kind":choice("place","model","scene")})
+    "kind":choice("person","animal","thing","place","model","scene")})
 
 GUIDE = {
     "examples":list(BUILTINS),
@@ -459,7 +459,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if local and what and not model and connect_first(what): return connected(what, params, way, backend)
             if model and local and (params.get("kind") == "scene" or not params.get("kind") and what not in models.names()) and Path(what).expanduser().is_file() and (came := connected(what, params, way, backend)): return came
             if not model and not (what and getattr(backend, "places", False) and "model" not in params):
-                raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
+                raise Problem("model", "Give a supported 3D model file or a saved model name"+(". A picture goes in as picture" if getattr(backend, "places", False) else ". Pictures become figures and places with OpenGL on Linux or on a Mac"))
             if model and not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
         elif what and Path(what).expanduser().is_dir():
@@ -999,7 +999,7 @@ def direct_request(argv, *, backend=None):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
-                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":[k for k in SHAPES if not backend or k!="figure"],"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":[k for k in SHAPES if not backend or k!="figure" or getattr(backend,"places",False)],"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
                     "example": {"action":"preview", "scene":"start"}, **({} if backend else {"listen":HOW})}
         return answer(" ".join(argv[1:]), backend=backend)
@@ -1012,6 +1012,11 @@ def direct_request(argv, *, backend=None):
     if not isinstance(action,str) or action not in ACTIONS:
         raise Problem("action","Choose " + ", ".join(ACTIONS))
     return run(action, request, backend=backend, way="call")
+
+
+def opening(text):
+    """180 degrees or 1/1200 of a second"""
+    return text if "/" in text else float(text)
 
 
 def seconds(text):
@@ -1078,7 +1083,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
         # A backend lists the film and lighting options it supports.
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
             if key in backend.options:
-                parser.add_argument("--"+key, type=int if key=="subframes" else float,
+                parser.add_argument("--"+key, type=int if key=="subframes" else opening if key=="shutter" else float,
                                     help=backend.options[key].get("description"))
         if "lighting" in backend.options:
             parser.add_argument("--lighting", metavar="{"+",".join(backend.options["lighting"]["enum"])+"}",
@@ -1093,7 +1098,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
-            parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
+            parser.add_argument("--"+key, type=int if key=="subframes" else opening if key=="shutter" else float, help=OPTIONS[key]["description"])
         parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
