@@ -520,6 +520,8 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
         if (raised <= 0.f && (hid <= 0.f || (tag != 1 && join.way[a].w <= 0.f))) continue;
         const float3x3 A = transpose(float3x3(arm.now[0].xyz,arm.now[1].xyz,arm.now[2].xyz));
         const float step = join.low[a].w; const float3 low = join.low[a].xyz; const float3 from = p;
+        const float3 g0 = (rest-low)*step, e0 = min(g0,float3(n)-1.f-g0); const float belongs = smoothstep(0.f,5.f,min(e0.x,min(e0.y,e0.z))); // a hand on the hip brings the forearm up to the shoulder, and it is none of its cloth
+        if (belongs <= 0.f) continue;
         float own = 0.f, share = 0.f, inside = 0.f;
         for (int t = 0; t < 7; ++t) {
             const float3 qa = coreHome(arm,p), high = coreHome(trunk,p); float3 qt = high-up[a]*coreNearJoint(high,join.joint[a]); qt = high-up[a]*coreNearJoint(qt,join.joint[a]);
@@ -529,7 +531,7 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
             if (t == 0) {
                 own = tag == 1 ? ft.w : fa.w;
                 const float3 e = min(min(ga,float3(n)-1.f-ga),min(gt,float3(n)-1.f-gt));
-                inside = smoothstep(0.f,5.f,min(e.x,min(e.y,e.z))); share = raised > 0.f ? inside*smoothstep(-k,-.6f*k,tag == 1 ? fa.w : ft.w) : 0.f;
+                inside = belongs*smoothstep(0.f,5.f,min(e.x,min(e.y,e.z))); share = raised > 0.f ? inside*smoothstep(-k,-.6f*k,tag == 1 ? fa.w : ft.w) : 0.f;
             }
             const float mine = own*smoothstep(0.f,.6f*k,abs(fa.w-ft.w)); // where they meet, both lie on the very same surface
             if (tag == 1) ft.w -= mine; else fa.w -= mine;
