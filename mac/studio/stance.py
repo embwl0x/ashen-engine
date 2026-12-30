@@ -95,6 +95,7 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None, through=F
                     out.append(np.where(d > 0, np.clip(d, 0, 4)*np.where(high, firm[j], 1), np.clip(d, -6, 0)*w*np.where(high, smooth(.8, .97, side*r[1]*l.toe), 1)))
                 for side in (1, -1):
                     if (j, i, side) in drawn: at, w = drawn[j, i, side]; out.append(w*np.clip(l.rim(r*side)[:, :2] @ r+t[j][0]*free-at, -4, 4))
+                for way in (-.6, 0, .6): e = l.rim(r*(np.sign(way) or 1)); e[:, :2] = l.c+(e[:, :2]-l.c)*abs(way); out.append(1.5*np.clip(far(e, t[j]), 0, 4))      # no backdrop shows through the middle of a leg, or it would span the gap and hide in the other
                 out.append(.4*np.clip(far(ring[:9].reshape(-1, 3), t[j]), 0, 4)/2)
                 out.append([.6*np.clip(far(l.rim(np.array([0, l.toe]))[:1], t[j])[0], -3, 3)])
             for v, w in ((l.c[:, 0], .5), (l.c[:, 1], .35), (l.a, .6), (l.b, .35)): z = l.z; s = np.diff(v)/np.diff(z); out.append(w*np.diff(s)*np.where(z[1:-1] < 14, .7, 3+(1 if through else 4)*smooth(25, 40, z[1:-1])))
@@ -105,7 +106,7 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None, through=F
     def tells(at, k, n_): level.append(np.broadcast_to(at, n_)); whose.append(np.full(n_, k))
     for i in range(2):
         for j in range(K):
-            [tells(np.arange(n), j, n) for _ in range(2)]; [tells(np.arange(n), j, n) for side in (1, -1) if (j, i, side) in drawn]; tells(np.repeat(np.arange(9), len(around)), j, 9*len(around)); tells(0, j, 1)
+            [tells(np.arange(n), j, n) for _ in range(2)]; [tells(np.arange(n), j, n) for side in (1, -1) if (j, i, side) in drawn]; [tells(np.arange(n), j, n) for _ in range(3)]; tells(np.repeat(np.arange(9), len(around)), j, 9*len(around)); tells(0, j, 1)
         [tells(np.arange(n-2)+1, -1, n-2) for _ in range(4)]; tells(-9, -1, M+3); tells(np.flatnonzero(z > 14), -1, int((z > 14).sum())); [tells(at, -1, len(at)) for at in (np.arange(2), np.arange(2), np.repeat(np.arange(2), 2))]; tells(-9, -1, 1); [tells(np.arange(n), -1, n) for _ in range(4)]
     level, whose = np.concatenate(level), np.concatenate(whose); ties = [np.flatnonzero(level == -9)[i*(M+4):i*(M+4)+M+3] for i in range(2)]
 

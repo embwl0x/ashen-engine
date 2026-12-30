@@ -667,7 +667,7 @@ template <bool whole> WHOLE inline float3 coreJoined(float3 p, float3 rest, uint
         const float small = float(few-1)/float(n.x-1); float4 c = mix(coreTone(tones+2*a*few*few*few,few,ga*small),coreTone(tones+(2*a+1)*few*few*few,few,gt*small),mix(tag == 1 && raised <= 0.f ? 1.f : smoothstep(-broad,broad,apart),tag == 1 ? 1.f-smoothstep(.8f,1.f,hid) : 0.f,sewn));
         const float3 way = normalize(transpose(R)*(A*join.lift[a].w*normalize(float3(join.way[a].xyz)))+float3(0,0,.8f));
         c.xyz *= exp(c.w*coreFold(out/(.034f*join.joint[a].w/.14f),way));
-        tone = float4(c.xyz,w);
+        tone = select(tone,float4(c.xyz,w),w > 0.f); // chosen and not just assigned: the compiler lost one of its colours for whole groups of points, other ones on every run
     }
     return p;
 }

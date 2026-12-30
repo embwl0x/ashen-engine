@@ -1741,11 +1741,13 @@ def tufted(locks, sides=3):
 
 
 def evened(colour, own_away, size):
-    """What takes the light along an outline away, for every fifth of a centimetre inside it, so a picture can be seen from elsewhere."""
-    d, on = -own_away/size, own_away < 0; far = np.median(colour[on & (d > 1.6) & (d < 4)], 0) if (on & (d > 1.6) & (d < 4)).sum() > 50 else np.median(colour[on], 0); out = []
+    """What takes the light along an outline away, for every fifth of a centimetre inside it, so a picture can be seen from elsewhere. Every spot is held against what lies straight in from it: the outline of an arm beside dark hair is no light."""
+    d, on = -own_away/size, own_away < 0; y, x = np.nonzero(on & (d < .2*STEPS)); out = np.ones((STEPS, 3), "f4"); g = np.stack(np.gradient(gaussian_filter(own_away, max(1, .2*size))), -1)[y, x]
+    much = np.linalg.norm(g, axis=1); go = g*((2.8-d[y, x])*size/np.maximum(much, 1e-3))[:, None]; v, u = (np.clip(np.round(a-go[:, i]), 0, n-1).astype(int) for i, (a, n) in enumerate(((y, on.shape[0]), (x, on.shape[1])))); held = (much > .5) & (d[v, u] > 1.6) & (d[v, u] < 4); part = np.minimum(d[y, x]/.2, STEPS-1).astype(int); by = colour[v, u]/np.maximum(colour[y, x], 1e-4)
     for k in range(STEPS):
-        m = on & (d >= .2*k) & (d < .2*k+.2); out.append(np.clip(far/np.maximum(np.median(colour[m], 0), 1e-4), .12, 1.2) if m.sum() > 50 else np.ones(3))
-    return np.array(out, "f4")
+        m = held & (part == k)
+        if m.sum() > 50: out[k] = np.clip(np.median(by[m], 0), .12, 1.2)
+    return out
 
 
 def brim(rgb, own, size):
