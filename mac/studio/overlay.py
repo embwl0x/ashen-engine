@@ -417,7 +417,10 @@ class Laid:
 
     def under(self, n, x, y):
         """Where on the figure a pixel of a picture lies, in centimetres, or None beside it."""
-        v = self.views[n]; p = self.figure.rest.positions/(self.figure.height/170); i = np.flatnonzero(np.hypot(*(v(p)-[x, y]).T) < .6*np.exp(v.v[3])); return p[i[((p[i]-v.mid) @ v.eye).argmax()]].astype(float) if len(i) else None
+        v = self.views[n]; p = self.figure.rest.positions/(self.figure.height/170); q = v(p)-[x, y]; tri = np.asarray(self.figure.rest.corners).reshape(-1, 3); tri = tri[(tri < len(p)).all(1)]; tri = tri[((q[tri].min(1) <= 0) & (q[tri].max(1) >= 0)).all(1)]
+        a, b, c = np.moveaxis(q[tri], 1, 0); over = lambda s, t: s[:, 0]*t[:, 1]-s[:, 1]*t[:, 0]; w = np.stack((over(b, c), over(c, a), over(a, b)), 1); full = w.sum(1); hit = (w*np.sign(full)[:, None] >= 0).all(1) & (np.abs(full) > 1e-9)
+        if hit.any(): at = (p[tri[hit]]*(w[hit]/full[hit, None])[..., None]).sum(1); return at[((at-v.mid) @ v.eye).argmax()].astype(float)
+        i = np.hypot(*q.T).argmin(); return p[i].astype(float) if np.hypot(*q[i]) < .6*np.exp(v.v[3]) else None      # just beside it
 
     def closer(self, near):
         """A place by name, in one picture or in those that see it best, as large as the page allows."""
@@ -427,7 +430,7 @@ class Laid:
         pixel = [float(q) for q in place.split()] if one and re.fullmatch(r"\d+(\.\d+)?( \d+(\.\d+)?){1,2}", place := place.replace(",", " ").strip()) else None
         if pixel:
             if (at := self.under(one, *pixel[:2])) is None: raise Problem("near", f"There is nothing of the figure at {pixel[0]:g}, {pixel[1]:g} in {one}, which is {self.size[self.names.index(one)][0]} by {self.size[self.names.index(one)][1]} pixels")
-            wide = pixel[2]/np.exp(self.views[one].v[3]) if len(pixel) > 2 else 14.; self.looked = " ".join(str(round(q)) for q in pixel[:2]), at, self.views[one].eye, float(np.clip(wide/2, 2.5, 16)); x, y = pixel[:2]; box = [int(x), int(y), int(1.3*wide*np.exp(self.views[one].v[3]))]; return self.taken_apart(one, box, self.tile(one, box, 960, self.drawn([one], 2048)).resize((2560, 640), Image.LANCZOS)), [one]
+            wide = max(pixel[2]/np.exp(self.views[one].v[3]), 1.) if len(pixel) > 2 else 14.; self.looked = " ".join(str(round(q)) for q in pixel[:2]), at, self.views[one].eye, float(np.clip(wide/2, 2.5, 16)); x, y = pixel[:2]; box = [int(x), int(y), int(1.3*wide*np.exp(self.views[one].v[3]))]; return self.taken_apart(one, box, self.tile(one, box, 960, self.drawn([one], 2048)).resize((2560, 640), Image.LANCZOS)), [one]
         if (place or not one) and place not in spots and place not in more: raise Problem("near", f"Name a picture, a place, or both, such as '{Path(self.names[0]).stem} {next(iter(spots))}', or a picture and a pixel of it, such as '{Path(self.names[0]).stem} 512 380'. Places: {', '.join([*spots, *more])}")
         at = lambda n: self.views[n](np.mean([spots[a] for a in more[place]], 0) if place in more else spots[place])
         if one and not place: w, h = self.size[self.names.index(one)]; some = [(one, [int(w/2), int(h/2), int(max(w, h))])]

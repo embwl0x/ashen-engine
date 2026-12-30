@@ -416,6 +416,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     done = had is not None and not pending and not taught and facts(reading) == facts(had) and finished(here, reading)      # whole, and nothing new to learn from: it stays as it is, with what was made on it since
     only = not done and had is not None and not taught and finished(here, reading) and touch.adds(here, had, reading, pending)      # one more picture that goes over all the others: nothing else is made again
     done = done or only
+    if done: touch.sleeve(here, name, lambda: load(here, reading, perform=True), key(here, counted(here, reading)), counted(here, reading)["around"], tell)      # before anything says that it wears them, so it stays as it was if this ends halfway, and one that lacks them gets them
     if not done: put(here/"undone", "")
     if old and not done: touch.dated(here, old)
     put(file, json.dumps(moved(reading, HERE, INSIDE), indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
@@ -428,7 +429,6 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         many = f"A figure takes up to {MOST} pictures and here are {len(names)}. "*(len(names) > MOST)
         return dict(step="1 of 2: say the sides", do=many+(f"Look at the sheet and give the side of {', '.join(unsaid)} in degrees with `change`: 0 from the front, 90 facing the right edge of the picture, -90 facing the left edge, 180 from behind. null leaves one out." if unsaid else "Leave some out with null."),
                     change=say(set={n: 90 if unsaid else None for n in unsaid or names[MOST:]}), next=say(), ready=False, **answer)
-    if only: touch.sleeve(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
     figure = load(here, reading, tell); flat = [q for q in figure.pictures if not q.get("above")]; can = figure.mover.can(); liked = [m for m in ("walk", "wave", "dance", "look", "hop", "sway", "turn") if m in can][:4]
     if near is not None:
         if not (here/"overlay.npz").is_file(): raise Problem("near", "This figure was made before Ashen kept its cameras. Touch its pictures once and bring it in again")
@@ -439,7 +439,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"redraw": redraw} if (redraw := touch.again(name, here, reading, laid)) else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say) if not done or (here/"fit.json").is_file() else {}
     if not done:
-        touch.sleeve(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
+        touch.sleeve(here, name, lambda: load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
         touch.lift(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
         for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
     if not done or reading.get("hair") or not (here/"mane.npz").is_file(): mane.grow(here, reading.get("hair"), tell)
@@ -458,6 +458,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     if idle := {n: q for n in reading["around"] if (q := touch.gone(here, n, reading["around"]))}:
         lost = sorted({n for q in idle.values() for n in q}); one = len(idle) == 1; better.insert(0, dict(why=f"{'A touch-up was' if one else f'{len(idle)} touch-ups were'} drawn with {' and '.join(lost)}, which {'is' if len(lost) == 1 else 'are'} gone, and {'does' if one else 'do'} not count without {'it' if len(lost) == 1 else 'them'}. Put {'it' if len(lost) == 1 else 'them'} back and {'it counts' if one else 'they count'} again. Or take the touch-up{'' if one else 's'} out of the folder and run `next` to have {'it' if one else 'them'} drawn again.", touch_ups=sorted(idle)))
     elif near and not odd and (views := touch.wanted(name, figure, reading, here)): better.insert(0, dict(why="This makes the biggest difference. Where many pictures meet, hair and clothes come out smeared. Ashen has drawn the figure as it is now from its own cameras, one picture for each `over`. Look at them. Have an image tool draw each one again as `draw` says, in this order, giving it the picture in `over` to draw on. Save it in the folder under `save_as` and run `next` with bring again. The face stays as it is.", pictures=views))
+    if plainly.needed() and (idle := touch.inside(here, reading["around"])): better.append(dict(why="Pictures of bent arms and of single spots are put on by a Mac. Here the figure goes without them. Bring it in once on a Mac, or leave them out with null.", touch_ups=idle))
     if figure.face:
         if figure.face.looks: answer["looks"] = sorted(figure.face.looks); put(here/"looks.png", laid_looks(here, name, figure)); answer["looks_seen"] = str(here/"looks.png")
         if figure.face.front and (asked := looks_to_draw(here/"around"/figure.face.front, figure.face.looks)) and not odd: better.append(dict(why="It can speak and show feelings already, with the muscles of a measured face. Pictures of its own looks make them its very own. Any other word works too: look-smug.jpg teaches it `smug`.", pictures=asked))

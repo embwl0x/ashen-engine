@@ -12,6 +12,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import plainly
+from .schema import Problem
 from .shared import put
 
 START = "over-"
@@ -26,6 +28,7 @@ UP = {"do": "cheer", "at": 1.4}
 BENT = {"bend": .62, "at": 0.}                   # both forearms up and the palms ahead, the hands this share of an arm away from the shoulders
 HIGH = {"reach": .97, "at": 0.}                  # straight up, by this share of its length. Only so the skin shows that goes from the top of the shoulder down to the armpit
 FAR = 300.
+WEARS = 52                                       # pictures a figure can wear in all: wornMost in Core.mm
 ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms clean and crisp: whole edges, straight seams, every button, strap and badge once, no smears, no doubled lines and no stray patches. Where cloth and skin are mixed up, put them right as the other pictures have them. Leave the face and the hair exactly as they are.",
        "sleeve": "The arm is bent, and the inside of the sleeve, the cuff and the crook of the elbow are smeared, because no picture shows them. Draw what is really there: the cloth of the sleeve with its seams and all of its pattern, as whole and as bright as on the rest of it, folds that run together in the crook and fan out from it, the cuff or the hem as one whole crisp band all the way round, and clean bare skin beyond it. Where the arm is bare, clean skin. Every outline stays exactly where it is, of the arm, the elbow, the cuff, the wrist and the hand. If the tool moves one, give it this one picture alone. Leave the face, the hair, the chest and the hands exactly as they are.",
        "seam": "An arm meets the back here, and the pictures the figure is made from do not agree about it, so seams are torn or doubled, edges jump and the cloth changes its shade along a hard line. Draw what is really there. On clothes: where the other pictures show a seam round the arm, that one seam, whole from the top of the shoulder down to the armpit, the seams of the back and of the sleeve running cleanly into it, and the same cloth on both sides. Where they show none, none: the cloth and its pattern run on without a break. On bare skin: plain, clean skin. Every outline stays exactly where it is. Leave the neck, the collar and the hair exactly as they are.",
@@ -97,13 +100,13 @@ def rounds(figure, at):
     k = figure.height/170; out = [[(what, dict(side=side, tip=tip, far=FAR, at=[float(at[0]), float(at[1]), figure.chin+z], size=1/wide, band=[figure.chin+b for b in band], pull=pull), ask) for (what, side, tip), (z, wide), band, pull, ask in some] for some in VIEWS]
     arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]
     if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
-    if (figure.piece == 5).any(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER]); out.append([(f"seam-{'right' if j[0] < at[0] else 'left'}", round_a(j-[0, 0, 4], SEAM[0] if j[0] < at[0] else -SEAM[0], SEAM[1], SEAM[2]), "seam") for j in arms])
+    if (figure.piece == 5).any() and not plainly.needed(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER]); out.append([(f"seam-{'right' if j[0] < at[0] else 'left'}", round_a(j-[0, 0, 4], SEAM[0] if j[0] < at[0] else -SEAM[0], SEAM[1], SEAM[2]), "seam") for j in arms])
     return out
 
 
 def round_a(at, side, tip, reach):
     """The camera for one spot of a figure that stands as in its pictures. What is drawn over it counts this far round the spot."""
-    return dict(side=side, tip=tip, far=FAR, at=[round(float(q), 3) for q in at], size=round(1/(2.7*reach), 5), pose={"rest": reach, "at": 0.})
+    return dict(side=side, tip=tip, far=round(min(FAR, 50*reach), 1), at=[round(float(q), 3) for q in at], size=round(1/(2.7*reach), 5), pose={"rest": reach, "at": 0.})      # nearer for a small one, as a lens has at least three degrees
 
 
 @contextmanager
@@ -163,8 +166,10 @@ def wanted(name, figure, reading, here):
 def spot(name, here, reading, place, at, eye, reach):
     """One place of a finished figure to be drawn again, seen as the picture did that shows it."""
     from .figures import load
-    made = load(name); (here/"over").mkdir(exist_ok=True); side = int(round(float(np.degrees(np.arctan2(-eye[0], -eye[1]))))); tip = round(float(np.degrees(np.arcsin(np.clip(eye[2], -1, 1)))), 1)
-    return drawn_over(name, made, here, reading, f"spot-{place.replace(' ', '-')}-{side % 360}", round_a(at, side, tip, reach), "spot")
+    made = load(name); near = np.linalg.norm(made.rest.positions/(made.height/170)-at, axis=1).argmin()
+    if made.rest.worn.seen["own"][near, 0, 0] == -127: return None      # hands, glasses and loose hair wear their own colour, and no picture drawn over them shows
+    (here/"over").mkdir(exist_ok=True); side = int(round(float(np.degrees(np.arctan2(-eye[0], -eye[1]))))); tip = round(float(np.degrees(np.arcsin(np.clip(eye[2], -1, 1)))), 1)
+    c = round_a(at, side, tip, reach); of = sha256(json.dumps([c, armed(here)]).encode()).hexdigest()[:4]; return drawn_over(name, made, here, reading, f"spot-{place.replace(' ', '-')}-{side % 360}-{of}", c, "spot")      # another look at the same place must not take the camera from under a drawing that is worn
 
 
 def drawn_over(name, made, here, reading, what, c, ask, before=()):
@@ -262,8 +267,9 @@ def adds(here, had, reading, new):
 
 def again(name, here, reading, laid):
     """A place that was looked at in one picture, ready to be drawn again, or None for a look at more than that."""
-    if (at := getattr(laid, "looked", None)) is None or not reading: return None
-    out = spot(name, here, reading, *at); return {**out, "when": "Only where the paint is wrong and the shape below it is right. Have an image tool draw it as `draw` says, compare it with `over`, save it in the folder under `save_as` and bring the figure again. It goes over what is there and changes nothing else."}
+    if (at := getattr(laid, "looked", None)) is None or not reading or plainly.needed(): return None
+    if (out := spot(name, here, reading, *at)) is None: return {"no": "This part has a colour of its own, as hands, glasses and loose hair do. No picture drawn over it would show. What is wrong here is shape, or comes from the pictures the figure is made from."}
+    return {**out, "when": "Only where the paint is wrong and the shape below it is right. Have an image tool draw it as `draw` says, compare it with `over`, save it in the folder under `save_as` and bring the figure again. It goes over what is there and changes nothing else."}
 
 
 def renumber(here, code, to, undo=None):
@@ -277,7 +283,7 @@ def renumber(here, code, to, undo=None):
         many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
     if z is not None:
         on = np.where(z["on"] < len(to), to[np.minimum(z["on"], len(to)-1)], -1); ok = on >= 0
-        with whole(here/"sleeves.npz") as file: np.savez(file, **dict(z, on=on[ok], at=z["at"][ok], face=z["face"][ok]))
+        with whole(here/"sleeves.npz") as file: np.savez(file, **{**z, "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})
     if r is None: return
     r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair, which grows anew
     on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
@@ -348,7 +354,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     lead = (W*np.array([1.8 if rests(camera(here, n)) else 1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
     share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004; worn = np.zeros(len(P), bool); worn[on[keep]] = True; worn[corners[worn[corners].any(1)]] = True; keep = worn[on]; much = np.where(much > .004, much, 0)      # a triangle at the edge asks all its three where it lies, or a crack runs along it
-    at, face, start = AT[keep], np.round(255*share[keep]*much[keep, None]).astype("u1"), np.array(start, "f4"); one = [j for j, n in enumerate(names) if rests(camera(here, n))]; shown = face[:, one].astype(int).sum(1).astype("u1")
+    at, face, start = AT[keep], np.round(255*share[keep]*much[keep, None]).astype("u1"), np.array(start, "f4"); one = [j for j, n in enumerate(names) if rests(camera(here, n))]; shown = np.minimum(face[:, one].astype(int).sum(1), 255).astype("u1")
     if len(one) > 1:      # a figure wears only so many pictures, and spots that do not touch each other can share a sheet of four
         row = np.full(len(P), -1); row[on[keep]] = np.arange(int(keep.sum())); near = row[corners]; near = near[(near >= 0).all(1)]; sheets = []
         for j in one:
@@ -364,12 +370,13 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     return dict(on=on[keep], at=at, face=face, start=start, called=json.dumps(names), shown=shown), coats
 
 
-def sleeve(here, name, figure, code, names, tell=lambda *a: None):
-    """Put the pictures of bent arms on a figure that does not wear them yet. True when there is something new."""
+def sleeve(here, name, load, code, names, tell=lambda *a: None):
+    """Put the pictures of bent arms and single spots on a figure that does not wear them yet. True when there is something new."""
     from .shared import whole
-    names = inside(here, names); key = told(here, code, names)
-    if not names or worn_inside(here, code, names) is not None: return False
-    found, coats = sleeves(name, figure, here, names, tell)
+    up, names = len(fitting(here, names) or lifts(here, names)), inside(here, names)
+    if not names or plainly.needed() or worn_inside(here, code, names) is not None: return False      # OpenGL cannot tell where a bent arm lies
+    figure = load(); key = told(here, code, names); found, coats = sleeves(name, figure, here, names, tell)
+    if (over := len(figure.coat.pictures)+up+len(coats)-WEARS) > 0: raise Problem("picture", f"A figure wears up to {WEARS} pictures, and with these it would be {WEARS+over}. Take {over} of those that start with {START}spot- or some of its other pictures out of the folder and bring it again. Spots that do not touch share one, four at a time")
     (here/"sleeves.npz").unlink(missing_ok=True)      # should this end halfway, nothing says that they belong together
     for old in here.glob("sleeve-[0-9][0-9].png"): old.unlink()
     for j, a in enumerate(coats): put(here/f"sleeve-{j:02d}.png", Image.fromarray(a), compress_level=1)
