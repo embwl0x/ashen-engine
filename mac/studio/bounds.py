@@ -21,6 +21,7 @@ MANY = 160                                     # points that feel for it on each
 CELL, ROUND, WAY = .0085, .06, 4.              # of the mesh span: how fine the solid is kept, and how far round the body. And over how many cells the way out is evened, so it leads out of all that lies there and not from one thing into the next
 NEAR, HANGS = .012, .008                       # of the mesh span: how close an arm comes about it begins to give way, and how far off it swings by at ease
 HEED, MIND, STEPS, MOST = .2, .05, 8, .08      # how gently an arm gives way, how much it minds, in how many steps, and how far it goes in one
+ELBOW = .06                                    # what a turn costs that leaves the hand where it is, beside one that takes it along: an arm gives way with its elbow first
 TICK, EVEN = 20, .06                           # how often in a second the way round is looked for, and over how many seconds it is evened
 SWING, WIDER = (-24, -12, 0, 12, 24), 26       # degrees an arm at ease is tried ahead and back, and the most it is held out for what hangs at the hips
 
@@ -95,6 +96,11 @@ def felt(q, x, R, T, near=False):
     way = np.einsum("nij,nj->ni", R[q.bones[b[m]]], got[m, 1:4]); far[i] = d[m]; out[i] = way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9); return far, out
 
 
+def costs(tip):
+    """What it costs an arm to turn about its shoulder each way, when its hand has reached `tip` from there."""
+    h = tip/max(np.linalg.norm(tip), 1e-12); return np.eye(3)-(1-ELBOW)*np.outer(h, h)
+
+
 def shoulder(s, a, R, T):
     """The shoulder and the points of the arm relative to it."""
     first = s.start[a.limb]; J = R[first] @ s.limbs[a.limb].joints[0]+T[first]
@@ -128,7 +134,7 @@ def ways(s, q, R, T):
         for _ in range(STEPS):
             x = arm @ Rotation.from_rotvec(turn).as_matrix().T; d, way = felt(q, x+J, R, T, near=True); short = np.maximum(q.near+a.spare-d, 0); on = short > 0
             if not on.any() and not turn.any(): break
-            w = short[on]/q.near; along = np.cross(x[on], way[on])/long; go = np.linalg.solve((along*w[:, None]).T @ along+(HEED*w.sum()+MIND)*np.eye(3), (along*w[:, None]).T @ short[on]/long-MIND*turn)
+            w = short[on]/q.near; along = np.cross(x[on], way[on])/long; C = costs(x[0]); go = np.linalg.solve((along*w[:, None]).T @ along+(HEED*w.sum()+MIND)*C, (along*w[:, None]).T @ short[on]/long-MIND*C @ turn)
             size = np.linalg.norm(go); turn = turn+go*(MOST*np.tanh(size/MOST)/max(size, 1e-12))
         out[n] = turn @ R[s.start[s.up[a.limb]]+s.grown[a.limb]]
     return out
@@ -146,10 +152,10 @@ def kept(s, q, R, T, about=None, whole=True):
         # Start with the smooth turn. Only points still inside have a say, the deepest most.
         step = 0
         for step in range(2*STEPS*whole):
-            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); d = d-np.minimum(0, q.near+a.spare); on = d < 0      # an armpit lies in it from the start
+            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); on = d < 0
             if not on.any(): break
             along = np.cross(x[on], way[on]); depth = -d[on]; w = (depth/depth.max())**2
-            go = (along*w[:, None]).T @ depth/max(w @ (along*along).sum(1), 1e-12)
+            easy = along @ np.linalg.inv(costs(x[0])); go = (easy*w[:, None]).T @ depth/max(w @ (along*easy).sum(1), 1e-12)
             Q = Rotation.from_rotvec(go*min(1.05, MOST/max(np.linalg.norm(go), 1e-12))).as_matrix() @ Q
         if step or turn.any(): R, T = turned(R, T, a, J, Q)
     return R, T
