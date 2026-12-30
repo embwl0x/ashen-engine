@@ -5,7 +5,7 @@ Ashen takes that file in like any other. It is a program, so it runs only from t
 import ast
 from hashlib import sha256
 import json
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 import re
@@ -159,31 +159,33 @@ def made(name, words, wishes, again):
     give the file that is here already, so whoever asks twice waits once."""
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name): raise Problem("with", "Name the helper in small letters, such as kimodo")
     if not words.strip(): raise Problem("picture", "Say in words what it should make")
-    file = helpers().get(name)
-    if not file:
-        file = local(WAYS/f"{name}.py")
-        with alone(WAYS):
-            WAYS.mkdir(exist_ok=True)
+    with alone(WAYS):
+        if not (file := helpers().get(name)):
+            file = local(WAYS/f"{name}.py"); WAYS.mkdir(exist_ok=True)
             if file.exists():
                 try: ast.parse(start := file.read_text())
                 except (SyntaxError, ValueError) as exc: raise wrong(exc, file) from None
                 put(file, start.rstrip()+"\n\n\n"+MAKES.format(name=name).split("\n\n\n", 1)[1])
             else: put(file, MAKES.format(name=name))
-        return {"step": "1 of 2: tell Ashen how to ask it", "do": f"{file} is begun. Write in `make` how {name} is called on this computer and return the file it writes, then run `next`. It is kept, and from then on Ashen asks {name} by itself.", "way": str(file), "next": again, "ready": False}
-    stamp = sha256(json.dumps([words, wishes, file.read_text()], sort_keys=True).encode()).hexdigest()[:8]
+            return {"step": "1 of 2: tell Ashen how to ask it", "do": f"{file} is begun. Write in `make` how {name} is called on this computer and return the file it writes, then run `next`. It is kept, and from then on Ashen asks {name} by itself.", "way": str(file), "next": again, "ready": False}
+    stamp = sha256(json.dumps([name, words, wishes, file.read_text()], sort_keys=True).encode()).hexdigest()[:8]
     home = local(MADE/f"{slug(words, name)[:40].strip('-')}-{stamp}")
     with alone(home):
         note = home/"made.json"
-        try: return home/json.loads(note.read_text())["file"]
-        except (OSError, ValueError, KeyError): home.mkdir(parents=True, exist_ok=True)
-        try: out = Path(works(file).make(words, home, **wishes)).resolve()
+        def whole(out): return out.is_file() and home.resolve() in out.parents
+        try:
+            if whole(out := (home/json.loads(note.read_text())["file"]).resolve()): return out
+        except (OSError, ValueError, KeyError): pass
+        home.mkdir(parents=True, exist_ok=True)
+        try:
+            with chdir(home): out = Path(works(file).make(words, home, **wishes)).resolve()      # what a program drops beside itself lands here too
         except (Problem, MemoryError): raise
         except Exception as exc:
             if not any(home.iterdir()): home.rmdir()
             raise wrong(exc, file) from exc
-        if not out.is_file() or home.resolve() not in out.parents: raise Problem("with", f"{file}: make has to return the path of a file it wrote into folder, {home}")
+        if not whole(out): raise Problem("with", f"{file}: make has to return the path of a file it wrote into folder, {home}")
         put(note, json.dumps(dict(file=str(out.relative_to(home.resolve())), words=words, by=name, wishes=wishes)))
-        return home/out.relative_to(home.resolve())
+        return out
 
 
 def begins(path):

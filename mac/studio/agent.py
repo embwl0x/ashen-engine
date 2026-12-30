@@ -485,7 +485,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         words = params.get("picture") or params.get("model") or ""
         if way != "cli": raise Problem("with", "A helper is a program, so ask it with ./run.sh agent bring 'WORDS' --with NAME")
         with taught.asking(True), redirect_stdout(sys.stderr):
-            file = taught.made(params["with"], words, params.get("set") or {}, f"./run.sh agent bring {shlex.quote(words)} --with {params['with']}"+(f" --set {shlex.quote(json.dumps(params['set']))}" if params.get("set") else ""))
+            file = taught.made(params["with"], words, params.get("set") or {}, " ".join(["./run.sh agent bring", shlex.quote(words), *(f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in params.items() if k not in ("picture", "model") and v is not None)]))
         if isinstance(file, dict): return file
         if file.suffix.lower() in (".wav", ".mp3", ".m4a", ".aiff", ".flac", ".ogg"): return {"made": str(file), "use": f"--clip 0:{shlex.quote(str(file))}", "ready": True}
         got = act(action, {**{k: v for k, v in params.items() if k not in ("with", "set", "model")}, "picture": str(file)}, script, local=local, film=film, backend=backend, way=way, called=called)

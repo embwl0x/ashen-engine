@@ -863,7 +863,7 @@ def covered(on,covers,visible,edge,x,p,out,body):
     points[visible] = p[:len(visible)]
     home,up = on@points,norm(on@body.normals)
     room = np.zeros(len(x),"f4")
-    trees = []
+    trees,under = [],[]
     for here,at,far in covers:
         there = up[here]
         trees.append(tree(p[at],out[at]))
@@ -874,7 +874,9 @@ def covered(on,covers,visible,edge,x,p,out,body):
         # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
         aside,clear = np.linalg.norm(off,axis=-1),-out_.mean(1)
         lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside.min(1)-.03)/.03)).clip(0,1)
-        room[here] = np.maximum(room[here],(far[i]-aside).max(1)*lies)
+        own = (far[i]-aside).max(1)*lies
+        room[here] = np.maximum(room[here],own)
+        under.append(here[own>0])
     amount = np.zeros(len(x),"f4")
     some = np.flatnonzero(room>0)
     if not len(some): return amount
@@ -889,13 +891,13 @@ def covered(on,covers,visible,edge,x,p,out,body):
     up = body.normals[i]
     y -= dot(y-points[i],up)[:,None]*up
     ease = np.full(len(some),.002,"f4")
-    for (here,at,_),above in zip(covers,trees):
-        here = np.flatnonzero(np.isin(some,here))
+    for here,(_,at,_),above in zip(under,covers,trees):
+        here = np.searchsorted(some,here)
         if not len(here): continue
         there = up[here]
         gap = dot(p[at[near(above,y[here],there)]]-y[here],there)
         # Where a sleeve has sunk into the arm, go below it.
-        ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap+.0005))
+        ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
     x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
     return amount
 
