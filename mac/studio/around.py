@@ -2526,6 +2526,12 @@ class Around(Skeleton):
         if self.rest.join is None: self.risen = {}
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
+    def skinned(self):
+        """Its skin and what holds each point of it. Loose hair and tails of cloth give way to a hand. A gown stands round the hips, and a hand lies on it."""
+        gown = self.drape and "form" in self.drape.d; m = self.piece != 3
+        if not gown: m &= self.bind["loose"] <= 0
+        m = np.flatnonzero(m); b = self.bind[m]; bone = np.where(b["bone"] >= self.start[-1], self.start[self.order[0]], b["bone"]) if gown else b["bone"]; return self.rest.positions[m], self.rest.normals[m], bone, b["weight"]
+
     def old_height(self, made, p):
         """In older files the middle kept for cloth is the point itself. Elsewhere it is the weighted middle of the limbs, except where a face or hair was fitted later."""
         n = made["out"]["skin"]; sample = slice(0, n, max(1, n//8192)); b, now = made["bind"][sample], p[sample]
