@@ -13,8 +13,9 @@ from .muscles import CHANGE
 
 BENDS = np.radians([0, 35, 65, 92, 118, 145])
 WAYS = np.radians([-90, -45, 0, 45, 90])          # round the arm, from the way it already bends at rest. Nothing at either end
-BACK, FORE, REACH = .08, -.08, 1.8               # how much the end of the bone pushes out the back of the upper arm and the forearm, in halves of the arm's thickness, and how far that goes
-CORNER, TIP, TAPER, WITHIN = .7, .965, 1.1, .14     # how softly the end of the bone goes over into the arm, how far out it lies, how much more pointed than round it is across the arm, and how far it lies towards the body's side of it
+BACK, FORE, REACH = .08, -.11, 2.1                # how much the end of the bone pushes out the back of the upper arm and the forearm, in halves of the arm's thickness, and how far that goes
+LEAN, NEAR = .09, 1.0                             # how far that end lies over on the forearm's side, whose bone it is, and how far from it an edge still leans that way
+CORNER, TIP, TAPER, WITHIN = .85, .925, 1.35, .15 # how softly the end of the bone goes over into the arm, how far out it lies, how much more pointed than round it is across the arm, and how far it lies towards the body's side of it
 FOLD, DEEP, FLANK = .42, .35, 1.6                 # how soft the crook is, and how deep a place may lie in it and still come up: in the middle of it and on the sides of the arm, where a fold ends
 AROUND, ALONG = 48, 63                            # places round the arm and along it at which all this is worked out
 
@@ -104,7 +105,7 @@ def shaped(P, T, C, tubes, r, up, low, to, bend, hand=1.):
     h = np.arctan2(T*np.sin(c), 1-T+T*np.cos(c)); spin = lambda v, a: v*np.cos(a)[:, None]+np.cross(axis, v)*np.sin(a)[:, None]+axis*((v @ axis)*(1-np.cos(a)))[:, None]      # as the bones turn it
     q = (1-T)[:, None]*C+T[:, None]*(C @ R.T)+spin(P-C, 2*h); was = q.copy()
     U, F = tubes; fin, fside = R @ F.inside, R @ F.side; much = float(smooth(np.radians(12), np.radians(85), bend)); inner_u, inner_f = across(up, to), across(to, -up); over = np.cross(up, inner_u)
-    push = lambda tube, x: (BACK if tube is U else FORE)*r*much*np.exp(-np.maximum(x*tube.sign/r-REACH, 0)**2)
+    push = lambda tube, x: r*much*((BACK if tube is U else FORE)*np.exp(-np.maximum(x*tube.sign/r-REACH, 0)**2)+tube.sign*LEAN*np.exp(-(np.maximum(x*tube.sign, 0)/(NEAR*r))**2))
     angle = lambda tube, v, a, b: np.arctan2(v @ b, v @ a) % (2*np.pi); edge = lambda tube, v, a, b: tube.thick(np.zeros(1), np.array([angle(tube, v, a, b)]))[0]
     ends = [(edge(U, -inner_u, U.inside, U.side)+push(U, 0.), .5*(edge(U, over, U.inside, U.side)+edge(U, -over, U.inside, U.side))), (edge(F, -inner_f, fin, fside)+push(F, 0.), .5*(edge(F, over, fin, fside)+edge(F, -over, fin, fside)))]
     k, soft = CORNER*r*much+1e-6, FOLD*r*much+1e-6; out = -(inner_u+inner_f); out /= np.linalg.norm(out); half = np.cos(bend/2); (ou, wide), (of, _) = ends; mid = .5*(edge(U, over, U.inside, U.side)-edge(U, -over, U.inside, U.side))-hand*WITHIN*wide; flat = .5*(ou+of); tip = np.clip(TIP*flat, 0, .97*flat/half); ball = np.clip((flat-tip*half)/max(1-half, 1e-3), .3*r, .98*flat); at = (flat-ball)/half
