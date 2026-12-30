@@ -75,7 +75,7 @@ def walk(steps=6, step=.80, narrow=.035):
 def wave(long=2., big=1.):
     """To somebody in the same room: the forearm sweeps a little, the hand and the roll do most. big=2 is the wave across a field, with the whole arm and the body in it."""
     often = 1.75/big**.5; n = max(3, round(long*often*2)); size = np.r_[.94, np.ones(n-2), .82]
-    up = lambda s: dict(to=[-.36-.09*big-.14*big*s, -.40+.08*big, .22+.14*big-.05*abs(s)], palm=[.45*s, -1, .1], along=[-(.60-.08*big)*s, -.1, 1], elbow=-8-15*big, fingers=.08)
+    up = lambda s: dict(to=[-.16-.19*big-.14*big*s, -.62+.19*big, -.18+.34*big-.05*abs(s)], palm=[.45*s, -1, .1], along=[-(.60-.08*big)*s, -.1, 1], elbow=-8-15*big, fingers=.08)
     keys = [dict(at=0, weight=.5), dict(at=.60, right_hand=dict(up(.2), time=.60), weight=.5-.07*big, look={}, chest=dict(turn=-2*big, side=big), shoulders=[0, .1*big])]
     return keys+[dict(at=.60+(i+.8)/often/2, right_hand=up(size[i]*(-1)**i), chest=dict(turn=-1.5*big*(-1)**i, side=big+.6*big*(-1)**i), hips=dict(x=.004*big*(-1)**i), head=dict(side=1.5+big*(-1)**i)) for i in range(n)]+[dict(at=.64+(n-.2)/often/2, right_hand=None, chest={}, hips={}, head={}, weight=.5, shoulders=0)]
 
