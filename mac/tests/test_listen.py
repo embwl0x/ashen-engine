@@ -24,7 +24,7 @@ class Notes(unittest.TestCase):
         self.enterContext(patch.object(who, "HERE", None))
         self.enterContext(patch.object(listen, "SAID", self.live/"said"))
         self.enterContext(patch.object(listen, "ROOT", self.root))
-        self.enterContext(patch.object(listen, "understood", lambda notes, **kw: [n for n, _ in notes]))
+        self.enterContext(patch.object(listen, "understood", lambda notes, *a, **kw: [n for n, _ in notes]))
         self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID="one", CLAUDE_CODE_SESSION_ID="", ASHEN_AS="", ASHEN_NOTES=""))
         self.one = who.current()
         self.box = self.live/"for"/self.one[0]["id"]
@@ -125,8 +125,22 @@ class Notes(unittest.TestCase):
         self.assertIn("person_watching", agent.run("guide", {"ask":"HAND"}))
         listen.given()
         again = agent.run("guide", {"ask":"HAND"})
-        self.assertNotIn("person_watching", again)
+        self.assertEqual(again["person_watching"], [{"says":"here","again":True}])
         self.assertNotIn("listen", again)
+
+    def test_said_until_a_listener_takes_it(self):
+        self.assertEqual(listen.heard(), [{"says":"here"}])
+        listen.given()
+        self.assertFalse(listen.waiting())
+        self.assertEqual(listen.heard(), [{"says":"here","again":True}])
+        listen.given()
+        with patch.object(listen, "AGAIN", 0): self.assertFalse(listen.heard())
+        with patch("sys.stdout", new_callable=StringIO) as out, patch.object(signal, "signal"):
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+            self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
+            listen.main(["--wait", "0"])
+        self.assertEqual(json.loads(out.getvalue())["person_watching"], [{"says":"here","again":True}])
+        self.assertFalse(list(listen.told()))
 
     def test_labels_and_presence(self):
         self.assertEqual(self.one[0]["name"], "Codex")

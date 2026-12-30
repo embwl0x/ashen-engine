@@ -203,6 +203,8 @@ def sweep():
             if last.exists() and time.time()-last.stat().st_mtime < 3600: return
             last.touch()
             forget()
+        for old in FOLDER.glob("told/*/*"):
+            if time.time()-old.stat().st_mtime > 86400: old.unlink(missing_ok=True)
         for old in folder.iterdir():
             if old.name.startswith("."): continue
             with suppress(OSError, ValueError, KeyError, TypeError):

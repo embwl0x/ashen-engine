@@ -369,7 +369,7 @@ def run(action, params, *args, **how):
             result.setdefault("machine", machine.told())
     if (said := heard(local=how.get("local", False))):
         result["person_watching"] = said
-    if not how.get("backend") and (said or action == "capabilities"):
+    if not how.get("backend") and (any("again" not in note for note in said) or action == "capabilities"):
         result["listen"] = HOW
     if (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):
         result["update"] = out
