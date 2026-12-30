@@ -348,7 +348,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     lead = (W*np.array([1.8 if rests(camera(here, n)) else 1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
     share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004; worn = np.zeros(len(P), bool); worn[on[keep]] = True; worn[corners[worn[corners].any(1)]] = True; keep = worn[on]      # a triangle at the edge asks all its three where it lies, or a crack runs along it
-    at, face, start = AT[keep], np.round(255*share[keep]*much[keep, None]).astype("u1"), np.array(start, "f4"); one = [j for j, n in enumerate(names) if rests(camera(here, n))]
+    at, face, start = AT[keep], np.round(255*share[keep]*much[keep, None]).astype("u1"), np.array(start, "f4"); one = [j for j, n in enumerate(names) if rests(camera(here, n))]; shown = face[:, one].astype(int).sum(1).astype("u1")
     if len(one) > 1:      # a figure wears only so many pictures, and spots that do not touch each other can share a sheet of four
         row = np.full(len(P), -1); row[on[keep]] = np.arange(int(keep.sum())); near = row[corners]; near = near[(near >= 0).all(1)]; sheets = []
         for j in one:
@@ -361,7 +361,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
             for i, (j, has) in enumerate(some): q = np.array([i % 2, i//2]); page[q[1]*S:(q[1]+1)*S, q[0]*S:(q[0]+1)*S] = coats[j]; to[has] = np.round(((np.clip(at[has, j]/65535*2-.5, .001, .999)+q)/2+.5)/2*65535); much[has] = face[has, j]
             AT.append(to[:, None]); F.append(much[:, None]); C.append(page); B.append([[start[some[0][0], 0], np.mean([start[j, 1] for j, _ in some]), 2*S, 2*S]])
         at, face, coats, start = np.concatenate(AT, 1), np.concatenate(F, 1), C, np.concatenate(B).astype("f4"); names = [*(names[j] for j in rest), *(" and ".join(names[j] for j, _ in some) for some, _ in sheets)]
-    return dict(on=on[keep], at=at, face=face, start=start, called=json.dumps(names)), coats
+    return dict(on=on[keep], at=at, face=face, start=start, called=json.dumps(names), shown=shown), coats
 
 
 def sleeve(here, name, figure, code, names, tell=lambda *a: None):
@@ -383,10 +383,16 @@ def worn_inside(here, code, names):
     with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) else None
 
 
+def yields(here, code, names, more):
+    """What was drawn over older arms lies crumpled on these. Where single spots show the cloth as it is now, it makes way."""
+    z = worn_inside(here, code, names)
+    if z is not None and "shown" in z: there = z["on"] < len(more.seen); on = z["on"][there]; more.seen["face"][on] = np.round(more.seen["face"][on]*(1-z["shown"][there][:, None]/255))
+
+
 def sleeved(here, out, coats, code, names):
     """The coat of a kept figure with what bent arms show of its sleeves, as more pictures after its own."""
     if (z := worn_inside(here, code, names)) is None: return coats
-    if len(there := np.flatnonzero(z["on"] < len(out["seen"]))) < len(z["on"]): z = {**z, **{q: z[q][there] for q in ("on", "at", "face")}}      # the hands it performs with are not there on every load
+    if len(there := np.flatnonzero(z["on"] < len(out["seen"]))) < len(z["on"]): z = {**z, **{q: z[q][there] for q in ("on", "at", "face", "shown") if q in z}}      # the hands it performs with are not there on every load
     old = out["seen"]; many, more, on = old.shape[1], len(z["start"]), z["on"]; seen = np.zeros((len(old), many+more), old.dtype); seen[:, :many] = old; row = seen[on]; m = z["face"].astype(int).sum(1)/255
     face = row["face"].astype(int); face[:, :many] = np.round(face[:, :many]*(1-m[:, None])); face[:, many:] = z["face"]; best = face.argmax(1); face[np.arange(len(on)), best] += 255-face.sum(1); row["face"] = np.clip(face, 0, 255)
     row["at"][:, many:], row["see"][:, many:], row["own"][:, many:] = z["at"], 159, row["own"][:, many-1:many]; row["own"][:, 1] = np.round(row["own"][:, 1]*(1-m[:, None])); seen[on] = row      # 159 is as light as the picture itself

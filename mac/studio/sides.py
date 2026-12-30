@@ -247,6 +247,7 @@ def kept(here, z, reading, *, hands=False):
     if figure.rest.join is not None and (here/"raised.npz").is_file():
         for posed in (new := touch.fitting(here, reading["around"]), touch.lifts(here, reading["around"])):      # what was put on over older arms stays on until there are pictures for these
             if figure.coat.raised is None and all((here/"around"/n).is_file() for n in posed): figure.coat.raised = touch.kept(here, len(figure.rest.positions), touch.told(here, str(z["key"]), posed)); figure.coat.fits = posed == new
+        if figure.coat.raised and not figure.coat.fits: touch.yields(here, str(z["key"]), reading["around"], figure.coat.raised)
         if figure.whole_arms and figure.coat.raised and figure.coat.fits: walls, tags = figure.rest.join; n = np.frombuffer(walls, np.int32).copy(); n[39] = 2; figure.rest.join = n.tobytes(), tags      # pictures show how one goes over into the other, so no colour has to be guessed there
     if (here/"lean.npz").is_file():
         with np.load(here/"lean.npz") as d: figure.lean = lean.Lean({k: d[k] for k in d.files if k != "names"}, figure)
