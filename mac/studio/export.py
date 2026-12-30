@@ -582,7 +582,10 @@ class Out:
         if hasattr(F, "coat"): rest, bind = F.rest, F.bind
         else: rest, bind, _ = F.rested(False, False)
         self.whole += len(rest.corners)//3; rig = Rig(stage, F, root, None, [bind]); clips and self.has(rig.can()); B, W = rig.held(bind)
-        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
+        held = None
+        if hasattr(F, "wristbands"):
+            held = np.zeros(len(rest.positions), bool); held[F.wristbands] = True
+        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W, held)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
         rig.flesh = getattr(F, "flesh", bind)
         piece = small(stage, surface, name, unlit=True, coat=coat, rig=rig)
         rig.body = stage.add(name+"_body", root, mesh=stage.put(name, [piece], rig.folds.values()), skin=rig.skin)

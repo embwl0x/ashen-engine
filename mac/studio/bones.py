@@ -454,7 +454,7 @@ def hinges(s, p, bind, skin):
             r, wide = (high-low)/2
             if min(r, wide) < 1e-8: continue
             inner = smooth(low[0], high[0], y)
-            reach = min(4.5*r, limit)
+            reach = min(1.8*r, limit)      # spread further, an arm bends like a hose, and shorter it cuts into itself
             far = (np.hypot(y, z)-np.abs(x)*np.linalg.norm(turn))/max(r, wide)
             m = (np.abs(x) < reach) & (far < 2)
             ids, x, inner = ids[m], x[m], inner[m]
