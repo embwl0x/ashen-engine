@@ -2400,6 +2400,7 @@ class Around(Skeleton):
                 made = dict(made, join=(walls, np.pad(tags, (0, extra))))
             if cloth: cloth = dict(cloth, hip=np.pad(cloth["hip"], ((0, 0), (0, self.start[-1]-first))))
             np.clip(o["colour"], 0, .97, out=s[:, :3])
+        self.piece = piece.astype("u1")     # the same part follows a point through every pose
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"][:len(p)], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170, fitted[2] if fitted else ()) if o.get("does") else None
