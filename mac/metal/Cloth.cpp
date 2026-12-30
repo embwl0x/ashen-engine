@@ -79,6 +79,8 @@ static void part(V *p, const uint32_t *id, const float *freedom, V a, V b, float
     if (sum > 0) for (int i = 0; i < 3; ++i) p[id[i]] += push*(move[i]/std::max(sum, .25f));
 }
 
+extern "C" void ashen_cloth_forget(void *kept) { delete static_cast<contact::Touching *>(kept); }
+
 extern "C" void ashen_cloth(const ClothStep *input) {
     const ClothStep &c = *input;
     const float h = c.seconds/c.steps, stiff = 1.f/(h*h);
@@ -90,9 +92,17 @@ extern "C" void ashen_cloth(const ClothStep *input) {
     struct Capsule { contact::Box box; V a, b; float ra, rb; };
     std::vector<Capsule> bodies(c.faces ? c.bodies : 0);
     for (size_t i = 0; i < c.particles; ++i) { p[i] = load(c.position+3*i); v[i] = load(c.velocity+3*i); }
-    std::unique_ptr<contact::Touching> touching;
+    contact::Touching *touching = nullptr;
     int due = 0;
-    if (c.touch) touching = std::make_unique<contact::Touching>(*c.touch, c.particles, c.freedom, c.faces, c.face);
+    if (c.touch) {
+        touching = static_cast<contact::Touching *>(c.touch->kept);
+        if (touching && touching->fits(*c.touch, c.particles, c.faces, c.face)) touching->renew(*c.touch, c.freedom, c.face);
+        else {
+            delete touching;
+            touching = new contact::Touching(*c.touch, c.particles, c.freedom, c.faces, c.face);
+            c.touch->kept = touching;
+        }
+    }
     // Each particle against the middle of its neighbours, and that once more: a buzz from knot to knot goes, a fold and a swing stay.
     std::vector<V> odd(c.rub > 0 ? c.particles : 0), sum(odd.size());
     std::vector<float> beside(odd.size());

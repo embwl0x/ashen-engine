@@ -22,6 +22,7 @@ struct ClothTouch {
     float apart, away, slide;               // metres between layers, metres off the skin, friction between them
     int every;                              // steps between searches
     uint32_t left;                          // out: pairs that could not be kept apart
+    void *kept;                             // in and out: trees and lists of edges from the step before, or null
 };
 
 namespace contact {
@@ -138,9 +139,9 @@ struct Rest {
 };
 
 class Touching {
-    const ClothTouch &c;
+    ClothTouch c;
     const size_t particles, faces;
-    const float wide;                                           // pairs closer than this are listed
+    float wide;                                                 // pairs closer than this are listed
     const float *freedom;
     const uint32_t *face;
     std::vector<uint32_t> edge;
@@ -246,6 +247,26 @@ public:
             for (size_t f = 0; f < c.skinFaces; ++f) middle.push_back((skinNow[c.skin[3*f]]+skinNow[c.skin[3*f+1]]+skinNow[c.skin[3*f+2]])/3.f);
             skinTree.plant(middle);
         }
+    }
+
+    // Whether what was built for the step before still serves this one.
+    bool fits(const ClothTouch &touch, size_t count, size_t faceCount, const uint32_t *ids) const {
+        return particles == count && faces == faceCount && (touch.apart > 0) == (c.apart > 0) && touch.skinFaces == c.skinFaces
+            && touch.skinPoints == c.skinPoints && touch.skin == c.skin && touch.flat == c.flat && ids == face;
+    }
+
+    // The next step of the same sheet: trees and lists of edges stay, all that belongs to one step starts anew.
+    void renew(const ClothTouch &touch, const float *free, const uint32_t *ids) {
+        c = touch;
+        freedom = free;
+        face = ids;
+        wide = std::max(touch.apart+.001f, .007f);
+        since = 0;
+        again = false;
+        left = 0;
+        pairs.clear();
+        rests.clear();
+        if (c.skinFaces) { deep.assign(particles, -DEPTH); move(0); }
     }
 
     // The skin at a share k of the step.
