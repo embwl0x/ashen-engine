@@ -53,6 +53,26 @@ class SteadyBlend(unittest.TestCase):
         for t in np.linspace(2*STEP, 5*STEP, 13):
             np.testing.assert_allclose(self.places(poses, t, True)[1:], self.places(poses, t, False)[1:], atol=.5)
 
+    def turning(self, gap, steady):
+        """The head over one gap between poses that turn it steadily."""
+        poses = [{"at": i*gap, "pose": {"head": [0, 0, 10*i]}} for i in range(5)]
+        s = self.body; limb = s.named["head"]; out = []
+        for u in np.linspace(0, 1, 9):
+            with mock.patch.dict(os.environ, {"ASHEN_STEADY_BLEND": "1" if steady else ""}):
+                R, T = s.standing(float((2+u)*gap), pose=poses)
+            out.append(np.degrees(np.arctan2(R[s.start[limb], 1, 0], R[s.start[limb], 0, 0])))
+        return np.array(out)
+
+    def test_close_poses_are_passed_through_evenly(self):
+        turned = self.turning(STEP, True)
+        np.testing.assert_allclose(turned, np.linspace(turned[0], turned[-1], 9), atol=.1)
+        self.assertAlmostEqual(turned[-1]-turned[0], 10, delta=.5)
+
+    def test_poses_far_apart_still_ease(self):
+        steady, today = self.turning(.5, True), self.turning(.5, False)
+        np.testing.assert_array_equal(steady, today)
+        self.assertGreater(np.abs(today-np.linspace(today[0], today[-1], 9)).max(), 1)
+
     def test_legs_still_reach_between_poses_far_apart(self):
         # One foot goes far out: halfway the body must come down for the legs as it does without the option.
         apart = [{"at": 0., "pose": {}}, {"at": 1., "pose": {"left_leg": [0, -35, 0], "right_leg": [0, 35, 0]}}]
