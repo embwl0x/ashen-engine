@@ -536,6 +536,29 @@ class CardFaces(CardHair):
                 self.assertLess(some, whole, "the whole skin came back, not only what lies around the eye")
                 np.testing.assert_allclose(beside, away, rtol=0, atol=2e-5)             # .02 mm
 
+    def test_faces_back_to_back_leave_the_normals_to_the_bones(self):
+        """Where each face lies on another turned the other way, the faces around a point add up to nothing and only the
+        bones turn its normal. A product fused into a difference would leave a direction made of rounding there."""
+        base = self.made.meshes["collar"]
+        folded = copy(base)
+        faces = np.asarray(base.corners).reshape(-1, 3)
+        folded.corners = np.stack((faces, faces[:, [0, 2, 1]]), 1).reshape(-1).astype(base.corners.dtype)
+
+        def put(mesh):
+            self.made.meshes["collar"] = mesh
+            self.made.last = (None, None)
+
+        self.addCleanup(put, base)
+        put(folded)
+        rows = self.rows(self.renderer(False), self.stage())[0]
+        got, meshes = self.jobs(self.renderer(True), self.stage())
+        self.assertEqual(sorted(getattr(mesh, "alive", 0) for mesh in meshes), [0, 12])
+        other = got[0]
+        self.assertEqual(rows.shape, other.shape)
+        lengths = np.linalg.norm(rows[:, 3:6], axis=1)*np.linalg.norm(other[:, 3:6], axis=1)
+        cosine = np.einsum("ij,ij->i", rows[:, 3:6], other[:, 3:6])[lengths > 0]/lengths[lengths > 0]
+        self.assertLessEqual(np.degrees(np.arccos(np.clip(cosine.astype("f8"), -1, 1))).max(), .1)
+
     def test_shapes_that_move_points_in_each_pose_reuse_what_meets_where(self):
         """A correction of a joint or folds give a part new points at rest in every pose. Its corners stay."""
         from studio import clay
