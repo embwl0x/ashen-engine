@@ -29,7 +29,7 @@ final class Looks: ObservableObject {
         didSet { UserDefaults.standard.set(Array(kept), forKey: "waiting") }
     }
     @Published var missing: String?
-    var chooseTo: (Session?, Bool) -> Void = { _, _ in }
+    var chooseTo: ([Session]?, Bool, Bool) -> Void = { _, _, _ in }      // who, whether that stays, and whether to send now
     var pass: (Delivery, Session?) -> Void = { _, _ in }
     @Published var folder: String?
     @Published var copied = false
@@ -346,17 +346,23 @@ struct Recipient: View {
                 if face.mail.supports.contains(note.home) || to != nil {
                     Menu {
                         ForEach(face.mail.people, id: \.id) { person in
-                            Button(person.name+(person.listening ? " · listening" : "")) { face.chooseTo(person, gone) }
+                            pick(person.name+(person.listening ? " · listening" : ""), [person], note, gone)
                         }
-                        Button("Whoever is free") { face.chooseTo(nil, gone) }
+                        Divider()
+                        pick("Whoever made it", nil, note, gone)
+                        pick("Whoever is free", [], note, gone)
                     } label: { Text(gone ? "Send to…" : label).lineLimit(1) }
                     .menuStyle(.borderlessButton).fixedSize()
                 } else { Text(label) }
-                if gone { Button("Wait for "+label) { face.chooseTo(to, true) }.buttonStyle(.link) }
+                if gone { Button("Wait for "+label) { face.chooseTo(to.map { [$0] }, false, true) }.buttonStyle(.link) }
             }
             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
             .frame(maxWidth: 250, alignment: .leading)
         }
+    }
+
+    private func pick(_ name: String, _ who: [Session]?, _ note: Note, _ gone: Bool) -> some View {
+        Toggle(name, isOn: Binding(get: { note.to?.map(\.id) == who?.map(\.id) }, set: { _ in face.chooseTo(who, true, gone) }))
     }
 }
 
