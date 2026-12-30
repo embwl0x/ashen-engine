@@ -21,6 +21,7 @@ from copy import copy
 from functools import cache, lru_cache, partial
 from hashlib import sha256
 import importlib.util
+import math
 from math import gcd
 from pathlib import Path
 import re
@@ -34,6 +35,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
+from studio.lifelooks import looks
 from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ranges
 from studio.matter import mirrors
 from studio.threads import together
@@ -80,8 +82,7 @@ PALETTE_ROWS, PALETTE_AT = 340, 3
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
 EYE_UNITS = dict(eyeMap=30, eyeFill=31)          # what stands before a face, for its eyes to mirror
 EYE_VIEW, EYE_SIDE = 130, 384                       # degrees across it, and dots
-
-
+FOUR = ((-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125))   # where four subframes look within a dot
 def sections(source, kind=()):
     """Split core.glsl into named sections. Returns {name: text}."""
     if isinstance(source, bytes):
@@ -682,6 +683,7 @@ def _streaked(surface):
 
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
+    optional_looks = True            # see studio.lifelooks
 
     _spans = deque(maxlen=4096)
 
@@ -729,6 +731,24 @@ class Renderer:
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
         self._offsets = (np.column_stack((order(.754877666), order(.569840291))) + .5) / subframes - .5
+        if subframes == 4:
+            self._offsets = np.array(FOUR)
+        # The optional looks change lifelike pictures only.
+        asked = looks() if lifelike else {}
+        self._asked, self._taken = asked, {}
+        if "ASHEN_SOFT_FILTER" in asked and subframes > 1:      # one look at the middle of a dot has nothing to filter
+            wide = asked["ASHEN_SOFT_FILTER"]
+            if subframes == 4:
+                # Four looks are too few to draw a bell: the same turned square, as wide as a bell cut at 2.5 sigma.
+                self._offsets *= .9 * wide / math.sqrt((self._offsets ** 2).mean())
+            else:
+                # The same even points, thrown into a bell (Box-Muller, cut at 2.5 sigma). Thin strands then give less grain.
+                u = self._offsets + .5
+                far = wide * np.sqrt(-2 * np.log(1 - u[:, 0] * (1 - math.exp(-3.125))))
+                turn = 2 * math.pi * u[:, 1]
+                self._offsets = np.column_stack((far * np.cos(turn), far * np.sin(turn)))
+                self._offsets -= self._offsets.mean(0)     # no shift of the picture as a whole
+            self._taken["ASHEN_SOFT_FILTER"] = wide
         # Spread consecutive poses along the viewing ray. Gray code before
         # bit reversal keeps even and odd poses from occupying separate halves.
         # Rank the keys to cover non-power-of-two exposures too (128 poses max).
@@ -757,6 +777,8 @@ class Renderer:
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         if lifelike:
             defines["ASHEN_LIFELIKE"] = True
+            if "ASHEN_PEACH_FUZZ" in asked:                          # defines are whole numbers: thousandths
+                defines["ASHEN_PEACH_FUZZ"] = round(asked["ASHEN_PEACH_FUZZ"] * 1000)
         programs = dict(PROGRAMS)
         if self._screen:
             programs.update(SCREEN)
@@ -900,6 +922,8 @@ class Renderer:
                                                     "GL_MAX_TEXTURE_SIZE", "GL_MAX_SAMPLES")})
         if lifelike:
             self._device.update(lifelike=True)
+        if self._taken:
+            self._device.update(looks=dict(self._taken))
         if self._linear:
             self._device.update(lighting=lighting, lighting_method="screen space" if self._screen else "raster",
                                 diffuse_rays=self._rays, exposure=exposure, scene_format="RGBA16Float",
@@ -1567,6 +1591,13 @@ class Renderer:
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
 
+    def _tell_looks(self, life):
+        """Report the down of a face once skin that takes it is drawn: that of a sculpture. Generated people of a crowd
+        and everything else are drawn as ever."""
+        if "ASHEN_PEACH_FUZZ" in self._asked and any(str(name).split()[0] == "1" for name in life):
+            self._taken["ASHEN_PEACH_FUZZ"] = self._asked["ASHEN_PEACH_FUZZ"]
+            self._device.update(looks=dict(self._taken))
+
     def _sample(self, scene, camera, shadows, i, frame_time, geometry, shown):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
@@ -1580,10 +1611,7 @@ class Renderer:
         jitter = np.zeros(2)
         if total > 1:
             # The same centred patterns and thin-lens model as the Metal renderer.
-            if total == 4:
-                offset = ((-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125))[i]
-            else:
-                offset = self._offsets[i]
+            offset = self._offsets[i]
             jitter = 2 * np.asarray(offset) / self._size
             # Named subjects and Python focus points can move during the
             # shutter. An explicit diameter (including zero) overrides them.
@@ -1604,6 +1632,8 @@ class Renderer:
             vp[:2] -= np.outer(jitter, vp[3])
         if geometry is None:
             geometry = self._geometry(scene, shadows, camera, vp, shown=shown)
+        if self._asked:
+            self._tell_looks(geometry.life)
         reflection = shown is not None
         shown = shown if reflection else 0.0
         plane = shown if scene.reflection_z is None else float(scene.reflection_z)       # the water that wets a shore

@@ -977,6 +977,17 @@ SkinCell skinCell(vec3 p) {
 }
 
 in vec3 vStill;
+#ifdef ASHEN_PEACH_FUZZ
+// The down of a face as a thin layer that sends light from behind it on to the eye. The two formulas are
+// tuyIsik and tuyFaz of nobody (MIT, see NOTICE): how much of a beam such a layer sends to the eye, and which way.
+// over is the cosine of the light to the skin, nv that of the eye and c that between the light and the way away from the eye.
+float downLight(float over, float nv, float c) {
+    const float g = .4;
+    float v = sqrt(nv * nv + .03), q = 1.0 + g * g - 2.0 * g * c;
+    float phase = .9 * (1.0 - g * g) / (12.5663706 * q * sqrt(q));
+    return over / (over + v) * (1.0 - exp(-float(ASHEN_PEACH_FUZZ) * .001 * (1.0 / over + 1.0 / v))) * phase;
+}
+#endif
 // Skin. Light enters at one place and leaves at another, red the furthest.
 vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
@@ -1091,6 +1102,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     gloss *= mix(1.25, .85, smear);
 #endif
     float hairs = coreGrain(home * vec3(6.5, 6.5, .45)), down = .075 * dry * pow(1.0 - nv, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs), fine);
+#ifdef ASHEN_PEACH_FUZZ
+    vec3 fuzz = vec3(0.0);
+#endif
 #ifdef ASHEN_LIFELIKE
     // How far light wraps round a place depends on how tightly the place is curved. Red forgets the relief first.
     vec3 bend_ = fwidth(n), reach_ = fwidth(p);
@@ -1110,6 +1124,10 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
 #else
         scattered += s.light * saturate((dot(nd, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
 #endif
+#ifdef ASHEN_PEACH_FUZZ
+        float over = dot(n, s.direction); // the down stands over the skin, so its bumps do not matter
+        if (over > 0.0) fuzz += s.light * 3.1416 * downLight(over, nv, dot(s.direction, -v));
+#endif
         float nl = saturate(dot(ns, s.direction));
         if (nl <= 0.0) continue;
         vec3 h = normalize(v + s.direction);
@@ -1121,6 +1139,10 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float covered = smoothstep(1.95, 3.75, place.x);
     base *= 1.0 - .35 * covered;
     shine *= 1.0 - .9 * covered;
+#ifdef ASHEN_PEACH_FUZZ
+    // The down grows in small clumps, thins where skin is oily and there is none under the hair of a head.
+    shine += fuzz * mix(1.0, .35 + 1.3 * smoothstep(.35, .85, hairs), fine) * (1.0 - .75 * smoothstep(.4, .8, film)) * (1.0 - covered);
+#endif
 #ifdef ASHEN_LIFELIKE
     // Thin places glow when the sun stands behind them.
     float turned = -dot(n, emitter.direction);
