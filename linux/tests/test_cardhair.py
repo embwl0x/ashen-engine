@@ -11,6 +11,16 @@ from test_sculpt import BENT, Sculpted
 class CardHair(Sculpted):
     @classmethod
     def setUpClass(cls):
+        # What these tests do to the sculpture, and what is worked out from it and kept on its meshes, must not reach the
+        # tests that come after: build() hands everybody the same meshes until it is made to forget them.
+        from studio import sculpture
+
+        def forget():
+            sculpture.planned.cache_clear()
+            sculpture._build.__wrapped__.cache_clear()
+
+        forget()
+        cls.addClassCleanup(forget)
         super().setUpClass()
         # Fur lies close. Let locks of it hang loose and long, as the hair of a person does.
         cls.made.at(1.3, pose=BENT)         # ties the fur to the bones
