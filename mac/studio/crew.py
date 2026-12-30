@@ -371,6 +371,7 @@ class Foreman(threading.Thread):
         self.longest = 0.                                        # seconds between two words of a helper, at most, so far
         self.since, self.rates, self.pause = None, [], 1         # see weigh
         self.going, self.went, self.calm = None, False, 0.       # see spares
+        self.ear, self.knock = os.pipe()                        # a byte here ends the wait for the helpers, see Job.close
 
     def run(self):
         try:
@@ -398,6 +399,15 @@ class Foreman(threading.Thread):
             said = f"The rest is done in one process. {type(wrong).__name__}: {wrong}"
             if isinstance(wrong, pickle.PicklingError): said = f"{unsent(self.job.work, self.job.items)} is done in one process. It or what it is given cannot be sent to another one"
             print(said[:500], file=sys.stderr)
+
+    def wake(self):
+        if self.knock is not None: os.write(self.knock, b".")
+
+    def hush(self):
+        """Close the pipe, once. Its numbers may soon be those of other files."""
+        ends, self.ear, self.knock = (self.ear, self.knock), None, None
+        for end in ends:
+            if end is not None: os.close(end)
 
     def parcel(self):
         """The work and its items, once for all helpers."""
@@ -557,7 +567,7 @@ class Foreman(threading.Thread):
         return [h for h in self.crew if h.left and h.owes > 1]
 
     def listen(self):
-        ready = select.select([h.link for h in self.crew], [], [], .02)[0]
+        ready = select.select([self.ear, *(h.link for h in self.crew)], [], [], .02)[0]
         for h in [h for h in self.crew if h.link in ready]:
             try:
                 word, *more = hear(h.link)
@@ -814,6 +824,7 @@ class Job:
                 self.foreman = Foreman(self)
                 self.foreman.start()
             except Exception:                                    # no folder or no thread to be had
+                if self.foreman: self.foreman.hush()
                 self.foreman = None
                 sys.setswitchinterval(.005)
                 busy.release()
@@ -841,7 +852,9 @@ class Job:
         with self.door: self.asked = True
         if self.foreman:
             self.foreman.over = True
+            self.foreman.wake()                                  # else it may wait for a word nobody will say
             self.foreman.join()
+            self.foreman.hush()
             files.filing = False
             sys.setswitchinterval(.005)
             if parting: parting.cancel()
@@ -851,6 +864,7 @@ class Job:
                 parting = threading.Timer(60, dismiss)
                 parting.daemon = True
                 parting.start()
+            self.foreman = None                                  # closing again does nothing: the crew may be another's by then
             busy.release()
 
 
