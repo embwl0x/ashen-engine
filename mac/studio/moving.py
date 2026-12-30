@@ -10,6 +10,7 @@ from scipy.spatial import cKDTree
 
 from . import bones, doing, feet, kit
 from .crew import each
+from .schema import Problem
 from .shared import put, read
 
 # Seconds into the phrases, at the fold and the reach. A walk gets its times from its feet.
@@ -244,6 +245,16 @@ def closer(name, figure, q):
 
 def kept(here, name, reading, get, ask):
     """The pose depends on the saved body, its height and any hair grown since. Keep commands local to the caller."""
+    from . import sides
+    around = reading.get("around", {})
+    again = f"Run ./run.sh agent bring {name} before asking for --near moving"
+    if len(around) < 4: raise Problem("near", f"A figure needs at least 4 sides and has {len(around)}. Add the missing pictures. {again}")
+    if unsaid := [n for n, a in around.items() if a is None]: raise Problem("near", f"Give the side in degrees for {', '.join(unsaid)}. {again}")
+    if sum(not n.startswith(sides.touch.START) for n in around) > sides.MOST: raise Problem("near", f"Keep at most {sides.MOST} pictures. {again}")
+    try: code = sides.key(here, reading)
+    except FileNotFoundError as exc: raise Problem("near", f"Put back the missing picture {exc.filename}. {again}") from None
+    with np.load(here/"worn.npz") as z:
+        if str(z.get("key")) != code: raise Problem("near", f"The saved figure no longer matches these pictures and sides. {again}")
     from .agent import save
     file = here/"moving.json"; now = read(file)
     key = [VERSION, name, reading.get("height", 1.7), *((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("worn.npz", "mane.npz"))]
