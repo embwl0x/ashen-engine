@@ -25,6 +25,7 @@ from . import sound
 from .direct import Script
 from .flatten import holds, material_row, motion_ids, packed_optics, same_particles
 from .lens import moments, walk
+from .lifelooks import looks
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
 from .moves import steady
@@ -896,6 +897,7 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     reusable = getattr(shot,"static",False) and args.get("reuse",True)
     plan["reuse_geometry"] = reusable
     if steady(): plan["steady_blend"] = True
+    if settings.get("lifelike") and getattr(Renderer, "optional_looks", False) and (asked := looks()): plan["looks_asked"] = asked
     return plan, settings, reusable
 
 
