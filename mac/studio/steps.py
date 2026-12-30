@@ -121,7 +121,7 @@ class Gait:
         """How much of the way to its next place a foot has gone at v of its round, and how high it is lifted on the way, in leg lengths."""
         s = np.clip((v-self.duty)/(1-self.duty), 0, 1); return ease(0, 1, s**self.late), self.lift*np.sin(np.pi*s)**1.5*(1+self.early*np.sin(2*np.pi*s))
 
-    def ride(self, v, up, flat, long, rest, stride, seconds, size=1., fall=9.81):
+    def ride(self, v, up, flat, long, rest, stride, seconds, size=1., fall=9.81, bob=stride.BOB[0]):
         """How far the hips are from where they are at rest, and how much higher each ankle has to come, as its heel rises and with all of its foot.
 
         The hips ride on the leg that carries them, as high above the ground between the feet as its knee holds them. Where no leg carries they fall
@@ -145,7 +145,7 @@ class Gait:
         landing = (1-air)*(w*land).sum(0)+air*(next_*land).sum(0)/next_.sum(0)
         # In a walk they are lowest as a heel lands and highest as they pass over the foot, and go from one to the other as a pendulum does, without a jolt from leg to leg.
         lift = long*np.where((tip := np.radians(self.roll(v))) > 0, .05, -.16)*np.sin(tip); step = up-lift-rest; step = step*ease(.02, .05, np.abs(step)/long)      # the ground under a foot, where it is not level
-        low = land-.01*long; high = (w*(low+step+(rest+reach(.17, 0.)-low)*(1-np.cos(4*np.pi*v))/2)).sum(0)
+        low = land-.01*long; high = (w*(low+step+bob*(rest+reach(.17, 0.)-low)*(1-np.cos(4*np.pi*v))/2)).sum(0)
         high = (1-fly)*high+fly*(landing+bounce(v)-bounce((v-v[0]) % 1))
         # Fast runs settle at about 50 degrees of knee flexion in support. A long
         # requested stride must not turn the free fall into an ever deeper crouch.
@@ -159,7 +159,7 @@ class Gait:
 
 
 # The roll is how far the toes point up, in degrees, through a round that begins as the heel lands.
-WALK = Gait(.62, .245, [(0, 22), (.07, 0), (.30, 0), (.42, -5), (.50, -15), (.60, -44), (.67, -64), (.74, -52), (.82, -22), (.90, 8), (.96, 22)], .03, 1.05, .8, [(0, 3), (.13, 16), (.32, 4), (.50, 5), (.62, 26), (.74, 55), (.86, 28), (.95, 4)], 1.24, .05)
+WALK = Gait(.60, .24, [(0, 22), (.07, 0), (.30, 0), (.42, -5), (.50, -15), (.60, -44), (.67, -64), (.74, -52), (.82, -22), (.90, 8), (.96, 22)], .085, 1.05, .8, [(0, 3), (.13, 16), (.32, 4), (.50, 5), (.62, 26), (.74, 55), (.86, 28), (.95, 4)], 1.24, .05)
 RUN = Gait(.44, .16, [(0, 14), (.06, 0), (.18, -3), (.30, -17), (.40, -44), (.44, -55), (.52, -76), (.60, -88), (.70, -75), (.80, -39), (.90, 3), (.96, 14)], .14, 1.25, .3, [(0, 4), (.20, 4), (.40, 8), (.46, 18), (.54, 48), (.70, 88), (.84, 45), (.95, 6)], 2.5, .12)
 AMBLE = Gait(.78, .39, [(0, 0), (.5, 0)], .16)
 TROT = Gait(.45, .20, [(0, 0), (.5, 0)], .22)
