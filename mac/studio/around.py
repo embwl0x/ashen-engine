@@ -2704,8 +2704,10 @@ class Around(Skeleton):
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
         broad = {}; acts, turns = self.face(face, t, self.limbs, lambda l: (lambda i: R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]])(self.named[l.name])) if face else ((), {})
         if turns: R, T = self.faced(R, T, turns)
+        shut_ = {}
         for l in self.limbs if self.face else ():                      # a lid that shuts is round, however it came to shut
-            if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; a, n, b, m = self.face.lids[l.name]; acts = [*acts, (a, n, float(min(shut, 1))), *([(b, m, float(smooth(.5, .88, shut)))] if m and shut > .5 else [])] if shut > .002 else acts      # its lashes come out of the eye once it is nearly shut
+            if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; shut_[l.name] = shut, l.joints[0][0] > 0; acts = [*acts, (*self.face.lids[l.name][:2], float(min(shut, 1)))] if shut > .002 else acts
+        if shut_: acts = [*acts, *self.face.shown(acts, shut_)]
         for i in self.ulnas: photo_hands.forearm(self, i, R, T)
         if self.flexion: acts = [*acts, *photo_hands.flexion(self.flexion, R)]
         if self.elbows: acts = [*acts, *self.elbows.now(R)]
