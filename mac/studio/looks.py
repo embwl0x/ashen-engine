@@ -7,7 +7,7 @@ leave over is taken from the picture itself. The word is the name of the picture
 import re
 
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, maximum_filter1d, median_filter, minimum_filter
+from scipy.ndimage import binary_closing, gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, maximum_filter1d, median_filter, minimum_filter
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import lsq_linear
 from scipy.spatial import cKDTree
@@ -334,7 +334,10 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     for i, q in enumerate(lips.lids): apart[q] = 1000*(i+1)
     under = np.zeros(len(P), "f4"); under[lips.at] = 1-lips.up      # lips that touch at rest each have their own light
     apart = P[skin]+apart[skin, None]-under[skin, None]*[0, 0, 1]; far, near = cKDTree(apart).query(apart, 32, workers=hands()); much = np.exp(-(far/.1)**2).astype("f4")+1e-3; much /= much.sum(1, keepdims=True); blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
-    def tint(q, s): q = np.log(q[..., :3].astype("f4")/255+.03); return gaussian_filter(q[..., ::2]-q[..., 1:2], (s, s, 0))      # how much further red and blue go than green: a fold in a face is warm, not grey
+    def tint(q, u, bare):
+        """How much further red and blue go than green round each place: a fold in a face is warm, not grey. Broadly, and from bare skin alone, for an eye or a brow beside it has a colour of its own."""
+        q = q[..., :3].astype("f4"); on = np.zeros(q.shape[:2], "f4"); i = u[bare].astype(int); i = i[((i >= 0) & (i < [q.shape[1], q.shape[0]])).all(1)]; on[i[:, 1], i[:, 0]] = 1; on = binary_closing(on > 0, iterations=2).astype("f4")
+        few = gaussian_filter(on, .12*size); q = np.log(gaussian_filter(q*on[..., None], (.12*size, .12*size, 0))/np.maximum(few, .02)[..., None]/255+.03); return see(q[..., ::2]-q[..., 1:2], u), smooth(.05, .3, see(few[..., None], u)[:, 0])
     lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
     def keep():
         out, names = [], []
@@ -352,7 +355,7 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             u, back_ = seen(P); still = laid.drawn([front])[front][0]; own = (see(blur(lips.rest*255, .02*size)[..., None], u)-see(blur(still, .02*size)[..., None], u))[:, 0]; clear = smooth(.3, .1, back_)*(1-see(lips.hidden[..., None], u)[:, 0])*~(drawn_on | any_lid); firm = np.flatnonzero(clear > .95); own -= np.median(own[firm]); own[firm] = own[firm][cKDTree(P[skin[firm]]).query(P[skin[firm]], 40, workers=hands())[1]].mean(1); moved = np.max([np.linalg.norm(v[skin, :3], axis=1) for v in rows.values() if v.dtype != ACT], 0) > .04; toward = np.zeros(len(P), "f4"); toward[lips.at] = smooth(.35, .7, (lips.ray*lips.n).sum(1)); toward[skin[drawn_on]] = 1; live = smooth(1.2, .3, cKDTree(P[skin[moved]]).query(P[skin], workers=hands())[0])*toward[skin][cKDTree(P[skin]).query(P[skin], 60, workers=hands())[1]].mean(1); live[drawn_on] = 1      # skin that turns away from the picture keeps its own light
             def beside(p, q, reach):
                 far, i = cKDTree(p[skin[firm]]).query(q, 40, workers=hands()); g = 1/(far+.05); return (own[firm][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
-            hue_ = see(tint(lips.rest*255, .03*size), u)-see(tint(still, .03*size), u); hue_ = (hue_-np.median(hue_[firm], 0))[firm][cKDTree(P[skin[firm]]).query(P[skin], 40, workers=hands())[1]].mean(1)
+            bare = (clear > .95) & ~by_eye; hue_ = tint(lips.rest*255, u, bare)[0]-tint(still, u, bare)[0]; hue_ = (hue_-np.median(hue_[firm], 0))[firm][cKDTree(P[skin[firm]]).query(P[skin], 40, workers=hands())[1]].mean(1)
             own_ = clear*own+(1-clear)*beside(P, P[skin], 1.)                   # what lies hidden goes by what lies beside it
         def one(w):
             shut_ = {n: float(np.clip(v, 0, 1)) for n, v in lids[w].items()}; p = posed(P, d["bind"], limbs, rows, [(w+HIGH, 1), (w+LOW, 1)]+[(n, v) for n, v in shut_.items() if v], lids[w]); u, back_ = seen(p); own, plain = own_.copy(), np.ones(len(skin)); m = drawn_on | any_lid; own[m] = beside(p, p[skin[m]], .6)
@@ -365,10 +368,10 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             step = np.clip(step, -.8, .8); step[drawn_on] = np.clip(raw[drawn_on]-round_(raw, drawn_on, .6), -.8, .8)      # a shut lid ends in the tone of the skin round it
             far_, i_ = cKDTree(p[skin[soft]]).query(p[skin[soft]], 80, workers=hands()) if soft.any() else (None, None)
             if soft.any(): g_ = np.exp(-(far_/.18)**2); step[soft] = (step[soft][i_]*g_).sum(1)/g_.sum(1)
-            hue = np.clip(see(tint(pictures[w]*255, .03*size), u)-see(tint(drawn[w][0], .03*size), u)-hue_*plain[:, None], -.5, .5)*open_[:, None]
-            hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); return w, np.c_[step, hue]*live[:, None], open_, shut_
+            bare = (open_ > .9) & ~m & ~by_eye; (seen_, sure), (had, _) = (tint(q, u, bare) for q in (pictures[w]*255, drawn[w][0])); hue = seen_-had-hue_*plain[:, None]; hue = np.clip(hue-np.median(hue[f], 0), -.5, .5)*(open_*~m*sure)[:, None]
+            hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); step -= np.median(step[f])*~drawn_on; return w, np.c_[step, hue]*live[:, None], open_, shut_      # one picture may be lighter than the other on the whole
         for w, step, open_, shut_ in together(one, words):
-            g = open_+1e-3; full = (g[near]*much).sum(1); step = np.stack([((c*g)[near]*much).sum(1) for c in step.T], 1)*(smooth(.05, .5, full)/full)[:, None]; step -= np.median(step[open_ > .9], 0); off[w] = np.abs(step[open_ > .9]).mean(0).round(3).tolist(); left = np.ones((len(skin), 1), "f4")
+            g = open_+1e-3; full = (g[near]*much).sum(1); step = np.stack([((c*g)[near]*much).sum(1) for c in step.T], 1)*(smooth(.05, .5, full)/full)[:, None]; off[w] = np.abs(step[open_ > .9]).mean(0).round(3).tolist(); left = np.ones((len(skin), 1), "f4")
             for n, m in lidded.items():
                 if owner[n] == w: add[n] += step*m[:, None]; left[m] = 0
             add[w+HIGH] += step*left*share[:, None]; add[w+LOW] += step*left*(1-share[:, None])
