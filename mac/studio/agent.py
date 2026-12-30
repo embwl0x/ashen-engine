@@ -81,7 +81,7 @@ ACTIONS = {
                 "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
     "bring": ("Identify a motion file (.bvh, .npz, .npy or a skeleton clip) for person.do. Bring in a 3D model or a whole scene of another program (.glb, .gltf, .fbx, .usd, .obj, .stl, .ply or any kind Ashen was taught) with its pictures, bones and clips, or what was changed in a scene that Ashen sent out, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, on the command line also of a folder of them, or the name of a figure or place already brought in."},
-               "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .usd, .obj, .stl or .ply file or of any other kind, or the name of a model already brought in. For a kind Ashen does not know yet the answer says how to teach it."},
+               "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .usd, .obj, .stl or .ply file or of any other kind, or the name of a model already brought in. For a kind Ashen does not know yet the answer says how to teach it. A helper that generates a file from words, such as an AI text to motion or text to 3D model, comes in the same way: ./run.sh agent bring 'WORDS' --with NAME."},
                "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a folder of pictures: the side each one shows, in degrees, such as {\"back.jpg\": 180}, null leaves one out, and in \"worn\" the things it carries, such as {\"worn\": [{\"name\": \"pouch\", \"deep\": 3, \"faces\": 90, \"seen\": {\"right-90.jpg\": [[x,y],[x,y],[x,y],[x,y]]}}]}, the corners of each face in pixels. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
                "kind":{**choice("person","animal","thing","place","model","scene"),"description":"What a picture shows, when Ashen takes it for something else. person makes a figure of a folder whose file names say no sides. scene takes a file with a whole world as a scene of its own, with its things, lights, cameras and motion, and model takes it as one thing."}, "height":{**number(.01,100),"description":"How tall it is, in metres."},
                "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),3,4)],"description":"A closer look. At a place, with a fine ruler: one of its things by name, or [x, y, width] in pixels of the picture. At a figure from several pictures, laid over them: a part of the body such as face or left hand, a picture by name, or both, such as \"front-0 face\", or everything for each part of the body beside each picture that shows it, the least alike first."}}),
@@ -327,6 +327,7 @@ def inputs(action, script=False, local=False, *, backend=None):
         fields.update(backend.options)
         if action == "render":
             fields["codec"] = choice(*backend.codecs); fields.pop("timings")
+    if local and action == "bring": fields["with"] = {"type": "string"}
     if local and action == "link": fields["live"] = {"type": "boolean"}
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
@@ -483,6 +484,16 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if params.keys()-{"take","keep_sound"}: raise Problem("keep_sound","The earlier sound stays as it is, so leave the other sound settings out")
             return sound.keep(TAKES, Path(film).expanduser().resolve(strict=True) if film else sound.from_take(TAKES, params["take"]), films.called(params["keep_sound"], local))
         return sound.create(TAKES,action,params,film=film)
+    if action == "bring" and "with" in params:
+        from . import taught
+        words = params.get("picture") or params.get("model") or ""
+        if way != "cli": raise Problem("with", "A helper is a program, so ask it with ./run.sh agent bring 'WORDS' --with NAME")
+        with taught.asking(True), redirect_stdout(sys.stderr):
+            file = taught.made(params["with"], words, params.get("set") or {}, " ".join(["./run.sh agent bring", shlex.quote(words), *(f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in params.items() if k not in ("picture", "model") and v is not None)]))
+        if isinstance(file, dict): return file
+        if file.suffix.lower() in (".wav", ".mp3", ".m4a", ".aiff", ".flac", ".ogg"): return {"made": str(file), "use": f"--clip 0:{shlex.quote(str(file))}", "ready": True}
+        got = act(action, {**{k: v for k, v in params.items() if k not in ("with", "set", "model")}, "picture": str(file)}, script, local=local, film=film, backend=backend, way=way, called=called)
+        return {**got, "made": str(file)}
     if action == "bring":
         what = params.get("model") or params.get("picture")
         if backend:
@@ -1103,6 +1114,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
         parser.add_argument("--live", action="store_true", default=None, help="link: stay on and say every change until it is stopped")
         parser.add_argument("--stop", action="store_true", default=None, help="film: stop drawing and keep what is finished")
         parser.add_argument("--start", help="sculpt: person, man, blank or a finished sculpture to copy, such as mei or traveler")
+        parser.add_argument("--with", help="bring: a helper that makes the file from your words, such as a model that turns text into movement. Ashen asks once how it is called")
         parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres, or words for the list of words again. bring: at a thing in a place, or [x, y, width] in pixels, or at a part of a figure laid over its pictures, such as face or 'front-0 left hand'")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds. export: the clip a .usdz plays")
         parser.add_argument("--kind", choices=["person","animal","thing","place","sculpture","figure","model","scene"], help="bring: what the picture shows, or scene for a file with a whole world. export: which one, when two things share a name")

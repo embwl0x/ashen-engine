@@ -758,7 +758,7 @@ class Sculpture:
         self.triangles = sum(len(f.corners)//3 for f in self.meshes.values()); self.main = max((n for n in made if not doc["parts"].get(n, {}).get("grow")), key=lambda n: float(np.prod(ends[n][1]-ends[n][0])))
         self.lift, self.bones, self.last = float(lift[2]), None, (None, None)
         self.living = float(any(q.get("as") == "head" for q in bones.values()))
-        if bones: self.bones = rig.skeleton(bones, .01, self.lift, stance, palms)
+        if bones: self.bones = rig.skeleton(bones, .01, self.lift, stance, palms); self.bones.skinned = self.skinned
         self.shapes = shapes_.Shapes(self)
 
     def bonded(self, key, count):
@@ -770,6 +770,15 @@ class Sculpture:
             drop(kept)
         except (OSError, ValueError, EOFError): pass
         got = bound(self.doc, self.made, self.finishes); keep(kept, got); return got
+
+    def skinned(self):
+        """All of its skin and clothes that keep their place, and what holds each point. Hair and what hangs loose give way to a hand."""
+        got, out = self.bonded(self.key, self.bones.start[-1]), []
+        for n, f in self.meshes.items():
+            if self.doc["parts"].get(n, {}).get("grow"): continue
+            m = np.flatnonzero(got[n]["loose"] <= 0); m = m[::max(1, len(m)//60000)]; b = got[n][m]
+            if len(m): out.append((f.placed(f.raw[m]), f.normals[m], b["bone"], b["weight"]))
+        return tuple(np.concatenate(q) for q in zip(*out))
 
     def hung(self):
         """Tell every part which bones move its points, and find the few points that show how far it reaches."""

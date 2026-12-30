@@ -627,25 +627,29 @@ class Pieces:
     def anchor(self,owner,row,point):
         """Which actual cut face carries this fastening, in the pose at the event."""
         from .marks import nearest
+        if not hasattr(self,"candidates"):
+            self.candidates = {}
+            for j,(o,parts) in enumerate(zip(self.objects,self.draw)):
+                for i,k,mesh in parts:
+                    self.candidates.setdefault((o.owner,k),[]).append((i,j,k,mesh))
+        parts = self.candidates.get((owner,row),()) if owner else [p for group in self.candidates.values() for p in group]
+        if len(parts)==1: return parts[0][0]
         best = np.inf
         chosen = None
-        for o,ms,parts in zip(self.objects,self.matrices,self.draw):
-            if owner and o.owner!=owner: continue
-            for i,k,mesh in parts:
-                if owner and k!=row: continue
-                m = ms[k]
-                mesh = mesh or o.mesh
-                p = mesh.positions @ m[:,:3].T+m[:,3]
-                if np.linalg.norm(np.maximum(0,np.maximum(p.min(0)-point,point-p.max(0))))>best: continue
-                tri = p[getattr(mesh,"corners",slice(None))].reshape(-1,3,3)
-                gap = nearest(tri,point)[1].min()
-                if gap<=1e-8*self.span: return i
-                if np.all((p.min(0)<=point)&(point<=p.max(0))):
-                    # Inside a solid, a shared cut may be the nearest face of two fragments.
-                    a,b,c = unit(tri-point).transpose(1,0,2)
-                    angle = np.arctan2((a*np.cross(b,c)).sum(1),1+(a*b+b*c+c*a).sum(1))
-                    if abs(angle.sum())>np.pi: return i
-                if gap<best: chosen,best = i,gap
+        for i,j,k,mesh in parts:
+            m = self.matrices[j][k]
+            mesh = mesh or self.objects[j].mesh
+            p = mesh.positions @ m[:,:3].T+m[:,3]
+            if np.linalg.norm(np.maximum(0,np.maximum(p.min(0)-point,point-p.max(0))))>best: continue
+            tri = p[getattr(mesh,"corners",slice(None))].reshape(-1,3,3)
+            gap = nearest(tri,point)[1].min()
+            if gap<=1e-8*self.span: return i
+            if np.all((p.min(0)<=point)&(point<=p.max(0))):
+                # Inside a solid, a shared cut may be the nearest face of two fragments.
+                a,b,c = unit(tri-point).transpose(1,0,2)
+                angle = np.arctan2((a*np.cross(b,c)).sum(1),1+(a*b+b*c+c*a).sum(1))
+                if abs(angle.sum())>np.pi: return i
+            if gap<best: chosen,best = i,gap
         if chosen is None: raise Problem(owner or "pieces","Keep the attached copy at the time of the event")
         return chosen
 
@@ -769,8 +773,9 @@ def planned(shot,token,lenses):
     owners = {o.owner for o in objects}
     for (name,child),(owner,frame,points) in getattr(scene,"anchors",{}).items():
         if child in owners or owner!=key and owner not in owners: continue
-        ids = [plan.anchor(owner if owner in owners else None,getattr(frame,"row",k),p) for k,p in enumerate(points)]
+        ids = [plan.anchor(o if o in owners else None,row,p) for (o,row),p in zip(frame.sources(owner),points)]
         plan.anchors[name,child] = frame,ids
+    vars(plan).pop("candidates",None)
     plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
     return plan
 

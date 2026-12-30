@@ -25,7 +25,7 @@ from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filte
 from scipy.spatial import cKDTree
 
 from ashen_core import Material
-from .bones import BIND, SPAN, Bent, Limb, Skeleton, hinges, outer, smooth, told
+from .bones import BIND, SPAN, Bent, Limb, Skeleton, hinges, outer, pointed, smooth, told
 from .crew import each, hands
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
 from .once import reads, stamp
@@ -357,7 +357,7 @@ class Brought(Skeleton):
             ends = [(l.joints if len(l.joints) > 1 else np.repeat(l.joints, 2, 0)).astype("f4") for l in self.limbs]; A, B = np.concatenate([j[:-1] for j in ends]), np.concatenate([j[1:] for j in ends])
             for k in range(3): v = (B-A)[a[:, k]]; u = np.clip(((p-A[a[:, k]])*v).sum(1)/np.maximum((v*v).sum(1), 1e-12), 0, 1)[:, None]; mid += w[:, k:k+1]*(A[a[:, k]]+u*v)
             bind["middle"] = mid
-            if self.reading.get("hinges", True): hinges(self, p, bind, True)
+            if self.reading.get("hinges", True): bind = pointed(self, p, hinges(self, p, bind, True), np.ones(len(p), bool))
             s = np.zeros((len(p), 6), "f4"); s[:, :3] = skin["plain" if lit else "colour"]; s[:, 3] = float(lit); s[:, 5] = PICTURE
             rest = Figure(p, skin["n"], s, skin["f"].reshape(-1).astype("u4")); [q.setflags(write=False) for q in (rest.positions, rest.normals, s, rest.corners)]; self.ready[coarse, lit] = rest, bind, outer(p, bind, self.start[-1])
         return self.ready[coarse, lit]

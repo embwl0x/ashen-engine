@@ -97,8 +97,8 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
         if getattr(shot,"joined",False):
             if hasattr(shot,"view_at"):
                 frames = shot.sample(now)
-                if name is not None: frame = frames.origin(name)
                 view = shot.view_at(frames.posed,now,frames=frames)
+                if name is not None: frame = frames.origin(name)
                 camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
             else:
                 scene,camera = shot.frame(now,still=True)

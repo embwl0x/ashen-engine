@@ -856,37 +856,49 @@ def covered(on,covers,visible,edge,x,p,out,body):
     """What is covered at this moment lies on the skin. How far the cloth above still reaches from here to its opening says how
     much, and the last 35 mm are given back smoothly."""
     def tree(at,n): return cKDTree(np.hstack((at,.03*n)),compact_nodes=False,balanced_tree=False)
-    def near(tree,at,n,k=1): return tree.query(np.hstack((at,.03*n)),k,workers=hands())[1]
+    many = hands()
+    def near(tree,at,n,k=1): return tree.query(np.hstack((at,.03*n)),k,workers=many)[1]
     # At the neck and waist the skin that shows has already given way.
     points = body.points.copy()
     points[visible] = p[:len(visible)]
     home,up = on@points,norm(on@body.normals)
     room = np.zeros(len(x),"f4")
-    trees = []
+    trees,under = [],[]
     for here,at,far in covers:
         there = up[here]
         trees.append(tree(p[at],out[at]))
         i = near(trees[-1],x[here],there,NEAR)
         off = x[here,None]-p[at[i]]
-        off -= dot(off,there[:,None])[...,None]*there[:,None]
-        room[here] = np.maximum(room[here],(far[i]-np.linalg.norm(off,axis=-1)).max(1))
+        out_ = dot(off,there[:,None])
+        off -= out_[...,None]*there[:,None]
+        # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
+        aside,clear = np.linalg.norm(off,axis=-1),-out_.mean(1)
+        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside.min(1)-.03)/.03)).clip(0,1)
+        own = (far[i]-aside).max(1)*lies
+        room[here] = np.maximum(room[here],own)
+        under.append(here[own>0])
+    amount = np.zeros(len(x),"f4")
+    some = np.flatnonzero(room>0)
+    if not len(some): return amount
+    u = (room[some]/.035).clip(0,1)
+    amount[some] = u*u*(3-2*u)
     # Folds go back to where they were cut, but a stitch never slides more than half its way to an edge.
-    back = home-x
+    back = home[some]-x[some]
     size = np.linalg.norm(back,axis=1)
-    free = room if edge is None else np.minimum(room,edge)
-    y = x+back*np.minimum(1,.5*(free-.035).clip(0)/size.clip(1e-6))[:,None]
-    i = near(tree(points,body.normals),y,up)
+    free = room[some] if edge is None else np.minimum(room,edge)[some]
+    y = x[some]+back*np.minimum(1,.5*(free-.035).clip(0)/size.clip(1e-6))[:,None]
+    i = near(tree(points,body.normals),y,up[some])
     up = body.normals[i]
     y -= dot(y-points[i],up)[:,None]*up
-    ease = np.full(len(x),.002,"f4")
-    for (here,at,_),above in zip(covers,trees):
+    ease = np.full(len(some),.002,"f4")
+    for here,(_,at,_),above in zip(under,covers,trees):
+        here = np.searchsorted(some,here)
+        if not len(here): continue
         there = up[here]
         gap = dot(p[at[near(above,y[here],there)]]-y[here],there)
         # Where a sleeve has sunk into the arm, go below it.
-        ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap+.0005))
-    u = (room/.035).clip(0,1)
-    amount = u*u*(3-2*u)
-    x += amount[:,None]*(y+ease[:,None]*up-x)
+        ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
+    x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
     return amount
 
 

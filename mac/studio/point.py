@@ -176,6 +176,11 @@ def describe(shot, calls, key, one, i, vertex, q, faces, camera, start, towns=()
     if paint := getattr(rest := getattr(mesh,"rest",mesh), "paint", None):
         look = dict(surface="paint", linear_rgb=paint.numbers[:3].astype(float).round(5).tolist(),
                     roughness=round(float(paint.numbers[4]),5), metallic=round(float(paint.numbers[5]),5))
+        mask = getattr(one,"finish_mask",0)
+        if mask:
+            rough,metal = one.records[i,28:30] if hasattr(one,"records") else (mat.roughness,mat.metallic)
+            if mask & 1: look["roughness"] = round(float(rough),5)
+            if mask & 2: look["metallic"] = round(float(metal),5)
     elif hasattr(rest, "surface"):
         raw = rest.surface[vertex]
         kind = -round(float(raw[5]))

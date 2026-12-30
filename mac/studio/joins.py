@@ -86,6 +86,11 @@ class Frame:
     def point(self, p):
         return (self.R@np.asarray(p)[...,None])[...,0]+self.T
 
+    def sources(self,owner):
+        """Owner and local row of each copy, in the order the attachment sees them."""
+        if hasattr(self,"rows"): return self.rows
+        return ((owner,getattr(self,"row",i)) for i in range(len(self.R)))
+
     def nearest(self, eye, offset=None):
         """An eye in the coordinates of the nearest copy, and the axes of that copy."""
         if not len(self.R): return WORLD.nearest(eye,offset)
@@ -107,14 +112,11 @@ class Frame:
         return frame
 
     def camera(self, camera):
-        from ashen_core.scene import view_matrix
-        from .view import bearing
+        from .view import bearing,vertical
         if len(self.T)!=1: fail("camera","Choose one copy for the camera, such as birds.3")
         eye,target = camera["eye"],camera["target"]
-        across,vertical = view_matrix(eye,target)[:2,:3]
         if camera.get("_spin") is None: camera["_spin"] = camera.get("roll",0)
-        roll = np.radians(camera.get("roll",0))
-        up = self.R[0]@(np.sin(roll)*across+np.cos(roll)*vertical)
+        up = self.R[0]@vertical(eye,target,camera.get("roll",0))
         eye,target = tuple(self.point(eye)[0]),tuple(self.point(target)[0])
         camera.update(eye=eye,target=target,roll=bearing(eye,target,up))
 
@@ -247,6 +249,9 @@ class Frames:
     def mount(self,name,key,point=None):
         if self.fasten or self.anchors is not None:
             owner = self.host(name.removesuffix(".*"))
+            if self.posed and "origins" in self.posed:
+                from .ways import under,names
+                owner = under(name,names(self.posed))[0] or owner
             owner = self.parts.get(owner,owner)
             if self.fasten and (frame:=self.fasten(name,key,owner)) is not None: return frame
         frame = self.find(name)
@@ -265,17 +270,20 @@ class Frames:
             if detail.partition(".")[0].isdigit() and root in many:
                 return self.single(root,detail)
             if len(many)>1 or many and root not in many:
-                rows,ids = [],[]
+                rows,ids,sources = [],[],[]
                 for k in many:
                     f = self.single(k,detail)
                     rows.append(f)
+                    sources.extend(f.sources(k))
                     # A split outer copy no longer has a row number in its frame.
                     order = self.posed["origins"][k][1]
                     numbers = np.asarray(order[0])
                     for inner in order[1:]: numbers = nested(numbers,inner)
                     ids.extend(numbers if len(numbers)==len(f.R) else f.ids)
                 rank = np.argsort(ids)
-                return Frame(np.concatenate([f.R for f in rows])[rank],np.concatenate([f.T for f in rows])[rank],np.asarray(ids)[rank])
+                frame = Frame(np.concatenate([f.R for f in rows])[rank],np.concatenate([f.T for f in rows])[rank],np.asarray(ids)[rank])
+                frame.rows = [sources[i] for i in rank]
+                return frame
         key = self.host(name)
         if not key: fail(self.active[-1] if self.active else "object",f"No object called {name}")
         return self.single(key,name[len(key)+1:])

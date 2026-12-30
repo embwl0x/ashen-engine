@@ -1,8 +1,11 @@
 """Kinds of files somebody taught Ashen. Each is a small Python file in takes/ways that says how its files end and fills a stage
 from one, or writes one from a stage. Whoever needs a kind nobody thought of writes it once, and from then on it is one of
-Ashen's own. It is a program, so it runs only from the command line."""
+Ashen's own. One with a `make` is a helper: words go in and a file comes out, by whatever program or model somebody has, and
+Ashen takes that file in like any other. It is a program, so it runs only from the command line."""
 import ast
-from contextlib import contextmanager
+from hashlib import sha256
+import json
+from contextlib import chdir, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 import re
@@ -12,7 +15,7 @@ import zipfile
 
 from .render import TAKES
 from .schema import Problem
-from .shared import NEW, alone, local, put
+from .shared import NEW, alone, local, put, slug
 
 WAYS = TAKES/"ways"
 _asked = ContextVar("asked", default=False)
@@ -47,6 +50,21 @@ def write(stage, path):
         for piece in stage.meshes[node.mesh][1]: points = piece.p @ place[:3, :3].T+place[:3, 3]
     raise NotImplementedError("write the stage to path")
 '''
+
+MAKES = '''"""Words go in and a file comes out: how Ashen asks {name}. Fill in, then run the same command again."""
+import subprocess                     # a model mostly has a Python of its own, so call its program
+
+
+def make(words, folder, seconds=5, seed=0):
+    """Make what the words say, write it into folder and return its path. It may be any file Ashen takes in: a movement (.bvh, .glb,
+    .fbx), a thing or a world (.glb, .usd, .ply), a picture or a sound. What stands behind folder comes with --set, such as
+    --set '{{"seconds": 8}}'. Name whatever the model lets one choose."""
+    out = folder/"made.bvh"
+    raise NotImplementedError("ask {name} for the words and return what it wrote")
+    subprocess.run(["{name}", words, str(out)], check=True)
+    return out
+'''
+MADE = TAKES/"made"
 
 
 @contextmanager
@@ -124,6 +142,50 @@ def write(stage, path, end):
     except (Problem, MemoryError): raise
     except Exception as exc: raise wrong(exc, file) from exc
     if not Path(path).is_file(): raise Problem("way", f"{file}: write left no file at the path it was given")
+
+
+def helpers():
+    """Who makes files from words here, by name."""
+    out = {}
+    for file in sorted(WAYS.glob("*.py")) if WAYS.is_dir() and not WAYS.is_symlink() else ():
+        try: found = any(isinstance(n, ast.FunctionDef) and n.name == "make" for n in ast.parse(file.read_bytes()).body)
+        except (OSError, SyntaxError, ValueError): continue
+        if found and not file.name.startswith(NEW): out[file.stem] = file
+    return out
+
+
+def made(name, words, wishes, again):
+    """The file a helper makes of some words, or the first step for a helper nobody described yet. The same words and wishes
+    give the file that is here already, so whoever asks twice waits once."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name): raise Problem("with", "Name the helper in small letters, such as kimodo")
+    if not words.strip(): raise Problem("picture", "Say in words what it should make")
+    with alone(WAYS):
+        if not (file := helpers().get(name)):
+            file = local(WAYS/f"{name}.py"); WAYS.mkdir(exist_ok=True)
+            if file.exists():
+                try: ast.parse(start := file.read_text())
+                except (SyntaxError, ValueError) as exc: raise wrong(exc, file) from None
+                put(file, start.rstrip()+"\n\n\n"+MAKES.format(name=name).split("\n\n\n", 1)[1])
+            else: put(file, MAKES.format(name=name))
+            return {"step": "1 of 2: tell Ashen how to ask it", "do": f"{file} is begun. Write in `make` how {name} is called on this computer and return the file it writes, then run `next`. It is kept, and from then on Ashen asks {name} by itself.", "way": str(file), "next": again, "ready": False}
+    stamp = sha256(json.dumps([name, words, wishes, file.read_text()], sort_keys=True).encode()).hexdigest()[:8]
+    home = local(MADE/f"{slug(words, name)[:40].strip('-')}-{stamp}")
+    with alone(home):
+        note = home/"made.json"
+        def whole(out): return out.is_file() and home.resolve() in out.parents
+        try:
+            if whole(out := (home/json.loads(note.read_text())["file"]).resolve()): return out
+        except (OSError, ValueError, KeyError): pass
+        home.mkdir(parents=True, exist_ok=True)
+        try:
+            with chdir(home): out = Path(works(file).make(words, home, **wishes)).resolve()      # what a program drops beside itself lands here too
+        except (Problem, MemoryError): raise
+        except Exception as exc:
+            if not any(home.iterdir()): home.rmdir()
+            raise wrong(exc, file) from exc
+        if not whole(out): raise Problem("with", f"{file}: make has to return the path of a file it wrote into folder, {home}")
+        put(note, json.dumps(dict(file=str(out.relative_to(home.resolve())), words=words, by=name, wishes=wishes)))
+        return out
 
 
 def begins(path):

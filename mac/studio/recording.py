@@ -9,6 +9,7 @@ from zipfile import BadZipFile, ZipFile
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .doing import align
 from .crew import each
 
 KINDS = (".bvh", ".npz", ".npy", ".glb", ".gltf", ".fbx")
@@ -137,13 +138,51 @@ def named_tree(names):
     return up
 
 
+# The one body most models that move people share. Its joints come without names, always in this order. Where each bone leaves
+# the one before it, arms out to the sides, in rough measures of our own: only the ways count, a move is rebuilt on other bones.
+SHARED = [("pelvis",-1,(0,0,0)), ("left_hip",0,(.09,-.08,0)), ("right_hip",0,(-.09,-.08,0)), ("spine1",0,(0,.12,0)),
+          ("left_knee",1,(0,-.4,0)), ("right_knee",2,(0,-.4,0)), ("spine2",3,(0,.13,0)), ("left_ankle",4,(0,-.41,0)),
+          ("right_ankle",5,(0,-.41,0)), ("spine3",6,(0,.06,0)), ("left_toe",7,(0,-.06,.13)), ("right_toe",8,(0,-.06,.13)),
+          ("neck",9,(0,.2,0)), ("left_collar",9,(.07,.11,0)), ("right_collar",9,(-.07,.11,0)), ("head",12,(0,.1,0)),
+          ("left_shoulder",13,(.1,.03,0)), ("right_shoulder",14,(-.1,.03,0)), ("left_elbow",16,(.26,0,0)),
+          ("right_elbow",17,(-.26,0,0)), ("left_wrist",18,(.25,0,0)), ("right_wrist",19,(-.25,0,0))]
+
+
+def shared(data):
+    """Name the joints of the shared body. True where it had turns alone and got the bones they turn."""
+    poses = data.get("poses")
+    if poses is None and "root_orient" in data and "pose_body" in data:
+        poses = np.concatenate([np.asarray(data[k]).reshape(len(data[k]),-1) for k in ("root_orient","pose_body")],1)
+    if poses is not None:
+        poses = np.asarray(poses)
+        if poses.reshape(len(poses),-1).shape[1] < 66: raise ValueError("Give poses as frames by 22 or more joints by 3, in radians")
+        data["local_rotvecs"] = poses.reshape(len(poses),-1)[:,:66].reshape(-1,22,3)
+    if "joint_names" in data or "names" in data or any(k in data for k in ("parents","joint_parents","parent_indices")): return
+    names, up, off = zip(*SHARED)
+    known = False
+    for k in POINTS+TURNS:
+        v = data.get(k)
+        if v is not None and np.ndim(v) >= 3 and np.shape(v)[1] in (22,24,52,55): data[k], known = np.asarray(v)[:,:22], True
+    if not known: return
+    data.update(joint_names=np.array(names), parents=np.array(up))
+    if any(k in data for k in POINTS): return
+    data["joint_offsets"] = np.array(off,float)
+    return True
+
+
+POINTS = ("global_joint_positions", "joint_positions", "global_positions", "positions", "posed_joints", "keypoints3d", "joints", "joints_xyz", "arr_0")
+TURNS = ("local_rotations", "local_joint_rotations", "local_rot_mats", "local_quaternions", "local_rotvecs",
+         "global_rotations", "global_joint_rotations", "global_rot_mats", "global_quaternions", "global_rotvecs")
+
+
 def numpy_take(path):
     data = arrays(path)
+    lone = shared(data)
     def get(*keys, default=None):
         return next((np.asarray(data[k]) for k in keys if k in data), default)
-    points = get("global_joint_positions", "joint_positions", "global_positions", "positions", "joints", "joints_xyz", "arr_0")
-    local = get("local_rotations", "local_joint_rotations", "local_quaternions", "local_rotvecs")
-    global_ = get("global_rotations", "global_joint_rotations", "global_quaternions", "global_rotvecs")
+    points = get(*POINTS)
+    local = get(*TURNS[:5])
+    global_ = get(*TURNS[5:])
     values = local if local is not None else global_
     source = points if points is not None else values
     if source is None or source.ndim < 3:
@@ -151,7 +190,7 @@ def numpy_take(path):
     frames, n = source.shape[:2]
     names, parents = get("joint_names", "names"), get("parents", "joint_parents", "parent_indices")
     if names is None and parents is None:
-        raise ValueError(f"{n} joints have no identity. Give joint_names in column order or parents (-1 for root). For .npy put them in {path.stem}.json. Joint count alone cannot identify a skeleton")
+        raise ValueError(f"{n} joints have no identity. Give joint_names in column order or parents (-1 for root). For .npy put them in {path.stem}.json. A .bvh of the same move names its joints itself")
     fps = get("fps", "frame_rate", "framerate", "mocap_framerate", "mocap_frame_rate")
     if fps is None or fps.size != 1: raise ValueError("Give fps in frames per second with the joint arrays")
     fps = float(fps.item())
@@ -188,7 +227,13 @@ def numpy_take(path):
     if root is not None:
         if root.shape != (frames,3): raise ValueError("Give root_translation [frames,3]")
         pos[:,np.array(up)<0] += root[:,None]
-    return names, up, fps, *world(up, offsets.astype(float), pos, turns, local is not None)
+    rest, pos, turns = world(up, offsets.astype(float), pos, turns, local is not None)
+    if lone:
+        # The bones here stand along y. Where up is another way in the file, the first joint holds that turn all through.
+        tall = np.median(turns[:,0,:,1],0) if (said := get("up_axis")) is None else np.eye(3)["xyz".index(str(said)[-1])]
+        stand = align(np.eye(3)[1], np.eye(3)[abs(tall).argmax()]*np.sign(tall[abs(tall).argmax()]))
+        rest, turns = rest @ stand.T, turns @ stand.T
+    return names, up, fps, rest, pos, turns
 
 
 def nodes_at(t, tree, base, clip):

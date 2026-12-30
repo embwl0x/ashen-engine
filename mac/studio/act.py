@@ -129,7 +129,8 @@ def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
     while True:
         if name in verbs: return verbs[name]|q
         verb = max((k for k in verbs if name.startswith(k+" ")),key=len,default="")
-        if verb and props and (key:=named(name[len(verb)+1:])):
+        # "walk back" goes back, whatever is called back. "walk to back" goes to it.
+        if verb and props and not measured(verb,name[len(verb)+1:].lower(),height) and (key:=named(name[len(verb)+1:])):
             return dict(verbs[verb],thing=key)|q
         if mood:=next((m for m in PACE if name.startswith(m+" ") or name.endswith(" "+m)),None):
             q = PACE[mood]|q
@@ -826,9 +827,26 @@ def contacts(beats,props,animal=False):
     return beats
 
 
+class Root:
+    """Where the feet of somebody who does something have got to at one moment, worked out when it is asked for. Two who go
+    to each other each head for where the other stood at first."""
+    def __init__(self,start,*call): self.start,self.call,self.at,self.asked = start,call,None,False
+
+    def __call__(self):
+        if self.at is None:
+            if self.asked: return self.start
+            self.asked = True
+            try:
+                t,settings,seed,pos,heading,props = self.call
+                self.at = act(t,settings,seed,"#ffffff",pos,heading,Props(props,lambda k:copy(props[k])))[-2][1]
+            finally: self.asked = False
+        return self.at
+
+
 def focus_on(obj,level=.91):
     if not hasattr(obj,"actor"): return obj.position
     feet,height = obj.actor
+    if callable(feet): feet = feet()
     return obj.position+obj.transform@np.add(feet,[0,0,level*height])
 
 

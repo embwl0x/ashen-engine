@@ -13,6 +13,7 @@ from .doing import align
 
 UP, DOWN, AHEAD = np.array([0.,0.,1.]), np.array([0.,0.,-1.]), np.array([0.,-1.,0.])
 SIDES = ("left", "right")
+NECK = 20.          # degrees a neck leans when somebody stands, the same in every body here
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
 
 
@@ -235,6 +236,13 @@ class Take:
         head = delta("head") @ rest_frame if turns is not None else frame(p["head"]-shoulders,torso[:,:,0])
         if "crown" in p: head = frame(ray("head","crown"),head[:,:,0])
         neck = directed("neck","head",UP,[1,0,0]) if "neck" in p else head
+        # A standing neck leans forward with the head level on it. Many files start from one that is straight up, and there the
+        # whole lean would be a nod. What of it people have anyway is taken off, the rest is how that one holds the head.
+        if "neck" in p:
+            def lean(v, R): return np.degrees(np.arctan2(-dot(v,R[...,1]),dot(v,R[...,2])))
+            had = lean(basis.T @ (rest[ids["head"]]-rest[ids["neck"]]), rest_frame)
+            much = np.clip(np.median(lean(neck[:,:,2],torso)),0,NECK)-np.clip(had,0,NECK)
+            if much>0: head = head @ Rotation.from_euler("x",-much,degrees=True).as_matrix()
         neck = frame(neck[:,:,2],torso[:,:,0])
         W = dict(pelvis=pelvis, low_back=torso, back=torso, chest=torso, neck=neck, head=head)
         self.curls = np.full((len(points),2,5),.28)

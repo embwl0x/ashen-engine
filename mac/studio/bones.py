@@ -17,6 +17,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
+from . import bounds
 from .clay import _at, _native
 from .moves import Mover, across, steered
 from .steps import Leg
@@ -83,13 +84,14 @@ class Skeleton:
 
     def bare(self):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
+        s = Skeleton(); s._solid = self.solid; s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
         if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
         return s
 
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
-        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets")}
+        if "skinned" in self.__dict__: self.solid                      # the skin stays here, and what came of it goes along
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "skinned")}
 
     def depth(self, i):
         d = 0
@@ -174,8 +176,28 @@ class Skeleton:
         if not hasattr(self, "_mover"): self._mover = Mover(self)
         return self._mover
 
+    @property
+    def solid(self):
+        """Its own body, as its arms have to go round it. Nothing until it has a skin."""
+        if "_solid" not in self.__dict__:
+            if getattr(self, "skinned", None) is None: return None
+            self._solid = bounds.solid(self, *self.skinned())
+            if self._solid and (stance := getattr(self, "stance", None)) and "turns" in stance: stance["turns"].update(bounds.hung(self, self._solid, stance["turns"]))
+        return self._solid
+
     def standing(self, t, do=(), pose=None, life=0., heading=None):
-        """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone."""
+        """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone. Its arms go round its body."""
+        solid = self.solid; R, T = self.placed(t, do, pose, life, heading)      # what it wears says how its arms hang, so that comes first
+        if not solid: return R, T
+        if not (do or life or isinstance(pose, (list, tuple))): return bounds.kept(self, self.solid, R, T)
+        ticks, share = bounds.evened(t); key = json.dumps([do, pose, life], default=lambda v: np.asarray(v).tolist()), heading; every = self.__dict__.setdefault("_ways", {}); known = every[key] = every.pop(key, {})
+        for k in ticks:
+            if k not in known: known[k] = bounds.ways(self, self.solid, *self.placed(k/bounds.TICK, do, pose, life, heading))
+        while len(every) > 64: every.pop(next(iter(every)))
+        out = bounds.kept(self, self.solid, R, T, ([known[k] for k in ticks], share)); [known.pop(k) for k in [k for k in known if abs(k-ticks[0]) > 100]]; return out
+
+    def placed(self, t, do, pose, life, heading):
+        """Where its moves and poses alone would have every bone."""
         if isinstance(pose, (list, tuple)):
             a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u) if b else ends[0]
         else: made = self.turned(t, do, pose, life, heading)
@@ -422,6 +444,9 @@ class Binding:
         return out
 
 
+TIP, BESIDE, LONG = 1., 0., .45                 # how far in from the middle of an elbow the skin turns, in halves of its thickness: over the tip of the bone and beside it. And how far along the arm the tip goes
+
+
 def hinge_lines(s, move):
     """The elbow of each arm and the folds above each ankle."""
     legs = {leg.name: leg for leg in move.walkers}
@@ -491,6 +516,24 @@ def hinges(s, p, bind, skin):
             bind["weight"][ids] = quant
             bind["middle"][ids] += share*(pivot-bind["middle"][ids])
     return bind
+
+
+def pointed(s, p, bind, skin):
+    """The same binding with a bone at the tip of every elbow. What lies over the tip of a bent elbow goes out further than what
+    lies beside it. If all of it goes out alike, there is a ball at the end of the arm."""
+    move = Mover(s); out = bind
+    for i, _ in hinge_lines(s, move):
+        l = s.limbs[i]; j = l.joints
+        if l.name not in move.arms or not (span := hinge_span(j, 1, 1)): continue
+        along, turn, _ = span; inside = across(along, turn if np.linalg.norm(turn) > .1 else move.ahead, [0, 0, 1], move.side); own = np.r_[s.start[i]:s.start[i+1], [s.start[k] for k, q in enumerate(s.limbs) if q.kind == "ulna" and q.on == l.name]]
+        ids = np.flatnonzero(skin & (np.linalg.norm(p-j[1], axis=1) < 3*l.radii[1])); ids = ids[(bind["weight"][ids]*np.isin(bind["bone"][ids], own)).sum(1) > 60000]
+        if len(ids) < 50: continue
+        x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[1]).T; ring = np.abs(x) < .25*l.radii[1]
+        if ring.sum() < 8: continue
+        low, high = np.percentile(np.c_[y[ring], z[ring]], [2, 98], axis=0); r, wide = (high-low)/2; side = (z-(high[1]+low[1])/2)/wide; much = smooth(high[0]-.6*r, low[0]+.3*r, y)*np.exp(-(x/(LONG*r))**2)
+        if out is bind: out = bind.copy()
+        now = (out["middle"][ids]-j[1]) @ inside; out["middle"][ids] += ((r*(BESIDE+(TIP-BESIDE)*np.exp(-(side/.5)**2))-now)*much)[:, None]*inside
+    return out
 
 
 def outward(joints, p):
