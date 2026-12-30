@@ -22,7 +22,6 @@ struct ClothTouch {
     float apart, away, slide;               // metres between layers, metres off the skin, friction between them
     int every;                              // steps between searches
     uint32_t left;                          // out: pairs that could not be kept apart
-    int blocks;                             // parts of the sheet whose pairs are solved side by side, 0 one after another
     void *kept;                             // in and out: trees and lists of edges from the step before, or null
 };
 
@@ -145,9 +144,6 @@ class Touching {
     float wide;                                                 // pairs closer than this are listed
     const float *freedom;
     const uint32_t *face;
-    std::vector<uint32_t> block;                                // which part of the sheet a particle belongs to
-    std::vector<size_t> starts;                                 // where the pairs of each part begin, then those across parts
-    std::vector<Pair> sorted;
     std::vector<uint32_t> edge;
     std::vector<V> flat, skinNow, skinWas;
     std::vector<Box> triangles, edges, skins;
@@ -215,23 +211,6 @@ class Touching {
         }
     }
 
-    // Pairs inside one part of the sheet share no particle with those of another, so the parts can go side by side.
-    void arrange() {
-        const size_t parts = size_t(c.blocks);
-        starts.assign(parts+2, 0);
-        std::vector<uint32_t> in(pairs.size());
-        for (size_t j = 0; j < pairs.size(); ++j) {
-            const uint32_t *id = pairs[j].id, b = block[id[0]];
-            in[j] = block[id[1]] == b && block[id[2]] == b && block[id[3]] == b ? b : uint32_t(parts);
-            ++starts[in[j]+1];
-        }
-        std::partial_sum(starts.begin(), starts.end(), starts.begin());
-        std::vector<size_t> at(starts.begin(), starts.end()-1);
-        sorted.resize(pairs.size());
-        for (size_t j = 0; j < pairs.size(); ++j) sorted[at[in[j]]++] = pairs[j];
-        pairs.swap(sorted);
-    }
-
 public:
     Touching(const ClothTouch &touch, size_t count, const float *free, size_t faceCount, const uint32_t *ids)
         : c(touch), particles(count), faces(faceCount), wide(std::max(touch.apart+.001f, .007f)), freedom(free), face(ids) {
@@ -267,20 +246,6 @@ public:
             std::vector<char> in(particles);
             for (size_t i = 0; i < 3*faces; ++i) in[face[i]] = 1;
             for (size_t i = 0; i < particles; ++i) if (in[i]) used.push_back(uint32_t(i));
-            if (c.blocks > 1) {
-                // Strips of the sheet as it was made, along its longest way, each with as many particles.
-                V low = flat[0], high = flat[0];
-                for (const V &q : flat) { low = simd_min(low, q); high = simd_max(high, q); }
-                const V span = high-low;
-                const int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
-                std::vector<uint32_t> along(particles);
-                std::iota(along.begin(), along.end(), 0u);
-                std::sort(along.begin(), along.end(), [&](uint32_t i, uint32_t j) {
-                    return flat[i][axis] < flat[j][axis] || (flat[i][axis] == flat[j][axis] && i < j);
-                });
-                block.resize(particles);
-                for (size_t r = 0; r < particles; ++r) block[along[r]] = uint32_t(r*size_t(c.blocks)/particles);
-            }
         }
         if (c.skinFaces) {
             edgeNormal.resize(pairsOf(c.skin, c.skinFaces, &skinEdge).size()/2);
@@ -299,7 +264,7 @@ public:
     // Whether what was built for the step before still serves this one. The arrays are compared by what they hold: one
     // changed in place, or a new one where the old one lay, would pass by its address.
     bool fits(const ClothTouch &touch, size_t count, size_t faceCount, const uint32_t *ids) const {
-        return particles == count && faces == faceCount && (touch.apart > 0) == (c.apart > 0) && touch.blocks == c.blocks && touch.skinFaces == c.skinFaces
+        return particles == count && faces == faceCount && (touch.apart > 0) == (c.apart > 0) && touch.skinFaces == c.skinFaces
             && touch.skinPoints == c.skinPoints && std::equal(faceOf.begin(), faceOf.end(), ids)
             && std::equal(skinOf.begin(), skinOf.end(), touch.skin) && std::equal(flatOf.begin(), flatOf.end(), touch.flat);
     }
@@ -369,7 +334,6 @@ public:
                 });
             });
             pairs.insert(pairs.end(), more.begin(), more.end());
-            if (!block.empty()) arrange();
         }
         if (c.skinFaces) {
             normals(skinNow);
@@ -465,12 +429,12 @@ public:
     // Push apart what came too close, and let it drag on what it lies against.
     void solve(std::vector<V> &p, const std::vector<V> &old, float h) {
         since += h;
-        const auto push_apart = [&](const Pair &q) {
+        for (int pass = 0; pass < 3; ++pass) for (const Pair &q : pairs) {
             float far = 0;
             for (int k = 0; k < 4; ++k) far += simd_dot(p[q.id[k]], q.n)*q.share[k];
             // Layers found too close move apart slowly. Pushed out at once they would fly.
             const float want = std::min(q.gap, q.now+PART*since);
-            if (far >= want) return;
+            if (far >= want) continue;
             const float push = want-far;
             V slip{0, 0, 0};
             for (int k = 0; k < 4; ++k) slip += (p[q.id[k]]-old[q.id[k]])*q.share[k];
@@ -479,11 +443,6 @@ public:
             V move = q.n*push;
             if (along > 1e-9f) move -= slip*std::min(1.f, c.slide*push/along);
             for (int k = 0; k < 4; ++k) p[q.id[k]] += move*(freedom[q.id[k]]*q.share[k]*q.pull);
-        };
-        for (int pass = 0; pass < 3; ++pass) {
-            if (block.empty() || starts.empty()) { for (const Pair &q : pairs) push_apart(q); continue; }
-            each(starts.size()-2, [&](size_t b) { for (size_t j = starts[b]; j < starts[b+1]; ++j) push_apart(pairs[j]); });
-            for (size_t j = starts[starts.size()-2]; j < pairs.size(); ++j) push_apart(pairs[j]);
         }
         for (const Rest &r : rests) {
             const uint32_t *id = c.skin+3*r.face;

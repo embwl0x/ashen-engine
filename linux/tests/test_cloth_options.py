@@ -1,4 +1,4 @@
-"""Options for cloth: soft holds, shared contacts, sleep."""
+"""Options for cloth: soft holds and sleep."""
 import copy
 import unittest
 
@@ -15,47 +15,14 @@ def box(half=(.12, .12, .03)):
     return v, f
 
 
-def sheets(n=20, size=.3, z=(.05, .065)):
-    """Two flat sheets, one over the other, as one piece of cloth."""
-    points, links, give, faces = [], [], [], []
-    for height in z:
-        q, quads = cloth.sheet(size, size, n, n)
-        q = q[:, [0, 2, 1]]
-        q[:, 1] += size/2
-        q[:, 2] = height+1e-3*np.sin(40*q[:, 0])
-        at = len(points)*n*n
-        l, g = cloth.weave(q, quads)
-        points.append(q), links.append(l+at), give.append(g), faces.append(cloth.triangles(quads)+at)
-    return np.concatenate(points), np.concatenate(links), np.concatenate(give), np.concatenate(faces)
-
-
-def fall(steps=40, **options):
-    """Two sheets falling on a box that rocks beneath them."""
-    p, links, give, faces = sheets()
-    v, f = box()
-    c = Cloth(p, links, faces=faces, give=give, weight=2e-4, apart=.004, away=.004, skin=f, **options)
-    out = []
-    for i in range(steps):
-        a = .15*np.sin(i/9)
-        turn = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]], "f4")
-        out.append(c.step(i/60, 1/60, skin=v@turn.T, wind=(1, 0, 0), steps=16).copy())
-    return c, np.array(out)
-
-
-class SharedContacts(unittest.TestCase):
-    def test_blocks_keep_layers_apart_and_repeat(self):
-        c, one = fall(80, blocks=4)
-        _, two = fall(80, blocks=4)
-        np.testing.assert_array_equal(one, two)
-        self.assertEqual(c.left, 0)
-        low, high = one[-1][:400], one[-1][400:]
-        middle = lambda s: s[(np.abs(s[:, 0]) < .08) & (np.abs(s[:, 1]) < .08), 2]
-        self.assertGreater(np.median(middle(high)), np.median(middle(low))+.002)
-
-    def test_blocks_stay_close_to_one_after_another(self):
-        _, serial = fall(30)
-        _, blocks = fall(30, blocks=4)
-        self.assertLess(np.median(np.linalg.norm(serial[-1]-blocks[-1], axis=1)), .004)
+def lying(n=12, size=.3):
+    """A flat sheet, level over the box."""
+    q, quads = cloth.sheet(size, size, n, n)
+    q = q[:, [0, 2, 1]]
+    q[:, 1] += size/2
+    q[:, 2] = .05+1e-3*np.sin(40*q[:, 0])
+    links, give = cloth.weave(q, quads)
+    return q, links, give, cloth.triangles(quads)
 
 
 class SoftHold(unittest.TestCase):
@@ -95,7 +62,7 @@ class Sleep(unittest.TestCase):
         self.assertGreater(slept, 60)
 
     def test_wakes_when_anything_it_takes_changes(self):
-        p, links, give, faces = sheets(12, z=(.05,))
+        p, links, give, faces = lying()
         v, f = box()
         made = Cloth(p, links, faces=faces, give=give, freedom=(p[:, 1] > 1e-6).astype(float), damping=6,
                      apart=.004, away=.004, skin=f, hinges=[[0, 13, 12, 1]], hinge_give=10)
@@ -118,7 +85,7 @@ class Sleep(unittest.TestCase):
                    "kicked": within("v", 0, lambda c: 1.),
                    **{name: put(name, lambda c, name=name: getattr(c, name)*1.5+.01)
                       for name in ("weight", "lift", "damping", "grip", "gust", "apart", "away", "slide", "rub")},
-                   "floor": put("floor", lambda c: .04), "blocks": put("blocks", lambda c: 4)}
+                   "floor": put("floor", lambda c: .04)}
         still = copy.deepcopy(made)
         still.step(10, 1/60, skin=v, sleep=.002)
         self.assertEqual(still.steps, 0)
@@ -146,17 +113,8 @@ class Sleep(unittest.TestCase):
         self.assertGreater(gone[0], .004)
         self.assertAlmostEqual(gone[1], gone[0], delta=.0005)
 
-    def test_the_number_of_strips_can_change(self):
-        (c, _), (d, _) = fall(20, blocks=4), fall(20, blocks=4)
-        v, _ = box()
-        for blocks in (0, 2, 4):
-            c.blocks = d.blocks = blocks
-            for i in range(10):
-                d.forget()
-                np.testing.assert_array_equal(c.step(1+i/60, 1/60, skin=v, steps=16), d.step(1+i/60, 1/60, skin=v, steps=16))
-
     def test_sleeps_at_rest_and_wakes(self):
-        p, links, give, faces = sheets(12, z=(.05,))
+        p, links, give, faces = lying()
         c = Cloth(p, links, faces=faces, give=give, freedom=(p[:, 1] > 1e-6).astype(float), damping=6)
         for i in range(600):
             c.step(i/60, 1/60, sleep=.002)

@@ -40,7 +40,7 @@ class _Touch(ct.Structure):
     _fields_ = [(k, ct.c_size_t) for k in ("skin_points", "skin_faces")] + \
                [(k, PTR) for k in ("skin_from", "skin_to", "skin", "flat")] + \
                [(k, ct.c_float) for k in ("apart", "away", "slide")] + \
-               [("every", ct.c_int), ("left", ct.c_uint32), ("blocks", ct.c_int), ("kept", PTR)]
+               [("every", ct.c_int), ("left", ct.c_uint32), ("kept", PTR)]
 
 
 def linux_status(name="cloth"):
@@ -111,7 +111,7 @@ def recording(counts):
 
 # All that a step takes from the sheet itself. A sleeping sheet wakes when any of it no longer holds what it held.
 TAKEN = ("p", "freedom", "links", "rest", "give", "faces", "flat", "skin", "hinges", "angle", "bend", "hold",
-         "weight", "lift", "damping", "grip", "gust", "floor", "apart", "away", "slide", "rub", "blocks")
+         "weight", "lift", "damping", "grip", "gust", "floor", "apart", "away", "slide", "rub")
 
 
 class Cloth:
@@ -138,12 +138,7 @@ class Cloth:
     hinge_give in radians per newton metre. fabrics.fabric() makes them.
 
     hold draws each particle towards its pin like a spring, in 1/s^2: it sags
-    9.81/hold metres under its own weight. 0 leaves it free. blocks solves the
-    pairs of that many strips of the sheet side by side. The result is its own,
-    the same every time, and not quite that of one pair after another. Try 4:
-    it took 6 to 8 % off a step of two layers, on a single sheet nothing sure.
-    Pairs across strips still go one after another, so many strips are slower
-    than none (64 was).
+    9.81/hold metres under its own weight. 0 leaves it free.
     step(sleep=) leaves the sheet as it is once nothing has moved faster than
     that many metres a second for half a second and nothing around it moves. A
     change of pins, bodies, skin, seat or wind wakes it, and so does a change of
@@ -153,7 +148,7 @@ class Cloth:
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
                  damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3, rub=0.,
-                 hinges=None, hinge_give=0, hold=0, blocks=0):
+                 hinges=None, hinge_give=0, hold=0):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
         if self.p.ndim != 2 or self.p.shape[1] != 3: raise Problem("cloth.points", "Give particles as N rows of x, y, z")
@@ -174,7 +169,7 @@ class Cloth:
         self.hold = np.ascontiguousarray(np.broadcast_to(np.float32(hold), len(self.p)))
         if not (np.isfinite(self.hold).all() and (self.hold >= 0).all()):
             raise Problem("cloth.hold", "hold is a number from 0 up for each particle")
-        self.blocks, self.steps, self.calm, self.asleep = int(blocks), 0, 0, None
+        self.steps, self.calm, self.asleep = 0, 0, None
         self.hinges = np.zeros((0, 4), "u4") if hinges is None else np.ascontiguousarray(hinges, "u4").reshape(-1, 4)
         if self.hinges.max(initial=0) >= len(self.p):
             raise Problem("cloth.hinges", f"Hinges count particles from 0 to {len(self.p)-1}")
@@ -230,7 +225,7 @@ class Cloth:
             if self.body is not None and len(self.body) != len(body): raise Problem("cloth.skin", f"The skin had {len(self.body)} points in the step before and has {len(body)} now")
             if not np.isfinite(body).all(): raise Problem("cloth.skin", "Every point of the skin needs a place")
             was = body if self.body is None else self.body
-            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0, self.blocks, self._kept[0])
+            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0, self._kept[0])
         if seat is not None: seat = rows(seat, 4, len(self.p), "cloth.seat", f"Give the way out and the room for each of the {len(self.p)} particles")
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
