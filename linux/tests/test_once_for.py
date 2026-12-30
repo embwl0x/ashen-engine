@@ -40,6 +40,24 @@ def rows(mesh):
 
 
 class OnceFor(unittest.TestCase):
+    def test_what_a_surface_is_made_of_is_asked_once_for_a_part_at_rest(self):
+        """Every pose asks of every part whether a material made it, and reading millions of points for that costs."""
+        from studio.direct import Stage
+        from ashen_core import renderer as linux
+        r = linux.Renderer(64, 48, 256)
+        self.addCleanup(r.close)
+        mesh, calls = figure(), []
+        baked = linux._baked
+        with mock.patch.object(linux, "_baked", lambda surface: calls.append(1) or baked(surface)):
+            for _ in range(3):
+                stage = Stage(1.3, 2)
+                stage.add(mesh, name="part")
+                stage.scene._static_token = object()
+                r._make_current()
+                geometry = r._geometry(stage.scene, True, stage.view)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(geometry.matter)
+
     def counted(self, array):
         from studio.flatten import once_for
         calls = []
