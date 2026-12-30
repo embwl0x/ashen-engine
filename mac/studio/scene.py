@@ -925,7 +925,7 @@ class Shot:
         from .act import deeds,handles
         items = self.data["objects"]
         for who in self.deeds:
-            self.targets[who] = handles(deeds(items[who]["person"],items))
+            self.targets[who] = handles(deeds(items[who]["person"],items,notice=self.sites.setdefault("read_as",{})))
             self.hands.update(self.targets[who][0])
 
     def frames(self,p,time):
@@ -945,6 +945,8 @@ class Shot:
             if not posed and k in self.drops: item["position"] = self.drops[k].state(t)[0]
             at,M = placed(item)
             mesh = self.meshes[k]
+            if item["shape"] in ("person","measured"):
+                return SimpleNamespace(position=at,transform=M,actor=((0,0,0),item.get("person",{}).get("height",1.75)))
             if k in self.models and k in self.hands:
                 from .model import vertices
                 from ashen_core import Mesh

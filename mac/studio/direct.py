@@ -341,7 +341,7 @@ class Stage:
 
     @called(lambda s,a: f"lamp{len(getattr(s.scene,'lamps',()))}")
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False, *, on=None, name=None):
-        """Light the scene from a glowing ball, or from a tube that ends at `to`.
+        """For studio lighting in a product shot or portrait, use a glowing ball or a tube that ends at `to`.
         Try radius=.05 for a sharp shadow or .2 for a soft pool. In Metal Film use samples=4 for fine edges.
         For more than 64 lamps add daylight.
 
@@ -743,6 +743,7 @@ class Stage:
             self.data["objects"][key] = dict(shape="measured",position=pos,rotation=(0,0,heading),physique=physique,goal=goal)
         mesh = later(self.past(key),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name,on=on)
+        one.actor = (0,0,0),1.75
         one.face_key = seat
         if isinstance(goal,list):
             from .body import sample,timed_steps
@@ -800,6 +801,9 @@ class Stage:
             actor = name or self.unnamed()
             if len(self.props)!=len(self.meshes): self.props = dict(zip(self.meshes,self.scene.objects))
             props = self.props
+            if self.check and self.script:
+                from .act import deeds
+                deeds(settings,props,notice=self.script.sites.setdefault("read_as",{}))
             if self.before is not None and "rig" not in settings:
                 from .act import deeds,handles,perform
                 self.before[seat] = settings,seed,pos,heading
@@ -813,6 +817,7 @@ class Stage:
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
                 self.deed_seats[actor] = seat
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
+            one.actor = pos,settings.get("height",1.75)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True
@@ -841,6 +846,7 @@ class Stage:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens,turn_lag=lag),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
+        one.actor = (0,0,0),settings.get("height",1.75)
         one.face_key = seat
         from . import feet
         one.steps = partial(feet.person,tall(settings,seed),ground=feet.land(ground,pos,rotate(z=heading)) if ground else None)
