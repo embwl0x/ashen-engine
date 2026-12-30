@@ -2634,7 +2634,7 @@ class Around(Skeleton):
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"][:len(p)], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170, fitted[2] if fitted else ()) if o.get("does") else None
         self.rest.looks = self.face.table if self.face else fitted[2] if fitted else None
-        self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
+        self.drape = drape.Drape(cloth, self) if cloth else None; self.drape and self.drape.dyed(self.bind, s[:, :3]); self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
         flesh = pointed(self, p, self.bind, piece != 3)
         if cloth and "form" in cloth:                                  # the top of a gown goes on into its skirt, so behind her both hang from the hips

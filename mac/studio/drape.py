@@ -29,10 +29,11 @@ ROUND, DOWN = 84, 30                              # knots round a gown and from 
 WINDOW = 2*RATE                                   # nearby frames, and how often to keep the solver
 HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a coat that is lined and the cloth of a gown
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
-FREE, LOOSE = .4, .6                            # the same for a gown, which swings as far as it likes
+FREE, LOOSE = 1.2, .35                            # the same for a gown, which swings as far as it likes
 WARP, BIAS, BEND = 4e-7, 5e-5, 2e-4               # how far a gown gives along its threads, askew and in a fold. Threads hardly stretch. A fold is no pleat: it opens, wanders and comes back elsewhere
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
-FULL = .32                                        # how much more cloth goes round at the hem than the pictures show. It lies in folds while she stands, and opens as she turns or steps out
+SHEEN = .13                                       # how much light runs along its folds
+FULL = .42                                        # how much more cloth goes round at the hem than the pictures show. It lies in folds while she stands, and opens as she turns or steps out
 OVER = .14                                        # how far below its edge, as a share of her height, the hips still hold a gown out
 HEM = .03                                         # metres turned back at the bottom
 TUCKED = .12                                      # how far down a gown the skin under it goes with it
@@ -215,7 +216,7 @@ def cloth(d, x, pull):
     n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
     # The skin between two knots can turn below them. Leave half a stitch at the floor.
     floor = .5*np.sqrt(wide/n) if "form" in d else 0.
-    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.12 if "form" in d else .3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
     a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0
     if "full" in d: c.rest[:-n] *= d["full"]
     return c
@@ -346,10 +347,15 @@ class Drape:
             for j, (b, *_) in enumerate(skeleton.hips): part = hip[:, b:b+3]*much[:, j:j+1]; hip[:, b:b+3] -= part; hip[:, h] += part.sum(1)
             u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
         self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))
-        x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
+        x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; self.tint = 1.; v = x[b]-x[a]; self.wide = v; self.many = n
         self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1)
         long = np.linalg.norm(v, axis=1); self.gap = float(np.median(long[long > 0])) if long.any() else 1.
         self.was = self.bent(np.asarray(d.get("hang", d["knots"]), float)); G += (size[:, None]*self.normal)[:, :, None]*self.normal[:, None]; self.inverse = np.linalg.inv(G+1e-9*np.eye(3))
+
+    def dyed(self, bind, colour):
+        """Light along a fold takes on the colour of the threads there, not of what is drawn on them."""
+        first = self.s.start[-1]; i, k = np.nonzero((bind["bone"] >= first) & (bind["bone"] < first+self.many) & (bind["weight"] > 0)); w = bind["weight"][i, k]/65535.; knot = bind["bone"][i, k]-first
+        light = colour[i].sum(1); w = w/(light+.02)**2; own = np.stack([np.bincount(knot, w*colour[i, c], self.many) for c in range(3)], 1); own = own+own.sum(0)/self.many; self.tint = .15+.85*own/np.maximum(own.max(1, keepdims=True), 1e-9)
 
     def normals(self, x):
         f = self.d["faces"]; m = np.cross(x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]); out = np.zeros_like(x); [np.add.at(out, f[:, i], m) for i in range(3)]; return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
@@ -367,7 +373,9 @@ class Drape:
 
     def told(self, x):
         """Every knot as the GPU reads a bone, with the light of its folds. What they were like in the pictures is in the pictures."""
-        gown = "form" in self.d; R, A, T = self.bones(x, True) if gown else (*(q := self.bones(x))[:1], *q); B = told(R, T); out, m = self.bent(x); was, m0 = self.was; B[:, :3, :3] = A; B[:, 17, 2] = np.clip(DARK*(out-was)+SKY*(m[:, 2]-m0[:, 2]), -.9, .45)*(1-self.d["held"]); return B
+        gown = "form" in self.d; R, A, T = self.bones(x, True) if gown else (*(q := self.bones(x))[:1], *q); B = told(R, T); out, m = self.bent(x); was, m0 = self.was; B[:, :3, :3] = A; B[:, 17, 2] = np.clip(DARK*(out-was)+SKY*(m[:, 2]-m0[:, 2]), -.9, .45)*(1-self.d["held"])
+        if gown: B[:, 17, 1] = float(self.d.get("sheen", SHEEN))*smooth(0, 2*TUCKED, below(self.d, self.s.height)); B[:, 14, :3] = self.tint      # it sets in below the hips, where the skin under it ends
+        return B
 
     def lies(self, R, T):
         """The knots of a figure that only stands there."""
