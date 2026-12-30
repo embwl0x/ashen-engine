@@ -4,6 +4,7 @@ weight.py works out how a body moves that does something, and here a figure take
 the feet of one that walks where they belong. Moves add up, so a figure can walk and wave."""
 from functools import partial
 import json
+from threading import local
 import zlib
 
 import numpy as np
@@ -98,7 +99,7 @@ class Mover:
         self.legs, self.arms, self.wings, self.tails, self.lids, self.eyes = (find(k) for k in ("leg", "arm", "wing", "tail", "lid", "eye")); self.head, self.neck = (next(iter(find(k)), None) for k in ("head", "neck")); self.trunk = next(l.name for l in figure.limbs if not l.on)
         body = self.limb(self.trunk).joints; long = np.ptp(body, 0); ahead = np.array([0, -1., 0]); self.middle = body.mean(0)
         if self.head and np.hypot(*long[:2]) > long[2]: line = (body[-1]-body[0])*[1, 1, 0]; line /= np.linalg.norm(line); ahead = line*(np.sign((self.limb(self.head).joints[-1]-self.middle) @ line) or 1); ahead = np.round(ahead) if np.abs(ahead).max() > .97 else ahead
-        self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths = {}
+        self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths, self.latest = {}, local()
         self.walkers = legs = [Leg(self.limb(n), ahead, self.side) for n in self.legs] if len(self.legs) > 1 else []; self.able = self.can()
         if not legs: return
         L = self.long = max(l.long for l in legs); two = len(legs) == 2; k = np.sqrt(L/.88); self.gait, self.fast = (WALK.at(1.18), RUN.at(3.1)) if two else (AMBLE, TROT); self.pace, self.dash, self.round, self.quick_round = np.array((1.18, 3.1, 1.09, .70) if two else (.72, 2.0, 1.25, .62))*k
@@ -206,7 +207,7 @@ class Mover:
     def landings(self, do, seconds, heading=None):
         """When a dance or a hop puts a foot down, on which side, how hard and where. Steps on the way are for `footfalls`."""
         if len(self.walkers) != 2: return []
-        kept, self.paths = self.paths, {}; self.at(do, seconds, heading); path, = self.paths.values(); self.paths = kept; body, seed, _ = self.built; out = []
+        self.at(do, seconds, heading); path = self.latest.path; body, seed, _ = self.built; out = []
         for key, (said, gone) in path.__dict__.get("told", {}).items():
             busy = self.busy(path, [*path.walks, *path.slides])
             for c in doing.laid(body, said, seed, doing.until(seconds)).contacts:
@@ -367,12 +368,13 @@ class Mover:
             else: asked.append((name, a, b, own, item.get("by")))
         skated.sort(key=lambda q: max(0, q[0]))                          # one goes over into the next, however they are listed
         for *_, item in skated: rolls = rolling(rolls, item)
-        key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key); go = glide = 0.; skates = None
+        key = json.dumps([walks, faces, slides]), heading; path = self.paths.pop(key, None); go = glide = 0.; skates = None
         end = max([t, 0., *(b+2 for _, b, _ in (*walks, *slides) if b < 1e8)]) if told and self.walkers else t
         if path is None or self.walkers and end+path.ahead > path.until:
             path = Path(self, walks, faces, heading, slides)
             if self.walkers: path.lay(end)
-            self.paths[key] = path      # nobody reads a path while it is being laid
+        self.paths[key] = self.latest.path = path      # nobody reads a path while it is being laid
+        for old in list(self.paths)[:-64]: self.paths.pop(old, None)
         face = float(path.face(t))
         if self.walkers: go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
         if told:
