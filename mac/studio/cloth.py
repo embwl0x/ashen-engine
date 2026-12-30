@@ -32,7 +32,8 @@ class _Step(ct.Structure):
                                    "give", "face", "body_from", "body_to")] + \
                [("wind", ct.c_float*3)] + \
                [(k, ct.c_float) for k in ("gust", "time", "seconds", "weight", "lift", "damping", "grip", "floor")] + \
-               [("steps", ct.c_int), ("touch", PTR), ("seat_from", PTR), ("seat_to", PTR), ("rub", ct.c_float)]
+               [("steps", ct.c_int), ("touch", PTR), ("seat_from", PTR), ("seat_to", PTR), ("rub", ct.c_float), ("hinges", ct.c_size_t),
+                ("hinge", PTR), ("angle", PTR), ("bend", PTR)]
 
 
 class _Touch(ct.Structure):
@@ -85,6 +86,13 @@ def _forget(kept):
         kept[0] = None
 
 
+@cache
+def _angles():
+    call = library().ashen_cloth_angles
+    call.argtypes, call.restype = [ct.c_size_t, PTR, PTR, PTR], None
+    return call
+
+
 def rows(value, wide, count, name, message):
     """A fresh array the native side can read `count` whole rows of. It keeps what it had when the caller changes theirs."""
     a = np.array(value, "f4")
@@ -119,10 +127,15 @@ class Cloth:
     slide is the friction of both. snug shortens each link to that share of
     its length, for elastic: see rib(). rub, up to .25, is the friction between
     the threads of a sheet with faces. left counts what a step could not part.
+
+    hinges bend: each is the two ends of an edge and the point across it in the
+    two triangles beside it, held at the angle of the start with compliance
+    hinge_give in radians per newton metre. fabrics.fabric() makes them.
     """
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
-                 damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3, rub=0.):
+                 damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3, rub=0.,
+                 hinges=None, hinge_give=0):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
         if self.p.ndim != 2 or self.p.shape[1] != 3: raise Problem("cloth.points", "Give particles as N rows of x, y, z")
@@ -140,6 +153,13 @@ class Cloth:
         if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all(): raise Problem("cloth.points", "Every particle needs a place")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor, self.rub = weight, lift, damping, grip, gust, floor, rub
         self.pins, self.bodies, self.body, self.seat = self.p.copy(), None, None, None
+        self.hinges = np.zeros((0, 4), "u4") if hinges is None else np.ascontiguousarray(hinges, "u4").reshape(-1, 4)
+        if self.hinges.max(initial=0) >= len(self.p):
+            raise Problem("cloth.hinges", f"Hinges count particles from 0 to {len(self.p)-1}")
+        self.bend = np.ascontiguousarray(np.broadcast_to(np.float32(hinge_give), len(self.hinges)))
+        self.angle = np.zeros(len(self.hinges), "f4")
+        if len(self.hinges):
+            _angles()(len(self.hinges), self.p.ctypes.data, self.hinges.ctypes.data, self.angle.ctypes.data)
         self._kept = [None]
         weakref.finalize(self, _forget, self._kept)
 
@@ -178,7 +198,8 @@ class Cloth:
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
                   at(self.faces), at(before), at(bodies), (ct.c_float*3)(*wind), self.gust, time, seconds,
                   self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch),
-                  *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))), self.rub)
+                  *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))), self.rub,
+                  len(self.hinges), at(self.hinges), at(self.angle), at(self.bend))
         _native(touch is not None)(ct.byref(s))
         if touch is not None: self.body, self.left, self._kept[0] = body, touch.left, touch.kept
         self.pins, self.bodies, self.seat = pins, bodies, seat
