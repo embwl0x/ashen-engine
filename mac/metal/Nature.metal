@@ -1041,6 +1041,13 @@ inline float3 natAmbientLight(float3 p, constant CoreView &view) {
     return amb+float3(.45f,.58f,.92f)*(bolt.w*.45f);
 }
 
+#if ASHEN_MIST
+// At each loss of transmission the air in front still shows. The remaining share sees air all the way to the surface.
+__attribute__((noinline)) static float3 pathLayer(float3 light, float lost, float3 eye, float3 way, float at, constant CoreView &view) {
+    const CoreAir air = pathAir(eye,way,at,view);
+    return light*air.through+lost*air.light;
+}
+#endif
 WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
                             constant CoreView &view
 #if !ASHEN_GL
@@ -1161,7 +1168,11 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                     float sigM = natFallsMistEval(pm, t, wind, nDt, v0, v1, v2, lRow, lipR, dropK, mBase, mRad, wBot, tBot, fwdB, latB);
                     if (sigM>1e-4f) {
                         float stepT = exp(-sigM*nDt);
+#if ASHEN_MIST
+                        scatter += trans*pathLayer((v3.xyz*mistLit)*(1.f-stepT),1.f-stepT,eye,way,distance(pm,eye),view);
+#else
                         scatter += trans*(v3.xyz*mistLit)*(1.f-stepT);
+#endif
                         trans *= stepT;
                     }
                 }
@@ -1233,7 +1244,11 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                     surfSheen *= clearW;
                 }
                 float stepT = exp(-sig*dL);
+#if ASHEN_MIST
+                scatter += trans*pathLayer((alb*inLight)*(1.f-stepT)+surfSheen+emit*dL,1.f-stepT,eye,way,sL,view);
+#else
                 scatter += trans*((alb*inLight)*(1.f-stepT)+surfSheen+emit*dL);
+#endif
                 trans *= stepT;
             }
         }
@@ -1249,7 +1264,11 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                     float sigM = natFallsMistEval(pm, t, wind, rDt, v0, v1, v2, lRow, lipR, dropK, mBase, mRad, wBot, tBot, fwdB, latB);
                     if (sigM>1e-4f) {
                         float stepT = exp(-sigM*rDt);
+#if ASHEN_MIST
+                        scatter += trans*pathLayer((v3.xyz*mistLit)*(1.f-stepT),1.f-stepT,eye,way,distance(pm,eye),view);
+#else
                         scatter += trans*(v3.xyz*mistLit)*(1.f-stepT);
+#endif
                         trans *= stepT;
                     }
                 }
@@ -1456,7 +1475,11 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
                 }
                 float tau = sigTot*dt, stepT = exp(-tau);
                 float litLength = tau>.001f ? (1.f-stepT)/sigTot : dt;
+#if ASHEN_MIST
+                scatter += trans*pathLayer(light*litLength,1.f-stepT,eye,way,cur,view);
+#else
                 scatter += trans*light*litLength;
+#endif
                 trans *= stepT;
             }
         }
@@ -1744,8 +1767,13 @@ WHOLE inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pix
                                 pLight += float3(1.f,.44f,.12f)*(fireHeat*2.8f*fireV0.w/(d2f*.35f+1.f));
                             }
                             float brightVar = mix(.82f+.36f*h2, .52f+1.10f*h2*h2, streakK);
+                            float loss = min(.92f, alpha*subGain)*mix(.74f, .28f, streakK);
+#if ASHEN_MIST
+                            scatter += trans*pathLayer((alpha*subGain)*(tint*pLight*brightVar),loss,eye,way,sHit,view);
+#else
                             scatter += trans*(alpha*subGain)*(tint*pLight*brightVar);
-                            trans *= (1.f-min(.92f, alpha*subGain)*mix(.74f, .28f, streakK));
+#endif
+                            trans *= 1.f-loss;
                         }
                     }
                 }
@@ -1759,6 +1787,16 @@ WHOLE inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pix
     }
 }
 
+#if ASHEN_MIST
+__attribute__((noinline)) static float4 pathMist(float3 eye, float3 way, float away, float2 pixel, bool reflected,
+                                                constant CoreView &view, CoreShadow shadow, CoreWorld world, const device CoreObject *mesh) {
+    float3 scatter = 0.f;
+    float trans = 1.f;
+    natVolumesMarch(eye,way,away,pixel,view.shutter.z,reflected,view,shadow,world,mesh,scatter,trans);
+    natWeatherMarch(eye,way,away,pixel,view.shutter.z,false,view,shadow,world,mesh,scatter,trans);
+    return float4(scatter,trans);
+}
+#endif
 WHOLE inline void natureAir(float3 eye, float3 way, float away, float2 pixel, float turn, constant CoreView &view
 #if !ASHEN_GL
                       , CoreShadow shadow
