@@ -772,7 +772,7 @@ def planned(shot,token,lenses):
     plan.anchors = {}
     owners = {o.owner for o in objects}
     for (name,child),(owner,frame,points) in getattr(scene,"anchors",{}).items():
-        if child in owners or owner!=key and owner not in owners: continue
+        if child in owners or owner!=key and owner not in owners and owner not in split: continue
         ids = [plan.anchor(o if o in owners else None,row,p) for (o,row),p in zip(frame.sources(owner),points)]
         plan.anchors[name,child] = frame,ids
     vars(plan).pop("candidates",None)
@@ -783,10 +783,14 @@ def planned(shot,token,lenses):
 def mounts(shot,scene,actions,camera):
     """Only explicit mounts follow fragments. Group contents are themselves cut by the plan."""
     active = {}
+    origins = shot.data.get("origins",{})
     for key,(names,schedule) in actions.items():
         start,end = lifetime(schedule)
         if not start<=scene.surface_time<end:
             active.update(dict.fromkeys([key,*names],(key,schedule,scene.surface_time<start)))
+            # Every copy may have its own name while a fastening still names them all.
+            for name in names:
+                if name in origins: active[origins[name][0]] = active[name]
 
     def fasten(name,child,owner):
         if owner not in active: return

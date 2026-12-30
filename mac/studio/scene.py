@@ -961,6 +961,18 @@ class Shot:
         from types import SimpleNamespace
         from .act import Props,Root
         items = (posed or self.data)["objects"]
+        def parent(k,item):
+            if "on" in item or k in self.data.get("layout",{}):
+                frames = self.frames(posed,t) if posed else self.sample(t,self.near(k))
+                return frames.parent(k)
+            return joins.WORLD
+        def space(k):
+            item = items[k] if posed else ways.standing(self.data,"objects",k,t)
+            outer = parent(k,item)
+            frame = deed_frame(item)
+            if outer is joins.WORLD: return frame
+            if frame: outer = outer.then(joins.Frame(*frame))
+            return outer.R[0],outer.T[0]
         def raw(k):
             item = items[k] if posed else ways.standing(self.data,"objects",k,t)
             if not posed and k in self.drops: item["position"] = self.drops[k].state(t)[0]
@@ -970,8 +982,10 @@ class Shot:
                 opts,feet = item.get("person",{}),(0,0,0)
                 if "do" in opts and "rig" not in opts:
                     # Whoever walks away is met where he has got to.
-                    at,M = np.zeros(3),np.eye(3)
-                    feet = Root(placed(item)[0],t,*person(k),props)
+                    M,at = props.spaces[k] or (np.eye(3),np.zeros(3))
+                    feet = Root(t,self,k,*players[k],props)
+                elif (outer:=parent(k,item)) is not joins.WORLD:
+                    M,at = outer.R[0]@M,outer.R[0]@at+outer.T[0]
                 return SimpleNamespace(position=at,transform=M,actor=(feet,opts.get("height",1.75)))
             if k in self.models and k in self.hands:
                 from .model import vertices
@@ -989,9 +1003,9 @@ class Shot:
                 tracks = {path:v for path,v in self.data.get("tracks",{}).items() if path.startswith(f"objects.{k}.")}
                 if tracks: item = pose(dict(self.data,objects={k:item},tracks=tracks),t)["objects"][k]
             return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
-        props = Props(items,raw)
-        props.spaces = {k:frame for k in self.targets if (frame:=deed_frame(items[k] if posed else ways.standing(self.data,"objects",k,t)))}
-        return props,Props(self.targets,person)
+        props,players = Props(items,raw),Props(self.targets,person)
+        props.spaces = Props(self.targets,space)
+        return props,players
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=None, raw=False):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
