@@ -385,7 +385,7 @@ def load(name, hands=False):
         here = folder(name); reading = said(here/"reading.json")
         if "around" in reading and HERE: raise Problem("figure", f"{name} was made from several pictures and needs a Mac to be drawn. Export it there with ./run.sh agent export {name}, then bring the file in here")
         if "around" in reading: mended(here); return worn(str(here), stamp(here))
-        if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], **files(here)))
+        if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], hinges=saved.get("hinges", False), **files(here)))
         return build(here, reading, *measure(reading, picture(here)))
 
 
@@ -412,7 +412,7 @@ def files(here): return {"picture": str(here/"picture.png"), "cut": str(here/"cu
 
 
 def build(here, reading, full, mask):
-    (here/"built.json").unlink(missing_ok=True); put(here/"cut.png", Image.fromarray((mask*255).round().astype("u1"))); put(here/"built.json", json.dumps({"from": reading, "full": full})); return bring(dict(full, **files(here)))
+    (here/"built.json").unlink(missing_ok=True); put(here/"cut.png", Image.fromarray((mask*255).round().astype("u1"))); put(here/"built.json", json.dumps({"from": reading, "full": full, "hinges": True})); return bring(dict(full, **files(here)))
 
 
 def picture(here):

@@ -9,6 +9,7 @@ Ashen works out where each was taken from, lays them on each other and says whic
 from copy import copy
 import ctypes as ct
 from functools import partial
+import json
 import re
 from types import SimpleNamespace
 import warnings
@@ -23,7 +24,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import collar, daylit, drape, eyes, graft, hairdo, kit, knobs, lugs, muscles, photo_hands, skull, spectacles, stance, strips, torso, visage
-from .bones import BIND, Bent, Binding, Limb, Skeleton, outer, split, told
+from .bones import BIND, Bent, Binding, Limb, Skeleton, hinges, outer, split, told
 from .crew import each, hands
 from .match import View, seat
 from .place import fill, native, notice, strands_through
@@ -2357,6 +2358,21 @@ def limbed(marks, field, face):
     return [Limb(n, part, np.asarray(j, float), np.asarray(w, float)) for n, part, j, w in limbs]
 
 
+def rebound(file):
+    """Return a fresh hinge binding for a worn.npz without loading the pictures or changing the file."""
+    with np.load(file) as z:
+        piece, p, bind = z["piece"], z["p"], z["bind"]
+        height = float(z.get("height", 1.7))
+        k = height/TALL
+        s = Skeleton().string([Limb(l["name"], l, np.array(l["joints"])*k, np.array(l["radii"])*k) for l in json.loads(str(z["limbs"]))], height)
+        if "height" not in z:
+            scale = Around.old_height(s, dict(out=dict(skin=len(piece)), bind=bind), p*k)/height
+            for l in s.limbs: l.joints *= scale; l.radii *= scale
+            k *= scale
+        hinges(s, p[:len(piece)]*np.float32(k), bind[:len(piece)], np.isin(piece, [0, 2, 5]))
+        return bind
+
+
 class Coat:
     """The pictures a figure wears, as the renderer takes them."""
 
@@ -2535,11 +2551,11 @@ class Around(Skeleton):
         if m.any(): z = p[m][:, 2]; W[m] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]; fall[m] = z.max()-z; loose[m] = .85*smooth(0, .5, fall[m]/max(np.ptp(z), 1e-6))      # hair that hangs goes with the head and swings
         m = piece == 3
         if m.any():                                                    # a whole lock goes with its root, whatever its end hangs over
-            d, j = cKDTree(p[~m]).query(p[m], 6, workers=hands()); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); own = np.flatnonzero(~m)[j]; at = np.cumsum(m)-1; e = at[f[m[f].all(1)]]; lock = connected_components(csr_matrix((np.ones(2*len(e), "f4"), (e[:, :2].ravel("F"), e[:, 1:].ravel("F"))), (len(d), len(d))), False)[1]
-            near = np.argsort(d[:, 0], kind="stable"); first = np.unique(lock[near], return_index=True)[1]; root = near[first][lock]; W[m] = (W[own[root]]*w[root][..., None]).sum(1); q = p[m]; far = np.linalg.norm(q-q[root], axis=1); fall[m] = np.maximum(q[root, 2]-q[:, 2], .3*far); apart_[m] = (lock*.618) % 1; loose[m] = np.minimum((loose[own[root]]*w[root]).sum(1)+.75*smooth(0, .05, far/self.height)*smooth(.001, .01, d[:, 0]/self.height), .9)
+            d, j = cKDTree(p[~m]).query(p[m], 6, workers=hands()); w = 1/(d+.004*self.height)**2; w /= w.sum(1, keepdims=True); nearby = np.flatnonzero(~m)[j]; at = np.cumsum(m)-1; e = at[f[m[f].all(1)]]; lock = connected_components(csr_matrix((np.ones(2*len(e), "f4"), (e[:, :2].ravel("F"), e[:, 1:].ravel("F"))), (len(d), len(d))), False)[1]
+            near = np.argsort(d[:, 0], kind="stable"); first = np.unique(lock[near], return_index=True)[1]; root = near[first][lock]; W[m] = (W[nearby[root]]*w[root][..., None]).sum(1); q = p[m]; far = np.linalg.norm(q-q[root], axis=1); fall[m] = np.maximum(q[root, 2]-q[:, 2], .3*far); apart_[m] = (lock*.618) % 1; loose[m] = np.minimum((loose[nearby[root]]*w[root]).sum(1)+.75*smooth(0, .05, far/self.height)*smooth(.001, .01, d[:, 0]/self.height), .9)
         for i in np.unique(piece[piece >= kit.FIRST]): t = field.kit.things[i-kit.FIRST]; o = np.flatnonzero(piece == 0); W[piece == i] = W[o[cKDTree(p[o]/k).query(t.at-t.deep*t.turn[:, 2], 400)[1]]].mean(0)      # a pouch stays as stiff as it is, and goes with what it hangs on
         if (piece == 4).any(): W[piece == 4] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]      # glasses
-        return b.bind(p, W, loose=loose, fall=fall, own=apart_)
+        return hinges(self, p, b.bind(p, W, loose=loose, fall=fall, own=apart_), own)
 
     def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None, hangs=True):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures, or with `lit` stands in that of the scene.

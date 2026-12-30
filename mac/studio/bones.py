@@ -18,7 +18,8 @@ from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
 from .clay import _at, _native
-from .moves import Mover, steered
+from .moves import Mover, across, steered
+from .steps import Leg
 from .sculpt import rotate
 from .threads import batches, together
 
@@ -393,6 +394,64 @@ class Binding:
         for i, l in enumerate(self.s.limbs):
             for k in range(1, len(l.joints)-1): a = self.s.start[i]+k; out |= (mean[:, a-1] > .2) & (mean[:, a] > .2)
         return out
+
+
+def hinges(s, p, bind, skin):
+    """Give each hinge the section of its own limb. Do this before splitting off twist."""
+    move = Mover(s)      # the hands and stance need not have been fitted yet
+    owner = np.take_along_axis(bind["bone"], bind["weight"].argmax(1)[:, None], 1)[:, 0]
+    legs = {leg.name: leg for leg in move.walkers}
+    hands = [b for i, l in enumerate(s.limbs) if l.kind in ("finger", "ulna") or l.name in move.arms
+             for b in range(s.start[i]+(2 if l.name in move.arms else 0), s.start[i+1])]
+    if hands: skin = skin & ~((bind["weight"] > 0) & np.isin(bind["bone"], hands)).any(1)
+    for name in move.arms+move.legs:
+        i = s.named[name]; l = s.limbs[i]; j = l.joints
+        if len(j) < 3: continue
+        folds = [1.] if name in move.arms else np.diff((legs.get(name) or Leg(l, move.ahead, move.side)).fold)
+        for k, fold in enumerate(folds, 1):
+            b = s.start[i]+k
+            ids = np.flatnonzero(skin & ((owner == b-1) | (owner == b)))
+            if not len(ids): continue
+            v = np.diff(j[k-1:k+2], axis=0); length = np.linalg.norm(v, axis=1)
+            if length.min() < 1e-8: continue
+            a, c = v/length[:, None]
+            if a @ c < -.95: continue
+            along = (a+c)/np.linalg.norm(a+c)
+            way = c-a if np.linalg.norm(c-a) > .1 else fold*move.ahead
+            inside = across(along, way, [0, 0, 1], move.side)
+            x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[k]).T
+            ring = (np.abs(x) < .25*l.radii[k]) & (np.hypot(y, z) < 2*l.radii[k])
+            if ring.sum() < 8: continue
+            low, high = np.percentile(np.c_[y[ring], z[ring]], [2, 98], axis=0)
+            r, wide = (high-low)/2
+            if min(r, wide) < 1e-8: continue
+            inner = smooth(low[0], high[0], y)
+            # Leave the next joint its own stretch, even on a short, many-jointed leg.
+            reach = min(4.5*r, length[0]*(.5 if k > 1 else .75), length[1]*(.5 if k < len(folds) else .75))
+            far = (np.hypot(y, z)-np.abs(x)*np.linalg.norm(c-a))/max(r, wide)
+            m = (np.abs(x) < reach) & (far < 2)
+            ids, x, inner = ids[m], x[m], inner[m]
+            width = reach*(1-inner/5)
+            t = smooth(-width, width, x)
+            # Moving the pivot has no effect until the two bones disagree.
+            u, side = x/r, (z[m]-(high[1]+low[1])/2)/wide
+            back = np.exp(-4*(u*u+side*side))*(1-inner)
+            crease = np.exp(-36*u*u-2*side*side)*inner
+            pivot = j[k]+(.5*x*(1-inner))[:, None]*along+(r*(2*back+crease)/10)[:, None]*inside
+            # Ease back into the original weights and centres at either end and at attachments.
+            bone, w = bind["bone"][ids], bind["weight"][ids]/65535.
+            pair = (bone == b-1) | (bone == b)
+            share = smooth(.5, 1, (w*pair).sum(1))*smooth(1, .8, np.abs(x)/reach)*smooth(2, 1.5, far[m])
+            other = np.argsort(-w*~pair, axis=1)[:, :2]
+            old = np.c_[(w*(bone == b-1)).sum(1), (w*(bone == b)).sum(1), np.take_along_axis(w*~pair, other, 1)]
+            new = old*(1-share[:, None]); new[:, :2] += np.c_[1-t, t]*share[:, None]
+            quant = np.rint(65535*new).astype(int)
+            quant[np.arange(len(ids)), new.argmax(1)] += 65535-quant.sum(1)
+            bind["bone"][ids, :2] = [b-1, b]
+            bind["bone"][ids, 2:] = np.take_along_axis(bone, other, 1)
+            bind["weight"][ids] = quant
+            bind["middle"][ids] += share[:, None]*(pivot-bind["middle"][ids])
+    return bind
 
 
 def outward(joints, p):
