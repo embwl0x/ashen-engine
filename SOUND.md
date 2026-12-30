@@ -55,7 +55,7 @@ Set `room` to `studio` for close reflections or `hall` for a longer stereo decay
 Speech uses the default installed macOS voice through `say`. Set `voice` on each line to use different speakers. `say -v '?'` lists what is installed. On Linux it uses [eSpeak NG](https://github.com/espeak-ng/espeak-ng) when `espeak-ng` is installed (`sudo apt install espeak-ng`). There a `voice` is a language such as `en-gb`, its name such as `English (Great Britain)`, or a variant such as `Alicia`, as `espeak-ng --voices` and `espeak-ng --voices=variant` list them. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
 
 - Give up to 32 phrases with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). Start before the end. Up to 1/24 second of overrun is trimmed. Longer overruns fail. Leave gaps for pauses. At extreme speeds the error suggests a duration.
-- Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. This control does not change footstep levels or apply to imported clips.
+- Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. The music also makes room for an imported [clip](#add-recordings-or-revise-a-movie), as much as that clip is heard. This control does not change footstep levels.
 - For visible dialogue, match [phrase windows](examples/dialogue.mix.json) to the [mouth poses](examples/dialogue.json). Speech and facial animation share the shot clock. The agent authors the mouth timing, so check the rendered line for lip alignment.
 - With speech or room processing, inspect `generated_peak` in the completed sound receipt. This is the largest absolute generated sample before adding existing audio and local clips, with 1 equal to full scale.
 
@@ -81,7 +81,7 @@ Give a word, combine words or fill in just the fields you care about. The first 
 | `void` | Sub bass and reversed swells |
 | `dawn`, `wonder` | Piano and reed, or bright bells and choir |
 | `chase`, `tender` | Fast broken chords, or a quiet piano line |
-| `cinematic`, `ambient`, `tension` | Full orchestra, slow open fifths, or a fast string pulse |
+| `cinematic`, `ambient`, `tension` | Full orchestra, slow chords with soft piano and glass, or a fast string pulse |
 | `auto` | A blend from the seed and any known night, town, snow, storm or fast cuts. Adds accents at likely cuts. |
 | `astra` | The fixed [Tidal Engine](ASTRA.md) score. Use 17.5 seconds and its default seed of 633 for the original. |
 | `effects` | Scene sound, cues, parts, speech and clips without a score |
@@ -106,7 +106,7 @@ The loudest requested `reveal` sets the downbeat, even with `--effects 0`. Other
 Use `./run.sh agent describe soundtrack` for fields. A named row and a custom score use the same controls.
 
 - `like` starts from a word or blend. Omit it to start from `auto`.
-- `key` takes a note such as C or Bb, or 0 to 11 starting at C. Set `mode` to `minor`, `major`, `phrygian`, `locrian`, `harmonic minor`, `whole tone`, `hollow fifths` or rising semitones from 0 through 11 starting at 0.
+- `key` takes a note such as C or Bb, or 0 to 11 starting at C. Set `mode` to `minor`, `major`, `phrygian`, `locrian`, `harmonic minor`, `whole tone`, `pentatonic`, `hollow fifths` or rising semitones from 0 through 11 starting at 0.
 - `tempo` is beats per minute, 25 to 240. `metre` is beats per bar, 1 to 12.
 - Set `tension`, `weight`, `warmth`, `dirt`, `space`, `motion` and `light` from 0 to 1. They shape intervals, bass level, softness, drive, hall size, rhythm and brightness.
 - `roles` replaces the players with 1 to 12 entries. Each takes a `voice` and a `role`. Choose `drone`, `held` chords, `pulse`, `broken` chords, `motif`, `toll`, `swell` into the next bar or `beat`. Set `register` to a MIDI note from 24 to 96, `gain` from 0 to 3 or `count` from 1 to 24 for evenly spaced accents per bar on beat, pulse or broken chords.
