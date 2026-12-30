@@ -462,7 +462,7 @@ WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows,
 }
 
 // An arm and the trunk are two closed things that lie inside each other. Raised, the arm takes the top of the
-// shoulder along, and the two go over into each other as cloth does: both surfaces move onto the one round both.
+// shoulder along. Round the seam both skins move together, even where the cloth folds back on itself.
 struct CoreJoin {
     float4 low[2], joint[2], lift[2], way[2]; // for each side a corner of its two grids and one over their step, the joint and its reach, the way a shoulder goes up, the way the arm goes and whether another kind of thing begins there
     int4 size, bones;                 // bones: the top of the trunk, the two upper arms
@@ -473,13 +473,21 @@ inline float3 coreHome(const device CoreBone &b, float3 p) {
     return p.x*b.now[0].xyz+p.y*b.now[1].xyz+p.z*b.now[2].xyz;
 }
 
-// How far outside a shape a point lies, and which way is out.
-inline float4 coreFar(const device float *grid, int3 n, float3 at) {
+// How far outside a shape a point lies.
+inline float coreFar(const device float *grid, int3 n, float3 at) {
     at = clamp(at,float3(0.f),float3(n)-1.001f);
     const int3 i = int3(at); const float3 f = at-float3(i); const int y = n.z, x = n.y*n.z; const device float *g = grid+i.x*x+i.y*y+i.z;
-    const float4 a = float4(g[0],g[1],g[y],g[y+1]), b = float4(g[x],g[x+1],g[x+y],g[x+y+1]), c = mix(a,b,f.x), e = b-a;
-    const float2 d = mix(c.xy,c.zw,f.y), s = c.zw-c.xy, u = mix(e.xy,e.zw,f.y);
-    return float4(mix(u.x,u.y,f.z),mix(s.x,s.y,f.z),d.y-d.x,mix(d.x,d.y,f.z));
+    const float4 c = mix(float4(g[0],g[1],g[y],g[y+1]),float4(g[x],g[x+1],g[x+y],g[x+y+1]),f.x);
+    const float2 d = mix(c.xy,c.zw,f.y);
+    return mix(d.x,d.y,f.z);
+}
+
+// Take the way out over the breadth of a fold. Between cells the slope of a single cell jumps.
+inline float3 coreOutward(const device float *grid, int3 n, float3 at, float span) {
+    const float3 x = float3(span,0,0), y = x.zxy, z = x.yzx;
+    return float3(coreFar(grid,n,at+x)-coreFar(grid,n,at-x),
+                  coreFar(grid,n,at+y)-coreFar(grid,n,at-y),
+                  coreFar(grid,n,at+z)-coreFar(grid,n,at-z));
 }
 
 // The broad colour of the cloth round a shoulder.
@@ -519,36 +527,34 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
         if (tag != 1 && tag != uint(a+2)) continue;
         if (raised <= 0.f && (hid <= 0.f || (tag != 1 && join.way[a].w <= 0.f))) continue;
         const float3x3 A = transpose(float3x3(arm.now[0].xyz,arm.now[1].xyz,arm.now[2].xyz));
-        const float step = join.low[a].w; const float3 low = join.low[a].xyz; const float3 from = p;
+        const float step = join.low[a].w; const float3 low = join.low[a].xyz;
         const float3 g0 = (rest-low)*step, e0 = min(g0,float3(n)-1.f-g0); const float belongs = smoothstep(0.f,5.f,min(e0.x,min(e0.y,e0.z))); // a hand on the hip brings the forearm up to the shoulder, and it is none of its cloth
         if (belongs <= 0.f) continue;
-        float own = 0.f, share = 0.f, inside = 0.f;
-        for (int t = 0; t < 7; ++t) {
-            const float3 qa = coreHome(arm,p), high = coreHome(trunk,p); float3 qt = high-up[a]*coreNearJoint(high,join.joint[a]); qt = high-up[a]*coreNearJoint(qt,join.joint[a]);
-            const float3 ga = (qa-low)*step, gt = (qt-low)*step;
-            float4 fa = coreFar(grids+2*a*many,n,ga), ft = coreFar(grids+(2*a+1)*many,n,gt);
-            fa.xyz = A*fa.xyz*step; ft.xyz = R*ft.xyz*step;
-            if (t == 0) {
-                own = tag == 1 ? ft.w : fa.w;
-                const float3 e = min(min(ga,float3(n)-1.f-ga),min(gt,float3(n)-1.f-gt));
-                inside = belongs*smoothstep(0.f,5.f,min(e.x,min(e.y,e.z))); share = raised > 0.f ? inside*smoothstep(-k,-.6f*k,tag == 1 ? fa.w : ft.w) : 0.f;
-            }
-            const float mine = own*smoothstep(0.f,.12f*k,abs(fa.w-ft.w)); // where they meet, both lie on the very same surface
-            if (tag == 1) ft.w -= mine; else fa.w -= mine;
-            const float apart = tag == 1 ? fa.w-ft.w : ft.w-fa.w;
-            if (t == 6) { // the colour is of the place and not of the surface, so where one takes over from the other there is no line
-                const float broad = .12f*k, sewn = join.way[a].w, w = inside*max(raised*(1.f-sewn)*(1.f-smoothstep(.15f*broad,broad,abs(apart))),tag == 1 ? hid*(1.f-tone.w) : max(hid*raised,sewn*smoothstep(.6f,1.f,hid)));
-                if (w <= 0.f) break;
-                const float small = float(few-1)/float(n.x-1); float4 c = mix(coreTone(tones+2*a*few*few*few,few,ga*small),coreTone(tones+(2*a+1)*few*few*few,few,gt*small),mix(tag == 1 && raised <= 0.f ? 1.f : smoothstep(-broad,broad,fa.w-ft.w),tag == 1 ? 1.f-smoothstep(.8f,1.f,hid) : 0.f,sewn));
-                const float3 out = high-join.joint[a].xyz; const float3 way = normalize(transpose(R)*(A*join.lift[a].w*normalize(float3(join.way[a].xyz)))+float3(0,0,.8f));
-                c.xyz *= exp(c.w*coreFold(out/(.034f*join.joint[a].w/.14f),way)); // creased as much as the cloth beside it is in the pictures
-                if (w > tone.w) tone = float4(c.xyz,w);
-                break;
-            }
-            const float h = saturate(.5f+.5f*(ft.w-fa.w)/k), f = mix(ft.w,fa.w,h)-k*h*(1.f-h)+min(.35f*k,-3.f*min(apart,0.f)); // under the other one it stays under
-            const float3 g = mix(ft.xyz,fa.xyz,h);
-            if (share > 0.f && apart < k) p -= share*clamp(f,-.5f*k,.5f*k)*g/max(dot(g,g),.25f);
+        const float3 qa = coreHome(arm,p), high = coreHome(trunk,p); float3 qt = high-up[a]*coreNearJoint(high,join.joint[a]); qt = high-up[a]*coreNearJoint(qt,join.joint[a]);
+        const float3 ga = (qa-low)*step, gt = (qt-low)*step;
+        const float3 e = min(min(ga,float3(n)-1.f-ga),min(gt,float3(n)-1.f-gt));
+        const float inside = belongs*smoothstep(0.f,5.f,min(e.x,min(e.y,e.z)));
+        if (inside <= 0.f) continue;
+        const float fa = coreFar(grids+2*a*many,n,ga), ft = coreFar(grids+(2*a+1)*many,n,gt);
+        const float3 out = high-join.joint[a].xyz;
+        // On either skin the sum is the distance to the other. Round the crease by moving along
+        // their common bisector. Give a place the same shift whichever skin it belongs to.
+        const float x = (fa+ft)/k, h = clamp(1.f-1.25f*x,0.f,1.05f);
+        const float near = 1.f-smoothstep(.4f,.85f,length(out-up[a])/join.joint[a].w);
+        if (raised > 0.f && near > 0.f && h > 0.f && x > -1.f) {
+            const float span = .25f*join.joint[a].w;
+            const float3 g = (A*coreOutward(grids+2*a*many,n,ga,step*span)+R*coreOutward(grids+(2*a+1)*many,n,gt,step*span))/(2.f*span);
+            p += inside*near*smoothstep(-1.f,0.f,x)*.25f*k*h*h*g/(1.f+.5f*dot(g,g));
         }
+        // Sample the colour where the cloth was, before the two moved together.
+        const float broad = .12f*k, sewn = join.way[a].w;
+        const float apart = fa-ft-(raised <= 0.f && tag != 1 ? fa*smoothstep(0.f,broad,abs(fa-ft)) : 0.f);
+        const float w = inside*max(raised*(1.f-sewn)*(1.f-smoothstep(.15f*broad,broad,abs(apart))),tag == 1 ? hid*(1.f-tone.w) : max(hid*raised,sewn*smoothstep(.6f,1.f,hid)));
+        if (w <= tone.w) continue;
+        const float small = float(few-1)/float(n.x-1); float4 c = mix(coreTone(tones+2*a*few*few*few,few,ga*small),coreTone(tones+(2*a+1)*few*few*few,few,gt*small),mix(tag == 1 && raised <= 0.f ? 1.f : smoothstep(-broad,broad,apart),tag == 1 ? 1.f-smoothstep(.8f,1.f,hid) : 0.f,sewn));
+        const float3 way = normalize(transpose(R)*(A*join.lift[a].w*normalize(float3(join.way[a].xyz)))+float3(0,0,.8f));
+        c.xyz *= exp(c.w*coreFold(out/(.034f*join.joint[a].w/.14f),way));
+        tone = float4(c.xyz,w);
     }
     return p;
 }
