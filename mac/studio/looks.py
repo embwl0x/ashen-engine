@@ -136,8 +136,8 @@ def floor(im, b, size):
 def parted(im, b, size, line):
     """How far the lips of a picture stand apart at dots from corner to corner, 0 where they touch. The fold between closed lips is dark in their own colour, but an open mouth and teeth have hardly any."""
     l, q = part(b, "lips"), part(b, "mouth"); x = np.linspace(l[:, 0].min(), l[:, 0].max(), 121); h = np.arange(-.9, .9, .01)[:, None]; y = line(x)+h*size; im = gaussian_filter(im[..., :3], (.012*size, .012*size, 0)); strong = lambda c: np.ptp(c, axis=-1)
-    up, low = (np.interp(x, *np.array([l[l[:, 0].argmin()], *k[np.argsort(k[:, 0])], l[l[:, 0].argmax()]]).T) for k in (q[:3], q[3:])); red = np.median(strong(see(im, (l[cKDTree(l).query(q)[1]]+q)/2))); more = .12*size if red > .02 else 0; free = (y > up-more) & (y < low+more)      # in a picture without colours only the marks tell
-    if more: free &= strong(see(im, np.stack((np.tile(x, (len(h), 1)), y), -1))) < .5*red
+    up, low = (np.interp(x, *np.array([l[l[:, 0].argmin()], *k[np.argsort(k[:, 0])], l[l[:, 0].argmax()]]).T) for k in (q[:3], q[3:])); free = (strong(see(im, np.stack((np.tile(x, (len(h), 1)), y), -1))) < .5*np.median(strong(see(im, (l[cKDTree(l).query(q)[1]]+q)/2)))) & (y > up-.12*size) & (y < low+.12*size); marks = (y > up) & (y < low)
+    if np.median(q[3:, 1])-np.median(q[:3, 1]) > .15*size and free[marks].mean() < .3: free = marks      # all in one colour, as a hologram or a grey picture is, only the marks tell
     wide = smooth(.05, .13, gaussian_filter1d(free.sum(0)*.01, 2)); return x, np.minimum(np.maximum.accumulate(wide), np.maximum.accumulate(wide[::-1])[::-1])
 
 
