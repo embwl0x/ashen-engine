@@ -444,6 +444,9 @@ class Binding:
         return out
 
 
+TIP, BESIDE = .85, .1                            # how far in from the middle of an elbow the skin turns, in halves of its thickness: over the tip of the bone, and beside it
+
+
 def hinge_lines(s, move):
     """The elbow of each arm and the folds above each ankle."""
     legs = {leg.name: leg for leg in move.walkers}
@@ -513,6 +516,24 @@ def hinges(s, p, bind, skin):
             bind["weight"][ids] = quant
             bind["middle"][ids] += share*(pivot-bind["middle"][ids])
     return bind
+
+
+def pointed(s, p, bind, skin):
+    """The same binding with a bone at the tip of every elbow. What lies over the tip of a bent elbow goes out further than what
+    lies beside it. If all of it goes out alike, there is a ball at the end of the arm."""
+    move = Mover(s); out = bind
+    for i, _ in hinge_lines(s, move):
+        l = s.limbs[i]; j = l.joints
+        if l.name not in move.arms or not (span := hinge_span(j, 1, 1)): continue
+        along, turn, _ = span; inside = across(along, turn if np.linalg.norm(turn) > .1 else move.ahead, [0, 0, 1], move.side); own = np.r_[s.start[i]:s.start[i+1], [s.start[k] for k, q in enumerate(s.limbs) if q.kind == "ulna" and q.on == l.name]]
+        ids = np.flatnonzero(skin & (np.linalg.norm(p-j[1], axis=1) < 3*l.radii[1])); ids = ids[(bind["weight"][ids]*np.isin(bind["bone"][ids], own)).sum(1) > 60000]
+        if len(ids) < 50: continue
+        x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[1]).T; ring = np.abs(x) < .25*l.radii[1]
+        if ring.sum() < 8: continue
+        low, high = np.percentile(np.c_[y[ring], z[ring]], [2, 98], axis=0); r, wide = (high-low)/2; side = (z-(high[1]+low[1])/2)/wide; much = smooth(high[0]-.6*r, low[0]+.3*r, y)*np.exp(-(x/(.7*r))**2)
+        if out is bind: out = bind.copy()
+        now = (out["middle"][ids]-j[1]) @ inside; out["middle"][ids] += ((r*(BESIDE+(TIP-BESIDE)*np.exp(-(side/.5)**2))-now)*much)[:, None]*inside
+    return out
 
 
 def outward(joints, p):
