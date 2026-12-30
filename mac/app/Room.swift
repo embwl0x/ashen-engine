@@ -145,9 +145,8 @@ final class Room: NSView, NSMenuItemValidation {
         library.taken = { [weak self] in self?.taken() }
         looks.addressed = library.taken ?? {}
         looks.chooseTo = { [weak self] who, stays, now in
-            guard let self, var note = self.looks.note, !Note.going.contains(note.id) else { return }
-            if stays { Note.chosen = who }
-            note.to = who; note.keep()
+            guard let self, let note = self.looks.note, !Note.going.contains(note.id) else { return }
+            if stays { note.pick = who }
             self.looks.note = note
             self.looks.missing = nil
             if now { self.send(wait: true) }

@@ -23,7 +23,6 @@ struct Note: Codable {
     var id = UUID().uuidString
     var take: Take, home: String                       // home: the Ashen whose agent it is for
     var makers: [Session]?                              // who drew it. nil keeps looking
-    var to = Note.chosen                                // who the person picked, [] for whoever is free. nil goes to who drew it
     var pictures: [Picture]?
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
@@ -81,10 +80,13 @@ struct Note: Codable {
         return false
     }
 
-    /// A pick stays for every note after it, until the person picks again.
-    static var chosen: [Session]? = UserDefaults.standard.data(forKey: "recipient").flatMap { try? PropertyListDecoder().decode([Session].self, from: $0) } {
-        didSet { UserDefaults.standard.set(chosen.flatMap { try? PropertyListEncoder().encode($0) }, forKey: "recipient") }
+    /// Who gets the notes about what somebody drew, when the person picked another than who drew it. [] is whoever is free.
+    /// It stays until the person picks again, and says nothing about what others drew.
+    private static var picks: [String: [Session]] = UserDefaults.standard.data(forKey: "picks").flatMap { try? PropertyListDecoder().decode([String: [Session]].self, from: $0) } ?? [:] {
+        didSet { UserDefaults.standard.set(try? PropertyListEncoder().encode(picks), forKey: "picks") }
     }
+    private var drawer: String { (makers ?? []).map(\.id).sorted().joined(separator: " ") }
+    var pick: [Session]? { get { Note.picks[drawer] } nonmutating set { Note.picks[drawer] = newValue } }
 
     static func of(_ path: String) -> Note? {
         for note in all.values where note.take.path == path && !going.contains(note.id) {
@@ -182,7 +184,7 @@ struct Mail {
     var people: [Session] { sessions.values.filter(\.here).sorted { $0.name < $1.name } }
 
     func recipient(_ note: Note) -> Session? {
-        let makers = note.to ?? note.makers ?? []
+        let makers = note.pick ?? note.makers ?? []
         let all = makers.map { maker -> Session in
             if var one = sessions[maker.id] {
                 if !one.here { one.root = maker.root }

@@ -362,7 +362,7 @@ struct Recipient: View {
     }
 
     private func pick(_ name: String, _ who: [Session]?, _ note: Note, _ gone: Bool) -> some View {
-        Toggle(name, isOn: Binding(get: { note.to?.map(\.id) == who?.map(\.id) }, set: { _ in face.chooseTo(who, true, gone) }))
+        Toggle(name, isOn: Binding(get: { note.pick?.map(\.id) == who?.map(\.id) }, set: { _ in face.chooseTo(who, true, gone) }))
     }
 }
 
