@@ -64,11 +64,8 @@ def treads(opts, seconds):
 def footfalls(mover, do, heading, seconds):
     """The same for a figure or a sculpture, read from the path its feet follow, in metres from where it stands."""
     from .steps import ease as rise, flat
-    kept, mover.paths = mover.paths, {}
-    mover.at(do,0,heading)
-    path, = mover.paths.values()
-    mover.paths = kept
-    path.lay(seconds)
+    mover.at(do,seconds,heading)
+    path = mover.latest.path
     long, turned = mover.long, np.radians(path.face(path.x))
     for leg in mover.walkers:
         rounds = path.rounds[leg.name]
