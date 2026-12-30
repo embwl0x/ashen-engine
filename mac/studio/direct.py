@@ -496,7 +496,9 @@ class Stage:
             from .ask import LIKE
             if LIKE.get(shape) in dynamics.SHAPES+dynamics.RIGID: shape = LIKE[shape]        # a cube is a box
         if not isinstance(color,str):                        # numbers in the color's place are where it stands
-            color,pos,scale = "#ffffff",color,pos if np.any(pos) else scale
+            rest = pos,scale
+            color,pos = next((v for v in rest if isinstance(v,str)),"#ffffff"),color
+            scale = next((v for v in rest if not isinstance(v,str) and np.any(v)),1)
         key = name or self.unnamed()
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
