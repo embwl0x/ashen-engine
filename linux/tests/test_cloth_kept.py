@@ -9,11 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT/"mac"), str(ROOT/"Ashen Core/src"), str(ROOT/"linux")]
-
-from studio import cloth  # noqa: E402
-from studio.cloth import Cloth  # noqa: E402
+from studio import cloth
+from studio.cloth import Cloth
 
 
 def ball(rings=12, around=18, r=.12):
@@ -75,7 +72,7 @@ class KeptBetweenSteps(unittest.TestCase):
         for twin in twins:
             np.testing.assert_array_equal(run(twin, v, range(10, 20)), want)
 
-    def test_builds_anew_for_other_arrays_of_the_same_size(self):
+    def test_builds_anew_for_other_contents_of_the_same_size(self):
         def layers():
             v, f = ball()
             points, links, give, faces = [], [], [], []
@@ -89,15 +86,20 @@ class KeptBetweenSteps(unittest.TestCase):
             return Cloth(p, links, faces=faces, give=give, weight=2e-4, apart=.005, away=.004, skin=f), v
 
         other = {"faces": lambda c: np.ascontiguousarray(c.faces[:, [1, 2, 0]][::-1]),
-                 "skin": lambda c: np.ascontiguousarray(c.skin[::-1]),
+                 "skin": lambda c: c.skin[np.random.default_rng(1).permutation(len(c.skin))],     # the same body, its faces in another order
                  "flat": lambda c: c.flat*np.float32(0)}          # as made, the layers now lay on each other
+
+        def in_place(c, name, new):
+            getattr(c, name)[:] = new                             # the address stays, only what is in it changes
+
         for name, change in other.items():
-            with self.subTest(name):
-                (a, v), (b, _) = layers(), layers()
-                run(a, v, range(20)), run(b, v, range(20), anew=True)
-                for c in (a, b):
-                    setattr(c, name, change(c))
-                np.testing.assert_array_equal(run(a, v, range(20, 40)), run(b, v, range(20, 40), anew=True))
+            for how, put in (("another array", setattr), ("in place", in_place)):
+                with self.subTest(f"{name}, {how}"):
+                    (a, v), (b, _) = layers(), layers()
+                    run(a, v, range(20)), run(b, v, range(20), anew=True)
+                    for c in (a, b):
+                        put(c, name, change(c))
+                    np.testing.assert_array_equal(run(a, v, range(20, 40)), run(b, v, range(20, 40), anew=True))
 
     def test_stops_keeping_when_layers_stop_being_kept_apart(self):
         c, v = dressed()

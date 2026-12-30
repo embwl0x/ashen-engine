@@ -158,6 +158,8 @@ class Touching {
     std::vector<Rest> rests;
     std::vector<float> deep;                                    // how far under the skin a particle was last found
     std::vector<uint32_t> used;                                 // corners that belong to some triangle
+    std::vector<uint32_t> faceOf, skinOf;                       // the arrays as the trees and lists were built from them
+    std::vector<float> flatOf;
     float since = 0;                                            // seconds from the last search
     std::vector<V> from, going;                                 // where all were then, and how fast
     bool again = false;
@@ -227,6 +229,9 @@ public:
             }
             return out;
         };
+        faceOf.assign(ids, ids+3*faces);
+        skinOf.assign(touch.skin, touch.skin+3*touch.skinFaces);
+        flatOf.assign(touch.flat, touch.flat+3*particles);
         if (c.apart > 0) {
             edge = pairsOf(face, faces, nullptr);
             for (size_t i = 0; i < particles; ++i) flat.push_back(flatPoint(i));
@@ -256,10 +261,12 @@ public:
         }
     }
 
-    // Whether what was built for the step before still serves this one.
+    // Whether what was built for the step before still serves this one. The arrays are compared by what they hold: one
+    // changed in place, or a new one where the old one lay, would pass by its address.
     bool fits(const ClothTouch &touch, size_t count, size_t faceCount, const uint32_t *ids) const {
         return particles == count && faces == faceCount && (touch.apart > 0) == (c.apart > 0) && touch.skinFaces == c.skinFaces
-            && touch.skinPoints == c.skinPoints && touch.skin == c.skin && touch.flat == c.flat && ids == face;
+            && touch.skinPoints == c.skinPoints && std::equal(faceOf.begin(), faceOf.end(), ids)
+            && std::equal(skinOf.begin(), skinOf.end(), touch.skin) && std::equal(flatOf.begin(), flatOf.end(), touch.flat);
     }
 
     // The next step of the same sheet: trees and lists of edges stay, all that belongs to one step starts anew.
