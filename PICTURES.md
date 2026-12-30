@@ -256,6 +256,10 @@ The next round shows the figure with its arms up: once from the front, and for e
 
 The last round shows each arm bent, as in a greeting, from ahead and from the side of the body. An arm that hangs hides the inside of its sleeve from every other picture. With these four the cuff is one whole band, folds run together in the crook, and a pattern goes on down the forearm. The figure wears them always. Outlines have to stay exactly where they are. If your image tool moves one, give it that one picture alone.
 
+With sleeves the same round also asks for the back of both shoulders. The arm and the back come from different pictures there, so the seam between them is often broken.
+
+One spot still wrong? Run `./run.sh agent bring NAME --near 'left-90 512 640'` with a picture and a place on it in pixels. A third number is the width to look at. If the shape without paint is right, follow `redraw`: draw that one view again, save it in your folder under `save_as` and bring the figure again. It covers just that spot and leaves everything else as it is.
+
 Leave one out with `null` if you like the figure better without it.
 
 A view is drawn over the figure your whole pictures made. Take one of those away and the views drawn with it do not count until it is back. `better` says so and tells you how to have them drawn again.
