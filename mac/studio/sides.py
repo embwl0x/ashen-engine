@@ -237,7 +237,7 @@ def fitted(here, name, figure, say):
 def kept(here, z, reading, *, hands=False):
     # Each hand has 16-bit indices. Reserve its rows without opening either sculpt.
     z = mane.worn(here, z, 2*65536 if hands else 0)
-    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
+    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["whole_arms"] = "whole_arms" in z and bool(z["whole_arms"]); out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, hands=hands, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), bind=z["bind"], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = None
@@ -400,7 +400,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         if parts: tale = "Look at all of it: each part of the body on your picture and beside it on the figure, the least alike first, with how unlike they are, from 0 to 1. Mind what is another shape, doubled, cut off or missing. A hand held another way in one picture is no fault. `parts` has a `closer` look at each."
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
-    touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell)
+    touch.lift(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
     for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
     mane.grow(here, reading.get("hair"), tell)
     figure = figures.load(name); can = figure.mover.can()

@@ -17,14 +17,14 @@ START = "over-"
 #        name, side, above level, middle of the picture above the chin and its width in centimetres, from and to above the chin, how much it is worn before the others, what is asked for
 VIEWS = (((("right", 72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("left", -72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("crown", 0, 42), (20, 39), (9, 60), .4, "hair")),
          ((("chest", 0, 15), (-4, 54), (-28, 6), 2.2, "clothes"), (("back", 180, 15), (-4, 54), (-28, 6), 2., "clothes"), (("nape", 180, 35), (20, 39), (9, 60), .5, "hair")))
-LIFTED = ((("arm", 62, 0), (-3, 64)), (("arm-back", 122, 0), (-3, 64)))     # one arm from ahead and from behind: side as for the right arm, above its joint and the width
+LIFTED = ((("arm", 62, 0), (-3, 64)), (("arm-back", 122, 0), (-3, 64)))     # one arm from ahead and from behind: side as for the right arm, above its joint and the width. One more has both from the front, where a forearm hides neither
 UP = {"do": "cheer", "at": 1.4}
 FAR = 300.
 ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms clean and crisp: whole edges, straight seams, every button, strap and badge once, no smears, no doubled lines and no stray patches. Where cloth and skin are mixed up, put them right as the other pictures have them. Leave the face and the hair exactly as they are.",
        "hair": "Make the hair clean: fine crisp strands that run one way, each bun, braid or curl one whole shape, no smears and no patches. The outline of the hair stays. Leave the face and the clothes exactly as they are.",
-       "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: one clear seam round the arm where the sleeve is sewn on, the seam under the sleeve, the side seam, and folds that pull from the armpit up along the sleeve and down along the side. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
+       "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: what the other pictures show of how they are made. Where those show a seam round the arm, one clear seam there, the seam under the sleeve and the side seam. Where those show none, none: the cloth and its pattern run on without a break from the chest and the back over the shoulder into the sleeve, and from the armpit down the side. Folds only as that cloth has them. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
 
-FADE = 5.                                        # centimetres over which what a picture with the arms up shows gives way to the others
+FADE = 3.                                        # centimetres over which what a picture with the arms up shows gives way to the others
 
 
 def camera(here, name):
@@ -60,7 +60,7 @@ def rounds(figure, at):
     """Every view worth drawing over, round by round: its name, its camera and what is asked for."""
     k = figure.height/170; out = [[(what, dict(side=side, tip=tip, far=FAR, at=[float(at[0]), float(at[1]), figure.chin+z], size=1/wide, band=[figure.chin+b for b in band], pull=pull), ask) for (what, side, tip), (z, wide), band, pull, ask in some] for some in VIEWS]
     arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]
-    if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([(f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP), "arm") for j in arms for (what, side, tip), (z, wide) in LIFTED])
+    if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP), "arm") for j in arms for (what, side, tip), (z, wide) in LIFTED)])
     return out
 
 
@@ -115,7 +115,9 @@ def raised(name, figure, here, names, tell=lambda *a: None):
     from .around import smooth
     from .crew import hands
     tags = figure.rest.join[1]; hid = (tags >> 2)/63.; tag = tags & 3; k = figure.height/170; p = figure.rest.positions/k; arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]; far = np.stack([np.linalg.norm(p-j, axis=1) for j in arms], 1)
-    near = (1-smooth(14, 19, far.min(1)))*(tag > 0)*np.where(tag == 1, 1-smooth(3, 6, p[:, 2]-np.array([j[2] for j in arms])[far.argmin(1)]), 1);      # a neck and a collar other pictures show
+    near = (tag > 0)*np.where(tag == 1, (1-smooth(20, 28, far.min(1)))*(1-smooth(3, 6, p[:, 2]-np.array([j[2] for j in arms])[far.argmin(1)])), 1-smooth(40, 46, far.min(1)))      # a neck and a collar other pictures show
+    under = np.flatnonzero((tag == 1) & (hid > .3)); m = np.flatnonzero((tag == 1) & (near > 0))      # so they do the chest and the back. What lay under the arm is new, and the side that it hung before
+    if len(m): near[m] *= np.maximum(1-smooth(2, 5, cKDTree(p[under]).query(p[m], workers=hands())[0]) if len(under) else 0, 1-smooth(.45, .75, np.abs(figure.rest.normals[m, 1])))
     side = np.sign([j[0]-np.mean([a[0] for a in arms]) for j in arms])[far.argmin(1)]; S = 1024; seen = np.zeros((len(p), len(names)), figure.rest.worn.seen.dtype); W = np.zeros((len(p), len(names)), "f4"); coats, start = [], []
     for i, l in enumerate(q for q in figure.limbs if "arm" in q.name):      # the outside of an arm other pictures show, with all that is sewn on it
         way = l.joints[1]-l.joints[0]; way /= np.linalg.norm(way); out = np.array([np.sign(way[0]) or 1., 0, 0]); out -= way*(out @ way); m = (tag > 1) & (far.argmin(1) == i); near[m] *= 1-smooth(-.1, .35, figure.rest.normals[m] @ (out/np.linalg.norm(out)))*smooth(4, 7, (p[m]-arms[i]) @ way)*(1-smooth(.1, .4, hid[m]))
@@ -128,20 +130,22 @@ def raised(name, figure, here, names, tell=lambda *a: None):
         step = np.log((now+.004)/(new+.004)); usual = np.median(step[ok], 0) if ok.any() else np.zeros(3); ok = ok & (np.abs(step-usual).max(2) < .35); more = soft(ok.astype("f4")); gain = np.exp(usual+np.stack([soft((step[..., a]-usual[a])*ok) for a in range(3)], -1)/(more+.1)[..., None])      # where it shows another thing than before, cloth for skin, that says nothing about the light
         tell(n, "light", np.round(np.exp(usual), 2)); new = np.clip(new*np.clip(gain, .5, 2), 0, 1)
         spot = (np.clip(at, 0, .9999)*256).astype(int); clear = smooth(1.5, 4.5, rim[spot[:, 1], spot[:, 0]])      # the light along its outline belongs to that view
-        w = free*smooth(.25, .6, faces)*clear; m = np.flatnonzero(inside & (near > 0) & (side == -np.sign(c["side"])) & (deep > front[cell]-6)); there = np.c_[at[m]/c["size"], deep[m]]; about = w[m][cKDTree(there).query(there, 40, workers=hands())[1]].mean(1)      # in the crease between the two it shows what lies round it
-        W[m, j] = np.maximum(w[m], smooth(.05, .35, about))*near[m]; seen["at"][:, j] = np.round((np.clip(at, -.5, 1.5)+.5)/2*65535); dark = np.where(new < .0031308, new*12.92, 1.055*np.maximum(new, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S])
+        w = free*smooth(.25, .6, faces)*clear*(np.where(tag > 1, 1-smooth(22, 27, far.min(1)), 1) if c["side"] else 1);      # from the side a forearm goes past the head, and its picture would give it hair
+        own = side*np.sign(c["side"]) <= 0; m = np.flatnonzero(inside & (near > 0) & own & (deep > front[cell]-6)); there = np.c_[at[m]/c["size"], deep[m]]; about = w[m][cKDTree(there).query(there, 40, workers=hands())[1]].mean(1)      # in the crease between the two it shows what lies round it
+        W[:, j] = .6*w*near*(tag > 1); W[m, j] = np.maximum(w[m], smooth(.05, .35, about)*(1-smooth(22, 27, far.min(1)[m])))*near[m];      # past the chest it sees the front of the other arm, which the forearm hides from its own side
+        seen["at"][:, j] = np.round((np.clip(at, -.5, 1.5)+.5)/2*65535); dark = np.where(new < .0031308, new*12.92, 1.055*np.maximum(new, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S])
     much = np.minimum(W.max(1)/.25, 1); like = np.c_[p, 3*figure.rest.normals]      # where they end and others show the cloth too, the one turns into the other bit by bit. In a crease no other does
-    for part in (tag == 1, tag > 1):
+    for part, wide in ((tag == 1, FADE), (tag > 1, .3*FADE)):      # an arm is too thin for a broad one
         on, off = (np.flatnonzero(part & q) for q in (much > 0, (much <= 0) & (far.min(1) < 30) & (hid < .1)))
-        if len(on) and len(off): much[on] *= np.maximum(smooth(0, FADE, cKDTree(like[off]).query(like[on], 12, workers=hands())[0].mean(1)), smooth(.1, .4, hid[on]))
+        if len(on) and len(off): much[on] *= np.maximum(smooth(0, wide, cKDTree(like[off]).query(like[on], 12, workers=hands())[0].mean(1)), smooth(.1, .4, hid[on]))
     seen["face"] = np.round(255*W**3/np.maximum((W**3).sum(1, keepdims=True), 1e-6)*much[:, None]); tell("raised", int((much > 0).sum()), "points"); return SimpleNamespace(pictures=coats, start=np.array(start, "f4"), seen=seen)
 
 
-def keep(here, more, code):
-    """Beside the figure, only for the points that wear them."""
+def keep(here, more, code, corners):
+    """Beside the figure, only for the points that wear them and those next to them, for a triangle at the edge asks all its three where it lies."""
     from .shared import whole
     for old in here.glob("raised-[0-9][0-9].png"): old.unlink()
-    on = np.flatnonzero(more.seen["face"].any(1))
+    on = more.seen["face"].any(1); by = np.asarray(corners).reshape(-1, 3); by = by[(by < len(on)).all(1)]; on[by[on[by].any(1)]] = True; on = np.flatnonzero(on)
     for j, a in enumerate(more.pictures): put(here/f"raised-{j:02d}.png", Image.fromarray(a), compress_level=1)
     with whole(here/"raised.npz") as new: np.savez(new, key=code, on=on, seen=more.seen[on], start=more.start)
 
@@ -169,7 +173,7 @@ def kept(here, many, code):
     """What `keep` wrote for just this figure and these pictures, or None."""
     from types import SimpleNamespace
     if (z := record(here, code)) is None: return None
-    rows = z["seen"]; seen = np.zeros((many, rows.shape[1]), rows.dtype); seen[z["on"]] = rows; start = z["start"]
+    rows = z["seen"]; seen = np.zeros((many, rows.shape[1]), rows.dtype); on = z["on"] < many; seen[z["on"][on]] = rows[on]; start = z["start"]
     return SimpleNamespace(pictures=[np.asarray(Image.open(p)) for p in sorted(here.glob("raised-[0-9][0-9].png"))], start=start, seen=seen)
 
 
@@ -179,7 +183,9 @@ def told(here, code, names):
 
 
 def lift(here, name, figure, code, names, tell=lambda *a: None):
-    """Put the pictures with the arms up on a figure that has none of them yet. True when there is something new."""
+    """Put the pictures with the arms up on a figure that has none of them yet. True when there is something new.
+
+    `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
     names = sorted(posed(here, names))
     if not names or figure.rest.join is None or getattr(figure.coat, "raised", None) is not None: return False
-    keep(here, raised(name, figure, here, names, tell), told(here, code, names)); return True
+    keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True

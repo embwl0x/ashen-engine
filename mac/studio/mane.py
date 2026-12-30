@@ -262,6 +262,15 @@ def kept(here, code):
     except (OSError, EOFError, ValueError, KeyError, BadZipFile): return None      # none yet, or cut off while it was written
 
 
+def moved(here, old, new):
+    """Its body has other places now and its head the very same, so its hair stays on it."""
+    from .shared import whole
+    if (m := kept(here, old)) is None: return False
+    m["key"] = np.array(str(m["key"]).partition(" ")[0]+" "+new.partition(" ")[2])
+    with whole(here/"mane.npz") as file: np.savez(file, **m)
+    return True
+
+
 def spots(here, d):
     """The marks of the face as places on the figure, from the picture that looks at it most squarely."""
     from .overlay import View

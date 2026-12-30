@@ -93,9 +93,14 @@ def head(figure, close):
     chin = figure.chin if close and figure.chin is not None else 1e9; return lambda p: smooth(chin-10, chin-4, p[:, 2])
 
 
+def holder(bind):
+    """The bone that holds each point most. The first of its four may be an empty place."""
+    return np.take_along_axis(bind["bone"], bind["weight"].argmax(1)[:, None], 1)[:, 0]
+
+
 def arms(figure, p):
     """The points of the arms, and how much of a shift each point takes. No two pictures hold an arm alike, so a shoulder goes with the trunk and the rest of the arm stays."""
-    own, still = np.zeros(len(p), bool), np.ones(len(p)); bone = figure.bind["bone"][:, 0]; k = figure.scale
+    own, still = np.zeros(len(p), bool), np.ones(len(p)); bone = holder(figure.bind); k = figure.scale
     for i, l in enumerate(figure.limbs):
         if "arm" in l.name: m = (bone >= figure.start[i]) & (bone < figure.start[i+1]); own |= m; still[m] = 1-along(l.joints/k, p[m])
     return own, still

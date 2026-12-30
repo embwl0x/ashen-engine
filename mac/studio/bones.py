@@ -73,6 +73,7 @@ def shared_out(turn, n):
 
 class Skeleton:
     """Limbs and how they hang together. `height` is in the units of the limbs."""
+    whole_arms = False      # whether its sleeves are whole on the side to the body too, so that a raised arm may turn it to the light
 
     def string(self, limbs, height):
         """Tie the limbs into one skeleton."""
@@ -82,7 +83,7 @@ class Skeleton:
 
     def bare(self):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas")})
+        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
         if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
         return s
 
@@ -246,7 +247,7 @@ class Skeleton:
         for l in self.limbs:
             if l.name not in self.risen: continue
             i = self.named[l.name]; s = slice(self.start[i], self.start[i+1]); a = l.joints[1]-l.joints[0]; d = C.T @ R[s.start] @ a; high, was = (np.degrees(np.arccos(np.clip(-v[2]/np.linalg.norm(v), -1, 1))) for v in (d, a))
-            out = 1-(d[1]**2+min(d[0]*np.sign(a[0]), 0)**2)/(d @ d); rise = .017*self.height*smooth(45., 150., high)*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = .048*self.height*up_, rise, up_
+            out = 1-(d[1]**2+min(d[0]*np.sign(a[0]), 0)**2)/(d @ d); rise = self.height*(.035*smooth(30., 165., high) if self.whole_arms else .017*smooth(45., 150., high))*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = (.075 if self.whole_arms else .048)*self.height*up_, rise, up_
         # Correcting the upper arm after forward kinematics also moves its children.
         for i, child in enumerate(self.limbs):
             if child.kind in ("finger", "ulna") and child.on in self.risen:
