@@ -296,7 +296,7 @@ def finished(d, limbs, m, tell):
     b, tooth = toothed(b, t); sit = lambda v: c1+(v-c0) @ J.T; hard = sit(b[TEETH:BALLS]); back = max(0, float(np.max(reach(hard)+.2*size-hard[:, 1])))      # teeth keep their form, and as one they stay behind the skin
     bites = {}
     # Each upper tooth ends on the line the pictures draw of the row, as low, as level and as round, is as wide as they draw it and has their colour.
-    from .looks import bite, floor, row, seams, sill
+    from .looks import bite, floor, forward, row, seams, sill
     floors = {w: floor(q.picture, q.marks, k) for w, q in m.shown.items()}
     upper = moves["jawOpen"][TEETH:BALLS, 2] > -.02; tops = np.array([i for i in range(tooth.max()+1) if upper[tooth == i].mean() > .5]); x0 = view(c1[None])[0, 0]; some = {w: e for w, q in m.shown.items() if len(e := bite(q.picture, q.marks, k)) > 5}; bent, fall = np.zeros(3), {}
     def across(): q = view(sit(b[TEETH:BALLS])); return [np.array([g(q[tooth == i, c])/k for i in tops]) for g, c in ((np.min, 0), (np.max, 0), (np.max, 1))]
@@ -347,19 +347,26 @@ def finished(d, limbs, m, tell):
     at_ = np.arange(len(b)); seen = (b[:, 2]-high < 1.5) | (deep > 2.5) & (b[:, 2]-high < 3.5)      # what lies right behind the skin beside the nose and the eyes never shows
     piece((at_ >= TEETH) & (at_ < BALLS), lambda i, q: lambda n: np.maximum(dark(np.where((upper[i-TEETH] & (full_ is not None))[:, None], lip*white.max()/lip.max()*.4, white), np.exp(-(np.maximum(q[:, 1]-q[:, 1].min()-.25, 0)/np.where(upper[i-TEETH], 1.2, .6))**2)*(.55+.45*np.clip(-n[:, 1], 0, 1))*.9), dark(lip, np.full(1, .09))), True)
     piece(seen & (at_ >= GUMS) & (at_ < TEETH), lambda i, q: lambda n: dark(lip, .04+.10*np.exp(-np.maximum(q[:, 1]-c0[1]-.8, 0)/1.6)*(.55+.45*np.clip(-n[:, 1]*.6+n[:, 2]*.6, 0, 1))), True)
-    solids = []
+    solids = []; hard = [(parts[-j][0], acts[-j][1]) for j in (2, 1)]
     def under_(q, skin_, gum): d_, i_ = cKDTree(skin_[:, ::2]).query(q[:, ::2], 8); return np.maximum(skin_[i_, 1].max(1)+(.12+.13*gum)*size-q[:, 1], 0)*np.maximum(gum, smooth(.2*size, .08*size, d_[:, 0]))      # what a lip lies on never comes through it
-    def lay(p_, f_, tint, solid_, gum, go_, tone_):
+    def lay(p_, f_, tint, solid_, gum, go_, tone_, dot=None):
         solids.append((at+np.arange(len(p_)), solid_)); p_[:, 1] += under_(p_, out_, gum)
         def still_(w):
             if max(np.abs(go_[w]).max(), np.abs(m.step[w]).max()) > .02: go_[w][:, 1] += under_(p_+go_[w], out_+m.step[w], gum)
-        together(still_, list(range(len(m.words)))); add(p_, f_, tint, go_, tone_)
+        together(still_, list(range(len(m.words))))
+        def come(word):
+            """In a look the upper row comes up to the lips, seen from the front as before, and what is hard behind it stays behind."""
+            h_, w = m.words.index(word+HIGH), m.words.index(word+LOW); q = p_+go_[h_]+go_[w]; near_ = body["n"][m.near][:, 1] < .3; far = (q-view.mid) @ view.turn[1]+view.far; go_[w] -= (q-view.mid+view.far*view.turn[1])*(forward(q, dot, (out_+m.step[h_]+m.step[w])[near_], view, size)[dot]/far)[:, None]
+            sheet = q[solid_ > .47]; tree = cKDTree(sheet[:, ::2])
+            for v, go in hard: v = v+go[h_]+go[w]; d_, i_ = tree.query(v[:, ::2], 6); y = sheet[i_, 1]; go[w][:, 1] += np.where((d_[:, 0] < .12*size) & (v[:, 1] > y.min(1)-.6*size), np.maximum(y.max(1)+.12*size-v[:, 1], 0), 0)
+        if dot is not None: together(come, list(m.shown))
+        add(p_, f_, tint, go_, tone_)
     def before(v): u = view(v); far = (v-view.mid) @ view.turn[1]; x = np.linspace(u[:, 0].min(), u[:, 0].max(), 90); z = np.array([far[np.abs(u[:, 0]-q) < .12*k].min(initial=np.inf) for q in x]); ok = np.isfinite(z); return x, gaussian_filter1d(np.interp(x, x[ok], z[ok]), 2.5, mode="nearest")-.13*size
     if full_:
         way = bites["go"][:, bites["high"]].mean(1); there = way[m.words.index(full_+HIGH)]+way[m.words.index(full_+LOW)]; v = bites["p"][bites["high"]]+there;
-        p_, f_, tint, solid_, gum = row(m.shown[full_].picture, m.shown[full_].marks, view, before(v), lambda im: light(im)*lit); own_ = np.median(some[full_][:, 2:].mean(1)); tone_ = np.zeros((len(m.words), len(p_)), "f4")
+        p_, f_, tint, solid_, gum, dot = row(m.shown[full_].picture, m.shown[full_].marks, view, before(v), lambda im: light(im)*lit); own_ = np.median(some[full_][:, 2:].mean(1)); tone_ = np.zeros((len(m.words), len(p_)), "f4")
         for w, e in some.items(): tone_[m.words.index(w+LOW)] = np.clip(np.log(np.median(e[:, 2:].mean(1))/own_), -.8, .3)
-        lay(p_-there, f_, tint, solid_, gum, np.repeat(way[:, None], len(p_), 1).astype("f4"), tone_); tell("row", full_, len(p_))
+        lay(p_-there, f_, tint, solid_, gum, np.repeat(way[:, None], len(p_), 1).astype("f4"), tone_, dot); tell("row", full_, len(p_))
     best = max(floors, key=lambda w: (floors[w][:, 1]-floors[w][:, 2]).sum(), default=None)      # and the one that shows the most of the lower teeth gives those
     if best and len(floors[best]):
         way = bites["hung"]; there = way[m.words.index(best+HIGH)]+way[m.words.index(best+LOW)]; e = floors[best]; p_, f_, tint, solid_, gum, dot = sill(m.shown[best].picture, e, view, before(bites["p"][~bites["high"]]+there), lambda im: light(im)*lit); p_ = p_-there; go_ = np.repeat(way[:, None], len(p_), 1).astype("f4"); tone_ = np.zeros(go_.shape[:2], "f4"); shows = lambda e, x: np.interp(x, e[:, 0], gaussian_filter1d(median_filter((light(e[:, 3:])*lit).mean(1), 9, mode="nearest"), 4., mode="nearest")); wide_ = dot.max()+1; from_ = np.linspace(e[0, 0], e[-1, 0], wide_); at_top = np.interp(from_, e[:, 0], e[:, 2]); had = view(p_[:wide_]+there)

@@ -7,7 +7,7 @@ leave over is taken from the picture itself. The word is the name of the picture
 import re
 
 import numpy as np
-from scipy.ndimage import binary_closing, gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, maximum_filter1d, median_filter, minimum_filter
+from scipy.ndimage import binary_closing, gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, maximum_filter1d, median_filter, minimum_filter, minimum_filter1d
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import lsq_linear
 from scipy.spatial import cKDTree
@@ -205,7 +205,7 @@ def seams(im, x, y, size):
 
 def row(im, b, view, deep, light_):
     """The upper teeth as a picture shows them, gums, seams and round corners and all, as a fine skin of their own that lies on the row. `b` are the marks there and `deep` how far away the row is at dots across.
-    Gives its places, its triangles, its colours, how solid it is, which ends where the teeth do, and how much of each place is gum behind the lip."""
+    Gives its places, its triangles, its colours, how solid it is, which ends where the teeth do, how much of each place is gum behind the lip, and which dot across each belongs to."""
     size = float(np.exp(view.v[3])); q, l = part(b, "mouth"), part(b, "lips"); ends = l[np.argmin(l[:, 0])], l[np.argmax(l[:, 0])]; up, low = (np.array([ends[0], *k[np.argsort(k[:, 0])], ends[1]]) for k in (q[:3], q[3:])); x = np.linspace(ends[0][0], ends[1][0], 200); x = x[np.interp(x, *low.T)-np.interp(x, *up.T) > .15*size]; lo, hi = x[0], x[-1]; x = np.linspace(lo, hi, int((hi-lo)/size/.02)); line = lambda k: gaussian_filter1d(np.interp(x, *k.T), 6); top, end = line(up), line(low); y = np.arange(-.6, (end-top).max()/size+.1, .02)[:, None]*size+top; px = np.stack((np.tile(x, (len(y), 1)), y), -1); h = (y-top)/size
     c = see(im, np.stack((px[..., 0], np.maximum(y, top+.07*size)), -1)); t = gaussian_filter(c.mean(-1), 1.); at = np.zeros(len(x))
     white = np.where((h > .14) & (y < top+.75*(end-top)), t, 0); peak = white.argmax(0); white = maximum_filter(white.max(0), 5)      # each tooth has its own white, those at the side less and less
@@ -213,7 +213,14 @@ def row(im, b, view, deep, light_):
         g = t[peak[j]:, j]; stop = max(2, int(np.searchsorted(y[peak[j]:, j], end[j]+.2*size))); dark = g[:stop].min(); under = np.flatnonzero(g[:stop] < (white[j]+dark)/2) if dark < .85*white[j] else []; at[j] = y[peak[j]+under[0], j] if len(under) else end[j]
     at = gaussian_filter1d(median_filter(at, 5), 1.); none = at-top < .12*size; c_ = len(x)//2; at = np.where(np.r_[np.maximum.accumulate(none[:c_][::-1])[::-1], np.maximum.accumulate(none[c_:])], top-.1*size, at); solid = smooth(.03, -.03, (y-at)/size)*smooth(0, .15, np.minimum(x-lo, hi-x)/size)
     a, d = view.line(px.reshape(-1, 2)); z = np.tile(np.interp(x, *deep), (len(y), 1)).ravel(); p = a+d*((z-(a-view.mid) @ view.turn[1])/(view.turn[1] @ d.mean(0)))[:, None]; n, m = y.shape; k = (np.arange(n-1)[:, None]*m+np.arange(m-1)).ravel(); f = np.concatenate((np.stack((k, k+m, k+m+1), 1), np.stack((k, k+m+1, k+1), 1))); f = f[solid.ravel()[f].max(1) > 0]
-    tint = see(light_(im), np.stack((px[..., 0], np.maximum(np.minimum(y, at-.03*size), top+.07*size)), -1))*(.35+.65*smooth(-.6, 0, h))[..., None]; return p, f, tint.reshape(-1, 3), solid.ravel(), smooth(0, -.2, h).ravel()
+    tint = see(light_(im), np.stack((px[..., 0], np.maximum(np.minimum(y, at-.03*size), top+.07*size)), -1))*(.35+.65*smooth(-.6, 0, h))[..., None]; return p, f, tint.reshape(-1, 3), solid.ravel(), smooth(0, -.2, h).ravel(), np.tile(np.arange(m), n)
+
+
+def forward(p, before, skin, view, size):
+    """How far each dot across the upper teeth can come to the front in a look: as far as the lips and cheeks before it let it, and none where nothing is before it. From the side a row that stays back leaves a dark gap beside it."""
+    way = view.turn[1]; far = (p-view.mid) @ way; n = len(p)//(many := before.max()+1); q, far = view(p).reshape(n, many, 2)/np.exp(view.v[3]), far.reshape(n, many); s, deep = view(skin)/np.exp(view.v[3]), (skin-view.mid) @ way; d, i = cKDTree(s).query(q.reshape(-1, 2), 8)
+    room = np.where(d[:, 0] < .12*size, far.ravel()-deep[i].max(1)-.14*size, np.inf).reshape(n, many).min(0); mid = q[n//2]; aside = np.abs(mid[:, 0]-np.median(mid[:, 0])); rim = np.array([deep[(np.abs(s-c) < [.15*size, 1.2*size]).all(1)].max(initial=-np.inf) for c in mid])
+    free = np.minimum(room, far[n//2]-rim-(.2+.12*np.clip(aside/3/size, 0, 1))*size); return gaussian_filter1d(minimum_filter1d(np.clip(np.where(np.isfinite(free), free, 0), 0, 1.4*size), 9), 7)
 
 
 def sill(im, e, view, deep, light_):
@@ -318,6 +325,16 @@ def posed(P, bind, limbs, rows, uses, lids):
     return p
 
 
+def broadly(p, n, at, view, mark):
+    """What the one picture of a look can say of the light on a face. Beside eyes, brows and mouth it holds as it is drawn. On the rest of the skin only what is broad holds, for a fine line there lies elsewhere from the side and shows twice, and what that picture saw edge on it hardly saw."""
+    eye = view.mid+view.turn.T @ [0, -view.far, 0]; size = np.exp(view.v[3]); q = p[at].astype(float); up = n[at].astype(float); way = eye-q; see_ = (way/np.linalg.norm(way, axis=1, keepdims=True)*up).sum(1); u = view(q)/size
+    lines = [np.concatenate([a+(b-a)*f for f in np.linspace(0, 1, 12)]) for name in ("left_eye", "right_eye", "left_brow", "right_brow", "mouth") for m in [part(mark, name)/size] for a, b in [(m[:-1], m[1:])]]; near = cKDTree(np.concatenate(lines)).query(u, workers=hands())[0]
+    keep, faces = (smooth(1.1, .5, near)*smooth(.6, .8, see_))[:, None], smooth(.45, .8, see_)[:, None]
+    _, cell = np.unique(np.c_[np.floor(q/.2), np.sign(up[:, 1])].astype(int), axis=0, return_inverse=True); cell = cell.ravel(); many = np.bincount(cell); mean = lambda v: np.stack([np.bincount(cell, c)/many for c in v.T], 1); at_, n_ = mean(q), mean(up); d, i = cKDTree(at_).query(q, min(200, len(at_)), distance_upper_bound=1.5, workers=hands()); ok = np.isfinite(d); i = np.where(ok, i, 0); w = np.where(ok & (np.einsum("nkc,nc->nk", n_[i], up) > .3), np.exp(-(d/.6)**2/2), 0).astype("f4"); w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
+    def one(v): soft = np.einsum("nk,nkc->nc", w, mean(v)[i]); return (keep*v+(1-keep)*soft)*(keep+(1-keep)*faces)
+    return one
+
+
 def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     """Every look put right by what is seen: the figure is drawn with it from where the picture was taken and held against that picture, and its skin gets that light."""
     import json
@@ -393,7 +410,11 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             for k, v in rows.items():
                 if v.dtype != ACT: v[skin, 3:] *= live[:, None]
         tell("settled", r, off)
-        if r == rounds: break
+        if r == rounds:
+            broad = broadly(P, d["n"], skin[~drawn_on], view, laid.marks[front])
+            for w in words:
+                for k in (w+HIGH, w+LOW): rows[k][skin[~drawn_on], 3:] = broad(rows[k][skin[~drawn_on], 3:])
+            keep(); break
         for k, v in add.items():      # a lid drawn from a picture has its colour already
             if rows[k].dtype != ACT: rows[k][skin, 4:] = np.clip(rows[k][skin, 4:]+.8*v[:, 1:], -.9, .9); rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v[:, 0], -2.2, most if not k.endswith(LOW) else np.minimum(most, .4+1.2*free(k)))
         for v in rows.values():                                                # the inside of a lip has the light of its edge
