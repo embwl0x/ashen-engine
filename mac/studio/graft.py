@@ -308,12 +308,13 @@ def mitten(s, o, p, j, owner, face):
     pitch = np.sqrt(around/max(1, (abs((g.p-wrist) @ down-g.start-.85) < .5).sum()))
     span = g.start+.35-(arm[0] @ down).mean()+(.1 if cut else 0)
     # Keep the same grid (and all the other hand's indices) when fitting to the skin underneath.
+    photo = arm_skin.copy()
     band = None if cut else worn.lift(o["f"], skin, arm_skin, c, t, across, np.stack((u, -v), 1), down,
                                       o["seen"][skin], s.coat.pictures if hasattr(s, "coat") else ())
     if band:
         under, seam = fit()
         if seam: g, plan = under, seam
-        else: band = None
+        else: band, arm_skin = None, photo
     g.band, g.arm = band, arm_skin
     g.grid = max(1, round(span/pitch)-1), max(24, round(around/pitch))
     g.extra = max(0, len(g.p)+int(np.prod(g.grid))+(4 if cut else 1)*n+m-len(ids))
@@ -435,7 +436,7 @@ def onto(s, o, p, surface, face):
         row["own"][:, 0] = [-127, 68, 0, -26] if warm else np.median(o["seen"]["own"][bare, 0], 0)
         row["own"][:, 0, 0] = -127
         # Light along an outline reaches as far into a finger as a finger is wide.
-        if o["rings"][1]: row["own"][:, 0, 1] = -np.rint(127*slender(g, wrist, down))
+        if o["rings"][1]: row["own"][:, 0, 1] = -np.rint(126*slender(g, wrist, down))      # -127 in all of it says that no picture saw it
         o["seen"][to] = row
         # In scene light the same face match as on the arm controls the skin's shine.
         flesh = float(warm)

@@ -17,7 +17,7 @@ from .shared import put, read
 BENDS = dict(stand=(0.,), wave=(.60, 1.11), cheer=(1.04, 1.46), sit=(1.1, 2.1), bow=(1.1,), dance=(.33, .78))
 FRAME = 1/60
 SHOWN = 5
-VERSION = 1
+VERSION = 2
 
 
 def action(move):

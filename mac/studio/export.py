@@ -436,7 +436,7 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
     if face: R, T = s.faced(R, T, performed(face, t, s.limbs))
     if getattr(s, "ulnas", ()):
         for i in s.ulnas: photo_hands.forearm(s, i, R, T)
-        if getattr(s, "risen", None): T, _ = s.shoulders(R, T)
+    if getattr(s, "risen", None): T, _ = s.shoulders(R, T)      # as when it is drawn
     went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
