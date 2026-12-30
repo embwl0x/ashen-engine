@@ -15,11 +15,11 @@ from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 
-from . import lean, touch
+from . import lean, mend, touch
 from .around import REACH, STEPS, brim, notice, smooth
 from .match import View
 from .schema import Problem
-from .shared import font, whole
+from .shared import font, said, whole
 from .crew import hands
 from .threads import together
 
@@ -278,6 +278,33 @@ class Laid:
         """What a figure wears, changed in place. The last bit of how light a spot is tells whether a raised arm pulls it out of the armpit, and stays."""
         from . import figures
         held = made.rest.worn.seen["see"]; made.rest.worn.seen["see"] = np.clip(np.round(see/2)*2, 0, 254).astype("u1") | held & 1; look = made.rest.surface; was = look.flags.writeable; look.setflags(write=True); look[:, :3] = tone; look.setflags(write=was)
+
+    def shaped(self, rounds=5):
+        """The solid itself, put right by what is seen, before anything is painted anew or leaned: drawn, held against all pictures at once, changed and drawn again, for as long as that brings it closer. How far off it was in each round, or None where it stays as it is."""
+        from . import sides
+        names = [n for n in self.names if not n.startswith(touch.START)]; reading = said(self.here/"reading.json"); tale, best = [], None
+        with np.load(self.here/"worn.npz") as z: now = {k: z[k] for k in z.files}
+        for r in range(rounds+1):
+            f = self.figure; f.lean = None; k = f.scale; p, n = f.rest.positions/k, f.rest.normals; seen = self.drawn(names, 1100); high = mend.head(f, bool(self.close))
+            firm = {a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None}; arm, still = mend.arms(f, p); by = {a: high(p) if a in self.close else 1-high(p) for a in names}
+            told = dict(zip(names, together(lambda a: mend.told(p, n, (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]), by[a], arm, firm.get(a)), names, 6))); tale.append(off := mend.apart(told, by))
+            if best is None or off < best[0]: better = best is None or off < .985*best[0]; best = off, now, dict(self.views), f
+            else: better = False
+            if r == rounds or not better: break
+            fields = []
+            for near, step in ((False, mend.BODY), (True, mend.HEAD if r < 3 else mend.FINE)):
+                m = high(p) > 0 if near else high(p) < 1; some = {a: told[a] for a in names if (a in self.close) == near and len(told[a]["at"]) > 200}; field = None
+                if len(some) > 2 and m.sum() > 500: field = mend.Field(p[m].min(0), p[m].max(0), step); go = mend.solved(field, p, some, by); self.views.update({a: self.views[a].moved(q) for a, q in go.items()})
+                fields.append(field)
+            now = mend.reshaped(now, f, mend.move(*fields, high), still); self.figure = sides.kept(self.here, now, reading)
+        _, now, self.views, self.figure = best
+        if len(tale) < 2 or best[0] == tale[0]: return None
+        f = sides.kept(self.here, {k: v for k, v in now.items() if k not in ("join", "tags")}, reading)      # what goes on round a shoulder is worked out anew
+        if f.rest.join is not None: now.update(join=np.frombuffer(f.rest.join[0], "u1"), tags=f.rest.join[1])
+        with whole(self.here/"worn.npz") as new: np.savez(new, **now)
+        with np.load(self.here/"overlay.npz") as z: kept = {k: z[k] for k in z.files}
+        with whole(self.here/"overlay.npz") as new: np.savez_compressed(new, **{**kept, "v": np.stack([self.views[n].v for n in self.names])})
+        self.figure = f; return tale
 
     def leans(self):
         """What is left between the outline of the figure and that of every picture, kept as how the figure leans when it is looked at from there."""

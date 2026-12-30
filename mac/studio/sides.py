@@ -205,7 +205,7 @@ def fitted(here, name, figure, say):
     if now and not page.is_file(): laid = overlay.Laid(here, name, figure); laid.last = laid.drawn(sorted({q["picture"] for q in now["found"]})) if now["found"] else {}; put(page, laid.page(now["found"]))      # one kept before its page was kept with it
     if now is None:
         if (here/"mane.npz").is_file(): (here/"mane.npz").unlink(); figure = load(here, said(here/"reading.json"))      # what the pictures are held against is the figure as it came from them
-        laid = overlay.Laid(here, name, figure)
+        laid = overlay.Laid(here, name, figure); laid.shaped(); figure = laid.figure
         shades, even, glow = laid.relit(), laid.lit(), laid.rimmed()
         if shades is not None or even is not None or glow is not None:
             with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
