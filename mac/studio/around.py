@@ -2708,7 +2708,7 @@ class Around(Skeleton):
             if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; a, n, b, m = self.face.lids[l.name]; acts = [*acts, (a, n, float(min(shut, 1))), *([(b, m, float(smooth(.5, .88, shut)))] if m and shut > .5 else [])] if shut > .002 else acts      # its lashes come out of the eye once it is nearly shut
         for i in self.ulnas: photo_hands.forearm(self, i, R, T)
         if self.flexion: acts = [*acts, *photo_hands.flexion(self.flexion, R)]
-        acts = [*acts, *self.elbows.now(R)]
+        if self.elbows: acts = [*acts, *self.elbows.now(R)]
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T, broad = self.shoulders(R, T)
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
