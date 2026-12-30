@@ -625,22 +625,28 @@ class Back:
                 tracks = {k:v for k,v in original.data.get("tracks",{}).items() if k in (path+".eye",path+".target",path+".roll")}
                 if not (tracks.keys() & {path+".eye",path+".target"}): continue
                 data = dict(original.data,objects={},tracks=tracks)
-                views = [original.view_at(pose(data,t),t,view=view,local=True) for t in times]
-                roll = np.array([v.get("roll",0) for v in views])
-                self.rolls.append((path,times,roll,[v.get("_spin",r) for v,r in zip(views,roll)]))
+                roll,was = [],[]
+                for t in times:
+                    p = pose(data,t)
+                    v = original.view_at(p,t,view=view,local=True)
+                    was.append((p["camera"] if view=="camera" else p["views"][view]).get("roll",0))
+                    roll.append(was[-1]+(v["roll"]-v["_spin"] if "_spin" in v else 0))
+                self.rolls.append((path,times,np.array(roll),was))
         shot = None
         for path,times,roll,was in self.rolls:
             names = (path+".eye",path+".target")
             if any(k in self.data.get("tracks",{}) for k in names):
                 if shot is None: shot = Shot(self.data,defer=True)
                 view = path.partition(".")[2] or "camera"
+                if "fly" in self.item(path) and not hasattr(shot,"flights"): shot.direct(None)
                 tracks = {k:v for k,v in shot.data["tracks"].items() if k in names}
                 data = dict(shot.data,objects={},tracks=tracks)
                 angles = []
                 for t in np.minimum(times,data["duration"]):
                     camera = shot.view_at(pose(data,t),t,view=view,local=True)
                     angles.append(camera["roll"]-camera["_spin"] if "_spin" in camera else 0)
-                roll = np.unwrap(roll-angles,period=360)
+                authored = 0 if was is None else np.asarray(was)
+                roll = authored+np.unwrap(roll-authored-angles,period=360)
             if was is None and np.abs(roll).max() <= .1: continue
             self.put(path, "roll", times, roll, roll+1e3 if was is None else was, .05, lambda v: round(float(v[0]), 3), keep)
 

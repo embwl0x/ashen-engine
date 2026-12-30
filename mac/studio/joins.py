@@ -162,6 +162,13 @@ class Frame:
 WORLD = Frame(np.eye(3),np.zeros(3))
 
 
+def travel(opts,time):
+    from .locomotion import travelled
+    offset,turn,unit = travelled(opts,time)
+    if opts.get("incline"): offset = offset*[1,1,0]
+    return turn,offset*unit
+
+
 def drawn(one):
     if not hasattr(one,"records"): return Frame(one.transform,one.position)
     rows = one.records[:,:12].reshape(-1,3,4)
@@ -201,6 +208,7 @@ def check_links(p):
 
 class Frames:
     fasten = anchors = None
+    walks = ()
 
     def __init__(self, objects, links, roots=None, posed=None, make=None, time=0., moving=()):
         self.make,self.time = make,time
@@ -219,9 +227,10 @@ class Frames:
 
     def parent(self, key):
         if key not in self.outer:
-            if key in self.active:
-                fail(key,"Attachment cycle: "+" on ".join([*self.active[self.active.index(key):],key]))
-            self.active.append(key)
+            entry = self.time,key
+            if entry in self.active:
+                fail(key,"Attachment cycle: "+" on ".join(k for _,k in [*self.active[self.active.index(entry):],entry]))
+            self.active.append(entry)
             try:
                 frame = copies = WORLD
                 if key in self.parts: frame = self.parent(self.parts[key])
@@ -285,7 +294,7 @@ class Frames:
                 frame.rows = [sources[i] for i in rank]
                 return frame
         key = self.host(name)
-        if not key: fail(self.active[-1] if self.active else "object",f"No object called {name}")
+        if not key: fail(self.active[-1][1] if self.active else "object",f"No object called {name}")
         return self.single(key,name[len(key)+1:])
 
     def object(self,key):
@@ -313,14 +322,14 @@ class Frames:
             except ValueError: fail(key,"Give a shorter copy number")
         if index is not None or number=="*": detail = rest
         one = self.objects.get(key)
+        if not detail and key in self.walks:
+            result = self.parent(key).then(self.walks[key])
+            return result if index is None else result.select(key,index)
         if self.make and key in self.posed["objects"]:
             item = self.posed["objects"][key]
-            if not detail and item["shape"]=="person" and not item.get("person",{}).keys() & {"do","rig"}:
-                from .locomotion import travelled
-                opts = item.get("person",{})
-                offset,turn,unit = travelled(opts,self.time)
-                if opts.get("incline"): offset = offset*[1,1,0]
-                result = self.origin(key).then(Frame(turn,offset*unit))
+            opts = item.get("person",{})
+            if not detail and item["shape"]=="person" and not opts.keys() & {"do","rig"}:
+                result = self.origin(key).then(Frame(*travel(opts,self.time)))
                 return result if index is None else result.select(key,index)
             if detail or item["shape"]=="person" or key in self.moving: one = self.object(key)
         if detail and key+"."+detail in self.objects:
