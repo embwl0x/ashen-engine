@@ -82,7 +82,7 @@ class Samples(dict):
         with self.lock:
             if not self.times or self.times[-1] != t: self.times = (*self.times[-1:], t)
             _, known = self.pop(key, (None, {})); self[key] = t, known
-            while len(self) > 64 and self[old := next(iter(self))][0] not in self.times: del self[old]
+            while len(self) > 64 and (self[old := next(iter(self))][0] not in self.times or len(self) > 2048): del self[old]
             got = [known.get(k) for k in ticks]      # another pose may drop these while we work
         if all(v is not None for v in got): return got
         for i, k in enumerate(ticks):
