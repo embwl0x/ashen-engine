@@ -22,7 +22,7 @@ from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import collar, daylit, drape, eyes, hairdo, kit, knobs, lugs, muscles, photo_hands, skull, spectacles, stance, strips, torso, visage
+from . import collar, daylit, drape, eyes, graft, hairdo, kit, knobs, lugs, muscles, photo_hands, skull, spectacles, stance, strips, torso, visage
 from .bones import BIND, Bent, Binding, Limb, Skeleton, outer, split, told
 from .crew import each, hands
 from .match import View, seat
@@ -2367,14 +2367,27 @@ class Around(Skeleton):
     def __init__(self, made, height=1.7):
         k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); last = len(piece)-int(o.get("mane", 0)); piece[last-int(o["rings"][3]):last] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, {"on": l.on, "as": l.kind, "goes": l.goes}, l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
         c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); c.swing = int(o.get("swing", 0)); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8; face = np.zeros(len(p), bool); face[:o["skin"]] = (o["piece"] == 0) & (o["seen"]["own"][:o["skin"], 0, 1] > 0); s[:, 4] = daylit.told(o["p"], o["n"], o["colour"], face, (piece == 3) | (piece == 6))
-        self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
-        self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
-        self.face = muscles.Face(o["acts"], o["does"], height/170) if o.get("does") else None; self.rest.looks = self.face.table if self.face else None
         self.saved_height = height
         self.by_hand = made.get("by_hand", "bind" not in made or made.get("height") is not None)      # older figures went by the upper arm alone
         if "bind" in made: made = self.resized(made, p)
         self.bind = made["bind"].astype(BIND, copy=False) if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
+        self.palms = self.facing(p[:o["skin"]], o["piece"])
+        first = self.start[-1]
+        fitted = graft.onto(self, o, p, s, o["colour"][face]) if made.get("hands") else None
+        if fitted:
+            p, s = fitted[3:5]
+            extra = len(p)-len(piece)
+            piece = np.pad(piece, (0, extra), constant_values=2)
+            if "join" in made:
+                walls, tags = made["join"]
+                made = dict(made, join=(walls, np.pad(tags, (0, extra))))
+            if cloth: cloth = dict(cloth, hip=np.pad(cloth["hip"], ((0, 0), (0, self.start[-1]-first))))
+            np.clip(o["colour"], 0, .97, out=s[:, :3])
+        self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
+        self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"][:len(p)], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
+        self.face = muscles.Face(o["acts"], o["does"], height/170, fitted[2] if fitted else ()) if o.get("does") else None
+        self.rest.looks = self.face.table if self.face else fitted[2] if fitted else None
         self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
         flesh = self.bind
@@ -2382,12 +2395,13 @@ class Around(Skeleton):
             much = drape.behind(self, p)*(smooth(drape.TUCKED, 0, (cloth["knots"][cloth["held"], 2].min()-p[:, 2])/height)*(self.bind["loose"] <= 0))[:, None]
             for j, (b, *_) in enumerate(self.hips): flesh = split(flesh, much[:, j:j+1], [b], self.start[self.order[0]])
         self.flesh = split(flesh, self.untwisted(p)*(self.bind["loose"] <= 0)[:, None], [b for b, *_ in self.hips], self.start[-1]+(self.drape.many if cloth else 0))
-        self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
+        self.lean = None; self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         hands = photo_hands.fingers(self.limbs, self.palms)
         if hands: self.stance["photo_hands"] = hands
         rig = o.get("does") or {}
-        curves = rig.get("finger_keys")
-        self.flexion = photo_hands.prepare(self, curves, self.face.rows, rig.get("arm_rest")) if hands and curves else ()
+        curves, rows = fitted[:2] if fitted else (rig.get("finger_keys"), self.face.rows if self.face else {})
+        self.flexion = photo_hands.prepare(self, curves, rows, rig.get("arm_rest")) if hands and curves else ()
+        if fitted: self.flexion.extend(fitted[5])
         self.ulnas = [i for i, limb in enumerate(self.limbs) if limb.kind == "ulna" and limb.on in hands]
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None

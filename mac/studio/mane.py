@@ -296,13 +296,13 @@ def lent(seen, f):
     return out
 
 
-def worn(here, d):
+def worn(here, d, spare=0):
     """What a figure wears with its hair on, or just as it is where none was grown for it. The hair comes last, so nothing before it changes its number."""
     if not (here/"mane.npz").is_file(): return d
     d = {k: d[k] for k in d}; m = kept(here, whose(d))
     if m is None: return d
     if len(fold := m.get("fold", ())): d["seen"] = d["seen"].copy(); d["seen"]["own"][fold, 0, 3] = m["rim"]
-    near, low = m["near"], d["seen"]; first = len(low); seen = np.zeros((first+len(near), low.shape[1]), low.dtype); seen[:first] = low; new = seen[first:]; new.reshape(-1)[m["wears"]] = m["worn"]; new["own"] = low["own"][near]; new["own"][:, 0, 3] = np.maximum(new["own"][:, 0, 3].astype(int)-20, -127); seen["see"][m["on"]] = m["see"] & 254 | low["see"][m["on"]] & 1; tone = d["colour"].copy()
+    near, low = m["near"], d["seen"]; first = len(low); seen = np.zeros((first+len(near)+spare, low.shape[1]), low.dtype); seen[:first] = low; new = seen[first:first+len(near)]; new.reshape(-1)[m["wears"]] = m["worn"]; new["own"] = low["own"][near]; new["own"][:, 0, 3] = np.maximum(new["own"][:, 0, 3].astype(int)-20, -127); seen["see"][m["on"]] = m["see"] & 254 | low["see"][m["on"]] & 1; tone = d["colour"].copy()
     if len(fold): one = seen["see"][fold]; seen["see"][fold] = np.round(one*m["pale"][:, None]).astype("u1") & 254 | one & 1
     if "rise" in m: d["p"], d["n"] = d["p"].copy(), d["n"].copy(); d["p"][m["on"]] += m["rise"]; d["n"][m["on"]] = m["faces"].astype("f4")/127; d["p"][m["bloom"]] += m["lift"]
     if "loose" in m: at = m["loose"]; own = low["own"][at]; own[:, 0, :3] = 0; own[:, 0, 3] = np.maximum(own[:, 0, 3].astype(int)-20, -127); lock = np.zeros((len(at), low.shape[1]), low.dtype); lock.ravel()[m["locks"]] = m["lock"]; lock["own"] = own; seen[at] = lock; tone[at] = m["hue"]; d["p"] = d["p"].copy(); d["p"][at] -= m["dip"]

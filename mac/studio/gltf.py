@@ -17,7 +17,7 @@ from .found import Broken, Drawn, Form, Found, beside, careful, clip, held, upri
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 DRAWN = {4: "triangles", 5: "strip", 6: "fan"}
-MOST = 1 << 22, 1 << 28                             # rows of a list that states nothing but its length, and numbers in all such lists
+MOST = 1 << 22, 1 << 28                             # rows without backing and total numbers for expansions and shapes
 AGAIN = "Export it again where it was made, or in Blender, "
 INSTANCES = "EXT_mesh_gpu_instancing"
 CLOSED = {                                          # what a file may need that Ashen does not open, and what to do
@@ -162,39 +162,82 @@ class File:
             raise Broken("The file is damaged: a list of numbers runs past its end")
         return np.ndarray((count, width), kind, data, at, (stride, np.dtype(kind).itemsize))
 
-    def raw(self, k):
-        """The rows of an accessor as they are written, and whether they stand for 0 to 1."""
+    def count(self, size):
+        self.empty += size
+        if self.empty > MOST[1]:
+            raise Broken("The file is damaged: its lists of numbers are too large")
+
+    def raw(self, k, shape=None):
+        """A shape can keep changes to an implicit zero base sparse all the way through."""
         one = self.one("accessors", k)
         if one.get("componentType") not in KINDS or one.get("type") not in WIDE:
             raise Broken("The file is damaged: a list of numbers has an unknown kind")
         kind, width, count = KINDS[one["componentType"]], WIDE[one["type"]], whole(one["count"])
         if one["type"][0] == "M" and kind != "<f4":
             raise Broken("The file is damaged: a list of matrices has an unknown kind")
-        if "bufferView" in one:
+        if shape is not None and (width != 3 or count != shape):
+            raise Broken("The file is damaged: a shape has the wrong size")
+        base = "bufferView" in one
+        if not base and shape is None and count > MOST[0]:
+            raise Broken("The file is damaged: a list of numbers has a size that cannot be")
+        share = bool(one.get("normalized"))
+        if "sparse" in one:
+            few = one["sparse"]
+            n, at, to = whole(few["count"]), few["indices"], few["values"]
+            if not 0 < n <= count or at["componentType"] not in (5121, 5123, 5125):
+                raise Broken("The file is damaged: a list of changes has the wrong size or kind")
+            self.count(n*(width+1))
+            index = self.table(at["bufferView"], whole(at.get("byteOffset"), 0), KINDS[at["componentType"]], n, 1)[:, 0]
+            if index[-1] >= count or (index[1:] <= index[:-1]).any():
+                raise Broken("The file is damaged: changes must be in order and within the list")
+            values = self.table(to["bufferView"], whole(to.get("byteOffset"), 0), kind, n, width)
+        if not base and shape is not None:
+            if "sparse" in one: return values, share, index
+            return np.empty((0, width), kind), share, np.empty(0, int)
+        if not base or "sparse" in one: self.count(count*width)
+        if base:
             found = self.table(one["bufferView"], whole(one.get("byteOffset"), 0), kind, count, width)
         else:
-            self.empty += count*width
-            if count > MOST[0] or self.empty > MOST[1]:
-                raise Broken("The file is damaged: a list of numbers has a size that cannot be")
             found = np.zeros((count, width), kind)
-        if few := one.get("sparse"):
-            n, at, to = whole(few["count"]), few["indices"], few["values"]
-            index = self.table(at["bufferView"], whole(at.get("byteOffset"), 0), KINDS[at["componentType"]], n, 1)[:, 0]
-            if at["componentType"] not in (5121, 5123, 5125) or n and index.max() >= count:
-                raise Broken("The file is damaged: a list of changes points past its end")
-            found = found.copy()
-            found[index] = self.table(to["bufferView"], whole(to.get("byteOffset"), 0), kind, n, width)
-        return found, bool(one.get("normalized"))
+        if "sparse" in one:
+            if base: found = found.copy()
+            found[index] = values
+        return (found, share, None) if shape is not None else (found, share)
+
+    @staticmethod
+    def floats(found, share):
+        out = np.ascontiguousarray(found, "f4")
+        if share and found.dtype.kind in "iu":
+            out = np.maximum(out/np.float32(np.iinfo(found.dtype).max), np.float32(-1))
+        return out
 
     def rows(self, k, width, count=None):
         """An accessor as rows of 32-bit numbers."""
         found, share = self.raw(k)
         if found.shape[1] not in (width if isinstance(width, tuple) else (width,)) or count is not None and len(found) != count:
             raise Broken("The file is damaged: a list of numbers has the wrong size")
-        out = np.ascontiguousarray(found, "f4")
-        if share and found.dtype.kind in "iu":
-            out = np.maximum(out/np.float32(np.iinfo(found.dtype).max), np.float32(-1))
-        return out
+        return self.floats(found, share)
+
+    def shape(self, to, count):
+        """Position and normal changes need not name the same points."""
+        self.count(1)
+        def changes(key):
+            if key not in to: return np.empty(0, int), np.empty((0, 3), "f4")
+            rows, share, at = self.raw(to[key], count)
+            if at is None: self.count(rows.size)
+            v = np.nan_to_num(self.floats(rows, share))
+            keep = np.flatnonzero(v.any(1))
+            return (keep if at is None else at[keep]), v[keep]
+        i, move = changes("POSITION")
+        j, tilt = changes("NORMAL")
+        index = (np.union1d(i, j) if len(i) and len(j) else i if len(i) else j).astype(int, copy=False)
+        self.count(8*len(index))      # two triples and a 64-bit index per point retained, even for reused accessors
+        def filled(at, v):
+            if len(at) == len(index): return v
+            out = np.zeros((len(index), 3), "f4")
+            out[np.searchsorted(index, at)] = v
+            return out
+        return index, filled(i, move), filled(j, tilt)
 
     def binds(self, skin, count):
         """One inverse bind matrix per joint, in joint order."""
@@ -275,9 +318,7 @@ def form(file, part, skin, channels):
         table = weights(file, has, n, len(joints))
         skin = None if table is None else (table, joints, binds)
     for channel, to in zip(channels, part.get("targets", ())):
-        move, tilt = (np.nan_to_num(file.rows(to[k], 3, n)) if k in to else np.zeros((n, 3), "f4") for k in ("POSITION", "NORMAL"))
-        index = np.flatnonzero(move.any(1) | tilt.any(1))
-        looks.append((channel, [(100., index, move[index], tilt[index])]))
+        looks.append((channel, [(100., *file.shape(to, n))]))
     if N is not None:
         return Form(P, tri=tri, normals=N, sheets=sheets, colors=colors, skin=skin, looks=looks)
     at = tri.reshape(-1)                                # without normals every face is flat, says glTF

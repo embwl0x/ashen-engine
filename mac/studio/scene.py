@@ -525,7 +525,7 @@ class Shot:
                 self.meshes[key] = self.crowds[key] = self.company(key,item,first.get("state"),first.get("state",first["light"]).get("wind",(0,0)))
             elif item["shape"] == "figure":
                 from .figures import load
-                self.meshes[key] = load(item["figure"])
+                self.meshes[key] = load(item["figure"], item.get("hands", False))
                 self.meshes[key].mover.at(item.get("do"), 0)
             elif item["shape"] == "sculpture":
                 from .sculpture import load

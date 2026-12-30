@@ -862,16 +862,16 @@ class Stage:
         return (None, None) if self.sought else (wind, self.airs(key, wind) if self.airs and (draped or wind is not None) else None)
 
     def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
-              coarse=False, name=None, shadow=True, tag=0, face=None, on=None):
+              coarse=False, name=None, shadow=True, tag=0, face=None, on=None, hands=False):
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
         "wave", or a list of moves with `from` and `to` in seconds. `pose` turns single joints in degrees
-        and `life=0` holds it still. `lit=True` puts it in the light of the shot.
+        and `life=0` holds it still. `lit=True` puts it in the light of the shot. `hands=True` fits hands on an older multi-view figure.
         `face` says what the face of a figure from several pictures does: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
         `smile`, `brow`, `gaze` and `blink`, as `describe feel` and `describe speech` tell."""
         from .bring import bring
         from .figures import load
         if self.check: self.check.moves(do)
-        figure = load(figure) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
+        figure = load(figure, hands) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
         if self.recording and do:
             key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose, **({"face": face} if face else {}))
