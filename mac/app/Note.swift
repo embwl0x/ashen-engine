@@ -10,6 +10,18 @@ struct Picture: Codable {
         stamp = Reader.movieStamp(path).map { Array($0.prefix(3)) }
     }
 
+    /// Who drew it, or only showed it, as these checkouts know. The latest first.
+    func known(_ roots: [String]) -> [(root: String, who: [Session], shown: Bool, date: Double)] {
+        guard let stamp else { return [] }
+        let suffix = "/takes/.live/made/"+SHA256.hash(data: Data(path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
+        return roots.compactMap { root in
+            guard let record = Reader.json(root+suffix), record["stamp"] as? [Int64] == stamp else { return nil }
+            let found = Session.read(record["who"], root)
+            return found.isEmpty ? nil : (root, found, record["shown"] as? Bool == true, Reader.stamp(root+suffix) ?? 0)
+        }.sorted { $0.date > $1.date }
+    }
+    func makers(_ roots: [String]) -> [Session] { known(roots).filter { !$0.shown }.flatMap(\.who) }
+
     static func of(_ take: Take) -> [Picture] {
         [take.media, take.from == nil ? nil : take.movie].compactMap { $0.map(Picture.init) }
     }
@@ -44,18 +56,7 @@ struct Note: Codable {
         let supports = mail.supports
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
         // Who drew the picture, or the one it was made from, comes before whoever only showed it. The latest of each.
-        var known = [(root: String, who: [Session], shown: Bool, date: Double)]()
-        for picture in pictures ?? [] {
-            guard let stamp = picture.stamp else { continue }
-            let key = SHA256.hash(data: Data(picture.path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
-            let suffix = "/takes/.live/made/"+key
-            let some = supports.compactMap { root -> (root: String, who: [Session], shown: Bool, date: Double)? in
-                guard let record = Reader.json(root+suffix), record["stamp"] as? [Int64] == stamp else { return nil }
-                let found = Session.read(record["who"], root)
-                return found.isEmpty ? nil : (root, found, record["shown"] as? Bool == true, Reader.stamp(root+suffix) ?? 0)
-            }
-            known += some.sorted { $0.date > $1.date }
-        }
+        let known = (pictures ?? []).flatMap { $0.known(Array(supports)) }
         if let one = known.first(where: { !$0.shown }) ?? known.first {
             home = one.root; makers = one.who; guessed = nil; shown = one.shown ? true : nil
             return

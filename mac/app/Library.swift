@@ -78,6 +78,19 @@ final class Library {
         }
     }
 
+    static func homes(_ main: String) -> [String] { [main]+Folder.worktrees(of: main) }
+
+    /// Stay where one agent works, whatever others do meanwhile.
+    func stand(in root: String) {
+        queue.async { [self] in
+            follows = false
+            guard root != watched, roots.contains(root) else { return }
+            watched = root
+            publish([])
+            tellLive()
+        }
+    }
+
     /// Live or not. `now`: somebody asks for what is newest, wherever it is.
     func follow(_ on: Bool, now: Bool = false) { queue.async { [self] in follows = on; if on { go(now: now) } } }
 

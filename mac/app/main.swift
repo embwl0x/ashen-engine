@@ -113,7 +113,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         _ = add("Edit", [("Undo", Selector(("undo:")), "z", .command, nil), ("Redo", Selector(("redo:")), "z", [.command, .shift], nil), ("", nil, "", [], nil), ("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),
                          ("Paste", #selector(NSText.paste(_:)), "v", .command, nil), ("Select All", #selector(NSText.selectAll(_:)), "a", .command, nil), ("", nil, "", [], nil),
                          ("Copy This Take", #selector(Room.copyPicture), "c", [.command, .shift], room), ("Copy the Line for Your Agent", #selector(Room.copyInvite), "", [], room)])
-        _ = add("View", [("Go Live", #selector(Room.newest), "l", .command, room), ("Compare With the Take Before", #selector(Room.compare), "d", .command, room),
+        _ = add("View", [("Go Live", #selector(Room.goLive), "l", .command, room), ("Direct", #selector(Room.direct), "d", [.command, .shift], room), ("Compare With the Take Before", #selector(Room.compare), "d", .command, room),
                          ("Change Things in the Picture", #selector(Room.adjust), "e", .command, room), ("Other Work", #selector(Room.showOthers), "", [], room), ("", nil, "", [], nil),
                          ("Play or Pause", #selector(Room.playPause), "p", .command, room), ("Sound On or Off", #selector(Room.mute), "", [], room), ("", nil, "", [], nil),
                          ("Closer", #selector(Room.closer), "+", .command, room), ("Farther", #selector(Room.farther), "-", .command, room), ("Whole Picture", #selector(Room.whole), "0", .command, room),

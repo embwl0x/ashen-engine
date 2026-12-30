@@ -14,6 +14,8 @@
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>So you can direct your film by talking. What you say is turned into words on this Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>So you can direct your film by talking. What you say is turned into words on this Mac.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Ashen looks for an engine you already have, so your pictures and films stay with you.</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Ashen looks for an engine you already have, so your pictures and films stay with you.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Ashen looks for an engine you already have, so your pictures and films stay with you.</string>

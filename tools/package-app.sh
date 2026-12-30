@@ -73,7 +73,7 @@ plist="$app/Contents/Info.plist"
 plutil -insert AshenEngine -string "$version" "$plist"
 plutil -insert AshenName -string "$(sed -n 1p "$root/tools/news.txt")" "$plist"
 plutil -replace CFBundleVersion -string "$(git -C "$root" rev-list --count HEAD)" "$plist"
-codesign --force --sign "$sign" "${stamp[@]}" "$app"
+codesign --force --sign "$sign" "${stamp[@]}" --entitlements "$root/tools/dmg/app.entitlements" "$app"
 codesign --verify --strict "$app"
 
 check() { xcrun notarytool submit "$1" --keychain-profile "$NOTARY" --wait >&2; }

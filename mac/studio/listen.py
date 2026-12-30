@@ -15,7 +15,7 @@ import stat
 import sys
 import time
 
-from . import who
+from . import talk, who
 
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
@@ -147,6 +147,8 @@ def understood(notes, seconds=1.8, *, local=False):
         return []
     import subprocess
     notes = [note for note, *_ in notes]
+    for note in notes:
+        if "direct" in note: talk.took(note)
     code = f"import sys; sys.path[:] = {sys.path!r}; import ready; from studio.point import explain; explain(local={local!r})"
     try:
         with subprocess.Popen([sys.executable,"-I","-B","-X","thread_inherit_context=1","-c",code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

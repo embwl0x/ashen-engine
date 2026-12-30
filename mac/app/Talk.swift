@@ -1,0 +1,308 @@
+import AVFoundation
+import Speech
+import SwiftUI
+
+/// What is said while somebody directs a film that may not be there yet. It lies in the Ashen the person watches, a line for
+/// everything said. The app writes the person's lines, `agent say` those of the agent, and `agent listen` who took it on.
+final class Talk: ObservableObject {
+    struct Line: Identifiable, Equatable { let id: Int, says: String, mine: Bool, when: Double }
+
+    let id: String, home: String, file: String
+    @Published private(set) var lines: [Line] = []
+    @Published var to: Session? { didSet { if let to, let data = try? PropertyListEncoder().encode(to) { UserDefaults.standard.set(data, forKey: "directs."+id) } } }
+    @Published private(set) var heard = true                    // the agent has what was said last
+    @Published var words = ""
+    @Published var whole = false                                // all of it is shown, not only what was said last
+    @Published var ear = Ear.State.off
+    @Published var why: String?
+    @Published var asks = 0                                     // the line wants the keyboard
+    @Published var picked = false                               // the person said who it goes to
+    @Published var shows = false                                // there is a picture
+    private(set) var takes = Set<String>(), began = 0.0, others = [String: Double]()          // others: takes nobody is known to have drawn, and since when they are here
+    private var size = -1, sent: String?
+
+    var isNew: Bool { lines.isEmpty }
+    var said: Line? { lines.last { $0.mine } }
+    var answer: Line? { lines.last { !$0.mine } }
+
+    private init(_ id: String, _ home: String) {
+        self.id = id; self.home = home; file = Talk.folder(home)+id+".jsonl"
+        if let data = UserDefaults.standard.data(forKey: "directs."+id) { to = try? PropertyListDecoder().decode(Session.self, from: data) }
+        read()
+    }
+
+    private static func folder(_ home: String) -> String { home+"/takes/.live/talk/" }
+
+    /// The one that goes on, or a blank one.
+    static func last(in home: String) -> Talk {
+        if let id = UserDefaults.standard.string(forKey: "directing."+home), Reader.stamp(folder(home)+id+".jsonl") != nil { return Talk(id, home) }
+        return blank(in: home)
+    }
+    static func blank(in home: String) -> Talk {
+        let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd-HHmmss"
+        let talk = Talk(day.string(from: Date()), home)
+        talk.began = Date().timeIntervalSince1970
+        return talk
+    }
+
+    /// Read on when something was written. True when there is something new.
+    @discardableResult func read() -> Bool {
+        var s = stat()
+        guard stat(file, &s) == 0, Int(s.st_size) != size, let data = Reader.files.contents(atPath: file) else { return false }
+        size = Int(s.st_size)
+        var lines = [Line](), taken = Set<String>(), last: String?, by: Session?
+        for (n, row) in data.split(separator: 10).enumerated() {
+            guard let d = (try? JSONSerialization.jsonObject(with: row)) as? [String: Any] else { continue }
+            let when = d["when"] as? Double ?? 0
+            if began == 0 || when > 0 && when < began { began = when }
+            if let take = d["take"] as? String { takes.insert(take) }
+            if let one = d["by"] as? [String: Any], let who = Session.read([one], one["root"] as? String ?? home).first { by = who }
+            if let note = d["took"] as? String { taken.insert(note) }
+            if let says = d["says"] as? String {
+                lines.append(Line(id: n, says: String(says.prefix(600)), mine: d["by"] == nil, when: when))
+                if let note = d["id"] as? String { last = note }
+            }
+        }
+        if lines != self.lines { self.lines = lines }
+        let heard = last.map(taken.contains) ?? true
+        if heard != self.heard { self.heard = heard }
+        if let by, by.id != to?.id, heard { to = by }                  // whoever took it on has it from now on
+        return true
+    }
+
+    @discardableResult func add(_ line: [String: Any]) -> Bool {
+        var line = line
+        line["when"] = (Date().timeIntervalSince1970*1000).rounded()/1000
+        try? Reader.files.createDirectory(atPath: Talk.folder(home), withIntermediateDirectories: true)
+        guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.withoutEscapingSlashes]) else { return false }
+        data.append(10)
+        let out = open(file, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard out >= 0 else { return false }
+        defer { close(out) }
+        guard data.withUnsafeBytes({ write(out, $0.baseAddress, $0.count) }) == data.count else { return false }
+        UserDefaults.standard.set(id, forKey: "directing."+home)
+        read()
+        return true
+    }
+
+    /// What was drawn for this talk: by the one who took it on, since it began. Who drew a picture is written a moment after the picture.
+    func mine(_ works: [Work], _ roots: [String]) -> [Work] {
+        guard let to else { return [] }
+        let now = Date().timeIntervalSince1970
+        for take in works.flatMap(\.takes) where take.date.timeIntervalSince1970 >= began-1 && !takes.contains(take.path) {
+            let since = others[take.path]
+            guard since == nil || now-since! < 20 && now-take.date.timeIntervalSince1970 < 60 else { continue }          // of an old one it is known at once or never
+            if since == nil { others[take.path] = now }
+            if Picture.of(take).contains(where: { $0.makers(roots).contains { $0.id == to.id } }) { others[take.path] = nil; takes.insert(take.path); add(["take": take.path]) }
+        }
+        return works.compactMap { work in
+            var work = work
+            work.takes = work.takes.filter { takes.contains($0.path) }
+            return work.takes.isEmpty ? nil : work
+        }
+    }
+    func isBy(_ run: Running) -> Bool { to.map { to in run.began >= began-1 && run.who.contains { $0.id == to.id } } ?? false }
+    var isWaitingForMaker: Bool { let now = Date().timeIntervalSince1970; return others.values.contains { now-$0 < 20 } }
+}
+
+/// Words that are spoken, turned into writing on this Mac. Nothing of it leaves the Mac. After a short rest what was said goes off, and it listens on.
+final class Ear {
+    enum State: Equatable { case off, on, no(String) }
+    var hears: (String, Bool) -> Void = { _, _ in }, turned: (State) -> Void = { _ in }
+    private let engine = AVAudioEngine()
+    private var maker: SFSpeechRecognizer?, asks: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, rest: Timer?
+    private var on = false, words = "", round = 0
+    private static let pause = 1.6                                   // seconds without a new word
+
+    func toggle() { on ? stop() : start() }
+
+    private func start() {
+        guard !App.quiet else { return }
+        SFSpeechRecognizer.requestAuthorization { may in
+            AVCaptureDevice.requestAccess(for: .audio) { hears in
+                DispatchQueue.main.async { [self] in
+                    guard may == .authorized, hears else { turned(.no("Ashen may not listen. System Settings, Privacy & Security, has it under Microphone and Speech Recognition.")); return }
+                    guard let maker = SFSpeechRecognizer(), maker.supportsOnDeviceRecognition else { turned(.no("This Mac cannot turn speech into words by itself yet. Turn on Dictation in System Settings, Keyboard, then try again.")); return }
+                    self.maker = maker
+                    let input = engine.inputNode, form = input.outputFormat(forBus: 0)
+                    guard form.sampleRate > 0, form.channelCount > 0 else { turned(.no("There is no microphone.")); return }
+                    input.installTap(onBus: 0, bufferSize: 2048, format: form) { [weak self] sound, _ in self?.asks?.append(sound) }
+                    engine.prepare()
+                    do { try engine.start() } catch { input.removeTap(onBus: 0); turned(.no("The microphone does not answer.")); return }
+                    on = true
+                    next()
+                    turned(.on)
+                }
+            }
+        }
+    }
+
+    /// One stretch of speech after the other.
+    private func next() {
+        guard on, let maker else { return }
+        round += 1
+        let mine = round, ask = SFSpeechAudioBufferRecognitionRequest()
+        ask.requiresOnDeviceRecognition = true
+        ask.shouldReportPartialResults = true
+        ask.contextualStrings = ["Ashen", "camera", "close-up", "dolly", "pan", "tilt", "cut", "roll"]
+        words = ""; asks = ask
+        task = maker.recognitionTask(with: ask) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self, self.on, mine == self.round else { return }
+                if let said = result?.bestTranscription.formattedString, !said.isEmpty, said != self.words {
+                    self.words = said
+                    self.hears(said, false)
+                    self.rest?.invalidate()
+                    self.rest = .scheduledTimer(withTimeInterval: Ear.pause, repeats: false) { [weak self] _ in self?.over() }
+                }
+                if error != nil || result?.isFinal == true {                // it gives up after a long silence, and listens again
+                    if self.words.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now()+0.4) { if mine == self.round { self.next() } } } else { self.over() }
+                }
+            }
+        }
+    }
+
+    private func over() {
+        rest?.invalidate(); rest = nil
+        let said = words
+        round += 1
+        asks?.endAudio(); task?.cancel()
+        if !said.isEmpty { hears(said, true) }
+        next()
+    }
+
+    func stop() {
+        guard on else { return }
+        on = false; round += 1
+        rest?.invalidate(); rest = nil
+        engine.stop(); engine.inputNode.removeTap(onBus: 0)
+        asks?.endAudio(); task?.cancel(); asks = nil; task = nil
+        turned(.off)
+    }
+}
+
+/// The set before anything stands on it.
+struct Blank: View {
+    var body: some View {
+        GeometryReader { room in
+            ZStack {
+                Color(red: 0.035, green: 0.035, blue: 0.04)
+                Ellipse().fill(RadialGradient(colors: [Color(red: 1, green: 0.86, blue: 0.68).opacity(0.17), .clear], center: .center, startRadius: 0, endRadius: room.size.width*0.33))
+                    .frame(width: room.size.width*0.72, height: room.size.height*0.3).position(x: room.size.width/2, y: room.size.height*0.6)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// One line to talk into, and what the agent says to it. The rest of the window is the picture.
+struct Director: View {
+    @ObservedObject var face: Looks
+    @ObservedObject var talk: Talk
+    @FocusState private var typing: Bool
+
+    private var hears: Bool { talk.ear == .on }
+    var body: some View {
+        VStack(spacing: 12) {
+            if talk.whole { all } else { last }
+            line
+            foot
+        }
+        .foregroundStyle(.white)
+        .frame(width: face.wide)
+        .animation(.easeInOut(duration: 0.22), value: talk.lines)
+        .animation(.easeInOut(duration: 0.22), value: talk.whole)
+        .onAppear { DispatchQueue.main.async { typing = true } }
+        .onChange(of: talk.asks) { _ in DispatchQueue.main.async { typing = true } }
+    }
+
+    @ViewBuilder private var last: some View {
+        if talk.isNew {
+            Text("What do you want to see?").font(.system(size: 30, weight: .semibold)).tracking(-0.4).padding(.bottom, 6)
+        } else {
+            VStack(spacing: 5) {
+                if let said = talk.said, (talk.answer?.id ?? -1) < said.id { Text(said.says).font(.system(size: 14)).foregroundStyle(.white.opacity(0.72)).lineLimit(2) }
+                if let answer = talk.answer { Text(answer.says).font(.system(size: 17, weight: .medium)).lineLimit(4).opacity((talk.said?.id ?? -1) > answer.id ? 0.55 : 1) }
+            }
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .shadow(color: .black.opacity(0.8), radius: 1.5, y: 0.5).shadow(color: .black.opacity(0.55), radius: 9)
+            .contentShape(Rectangle()).onTapGesture { talk.whole = true }.help("Show everything that was said")
+        }
+    }
+
+    private var all: some View {
+        ScrollViewReader { roll in
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(talk.lines) { one in
+                        Text(one.says).font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 12).padding(.vertical, 7).background(.white.opacity(one.mine ? 0.2 : 0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .frame(maxWidth: .infinity, alignment: one.mine ? .trailing : .leading).padding(one.mine ? .leading : .trailing, 60).id(one.id)
+                    }
+                }
+                .padding(14)
+            }
+            .frame(height: 260).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                Button { talk.whole = false } label: { Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Only what was said last").accessibilityLabel("Only what was said last").padding(4)
+            }
+            .onAppear { roll.scrollTo(talk.lines.last?.id, anchor: .bottom) }
+            .onChange(of: talk.lines) { roll.scrollTo($0.last?.id, anchor: .bottom) }
+        }
+    }
+
+    private var line: some View {
+        HStack(spacing: 8) {
+            Button(action: face.hear) {
+                Image(systemName: hears ? "mic.fill" : "mic").font(.system(size: 14, weight: .semibold)).foregroundStyle(hears ? Ember.colour : .white)
+                    .frame(width: 32, height: 32).background(.white.opacity(hears ? 0.16 : 0), in: Circle()).contentShape(Circle())
+            }
+            .buttonStyle(.plain).help(hears ? "Stop listening" : "Talk. What you say goes off when you pause").accessibilityLabel(hears ? "Stop listening" : "Talk")
+            TextField(hears ? "I am listening" : talk.isNew ? "A rainy street at night, somebody waits under a lamp" : "What should change?", text: $talk.words)
+                .textFieldStyle(.plain).font(.system(size: 15)).focused($typing).onSubmit(face.tell).onExitCommand { talk.words = "" }
+            if talk.shows, talk.words.isEmpty {
+                Button(action: face.roll) { Text("Roll").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).frame(height: 28).background(.white.opacity(0.16), in: Capsule()).contentShape(Capsule()) }
+                    .buttonStyle(.plain).help("Draw it for real")
+            } else { Send(text: talk.words, act: face.tell) }
+        }
+        .padding(.leading, 6).padding(.trailing, 10).frame(height: 44)
+        .glass(Capsule())
+    }
+
+    private var foot: some View {
+        HStack(spacing: 10) {
+            if let why = talk.why { Text(why).fixedSize(horizontal: false, vertical: true) }
+            else if case .no(let why) = talk.ear { Text(why).fixedSize(horizontal: false, vertical: true) }
+            else {
+                let to = face.mail.director(talk)
+                if !face.mail.people.isEmpty {
+                    Menu { ForEach(face.mail.people, id: \.id) { one in Toggle(one.name+one.state, isOn: Binding(get: { one.id == to?.id }, set: { _ in talk.to = one; talk.picked = true })) } }
+                        label: { Text(to?.name ?? "Whoever is free") }
+                        .menuStyle(.borderlessButton).fixedSize()
+                }
+                if let does = face.status { HStack(spacing: 6) { Ember(alive: true); Text(does) } }
+                else if !talk.heard { Text(to?.listening == true ? "" : to == nil ? "waits for an agent" : "hears it at its next step") }
+                else if to?.listening != true, talk.isNew {
+                    Button(face.copied ? "Copied" : "Nobody listens yet. Copy the line for your agent") {
+                        Room.copy(Words.direct(talk.home)); face.copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now()+2) { face.copied = false }
+                    }.buttonStyle(.plain).underline()
+                }
+                if !talk.isNew { Button("New film", action: face.fresh).buttonStyle(.plain).help("Begin with a blank set. This one stays in the library") }
+            }
+        }
+        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75)).monospacedDigit().lineLimit(2)
+        .shadow(color: .black.opacity(0.7), radius: 4)
+        .frame(minHeight: 18)
+    }
+}
+
+extension Mail {
+    /// Who hears what is said: the one who took it on, or whoever listens, the one that worked last first.
+    func director(_ talk: Talk) -> Session? {
+        let own = talk.to.flatMap { sessions[$0.id] }
+        if let own, own.here || talk.picked { return own }
+        return sessions.values.filter(\.listening).max { $0.last < $1.last } ?? own.flatMap { $0.recent ? $0 : nil }
+    }
+}
