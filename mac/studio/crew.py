@@ -864,6 +864,7 @@ class Job:
                 parting = threading.Timer(60, dismiss)
                 parting.daemon = True
                 parting.start()
+            self.foreman = None                                  # closing again does nothing: the crew may be another's by then
             busy.release()
 
 
