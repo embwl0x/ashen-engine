@@ -109,6 +109,11 @@ def recording(counts):
         recordings.reset(token)
 
 
+# All that a step takes from the sheet itself. A sleeping sheet wakes when any of it no longer holds what it held.
+TAKEN = ("p", "freedom", "links", "rest", "give", "faces", "flat", "skin", "hinges", "angle", "bend", "hold",
+         "weight", "lift", "damping", "grip", "gust", "floor", "apart", "away", "slide", "rub", "blocks")
+
+
 class Cloth:
     """A sheet or a bundle of strands.
 
@@ -135,9 +140,15 @@ class Cloth:
     hold draws each particle towards its pin like a spring, in 1/s^2: it sags
     9.81/hold metres under its own weight. 0 leaves it free. blocks solves the
     pairs of that many strips of the sheet side by side. The result is its own,
-    the same every time, and not quite that of one pair after another.
+    the same every time, and not quite that of one pair after another. Try 4:
+    it took 6 to 8 % off a step of two layers, on a single sheet nothing sure.
+    Pairs across strips still go one after another, so many strips are slower
+    than none (64 was).
     step(sleep=) leaves the sheet as it is once nothing has moved faster than
-    that many metres a second for half a second and nothing around it moves.
+    that many metres a second for half a second and nothing around it moves. A
+    change of pins, bodies, skin, seat or wind wakes it, and so does a change of
+    anything it holds, such as freedom, rest or floor. Woken, it moves for half
+    a second at least.
     """
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
@@ -163,7 +174,7 @@ class Cloth:
         self.hold = np.ascontiguousarray(np.broadcast_to(np.float32(hold), len(self.p)))
         if not (np.isfinite(self.hold).all() and (self.hold >= 0).all()):
             raise Problem("cloth.hold", "hold is a number from 0 up for each particle")
-        self.blocks, self.steps, self.calm = int(blocks), 0, 0
+        self.blocks, self.steps, self.calm, self.asleep = int(blocks), 0, 0, None
         self.hinges = np.zeros((0, 4), "u4") if hinges is None else np.ascontiguousarray(hinges, "u4").reshape(-1, 4)
         if self.hinges.max(initial=0) >= len(self.p):
             raise Problem("cloth.hinges", f"Hinges count particles from 0 to {len(self.p)-1}")
@@ -189,7 +200,9 @@ class Cloth:
 
     def _still(self, seconds, pins, bodies, skin, seat, wind, sleep):
         """Whether this step would change nothing worth seeing."""
-        if not sleep or self.calm < .5 or any(wind):
+        if not sleep or self.calm < .5 or any(wind) or (seat is None) != (self.seat is None):
+            return False
+        if not self.steps and self.v.any() or not all(np.array_equal(getattr(self, name), was) for name, was in zip(TAKEN, self.asleep)):
             return False
         same = lambda a, b: a is b or a is not None and b is not None and a.shape == b.shape and np.abs(a-b).max(initial=0) <= 1e-5
         if seat is not None and not same(np.asarray(seat, "f4").reshape(-1, 4), self.seat):
@@ -203,6 +216,7 @@ class Cloth:
             self.v[:] = 0
             self.steps = self.left = 0
             return self.p
+        if not self.steps: self.calm = 0              # woken: what set it off may be too slow to show in one step
         before = bodies if self.bodies is None else self.bodies
         if len(before) < len(bodies): before = np.concatenate((before, bodies[len(before):]))      # one that joins has not moved
         at = lambda a: a.ctypes.data
@@ -227,8 +241,8 @@ class Cloth:
         _native(touch is not None)(ct.byref(s))
         if touch is not None: self.body, self.left, self._kept[0] = body, touch.left, touch.kept
         self.pins, self.bodies, self.seat, self.steps = pins, bodies, seat, steps
-        if sleep:
-            self.calm = self.calm+seconds if np.linalg.norm(self.v, axis=1).max(initial=0) < sleep else 0
+        self.calm = self.calm+seconds if sleep and np.linalg.norm(self.v, axis=1).max(initial=0) < sleep else 0
+        if self.calm >= .5: self.asleep = [np.array(getattr(self, name)) for name in TAKEN]
         if not np.isfinite(self.p).all(): raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
 
