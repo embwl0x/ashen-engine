@@ -1,19 +1,60 @@
-"""The corner of a bent elbow.
+"""The shape of a bent elbow.
 
-Skin that turns with two bones goes round the outside of a joint in an arc, like a hose. An arm has the end of a bone there:
-both its outer sides run on straight until they meet. How far that is out depends on how much the elbow bends, and where on
-the sleeve on which way it does, so it is worked out for a few bends and a few ways, and a pose takes what lies between."""
+Skin that turns with two bones goes round the outside of a joint in a ball, and in the crook it cuts into itself along
+one straight line. A bent arm is two limbs whose outer edges run straight until they meet at the end of a bone. That
+end stands out further than the arm is thick, so it pushes out the back of both. Where they press together there is a
+soft fold that ends on either side of the arm. This is worked out for a few bends, and a pose takes what lies between."""
 import numpy as np
+from scipy.ndimage import gaussian_filter
 
 from .bones import hinge_lines, hinge_span
 from .moves import Mover, across
 from .muscles import CHANGE
 
-BENDS, STANDS = np.radians([0, 55, 80, 105, 145]), (0., 1., .8, .35, 0.)      # and how much the bone stands out there: in a folded arm it lies flat under the skin
-WAYS = np.radians([-90, -60, -30, 0, 30, 60, 90])      # round the arm, from the way it already bends at rest. Nothing at either end
-MOST, BLUNT = .2, 6.                              # of the thickness: how far the corner stands out at most, and how suddenly that stops it
-BONE = .9                                        # how broad the end of the bone is, and what lies beside it comes out half as far
-ROUND, FULL = .16, .78                            # no bone ends in an edge, and cloth over it even less
+BENDS = np.radians([0, 35, 65, 92, 118, 145])
+WAYS = np.radians([-90, -45, 0, 45, 90])          # round the arm, from the way it already bends at rest. Nothing at either end
+BACK, FORE, REACH = .08, -.08, 1.8               # how much the end of the bone pushes out the back of the upper arm and the forearm, in halves of the arm's thickness, and how far that goes
+CORNER, TIP, TAPER, WITHIN = .7, .965, 1.1, .14     # how softly the end of the bone goes over into the arm, how far out it lies, how much more pointed than round it is across the arm, and how far it lies towards the body's side of it
+FOLD, DEEP, FLANK = .42, .35, 1.6                 # how soft the crook is, and how deep a place may lie in it and still come up: in the middle of it and on the sides of the arm, where a fold ends
+AROUND, ALONG = 48, 63                            # places round the arm and along it at which all this is worked out
+
+
+def smooth(a, b, x):
+    x = np.clip((x-a)/(b-a), 0, 1); return x*x*(3-2*x)
+
+
+def most(a, b, k):
+    """The greater of two, going over from one to the other within k."""
+    return np.maximum(a, b)+.25*k*np.maximum(1-np.abs(a-b)/k, 0)**2
+
+
+def turning(a, b):
+    """The shortest turn from one direction to another."""
+    v, c = np.cross(a, b), a @ b; K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]]); return np.eye(3)+K+K @ K/(1+c)
+
+
+def filled(values, much, soft):
+    """What was measured in some cells, for all of them. The second side goes round."""
+    pad = values.shape[1]//2; wrap = lambda q: np.concatenate((q[:, -pad:], q, q[:, :pad]), 1); v, w = wrap(values*much), wrap(much.astype(float)); out = np.zeros_like(v); done = np.zeros_like(v)
+    for k in (1, 2, 4, 9):
+        a, b = gaussian_filter(v, (soft[0]*k, soft[1]*k), mode="nearest"), gaussian_filter(w, (soft[0]*k, soft[1]*k), mode="nearest"); take = np.clip(b*20, 0, 1)*(1-done); out += take*a/np.maximum(b, 1e-9); done += take
+    return (out/np.maximum(done, 1e-9))[:, pad:-pad]
+
+
+class Tube:
+    """How thick a limb is along itself and round itself. `x` runs along `axis` from the elbow, and past the elbow it stays as it is there."""
+
+    def __init__(self, axis, inside, q, long, sign):
+        self.axis, self.inside, self.side, self.long, self.sign = axis, inside, np.cross(axis, inside), long, sign; x, r, a = self.seen(q, axis, inside, self.side); m = (x*sign > -.1*long) & (x*sign < long)
+        i = np.clip((x[m]*sign/long*24).astype(int), 0, 23); j = (a[m]/(2*np.pi)*32).astype(int) % 32; order = np.lexsort((r[m], i*32+j)); cell = (i*32+j)[order]; first = np.searchsorted(cell, np.arange(768)); many = np.bincount(cell, minlength=768)
+        self.map = filled(np.where(many > 0, r[m][order][np.minimum(first+(.85*many).astype(int), len(cell)-1)], 0).reshape(24, 32), np.minimum(many, 8).reshape(24, 32), (1.2, 1.2))
+
+    def seen(self, q, axis, inside, side):
+        y, z = q @ inside, q @ side; return q @ axis, np.hypot(y, z), np.arctan2(z, y) % (2*np.pi)
+
+    def thick(self, x, a):
+        i = np.clip(x*self.sign/self.long*24-.5, 0, 22.999); j = a/(2*np.pi)*32-.5; i0, j0 = i.astype(int), np.floor(j).astype(int); u, v = i-i0, j-j0; M = self.map
+        return (1-u)*((1-v)*M[i0, j0 % 32]+v*M[i0, (j0+1) % 32])+u*((1-v)*M[i0+1, j0 % 32]+v*M[i0+1, (j0+1) % 32])
 
 
 class Elbows:
@@ -26,16 +67,25 @@ class Elbows:
             if l.name not in move.arms or not (span := hinge_span(j, 1, 1)): continue
             along, turn, _ = span; inside = across(along, turn if np.linalg.norm(turn) > .1 else move.ahead, [0, 0, 1], move.side); side = np.cross(along, inside); a = s.start[i]
             own = [*range(a, s.start[i+1]), *(s.start[k] for k, q in enumerate(s.limbs) if q.kind == "ulna" and q.on == l.name)]
-            at = np.flatnonzero(skin & (np.linalg.norm(p-j[1], axis=1) < 3.5*l.radii[1])); w = bind["weight"][at]/65535.; on = (w*np.isin(bind["bone"][at], own)).sum(1) > .9; at, w = at[on], w[on]
-            t = 1-(w*(bind["bone"][at] == a)).sum(1); on = (t > .004) & (t < .996); at, t = at[on], t[on]
-            if len(at) < 50: continue
-            q = p[at]-j[1]; made = {}
+            at = np.flatnonzero(skin & (np.linalg.norm(p-j[1], axis=1) < 6*l.radii[1])); w = bind["weight"][at]/65535.; on = (w*np.isin(bind["bone"][at], own)).sum(1) > .9; at, w = at[on], w[on]
+            if len(at) < 200: continue
+            q = (p[at]-j[1]).astype(float); up, low = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]), (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); t = 1-(w*(bind["bone"][at] == a)).sum(1); seat = bind["middle"][at]-j[1]
+            x, y, z = q @ along, q @ inside, q @ side; ring = np.abs(x) < .3*l.radii[1]
+            if ring.sum() < 30: continue
+            hand = np.sign(j[0] @ move.side-np.mean([q.joints[0] @ move.side for q in s.limbs if q.name in move.arms]))
+            r = (np.percentile(y[ring], 98)-np.percentile(y[ring], 2))/2; far = 4.6*r; near = np.abs(x) < far
+            # The arm as a smooth tube: what each place on it holds to, and which way it goes in a bend.
+            tubes = [Tube(d, across(d, inside), q, 5*r, g) for d, g in ((up, -1), (low, 1))]; turn_ = np.arctan2(z, y) % (2*np.pi); u = np.clip((x[near]/far*.5+.5)*(ALONG-1)+.5, 0, ALONG-1).astype(int); v = (turn_[near]/(2*np.pi)*AROUND+.5).astype(int) % AROUND; cell = u*AROUND+v; many = np.bincount(cell, minlength=ALONG*AROUND).reshape(ALONG, AROUND)
+            mean = lambda f: filled(np.bincount(cell, f[near], ALONG*AROUND).reshape(ALONG, AROUND)/np.maximum(many, 1), np.minimum(many, 4), (.7, .7)); T = mean(t).ravel(); C = np.stack([mean(seat[:, k]).ravel() for k in range(3)], 1)
+            X, A = (g.ravel() for g in np.meshgrid(np.linspace(-far, far, ALONG), np.arange(AROUND)*2*np.pi/AROUND, indexing="ij")); way_ = np.cos(A)[:, None]*inside+np.sin(A)[:, None]*side; thick = np.where(X < 0, *(tube.thick(*(lambda g: (g[0], g[2]))(tube.seen(X[:, None]*along+r*way_, tube.axis, tube.inside, tube.side))) for tube in tubes)); P = X[:, None]*along+thick[:, None]*way_
+            gu, gv = (x/far*.5+.5)*(ALONG-1), turn_/(2*np.pi)*AROUND; keep = smooth(far, .6*far, np.abs(x)); at, gu, gv, keep = (f[keep > 0] for f in (at, gu, gv, keep)); u0, v0 = np.minimum(gu.astype(int), ALONG-2), np.floor(gv).astype(int); fu, fv = gu-u0, gv-v0; made = {}
+            lies = lambda D: sum((wu*wv)[:, None]*D[(u0+du)*AROUND+(v0+dv) % AROUND] for du, wu in ((0, 1-fu), (1, fu)) for dv, wv in ((0, 1-fv), (1, fv)))
             for m, way in enumerate(WAYS[1:-1], 1):
-                out, beside = -(np.cos(way)*inside+np.sin(way)*side), np.cos(way)*side-np.sin(way)*inside; high = np.maximum(q @ out, 0); wide = max(np.percentile(np.abs(q @ beside), 95), 1e-6); bone = .5+.5*np.exp(-((q @ beside)/(BONE*wide))**2)
-                for n, bend in enumerate(BENDS[1:-1], 1):
-                    far = 1/np.cos(np.minimum(bend*(.5-np.hypot(t-.5, ROUND)+ROUND)*FULL, 1.45))-1; far = far/(1+(far/MOST)**BLUNT)**(1/BLUNT); much = high*far*bone*STANDS[n]; some = much > 1e-5
-                    row = np.zeros(some.sum(), CHANGE); row["at"], row["p"] = at[some], much[some, None]*out; rows.append(row); made[m, n] = first, len(row); first += len(row)
-            self.arms.append((a, (j[1]-j[0])/np.linalg.norm(j[1]-j[0]), (j[2]-j[1])/np.linalg.norm(j[2]-j[1]), inside, side, made))
+                ahead = np.cos(way)*across(up, inside)+np.sin(way)*across(up, side)
+                for n, bend in enumerate(BENDS[1:], 1):
+                    D = shaped(P, T, C, tubes, r, up, low, np.cos(bend)*up+np.sin(bend)*across(up, ahead), bend, hand); move_ = lies(D)*keep[:, None]; some = np.abs(move_).max(1) > 2e-4*r
+                    row = np.zeros(some.sum(), CHANGE); row["at"], row["p"] = at[some], move_[some]; rows.append(row); made[m, n] = first, len(row); first += len(row)
+            self.arms.append((a, up, low, inside, side, made))
         self.rows = np.concatenate(rows) if rows else np.zeros(0, CHANGE)
 
     def now(self, R):
@@ -46,3 +96,26 @@ class Elbows:
             for (x, y), rows in made.items():
                 much = max(0, 1-abs(m-x))*max(0, 1-abs(n-y))
                 if much > 1e-3 and rows[1]: yield (*rows, float(much))
+
+
+def shaped(P, T, C, tubes, r, up, low, to, bend, hand=1.):
+    """How far every place P of an arm moves at rest so that it lies right once the forearm points along `to`. T says how much of it goes with the forearm, and C about what."""
+    R = turning(low, to); c = .5*np.arccos(np.clip((np.trace(R)-1)/2, -1, 1)); axis = np.array([R[2, 1]-R[1, 2], R[0, 2]-R[2, 0], R[1, 0]-R[0, 1]]); axis /= max(np.linalg.norm(axis), 1e-9)
+    h = np.arctan2(T*np.sin(c), 1-T+T*np.cos(c)); spin = lambda v, a: v*np.cos(a)[:, None]+np.cross(axis, v)*np.sin(a)[:, None]+axis*((v @ axis)*(1-np.cos(a)))[:, None]      # as the bones turn it
+    q = (1-T)[:, None]*C+T[:, None]*(C @ R.T)+spin(P-C, 2*h); was = q.copy()
+    U, F = tubes; fin, fside = R @ F.inside, R @ F.side; much = float(smooth(np.radians(12), np.radians(85), bend)); inner_u, inner_f = across(up, to), across(to, -up); over = np.cross(up, inner_u)
+    push = lambda tube, x: (BACK if tube is U else FORE)*r*much*np.exp(-np.maximum(x*tube.sign/r-REACH, 0)**2)
+    angle = lambda tube, v, a, b: np.arctan2(v @ b, v @ a) % (2*np.pi); edge = lambda tube, v, a, b: tube.thick(np.zeros(1), np.array([angle(tube, v, a, b)]))[0]
+    ends = [(edge(U, -inner_u, U.inside, U.side)+push(U, 0.), .5*(edge(U, over, U.inside, U.side)+edge(U, -over, U.inside, U.side))), (edge(F, -inner_f, fin, fside)+push(F, 0.), .5*(edge(F, over, fin, fside)+edge(F, -over, fin, fside)))]
+    k, soft = CORNER*r*much+1e-6, FOLD*r*much+1e-6; out = -(inner_u+inner_f); out /= np.linalg.norm(out); half = np.cos(bend/2); (ou, wide), (of, _) = ends; mid = .5*(edge(U, over, U.inside, U.side)-edge(U, -over, U.inside, U.side))-hand*WITHIN*wide; flat = .5*(ou+of); tip = np.clip(TIP*flat, 0, .97*flat/half); ball = np.clip((flat-tip*half)/max(1-half, 1e-3), .3*r, .98*flat); at = (flat-ball)/half
+    def lies(q):
+        z = q @ over-mid; s = np.maximum(1-(z/wide)**2, 0)**(.5+TAPER); one = []
+        for tube, d, a, b, inner in ((U, up, U.inside, U.side, inner_u), (F, to, fin, fside, inner_f)):
+            x, rad, ang = tube.seen(q, d, a, b); y = q @ inner; outer = smooth(.5, -.6, y/np.maximum(rad, 1e-6)); one.append(rad-tube.thick(x, ang)-outer*push(tube, x))
+        fu, ff = -(q @ inner_u)-ou*s, -(q @ inner_f)-of*s; e = q-at*s[:, None]*out; beyond = (e @ up > 0) & (e @ to < 0); round_ = np.where(beyond, np.hypot(e @ up, e @ inner_u)-ball*s, -9*r)
+        a, b = most(one[0], np.maximum(ff, round_), k), most(one[1], np.maximum(fu, round_), k); return -most(-a, -b, soft)
+    own = sum(much_*(rad-tube.thick(x_, ang)) for tube, much_ in ((U, 1-T), (F, T)) for x_, rad, ang in [tube.seen(P, tube.axis, tube.inside, tube.side)])
+    deep = r*(DEEP+(FLANK-DEEP)*smooth(.3, .8, np.abs(q @ over)/(wide)))+9*r*smooth(-.1, .3, q @ out/r); free = smooth(-deep, -.4*deep, lies(q)-own)      # what lies deep in the crook stays there
+    for _ in range(7):
+        f = lies(q)-own; g = np.stack([lies(q+e)-own-f for e in np.eye(3)*1e-3*r], 1)/(1e-3*r); q = q-(np.clip(f, -.3*r, .3*r)/np.maximum((g*g).sum(1), .25))[:, None]*g
+    D = (q-was)*(free*much)[:, None]; D = spin(D, -2*h); grid = D.reshape(ALONG, AROUND, 3); wrap = np.concatenate((grid[:, -6:], grid, grid[:, :6]), 1); return np.stack([gaussian_filter(wrap[..., k], .8, mode="nearest") for k in range(3)], -1)[:, 6:-6].reshape(-1, 3)
