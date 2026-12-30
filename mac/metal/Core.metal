@@ -2565,14 +2565,41 @@ inline float glassMirrors(float c, float eta) {
     const float t = sqrt(k), a = (eta*c-t)/(eta*c+t), b = (c-eta*t)/(c+eta*t);
     return .5f*(a*a+b*b);
 }
-inline float3 glassKeeps(float3 tint, float wall, float c, float inside = -1.f) {
-    const float depth = wall/max(.12f,c);
-    return glassFilter(tint,inside<0.f ? depth : wall>0.f ? min(inside,depth) : inside);
+// A sheet has only its authored wall. A solid absorbs along the ray, up to that wall if specified.
+inline float4 glassLayer(float3 tint, float wall, float c, bool sheet = false) {
+    return float4(tint,wall>0.f || sheet ? wall/max(.12f,abs(c)) : 20000.f);
+}
+inline float3 glassKeeps(float4 layer, float distance = 20000.f) {
+    return layer.w>0.f ? glassFilter(layer.xyz,min(distance,layer.w)) : float3(1.f);
 }
 #endif
 
-// Where a ray went into a solid, and which way it looks there.
-struct GlassWay { float at = -1.f; float3 n = 0.f; };
+// A straight crossing needs two consecutive faces of the same thin, smooth solid.
+struct GlassWay {
+    float at = -1.f;
+#if ASHEN_PATHS
+    uint object = 0;
+    float3 n = 0.f;
+    float4 layer = 0.f;
+#endif
+};
+#if ASHEN_PATHS
+inline bool sharpGlass(float rough) { return rough*rough<.003f; }
+inline bool windowFace(const device CoreObject &o, float rough) {
+    return !pathWater(o) && !o.paint && o.finish.z<32.f && sharpGlass(rough);
+}
+inline bool windowBack(GlassWay front, CoreMet hit, CoreHit back, float3 dir) {
+    return hit.geometry_id==front.object && sharpGlass(back.finish.x) &&
+           dot(back.normal,dir)>0.f && dot(front.n,back.normal)<=-.9995f &&
+           (hit.distance-front.at)*-dot(front.n,dir)<=.01f;
+}
+#endif
+inline float3 glassDone(GlassWay into, float3 share) {
+#if ASHEN_PATHS
+    if (into.at>=0.f) return 0.f;
+#endif
+    return share;
+}
 
 // What light keeps as it goes straight through one wall of glass.
 WHOLE inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thread GlassWay &into) {
@@ -2581,13 +2608,16 @@ WHOLE inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 di
     const float slant = dot(s.normal,dir);
 #if ASHEN_PATHS
     const float c = saturate(abs(slant)), through = 1.f-glassMirrors(c,1.f/pathIndex(pathWater(o)));
-    if (pathPane(o)) return through*glassKeeps(s.albedo,wall,c);
-    const GlassWay from = into;
-    into.at = slant<0.f ? hit.distance : -1.f;
-    into.n = s.normal;
-    if (slant<0.f) return through;
-    // A window sends light on as it came, for its two sides lie parallel. Any other solid bends it off this line.
-    return from.at<0.f || dot(from.n,s.normal)>-.9995f ? 0.f : through*glassKeeps(s.albedo,wall,c,hit.distance-from.at);
+    if (into.at>=0.f) {
+        if (!windowBack(into,hit,s,dir)) return 0.f;
+        const float distance = hit.distance-into.at;
+        into.at = -1.f;
+        return through*glassKeeps(into.layer,distance);
+    }
+    if (pathPane(o)) return through*glassKeeps(glassLayer(s.albedo,wall,c,true));
+    if (slant>=0.f || !windowFace(o,s.finish.x)) return 0.f;
+    into = {hit.distance,hit.geometry_id,s.normal,glassLayer(s.albedo,wall,c)};
+    return through;
 #else
     const float from = into.at;
     into.at = slant < 0.f ? hit.distance : -1.f;
@@ -2614,7 +2644,7 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
     GlassWay into;
     for (int i=0; i<16; ++i) {
         auto hit = coreMeet(r,sceneAS);
-        if (hit.type == intersection_type::none) return visibility;
+        if (hit.type == intersection_type::none) return glassDone(into,visibility);
         const device CoreObject &o = mesh[hit.geometry_id];
         const float bits = o.albedo.w, clear = coreOptics(bits).x;
         if (bits>=0.f) {
@@ -2635,12 +2665,12 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
             if (clear > 0.f) visibility *= clear*glassPast(o,hit,r.direction,into);
             else
 #endif
-            return solid ? float3(0.f) : visibility;
+            return solid ? float3(0.f) : glassDone(into,visibility);
             if (max(visibility.r,max(visibility.g,visibility.b)) < .001f) return float3(0.f);
         }
         // The back of a thin pane can be the very next representable hit.
         r.min_distance = clear > 0.f ? pastHit(hit.distance) : hit.distance+.00035f*scale;
-        if (r.min_distance>=r.max_distance) return visibility;
+        if (r.min_distance>=r.max_distance) return glassDone(into,visibility);
     }
     return float3(0.f);
 }
@@ -2763,6 +2793,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
         if (r.min_distance >= most) { hit.type = intersection_type::none; break; }
         hit = coreMeet(r,sceneAS);
     }
+    share = glassDone(into,share);
 #endif
     return hit;
 }
