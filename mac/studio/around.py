@@ -2655,6 +2655,8 @@ class Around(Skeleton):
         self.whole_arms = bool(o.get("whole_arms", False)); self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         if self.rest.join is None: self.risen = {}
+        elif "head" in self.named:                                     # what goes with the head is no part of a shoulder: hair, flowers, ears and jaw stay as they are when an arm goes up
+            walls, tags = self.rest.join; b = self.bind; tags = np.array(tags); tags[((b["bone"] == self.start[self.named["head"]])*b["weight"].astype(float)).sum(1) > .5*65535] = 0; self.rest.join = walls, tags
         self.report = dict(notes=([] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."])+([] if not made.get("odd") else ["In "+", ".join(made["odd"])+" the head is turned another way than the name says, so "+("it was" if len(made["odd"]) < 2 else "they were")+" left out. Better are pictures where head and shoulders turn together."]), outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
     def skinned(self):
