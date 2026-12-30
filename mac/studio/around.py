@@ -25,7 +25,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import collar, daylit, drape, eyes, graft, hairdo, kit, knobs, lugs, muscles, photo_hands, skull, spectacles, stance, strips, torso, visage
-from .bones import BIND, Bent, Binding, Limb, Skeleton, hinges, outer, split, told
+from .bones import BIND, Bent, Binding, Limb, Skeleton, hinges, outer, pointed, split, told
 from .crew import each, hands
 from .match import View, seat
 from .place import fill, native, notice, strands_through
@@ -2535,7 +2535,7 @@ class Around(Skeleton):
         self.rest.looks = self.face.table if self.face else fitted[2] if fitted else None
         self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
-        flesh = self.bind
+        flesh = pointed(self, p, self.bind, piece != 3)
         if cloth and "form" in cloth:                                  # the top of a gown goes on into its skirt, so behind her both hang from the hips
             much = drape.behind(self, p)*(smooth(drape.TUCKED, 0, (cloth["knots"][cloth["held"], 2].min()-p[:, 2])/height)*(self.bind["loose"] <= 0))[:, None]
             for j, (b, *_) in enumerate(self.hips): flesh = split(flesh, much[:, j:j+1], [b], self.start[self.order[0]])
@@ -2553,6 +2553,12 @@ class Around(Skeleton):
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         if self.rest.join is None: self.risen = {}
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
+
+    def skinned(self):
+        """Its skin and what holds each point of it. Loose hair and tails of cloth give way to a hand. A gown stands round the hips, and a hand lies on it."""
+        gown = self.drape and "form" in self.drape.d; m = self.piece != 3
+        if not gown: m &= self.bind["loose"] <= 0
+        m = np.flatnonzero(m); b = self.bind[m]; bone = np.where(b["bone"] >= self.start[-1], self.start[self.order[0]], b["bone"]) if gown else b["bone"]; return self.rest.positions[m], self.rest.normals[m], bone, b["weight"]
 
     def old_height(self, made, p):
         """In older files the middle kept for cloth is the point itself. Elsewhere it is the weighted middle of the limbs, except where a face or hair was fitted later."""

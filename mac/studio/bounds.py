@@ -1,0 +1,120 @@
+"""A body is solid, to itself as well. Wherever a move or a pose sends an arm, it goes round the trunk, the legs and the head
+and round all that is strapped to them, never through.
+
+The solid is the figure's own skin at rest: how far every place round it lies outside, and which bones hold it there. A point of
+an arm is taken back to rest by each of these bones, so the solid bends with the body. Where an arm comes too close, it swings
+about its shoulder, no further than it has to. That takes nothing but the pose, so it is the same whenever a moment is asked for.
+"""
+from types import SimpleNamespace
+
+import numpy as np
+from scipy.ndimage import gaussian_filter
+from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
+
+from .sculpt import rotate
+from .threads import batches, together
+
+MANY = 160                                     # points that feel for it on each arm
+CELL, ROUND, WAY = .0085, .06, 4.              # of the height: how fine the solid is kept, and how far round the body. And over how many cells the way out is evened, so it leads out of all that lies there and not from one thing into the next
+NEAR, HANGS = .012, .008                       # of the height: how close an arm comes about it begins to give way, and how far off it swings by at ease
+HEED, MIND, STEPS, MOST = .2, .05, 8, .08      # how gently an arm gives way, how much it minds, in how many steps, and how far it goes in one
+TICK, EVEN = 20, .06                           # how often in a second the way round is looked for, and over how many seconds it is evened
+SWING, WIDER = (-24, -12, 0, 12, 24), 26       # degrees an arm at ease is tried ahead and back, and the most it is held out for what hangs at the hips
+
+
+def solid(s, p, n, bone, weight):
+    """What an arm of skeleton `s` may not go into, and the points of each arm that feel for it. None for a figure without arms.
+
+    `bone` and `weight` say what holds each point of its skin. What gives way to a hand is left out of it."""
+    many = s.start[-1]; arms = s.mover.arms
+    if not arms or s.mover.trunk is None: return None
+    root = {}
+    for i in s.order: root[i] = i if s.limbs[i].name in arms else root.get(s.up[i])      # the arm a limb belongs to, if any
+    main = bone[np.arange(len(bone)), weight.argmax(1)]; stays = main < many
+    limb = np.searchsorted(s.start, np.minimum(main, many-1), "right")-1; arm = np.array([-1 if root[i] is None else root[i] for i in range(len(s.limbs))])[limb]
+    rng = np.random.default_rng(0); body = np.flatnonzero(stays & (arm < 0)); body = body[rng.permutation(len(body))[:45000]]
+    if len(body) < 200: return None
+    h, wide = CELL*s.height, ROUND*s.height; v, w = p[body].astype(float), n[body].astype(float); lo = v.min(0)-wide; size = np.ceil((v.max(0)+wide-lo)/h).astype(int)+1; tree = cKDTree(v)
+    x = lo+h*np.stack(np.meshgrid(*map(np.arange, size), indexing="ij"), -1).reshape(-1, 3); up = np.arange(int(bone.max())+1)
+    for i in s.order:                                                # eyes and lids turn in a head that stays as it is
+        if s.limbs[i].kind in ("eye", "lid", "face", "brow") and s.up[i] >= 0: up[s.start[i]:s.start[i+1]] = up[s.start[s.up[i]]+s.grown[i]]
+    holds = np.unique(up[bone[body]][weight[body] > 0]); holds = holds[holds < many]; which = np.full(len(up), len(holds)); which[holds] = np.arange(len(holds))
+    held = np.zeros((len(body), len(holds)+1), "f4"); np.add.at(held, (np.arange(len(body))[:, None], which[up[bone[body]]]), weight[body]/weight[body].sum(1, keepdims=True)); held = held[:, :-1]
+
+    def far(b):
+        q = x[b]; d, i = tree.query(q, 8); g = 1/(d+.12*h)**2; g /= g.sum(1, keepdims=True); out = (((q[:, None]-v[i])*w[i]).sum(2)*g).sum(1)
+        return np.where(out < 0, -d[:, 0], d[:, 0])*np.minimum(1, np.abs(out)/np.maximum(.5*d[:, 0], 1e-9)), (held[i]*g[..., None]).sum(1)
+    d, hold = (np.concatenate(q) for q in zip(*together(far, batches(len(x), 6000)))); d = gaussian_filter(d.reshape(size), .6).astype("f4"); hold = np.stack([gaussian_filter(hold[:, k].reshape(size), 1.) for k in range(len(holds))], -1)
+    hold /= np.maximum(hold.max(-1, keepdims=True), 1e-6); slope = np.stack(np.gradient(gaussian_filter(d, WAY), h), -1)
+    out = SimpleNamespace(lo=lo, h=h, size=size, bones=holds, field=np.concatenate((d[..., None], slope, hold), -1).astype("f4").reshape(-1, 4+len(holds)), near=NEAR*s.height, arms={})
+    for a in arms:
+        i = s.named[a]; l = s.limbs[i]; m = np.flatnonzero((arm == i) & (main < many))
+        if len(l.joints) < 2 or len(m) < 30: continue
+        u = l.joints[1]-l.joints[0]; m = m[(main[m] != s.start[i]) | ((p[m]-l.joints[0]) @ u > .8*(u @ u))]
+        if len(m) < 30: continue
+        m = m[rng.permutation(len(m))[:6000]]; pick = [int(np.argmax(np.linalg.norm(p[m]-l.joints[0], axis=1)))]; away = np.full(len(m), np.inf)      # spread evenly over it
+        for _ in range(min(MANY, len(m))-1): away = np.minimum(away, np.linalg.norm(p[m]-p[m[pick[-1]]], axis=1)); pick.append(int(away.argmax()))
+        m = m[pick]; at = p[m].astype(float); still = np.repeat(np.eye(3)[None], many, 0), np.zeros((many, 3))
+        out.arms[a] = SimpleNamespace(limb=i, p=at, bone=main[m], own=np.array([b for b in range(many) if root[int(np.searchsorted(s.start, b, "right")-1)] == i]), side=np.sign(l.joints[0][0]-s.limbs[s.named[s.mover.trunk]].joints[-1][0])*np.array([1., 0, 0]), spare=np.minimum(felt(out, at, *still)[0]-out.near, 0))      # where its pictures show an arm close to the body it may come as close
+    return out if out.arms else None
+
+
+def felt(q, x, R, T):
+    """How far places lie outside the body as it stands, and the way out."""
+    far, out = np.full(len(x), 1.), np.zeros((len(x), 3)); g = ((x[None]-T[q.bones][:, None]) @ R[q.bones]-q.lo)/q.h
+    b, i = np.nonzero(((g >= 0) & (g < q.size-1)).all(2))            # only what comes near a bone's own surroundings
+    if not len(b): return far, out
+    g = g[b, i]; k = g.astype(int); f = g-k; row = (k[:, 0]*q.size[1]+k[:, 1])*q.size[2]+k[:, 2]; side = np.stack((1-f, f), 2); m = np.arange(len(b)); got = np.zeros((len(b), 5))
+    for a, c, e in np.ndindex(2, 2, 2):
+        at = row+(a*q.size[1]+c)*q.size[2]+e; part = (side[:, 0, a]*side[:, 1, c]*side[:, 2, e])[:, None]; got[:, :4] += part*q.field[at, :4]; got[:, 4] += part[:, 0]*q.field[at, 4+b]
+    d = got[:, 0]+6*q.h*(1-got[:, 4]); order = np.lexsort((-d, i)); last = np.r_[i[order][1:] != i[order][:-1], True]; m = order[last]; i = i[m]      # the nearest of what the bones say
+    way = np.einsum("nij,nj->ni", R[q.bones[b[m]]], got[m, 1:4]); far[i] = d[m]; out[i] = way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9); return far, out
+
+
+def turned(R, T, a, J, Q):
+    """The same bones with one arm turned about its shoulder."""
+    R, T = R.copy(), T.copy(); T[a.own] = (T[a.own]-J) @ Q.T+J; R[a.own] = Q @ R[a.own]; return R, T
+
+
+def hung(s, q, stance):
+    """The turns of a figure at ease, with its arms held out just as far as they need to swing by its own hips and what it wears there."""
+    out = {k: v if np.ndim(v) == 2 else rotate(*v).astype(float) for k, v in stance.items()}; R, T = s.turns(out); ahead, side = s.mover.ahead, s.mover.side; wide = np.arange(0, WIDER+1, 2.)
+    for name, a in q.arms.items():
+        first = s.start[a.limb]; J = R[first] @ s.limbs[a.limb].joints[0]+T[first]; arm = np.einsum("nij,nj->ni", R[a.bone], a.p)+T[a.bone]-J; way = np.sign(np.cross(ahead, [0, 0, -1.]) @ a.side) or 1.
+        if arm[:, 2].mean() > 0: continue                              # it does not hang
+        open_ = lambda x: Rotation.from_rotvec(np.radians(x)*way*ahead).as_matrix(); every = np.stack([Rotation.from_rotvec(np.radians(b)*side).as_matrix() @ open_(x) for x in wide for b in SWING])
+        far = (felt(q, (arm @ every.transpose(0, 2, 1)).reshape(-1, 3)+J, R, T)[0].reshape(len(every), -1)-a.spare).min(1).reshape(len(wide), -1).min(1); need = HANGS*s.height
+        if far[0] >= need: continue
+        k = int(np.argmax(far >= need)) if far.max() >= need else int(far.argmax()); x = wide[k] if far[k] < need or not k else float(np.interp(need, far[k-1:k+1], wide[k-1:k+1])); hold = R[s.start[s.up[a.limb]]+s.grown[a.limb]]
+        out[name] = hold.T @ open_(x) @ hold @ out.get(name, np.eye(3))
+    return out
+
+
+def ways(s, q, R, T):
+    """How each arm turns about its shoulder to stay outside the body, as the trunk sees it."""
+    out = np.zeros((len(q.arms), 3))
+    for n, a in enumerate(q.arms.values()):
+        first = s.start[a.limb]; J = R[first] @ s.limbs[a.limb].joints[0]+T[first]; arm = np.einsum("nij,nj->ni", R[a.bone], a.p)+T[a.bone]-J; long = np.linalg.norm(arm, axis=1).max(); turn = np.zeros(3)
+        for _ in range(STEPS):
+            x = arm @ Rotation.from_rotvec(turn).as_matrix().T; d, way = felt(q, x+J, R, T); short = np.maximum(q.near+a.spare-d, 0); on = short > 0
+            if not on.any() and not turn.any(): break
+            w = short[on]/q.near; along = np.cross(x[on], way[on])/long; go = np.linalg.solve((along*w[:, None]).T @ along+(HEED*w.sum()+MIND)*np.eye(3), (along*w[:, None]).T @ short[on]/long-MIND*turn)
+            size = np.linalg.norm(go); turn = turn+go*(MOST*np.tanh(size/MOST)/max(size, 1e-12))
+        out[n] = turn @ R[s.start[s.up[a.limb]]+s.grown[a.limb]]
+    return out
+
+
+def kept(s, q, R, T, about=None):
+    """The same bones with every arm outside the body. `about` gives what `ways` said round this moment and how much each
+    counts: there are often two ways round a thing, and an arm that looks a little back and ahead goes over from one into the other."""
+    if about is None: turns = ways(s, q, R, T)
+    else: at, share = about; turns = sum(w*k for w, k in zip(share, at))
+    for a, turn in zip(q.arms.values(), turns):
+        if turn.any(): first = s.start[a.limb]; R, T = turned(R, T, a, R[first] @ s.limbs[a.limb].joints[0]+T[first], Rotation.from_rotvec(R[s.start[s.up[a.limb]]+s.grown[a.limb]] @ turn).as_matrix())
+    return R, T
+
+
+def evened(t):
+    """The ticks round time t and how much each of them counts."""
+    k = np.arange(int(np.ceil((t-3*EVEN)*TICK)), int(np.floor((t+3*EVEN)*TICK))+1); w = np.exp(-.5*((k/TICK-t)/EVEN)**2); return k, w/w.sum()
