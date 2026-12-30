@@ -40,7 +40,7 @@ from studio.lifelooks import looks
 from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ranges
 from studio.matter import mirrors
 from studio.threads import together
-from .between import Frame, Span
+from .between import Frame, Span, Unlike
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -1358,7 +1358,9 @@ class Renderer:
                 geometry = None
                 if isinstance(scene, Frame):
                     span, time = scene.span, scene.time
-                    geometry, scene, camera = span.lay(time), span.scene, camera or span.camera(time)
+                    geometry, scene, camera = span.lay(time), span.lens(time), camera or span.camera(time)
+                elif self._keys:
+                    self._drop_keys()                        # a pose made here may need the room
                 result = self._sample(scene, camera, shadows, i, frame_time, geometry, mirror(scene, camera.eye))
             return lambda: result
 
@@ -1367,16 +1369,32 @@ class Renderer:
         with self._lock:
             self._make_current()
             self._span = None
-            self._span = Span(self, poses, times, shadows, curves, height)
+            try:
+                self._span = Span(self, poses, times, shadows, curves, height)
+            except Exception:
+                self._drop_keys()
+                raise
             return self._span
+
+    def _drop_keys(self):
+        """Give back the card memory that the poses of a span take."""
+        self._span = None
+        while self._keys:
+            self._keys.popitem()[1].release()
 
     def _key(self, k, size):
         """Room on the card for the rows of the k-th pose of a span, kept from frame to frame."""
         buffer = self._keys.get(k)
         if buffer is None or buffer.size != size:
             if buffer is not None:
-                buffer.release()
-            buffer = self._keys[k] = self.ctx.buffer(reserve=size)
+                self._keys.pop(k).release()
+            self.ctx.error                                  # reading it forgets what went wrong before
+            try:
+                buffer = self._keys[k] = self.ctx.buffer(reserve=size)
+            except Exception as e:
+                raise Unlike("no room on the card for the poses") from e
+            if self.ctx.error == "GL_OUT_OF_MEMORY":
+                raise Unlike("no room on the card for the poses")
         return buffer
 
     def _keep_blocks(self, blocks):

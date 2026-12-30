@@ -24,9 +24,10 @@ class Between(Sculpted):
             self.skipTest("This OpenGL has no compute shaders")
         return r
 
-    def pose(self, u, prop=True, extra=False, sweep=14):
+    def pose(self, u, prop=True, extra=False, sweep=14, lens=None, fov=None):
         """The sculpture as it bends through the shutter, by `sweep` degrees of the neck, a thing that turns beside it and
-        a camera that moves. 14 degrees in the 1/48 s of a film shutter are 670 a second."""
+        a camera that moves. 14 degrees in the 1/48 s of a film shutter are 670 a second. `lens` gives what else the scene
+        says at that time."""
         from studio.direct import Stage
         stage = Stage(1.3, 2)
         bend = {"neck": [0, 30+sweep*(u+.4*u*u), 0]}
@@ -42,7 +43,8 @@ class Between(Sculpted):
         camera = stage.view
         eye = np.asarray(camera.eye, float)+np.array([.06*u, .02*u*u, 0])
         stage.scene._static_token = object()
-        return stage.scene, type(camera)(tuple(eye), camera.target, camera.fov, camera.near, camera.far)
+        vars(stage.scene).update(lens(u) if lens else {})
+        return stage.scene, type(camera)(tuple(eye), camera.target, fov or camera.fov, camera.near, camera.far)
 
     def poses(self, times=TIMES, **more):
         return [self.pose(u, **more) for u in times]
@@ -160,6 +162,82 @@ class Between(Sculpted):
         again = r.submit((self.pose(u) for u in times), 1.3)()       # the usual way still works after a span
         np.testing.assert_array_equal(again, exact)
 
+    def pull(self, u):
+        """A wide opening, and a focus that moves from well before the sculpture to well behind it."""
+        away = float(np.linalg.norm(np.subtract(self.pose(0)[1].target, self.pose(0)[1].eye)))
+        return {"aperture_mm": away*6, "focus_m": away*(1+1.6*u)}
+
+    def test_the_focus_moves_along_within_the_shutter(self):
+        samples = 16
+        times = [(i+.5)/samples-.5 for i in range(samples)]
+        expected, r = self.renderer(samples), self.renderer(samples)
+        still = dict(prop=False, sweep=0, lens=self.pull, fov=5)
+        exact = np.asarray(expected.submit((self.pose(u, **still) for u in times), 1.3)(), int)
+        span = r.span(self.poses(**still), TIMES)
+        got = np.asarray(r.submit(((span.at(u), None) for u in times), 1.3)(), int)
+        held = np.asarray(expected.submit((self.pose(u, prop=False, sweep=0, lens=lambda _: self.pull(0), fov=5) for u in times), 1.3)(), int)
+        self.assertGreater(np.abs(held-exact).mean(), .2)          # a focus that stands still would show
+        self.assertLess(np.abs(got-exact).mean(), .1*np.abs(held-exact).mean())
+
+    def test_a_focus_that_jumps_is_refused(self):
+        from ashen_core.between import Unlike
+        every = [i/8-.5 for i in range(9)]
+        curves = TIMES, (-.5, -.25, 0, .25, .5)
+        r = self.renderer()
+        def jump(u):
+            return {**self.pull(0), "focus_m": self.pull(0)["focus_m"]*(3 if u > .3 else 1)}
+        with self.assertRaisesRegex(Unlike, "focus"):
+            r.span([self.pose(u, prop=False, sweep=0, lens=jump) for u in every], every, curves=curves, height=1080)
+        self.assertEqual(r._keys, {})
+
+    def test_poses_that_differ_beside_the_rows_are_refused(self):
+        from ashen_core.between import Unlike
+        r = self.renderer()
+        for name, at in (("softness", lambda u: .27+u), ("area_radius", lambda u: max(0, u)), ("all_sharp", lambda u: u > 0)):
+            with self.subTest(name=name), self.assertRaisesRegex(Unlike, name):
+                r.span(self.poses(lens=lambda u: {name: at(u)}), TIMES)
+
+    def test_no_room_on_the_card_is_refused_and_given_back(self):
+        from ashen_core.between import Unlike
+        r = self.renderer()
+        r.span(self.poses(), TIMES)
+        self.assertTrue(r._keys)
+        with mock.patch.dict(os.environ, ASHEN_THREE_POSES_MIB="1"), mock.patch.object(r.ctx, "buffer", wraps=r.ctx.buffer) as made:
+            with self.assertRaisesRegex(Unlike, "room"):
+                r.span(self.poses(), TIMES)
+        self.assertEqual(r._keys, {})
+        self.assertFalse([call for call in made.call_args_list if call.kwargs.get("reserve", 0) > 1 << 20])
+
+    def test_what_the_card_says_is_free_counts(self):
+        from ashen_core import between
+        with mock.patch.object(between, "free", lambda ctx: between.SPARE+(5 << 20)):
+            self.assertEqual(between.room(None, 1 << 20), 6 << 20)
+        with mock.patch.object(between, "free", lambda ctx: None):
+            self.assertEqual(between.room(None, 0), between.MOST << 20)
+
+    def test_a_card_that_refuses_is_not_the_end(self):
+        import moderngl
+        from ashen_core.between import Unlike
+        r = self.renderer()
+        real = r.ctx.buffer
+        def refuses(data=None, reserve=0, dynamic=False):
+            if reserve > 1 << 16:
+                raise moderngl.Error("out of memory")
+            return real(data, reserve=reserve, dynamic=dynamic)
+        with mock.patch.object(r.ctx, "buffer", refuses), self.assertRaisesRegex(Unlike, "room"):
+            r._make_current()
+            r._key(0, 1 << 20)
+        self.assertEqual(r._keys, {})
+        with mock.patch.object(type(r.ctx), "error", "GL_OUT_OF_MEMORY"), self.assertRaisesRegex(Unlike, "room"):
+            r.span(self.poses(), TIMES)
+        self.assertEqual(r._keys, {})
+
+    def test_a_pose_made_here_gets_the_room_back(self):
+        r = self.renderer()
+        r.span(self.poses(), TIMES)
+        r.submit([self.pose(0)], 1.3)()
+        self.assertEqual(r._keys, {})
+
 
 RUNNER = """DURATION = 1
 
@@ -195,6 +273,13 @@ class Film(Sculpted):
         self.assertNotIn("three_poses", plain)
         self.assertEqual(sum(report["three_poses"]["filled_from"].values()), 1, report["three_poses"])
         self.assertLessEqual(np.abs(got-exact).mean(), .2)
+
+    def test_without_room_on_the_card_every_subframe_is_posed(self):
+        exact, _ = self.frame()
+        with mock.patch.dict(os.environ, ASHEN_THREE_POSES_MIB="1"):
+            got, report = self.frame(three_poses=True)
+        np.testing.assert_array_equal(got, exact)
+        self.assertIn("no room on the card for the poses", report["three_poses"]["not_because"])
 
 
 if __name__ == "__main__":

@@ -12,11 +12,23 @@ A curve through three poses can miss what turns sharply. So more poses can be la
 others check it. The first of `curves` whose rows filled in at those other times lie within a dot of theirs, in a picture
 `dots` high, and look alike serves, and span.times says which. Where none does, span raises Unlike.
 
+Of the lens, only the place and aim of the camera and what it takes in follow from the rows. The focus, the aperture and
+the time of the surfaces go along the same curve for every time between, and the other poses check the focus and the
+aperture too: span.lens(time) is the scene as it is drawn then. What else a pose says about the picture and is not
+checked here must be the same in all poses. Lamps, sun, sky and fog are for the caller to compare.
+
+All the laid out poses stay on the card. Where they would take more than ASHEN_THREE_POSES_MIB (2048 unless set), more
+than the card says it has free, or the card refuses, span raises Unlike and gives the memory back.
+
 The poses must lay out the same rows, in the same order: the same parts and corners, and nothing but places, normals,
 colours and openness that change. When they do not, span raises Unlike and the poses have to be made one by one. A blink,
 a cut or a touch that starts within the shutter does not follow a curve. Only the caller can know that."""
 from copy import copy
+import ctypes as ct
 from dataclasses import replace
+from functools import cache
+from numbers import Real
+import os
 
 import moderngl
 import numpy as np
@@ -25,6 +37,9 @@ from scipy.spatial.transform import Rotation
 MOVES = 13                  # numbers of a row that follow the curve: point, normal, colour, the finish, reflection and glow
 KEPT = (11, 14, 15)         # codes among the first sixteen. Numbers from the sixteenth on say what a part is, too
 PIECE = 1 << 20             # rows that one dispatch takes
+MOST = 2048                 # MiB of card memory the kept poses may take, unless ASHEN_THREE_POSES_MIB says
+SPARE = 512 << 20           # left free for everything else, where the card says what is free
+SAME = ("all_sharp", "reflection_z", "area_radius", "softness", "panels", "world")   # what a pose says beside its rows
 
 SHADER = """#version 430
 layout(local_size_x=64) in;
@@ -125,6 +140,45 @@ class Unlike(ValueError):
     """The poses cannot be filled in between."""
 
 
+@cache
+def _integers():
+    try:
+        library = ct.CDLL("libOpenGL.so.0")
+    except OSError:
+        library = ct.CDLL("libGL.so.1")
+    library.glGetIntegerv.restype, library.glGetIntegerv.argtypes = None, (ct.c_uint, ct.POINTER(ct.c_int))
+    return library.glGetIntegerv
+
+
+def free(ctx):
+    """Bytes of memory the card of the current context has free, or None where its driver does not say."""
+    for extension, name in (("GL_NVX_gpu_memory_info", 0x9049), ("GL_ATI_meminfo", 0x87FB)):
+        if extension in ctx.extensions:
+            said = (ct.c_int*4)()                    # one gives one number, the other four, the first of which counts
+            _integers()(name, said)
+            if said[0] > 0:
+                return said[0]*1024
+    return None
+
+
+def room(ctx, held, ask=True):
+    """Bytes that kept poses may take on the card, of which they hold `held` already. `ask` the driver what is free."""
+    most = int(os.environ.get("ASHEN_THREE_POSES_MIB") or MOST) << 20
+    spare = free(ctx) if ask else None
+    return most if spare is None else min(most, spare+held-SPARE)
+
+
+def _alike(a, b):
+    """Whether two values are the same, numbers to within a hundredth."""
+    if isinstance(a, dict) or isinstance(b, dict):
+        return isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys() and all(_alike(v, b[k]) for k, v in a.items())
+    if isinstance(a, (list, tuple, np.ndarray)) or isinstance(b, (list, tuple, np.ndarray)):
+        return np.shape(a) == np.shape(b) and all(_alike(x, y) for x, y in zip(a, b))
+    if isinstance(a, Real) and isinstance(b, Real):
+        return abs(float(a)-float(b)) <= .01*max(abs(float(a)), abs(float(b)))+1e-4
+    return type(a) is type(b) and a == b
+
+
 class Frame:
     """A time within a span, for Renderer.submit to draw."""
     def __init__(self, span, time):
@@ -166,6 +220,13 @@ class Span:
         self.renderer, self.now = renderer, None
         cameras = self.cameras = [camera for _, camera in poses]
         self.scenes = [scene for scene, _ in poses]
+        for name in SAME:
+            if not all(_alike(getattr(scene, name, None), getattr(self.scenes[0], name, None)) for scene in self.scenes[1:]):
+                raise Unlike(f"the poses differ in {name}")
+        lenses = [self._opening(scene, camera) for scene, camera in poses]
+        if any(radius for radius, _ in lenses) and len({getattr(scene, "focus_m", None) is None for scene in self.scenes}) > 1:
+            raise Unlike("the focus is found another way in one pose than in another")
+        self.posed = times
         if renderer._between is None:
             renderer._between = renderer._keep(renderer.ctx.compute_shader(SHADER))
         self.program = renderer._between
@@ -179,14 +240,48 @@ class Span:
             at = [times.index(t) for t in curve]
             self._use(curve, at, cameras, metas)
             renderer._span = self               # from here on the rows can be filled in
-            stray = 0
+            stray, blurred = 0, False
             for k in range(len(times)):
-                if not stray and k not in at:
-                    stray = self._check(times[k], cameras[k], self.kept[k], height or renderer.height)
-            if not stray:
+                if not stray and not blurred and k not in at:
+                    blurred = self._blurred(times[k], cameras[k], lenses[k], height or renderer.height)
+                    if not blurred:
+                        stray = self._check(times[k], cameras[k], self.kept[k], height or renderer.height)
+            if not stray and not blurred:
                 return
         renderer._span = None
-        raise Unlike(f"{stray} rows stray from a curve through the poses")
+        raise Unlike("the focus does not follow a curve through the poses" if blurred else
+                     f"{stray} rows stray from a curve through the poses")
+
+    def _opening(self, scene, camera):
+        """The radius of the opening in metres and how far away is sharp, as the renderer takes them for a pose."""
+        r = self.renderer
+        aperture = getattr(scene, "aperture_mm", 0) if r._aperture is None else r._aperture
+        if r._auto_aperture and getattr(scene, "all_sharp", False):
+            aperture = 0
+        focus = r._focus or getattr(scene, "focus_m", None)
+        return .0005*aperture, focus or float(np.linalg.norm(np.subtract(camera.target, camera.eye)))
+
+    def _blurred(self, time, camera, lens, height):
+        """Whether the focus and opening along the curve blur a dot or more apart from those of the pose of that time."""
+        radius, focus = self._opening(self.lens(time), self.camera(time))
+        true_radius, true_focus = lens
+        dots = height/(2*np.tan(np.radians(camera.fov)/2))
+        return dots*(abs(radius/focus-true_radius/true_focus)+abs(radius-true_radius)/true_focus) > 1
+
+    def lens(self, time):
+        """The scene that is drawn at a time: the middle pose, with its focus, aperture and surfaces moved along."""
+        moved = {}
+        for name, least in (("focus_m", .001), ("aperture_mm", 0), ("surface_time", None)):
+            values = [getattr(scene, name, None) for scene in self.scenes]
+            if any(v is None for v in values) or all(v == values[0] for v in values):
+                continue
+            value = float(_curve([values[self.posed.index(t)] for t in self.times], self.times, time))
+            moved[name] = value if least is None else max(least, value)
+        if not moved:
+            return self.scene
+        scene = copy(self.scene)
+        vars(scene).update(moved)
+        return scene
 
     def _lay_out(self, k, shadows):
         """Lay out one pose, take down what must not differ and keep what follows the curve on the card."""
@@ -208,10 +303,16 @@ class Span:
         meta["paints"] = [id(p) for p in geometry.paints]
         meta["batches"] = [id(b) for b in geometry.batches]
         meta["rows"] = geometry.vertices.shape
+        count, width = meta["rows"]
+        streams = len(geometry.strands)
+        size = MOVES+4+3*streams+1+(3 if geometry.local else 0)
+        held = sum(buffer.size for buffer in r._keys.values())
+        # llvmpipe answers to the same names with numbers that mean nothing.
+        if len(self.kept)*count*size*4+count*16 > room(r.ctx, held, not r._software):
+            raise Unlike("no room on the card for the poses")
         placed, bounds = geometry.placed, geometry.bounds
         r._load(geometry)
         vertices, still, offsets = r._buffers
-        count, width = meta["rows"]
         if vertices is None or len(offsets) > 1:
             raise Unlike("a pose has no rows, or more than one stream of offsets")
         meta["streams"] = len(offsets), still is not None
@@ -221,6 +322,8 @@ class Span:
         if still is None:
             still = r._key("still", count*16)       # nothing lives here, and the shader reads and writes four numbers a row anyway
         self._over(0, count, width, size, len(offsets), [vertices, still, *offsets[:1]], [key], local=own)
+        if r.ctx.error == "GL_OUT_OF_MEMORY":       # some drivers give the memory only once it is written to
+            raise Unlike("no room on the card for the poses")
         meta.update(geometry=geometry, placed=placed, bounds=bounds, buffers=(vertices, still, offsets), size=size)
         return meta
 
