@@ -6,6 +6,7 @@ and in between two it goes from the one to the other.
 
 A folder of pictures is all it takes. Whole pictures show the figure from top to toe, close ones the top of it.
 Ashen works out where each was taken from, lays them on each other and says which side it has not seen."""
+import contextlib
 from copy import copy
 import ctypes as ct
 from functools import partial
@@ -32,7 +33,7 @@ from .schema import Problem
 from .sculpt import Figure
 from .threads import batches, together
 
-MOST = 40                                        # pictures a figure can wear. Up to six more show raised arms: coreWornMost in Core.metal and wornMost in Core.mm
+MOST = 40                                        # pictures a figure can wear. Up to seven more show raised arms: coreWornMost in Core.metal and wornMost in Core.mm
 TALL = 170.                                      # it is worked on at this height, in centimetres
 WORDS = {"front": 0, "back": 180, "behind": 180, "rear": 180, "right": 90, "left": -90}
 MARKS = np.isin(eyes.PART, [i for i, n in enumerate(eyes.NAMES) if n not in ("contour", "left_pupil", "right_pupil")])
@@ -2373,31 +2374,33 @@ def rebound(file):
         return bind
 
 
-def rounder(file):
+def across(way):
+    """From front to back across an arm that goes `way`, and across it to its outside. Along an arm straight ahead that is down."""
+    deep = np.array([0, 1., 0]) if abs(way[1]) < .95 else np.array([0, 0, -np.sign(way[1])]); deep = deep-way*(deep @ way); deep /= np.linalg.norm(deep); return deep, np.cross(deep, way)
+
+
+def rounder(d):
     """Give the upper arms of a kept figure the depth they have below the armpit. Above it no outline parts an arm from the
     chest and the back, so it came out deeper than wide. Nobody saw that until the arm went up or twisted."""
-    with np.load(file) as z: d = {k: z[k] for k in z.files}
-    p, n = d["p"].astype(float), d["n"].astype(float); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; was = p.copy(); sleeve = np.flatnonzero(d["piece"] == 5)
+    p, n = d["p"].astype(float), d["n"].astype(float); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; sleeve = np.flatnonzero(d["piece"] == 5)
     for l in limbs:
         if "arm" not in l["name"] or len(l["joints"]) < 3 or l.get("as") in ("finger", "ulna"): continue
-        a, b = np.array(l["joints"][:2], float); long = np.linalg.norm(b-a); way = (b-a)/long; side = np.sign(b[0]-mid) or 1; deep = np.array([0, 1., 0])-way*way[1]; deep /= np.linalg.norm(deep); out = np.cross(deep, way)
+        a, b = np.array(l["joints"][:2], float); long = np.linalg.norm(b-a); way = (b-a)/long; side = np.sign(b[0]-mid) or 1; deep, out = across(way)
         i = sleeve[(p[sleeve, 0]-mid)*side > 0]; t = (p[i]-a) @ way/long; m = (t > -.2) & (t < .9); i, t = i[m], t[m]; x, y = (p[i]-a) @ out, (p[i]-a) @ deep; at = np.arange(-.16, .861, .02)
         ring = lambda v, q: gaussian_filter1d(np.interp(at, at[ok], [np.percentile(v[np.abs(t-c) < .012], q) for c in at[ok]]), 1.2); ok = np.array([(np.abs(t-c) < .012).sum() > 40 for c in at]); low, high, near, far = ring(y, .5), ring(y, 99.5), ring(x, .5), ring(x, 99.5)
         want = np.minimum(1.06*(far-near), high-low); much = smooth(-.1, .12, at); scale = 1+(want/(high-low)-1)*much; middle = (low+high)/2; below = np.median(middle[(at > .62) & (at < .8)]); to = middle+(np.interp(at, [0, .62], [.5*middle[np.abs(at).argmin()]+.5*below, below])-middle)*much*(1-smooth(.62, .7, at))
         k = np.interp(t, at, scale); p[i] += ((np.interp(t, at, to)-y)+(y-np.interp(t, at, middle))*k)[:, None]*deep; v = n[i] @ deep; n[i] += (v/k-v)[:, None]*deep
         even = lambda v: v+(gaussian_filter1d(v, 4)-v)*much*(1-smooth(.75, .86, at)); a_, b_ = even(near), even(far); u = (x-np.interp(t, at, near))/np.interp(t, at, far-near); p[i] += (np.interp(t, at, a_)+u*np.interp(t, at, b_-a_)-x)[:, None]*out      # no ledge along its outside either
-    d["p"], d["n"] = p.astype("f4"), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype("f4"); [d.pop(k, None) for k in ("join", "tags")]
-    return d, np.linalg.norm(p-was, axis=1).max()
+    d["p"], d["n"] = p.astype("f4"), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype("f4")
 
 
-def evened(file):
+def sleeker(d):
     """Let the upper arms of a kept figure run from the shoulder to the elbow as one limb. The side that lay against the
     body was never seen, so it came out with a dent and a step, which show as soon as the arm goes up."""
-    with np.load(file) as z: d = {k: z[k] for k in z.files}
-    p, n = d["p"].astype(float), d["n"].astype(float); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; was = p.copy(); sleeve = np.flatnonzero(d["piece"] == 5); step, turns = .5, 72
+    p, n = d["p"].astype(float), d["n"].astype(float); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; sleeve = np.flatnonzero(d["piece"] == 5); step, turns = .5, 72
     for l in limbs:
         if "arm" not in l["name"] or len(l["joints"]) < 3 or l.get("as") in ("finger", "ulna"): continue
-        a, b = np.array(l["joints"][:2], float); long = np.linalg.norm(b-a); way = (b-a)/long; side = np.sign(b[0]-mid) or 1; deep = np.array([0, 1., 0])-way*way[1]; deep /= np.linalg.norm(deep); out = np.cross(deep, way)
+        a, b = np.array(l["joints"][:2], float); long = np.linalg.norm(b-a); way = (b-a)/long; side = np.sign(b[0]-mid) or 1; deep, out = across(way)
         i = sleeve[(p[sleeve, 0]-mid)*side > 0]; x = (p[i]-a) @ way; m = (x > -3) & (x < long+3); i, x = i[m], x[m]; u, v = (p[i]-a) @ out, (p[i]-a) @ deep
         at = np.arange(-3, long+3, step); full = np.array([(np.abs(x-c) < step).sum() > 60 for c in at]); line = lambda q: gaussian_filter1d(np.interp(at, at[full], [(np.percentile(q[np.abs(x-c) < step], 1)+np.percentile(q[np.abs(x-c) < step], 99))/2 for c in at[full]]), 3/step, mode="nearest")
         cu, cv = np.interp(x, at, line(u)), np.interp(x, at, line(v)); r = np.hypot(u-cu, v-cv); turn = np.arctan2(v-cv, u-cu)/(2*np.pi) % 1*turns
@@ -2409,35 +2412,31 @@ def evened(file):
         lay = lambda q: (map_coordinates(np.gradient(q, step, axis=0), np.stack(((x+3)/step, turn)), order=1, mode="grid-wrap"), map_coordinates((np.roll(q, -1, 1)-np.roll(q, 1, 1))/(4*np.pi/turns), np.stack(((x+3)/step, turn)), order=1, mode="grid-wrap")/np.maximum(r, .5))
         e = ((u-cu)/np.maximum(r, 1e-6))[:, None]*out+((v-cv)/np.maximum(r, 1e-6))[:, None]*deep; round_ = np.cross(way, e); (a0, b0), (a1, b1) = lay(fine), lay(broad); turned = np.sign((round_ @ deep)*((u-cu)/np.maximum(r, 1e-6))+1e-9)[:, None]*round_
         n[i] += w[:, None]*((a0-a1)[:, None]*way+(b0-b1)[:, None]*turned)*np.maximum((n[i]*e).sum(1), 0)[:, None]
-    d["p"], d["n"] = p.astype(d["p"].dtype), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(d["n"].dtype); [d.pop(k, None) for k in ("join", "tags")]
-    return d, np.linalg.norm(p-was, axis=1).max()
+    d["p"], d["n"] = p.astype(d["p"].dtype), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(d["n"].dtype)
 
 
-def elbowed(file):
+def elbowed(d, k):
     """Give the elbows of a kept figure their point. The skin over the bone goes round it at once, while the crook folds
     over a longer way. With one breadth for both an arm bends like a hose."""
-    with np.load(file) as z: d = {k: z[k] for k in z.files}
-    p = d["p"].astype(float); b = d["bind"].copy(); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; sleeve = np.flatnonzero(d["piece"] == 5); W = b["weight"].astype(float); far = 0; k = float(np.median(np.linalg.norm(b["middle"][sleeve], axis=1)/np.linalg.norm(p[sleeve], axis=1))); k = 10.**np.round(np.log10(k)) if abs(np.log10(k)-np.round(np.log10(k))) < .05 else k
+    p = d["p"].astype(float); b = d["bind"].copy(); limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; sleeve = np.flatnonzero(d["piece"] == 5); W = b["weight"].astype(float)
     for l in limbs:
         if "arm" not in l["name"] or len(l["joints"]) < 3 or l.get("as") in ("finger", "ulna"): continue
-        a, e, h = np.array(l["joints"][:3], float); u, v = ((q/np.linalg.norm(q)) for q in (e-a, h-e)); along = (u+v)/np.linalg.norm(u+v); side = np.sign(e[0]-mid) or 1; turn = v-u; ahead = np.array([0, -1., 0]); inward = turn if np.linalg.norm(turn) > .1 else ahead; inward = inward-along*(inward @ along); inward /= np.linalg.norm(inward)
+        a, e, h = np.array(l["joints"][:3], float); u, v = ((q/np.linalg.norm(q)) for q in (e-a, h-e)); along = (u+v)/np.linalg.norm(u+v); side = np.sign(e[0]-mid) or 1; turn = v-u; inward = turn if np.linalg.norm(turn) > .1 else -across(along)[0]; inward = inward-along*(inward @ along); inward /= np.linalg.norm(inward)
         i = sleeve[((p[sleeve, 0]-mid)*side > 0) & (np.linalg.norm(p[sleeve]-e, axis=1) < 11)]; x, y = (p[i]-e) @ along, (p[i]-e) @ inward; ring = np.abs(x) < 1; low, high = np.percentile(y[ring], [2, 98]); r = (high-low)/2; outer = 1-smooth(low+.15*r, high-.6*r, y)
         # The two bones that share the elbow are the two that hold most of it on either side.
         most = lambda q: np.bincount(b["bone"][i[q]].ravel(), W[i[q]].ravel()).argmax(); up, down = most(x < -.8*r), most(x > .8*r); one, two = b["bone"][i] == up, b["bone"][i] == down; both = (W[i]*(one | two)).sum(1); t = (W[i]*two).sum(1)/np.maximum(both, 1); ok = one.any(1) & two.any(1)
         to = t+(smooth(.24, .76, t)-t)*outer; first = lambda q: q & (np.cumsum(q, 1) == 1); w = np.where(one | two, 0, W[i])+first(one)*((1-to)*both)[:, None]+first(two)*(to*both)[:, None]; W[i[ok]] = np.where(both[ok, None] > 0, w[ok], W[i[ok]])
-        b["middle"][i] += ((.3*r*k*np.exp(-(x/(.7*r))**2)*outer)[:, None]*inward).astype(b["middle"].dtype); far = max(far, np.abs(to-t).max())
+        b["middle"][i] += ((.3*r*k*np.exp(-(x/(.7*r))**2)*outer)[:, None]*inward).astype(b["middle"].dtype)
     W = np.rint(W).astype(int); W[np.arange(len(W)), W.argmax(1)] += d["bind"]["weight"].astype(int).sum(1)-W.sum(1); b["weight"] = W; d["bind"] = b
-    return d, far
 
 
-def healed(file):
+def healed(d):
     """Stretch smooth cloth over the places on the side of a kept figure that came out as rubble, because its own arm lay
     before them in every picture. Its good edge says how it runs on across."""
     from scipy.ndimage import binary_closing, binary_dilation, binary_fill_holes, binary_opening
     from scipy.sparse import coo_matrix, identity
     from scipy.sparse.linalg import spsolve
-    with np.load(file) as z: d = {k: z[k] for k in z.files}
-    p, n = d["p"].astype(float), d["n"].astype(float); piece = np.full(len(p), -1); piece[:len(d["piece"])] = d["piece"]; limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; was = p.copy(); g = .25; H, W = 176, 144
+    p, n = d["p"].astype(float), d["n"].astype(float); piece = np.full(len(p), -1); piece[:len(d["piece"])] = d["piece"]; limbs = json.loads(str(d["limbs"])); mid = np.array(limbs[0]["joints"])[-1][0]; g = .25; H, W = 176, 144
     for l in limbs:
         if "arm" not in l["name"] or len(l["joints"]) < 3 or l.get("as") in ("finger", "ulna"): continue
         J = np.array(l["joints"][0]); side = np.sign(J[0]-mid) or 1; high = (p[:, 2]-J[2]+H*g)/g; deep = (p[:, 1]-J[1]+W*g/2)/g; x = (p[:, 0]-mid)*side
@@ -2453,20 +2452,49 @@ def healed(file):
         flat = coo_matrix((np.concatenate(val), (np.concatenate(rows), np.concatenate(cols))), (N, N)).tocsr(); plate = (flat.T @ flat).tocsr(); u, k = np.flatnonzero(hole_), np.flatnonzero(~hole_); box.flat[u] = spsolve((plate[u][:, u]+1e-9*identity(len(u))).tocsc(), -plate[u][:, k] @ box.flat[k]); new = box[2:-2, 2:-2]
         part = np.clip(gaussian_filter(hole.astype(float), 1.5)*2-.6, 0, 1); at = np.stack((high[i]-.5, deep[i]-.5)); w = map_coordinates(part, at, order=1); to = map_coordinates(new, at, order=1); dz, dy = np.gradient(new, g); face = np.stack((np.full(len(i), side), -map_coordinates(dy, at, order=1), -map_coordinates(dz, at, order=1)), 1); face /= np.linalg.norm(face, axis=1, keepdims=True)
         p[i, 0] += side*(to-x[i])*w; n[i] += (face-n[i])*w[:, None]
-    d["whole_arms"] = True; d["p"], d["n"] = p.astype(d["p"].dtype), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(d["n"].dtype); [d.pop(k, None) for k in ("join", "tags")]
-    return d, np.linalg.norm(p-was, axis=1)
+    d["p"], d["n"] = p.astype(d["p"].dtype), (n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(d["n"].dtype)
+
+
+def sleeved(d):
+    """Whether both arms of a kept figure have sleeves of their own all the way from the shoulder past the elbow."""
+    limbs = json.loads(str(d["limbs"])); arms = [np.array(l["joints"], float) for l in limbs if "arm" in l["name"] and l.get("as") not in ("finger", "ulna")]
+    if len(arms) != 2 or min(map(len, arms)) < 3: return False
+    p = d["p"][np.flatnonzero(d["piece"] == 5)]; mid = np.array(limbs[0]["joints"])[-1][0]
+    for a, b, h in (j[:3] for j in arms):
+        long = np.linalg.norm(b-a); q = p[(p[:, 0]-mid)*(np.sign(b[0]-mid) or 1) > 0]
+        if long < 5: return False
+        t = (q-a) @ (b-a)/long**2; much = np.histogram(t, np.arange(-.1, .91, .05))[0]; past = ((q-b) @ (h-b) > 0) & (np.linalg.norm(q-b, axis=1) < 11)
+        if much.min() < 100 or past.sum() < 200: return False
+    return True
+
+
+ARMED = 1                                        # how the arms are made whole. Pictures drawn over them say which it was
 
 
 def whole_armed(here):
-    """Mend the sleeves and the sides of a kept figure, so its arms may go up. It keeps its face, its hands and its hair."""
-    from . import mane
+    """Mend the sleeves and the sides of a kept figure once, so its arms may go up. It keeps its face, its hands and its hair. True when it did."""
+    from . import mane, sides
     from .shared import whole
-    file = here/"worn.npz"
-    with np.load(file) as z: old = mane.whose(z)
-    for mend in (rounder, evened, elbowed, healed):
-        d, _ = mend(file)
-        with whole(file) as new: np.savez(new, **d)
-    mane.moved(here, old, mane.whose(d))
+    file, still = here/"worn.npz", here/"still.npz"
+    with np.load(file) as z: d = {k: z[k] for k in z.files}
+    if "whole_arms" in d or not sleeved(d): return False
+    old, was, tall = mane.whose(d), d["p"], float(d["height"]) if "height" in d else 1.7; figure = sides.kept(here, d, {"height": tall, "around": {}})
+    if figure.saved_height != tall: figure = sides.kept(here, d, {"height": figure.saved_height, "around": {}})
+    k = figure.scale; d["bind"] = figure.bind[:len(was)].copy(); rounder(d); sleeker(d); elbowed(d, k); healed(d)
+    d["whole_arms"] = np.array(ARMED); figure.whole_arms = True; piece = np.full(len(was), 3); piece[:len(d["piece"])] = d["piece"]
+    if (j := figure.joined(d["p"]*np.float32(k), d["n"], piece, d["colour"], any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(d["pictures"]))))) is not None: d["join"], d["tags"] = np.frombuffer(j[0], "u1"), j[1]
+    before = None
+    if still.is_file():                                                    # the face goes back to this one to learn another look, and must find the same arms
+        with np.load(still) as z: before = {q: z[q] for q in z.files}
+        if str(before["key"]) == str(d["key"]): before.update({q: d[q] for q in ("whole_arms", "join") if q in d}, **{"tags": d["tags"][:0], "tags@on": np.zeros(0, int)})
+        else: before = None
+    hair = mane.moved(here, old, mane.whose(d), was, d["p"])
+    with whole(file) as new:                                               # all of it is written before any of it counts
+        np.savez(new, **d)
+        with contextlib.ExitStack() as rest:
+            for name, q in ((still, before), (here/"mane.npz", hair)):
+                if q is not None: np.savez(rest.enter_context(whole(name)), **q)
+    return True
 
 
 class Coat:
