@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 
-from . import lean, mend, touch
+from . import lean, lugs, mend, touch
 from .around import REACH, STEPS, brim, notice, smooth
 from .match import View
 from .schema import Problem
@@ -301,7 +301,9 @@ class Laid:
             if not any(q is not None for q in fields): break
             now = mend.reshaped(now, f, mend.move(*fields, high), still); self.figure = sides.kept(self.here, now, reading)
         if best: _, now, self.views, self.figure = best
-        if len(tale) < 2 or best[0] == tale[0]: return None
+        went = len(tale) > 1 and best[0] != tale[0]; go = self.listening(now, names)      # the outline of hair takes an ear along that lies in it, so the ears come last, by their own edge
+        if go is not None: now = mend.reshaped(now, self.figure, go, mend.arms(self.figure, now["p"].astype(float))[1])
+        if not went and go is None: return None
         f = sides.kept(self.here, {k: v for k, v in now.items() if k not in ("join", "tags")}, reading)      # what goes on round a shoulder is worked out anew
         if f.rest.join is not None: now.update(join=np.frombuffer(f.rest.join[0], "u1"), tags=f.rest.join[1])
         with whole(self.here/"worn.npz") as new: np.savez(new, **now)
@@ -309,12 +311,20 @@ class Laid:
         with whole(self.here/"overlay.npz") as new: np.savez_compressed(new, **{**kept, "v": np.stack([self.views[n].v for n in self.names])})
         self.figure = f; return tale
 
+    def listening(self, d, names):
+        """What brings the ears to where the picture from the front has them, or None."""
+        ahead = [n for n in names if n in self.head and abs(np.degrees(np.arctan2(self.views[n].eye[0], -self.views[n].eye[1]))) < 12 and abs(self.views[n].eye[2]) < .3]
+        if not ahead or not len(d.get("lugs", ())): return None
+        n = max(ahead, key=lambda n: self.views[n].v[3]); skin = d["p"][:len(d["piece"])][d["piece"] == 0].astype(float); return lugs.home(skin, d["lugs"].astype(float), self.picture(n)/255., self.own[n], self.views[n])
+
     def leans(self):
         """What is left between the outline of the figure and that of every picture, kept as how the figure leans when it is looked at from there."""
         f = self.figure; k = f.height/170; f.lean = None; names = [n for n in self.names if not n.startswith(touch.START)]; seen = self.drawn(names, 1100); p, n = f.rest.positions/k, f.rest.normals; arms = np.zeros(f.start[-1]+1, bool)
         for l in f.limbs:
             if "arm" in l.name: i = f.named[l.name]; arms[f.start[i]:f.start[i+1]] = True
-        arms = arms[np.minimum(mend.holder(f.bind), f.start[-1])]; bare = lambda name: bool(re.search(r"bare|no.?arms", name, re.I)); own = np.flatnonzero(arms); grid, shift, tale = lean.fitted(p, n, {a: (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]) for a in names}, lambda name: own if bare(name) else own[:0], firm={a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None})
+        arms = arms[np.minimum(mend.holder(f.bind), f.start[-1])]; bare = lambda name: bool(re.search(r"bare|no.?arms", name, re.I)); own = np.flatnonzero(arms)
+        with np.load(self.here/"worn.npz") as z: ears = z["lugs"] if "lugs" in z else np.zeros((0, 3))
+        still = (lambda at: 60*np.exp(-(cKDTree(ears).query(at)[0]/3)**2)) if len(ears) else None; grid, shift, tale = lean.fitted(p, n, {a: (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]) for a in names}, lambda name: own if bare(name) else own[:0], firm={a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None}, calm=still)      # ears are where they belong, and go nowhere with the hair
         if len(shift) < 3: return None
         names = list(shift); at = grid.at; chin = f.chin if self.close and f.chin is not None else 999.; high = np.clip((at[:, 2]-chin+10)/6, 0, 1); limb = arms[cKDTree(p[::9]).query(at, workers=hands())[1]*9]
         counts = np.stack([high if a in self.close else (1-high)*(~limb if bare(a) else 1) for a in names]); d = dict(low=grid.low, n=grid.n, on=grid.on, counts=counts.astype("f4"), side=(side := np.stack([self.views[a].eye for a in names])), shift=lean.shared(np.stack([shift[a] for a in names]), counts, side).astype("f4"))

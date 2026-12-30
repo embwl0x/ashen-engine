@@ -3,7 +3,7 @@
 An ear is found by its own edge, its folds are as deep as they are dark, and it wears the colours of the one picture
 that looks straight at it. So nothing that crosses it in another picture is ever painted on it."""
 import numpy as np
-from scipy.ndimage import distance_transform_edt as beyond, gaussian_filter as blur, label, map_coordinates
+from scipy.ndimage import distance_transform_edt as beyond, gaussian_filter as blur, gaussian_filter1d, label, map_coordinates
 from scipy.spatial import cKDTree
 from . import knobs
 from .threads import together
@@ -87,6 +87,45 @@ def made(pictures, views, skin, normals, corners, ears, tell=lambda *_: None):
     # an ear laid flat has facets both ways up, so which way the skin faces there is told by the places themselves
     i = np.flatnonzero(np.linalg.norm(new-skin, axis=1) > 1e-3); q = new[cKDTree(new).query(new[i], 40)[1]]; q = q-q.mean(1, keepdims=True); n = np.linalg.eigh(np.einsum("ijk,ijl->ikl", q, q))[1][:, :, 0]; n *= np.where(n[:, :1]*(new[i, :1]-mid) < 0, -1, 1); normals = normals.copy(); normals[i] = n
     return out, new, normals
+
+
+def skinlike(rgb, mask, skin, other):
+    """How much every pixel is of the colour of skin rather than of what lies round it, 0 to 1, or None where the two are too much alike to tell. `skin` and `other` are pixels of each, x and y. Light and shade count for nothing, for an ear lies in the shade."""
+    tint = np.log(np.maximum(rgb, 0)+.04); tint = (tint-tint.mean(-1, keepdims=True))[..., :2]; at = lambda q: tint[tuple(np.clip(q.astype(int), 0, np.array(mask.shape[::-1])-1).T[::-1])]; a, b = at(skin), at(other)
+    if len(a) < 50 or len(b) < 50: return None
+    ma, mb = np.median(a, 0), np.median(b, 0); spread = lambda q, m: (lambda far: 1.5*np.cov((q-m)[far <= np.quantile(far, .7)].T))(np.linalg.norm(q-m, axis=1)); w = np.linalg.solve(spread(a, ma)+spread(b, mb)+4e-4*np.eye(2), ma-mb); gap = (ma-mb) @ w
+    if gap < 4: return None                                               # in one light all over, as a hologram has it, an ear shows no edge
+    return np.clip(((tint-mb) @ w/gap-.2)/.6, 0, 1)*np.clip(mask, 0, 1)
+
+
+def home(p, ears, rgb, mask, view, tell=lambda *_: None):
+    """A shift of the space round both ears that brings them to where a picture from the front shows them, or None. Before hair the outline of a head says nothing of an ear in it, but its own edge does.
+    What lies behind the edge of the cheek goes towards that edge or away from it, ear and head alike, so that nothing comes through, and the lobe up or down."""
+    mid = p[np.abs(p[:, 2]-ears[:, 2].mean()) < 3, 0]; mid = .5*(mid.min()+mid.max()); mid = .5*mid+.5*np.mean([ears[ears[:, 0] > mid, 0].mean(), ears[ears[:, 0] < mid, 0].mean()]); s_ = float(np.exp(view.v[3])); done = []
+    for s in (1, -1):
+        e = ears[(ears[:, 0]-mid)*s > 0]; x, y, z = s*(e[:, 0]-mid), e[:, 1], e[:, 2]; y0, y1, z0, z1 = np.quantile(y, .02), np.quantile(y, .98), z.min(), z.max()
+        near = (s*(p[:, 0]-mid) > 3) & (p[:, 1] > y0-7.5) & (p[:, 1] < y0-1.8) & (p[:, 2] > z0-4) & (p[:, 2] < z1+4); q = p[near]; hs = np.arange(z0-3.5, z1+3.5, .15); width = s*(q[:, 0]-mid); edge = np.array([width[np.abs(q[:, 2]-h) < .2].max(initial=0) for h in hs])
+        if (edge < 3).any(): return None
+        edge = gaussian_filter1d(edge, 3); cheek = lambda h, hs=hs, edge=edge: np.interp(h, hs, edge)
+        lobe = lambda h, z0=z0, tall=z1-z0: 1-smooth(z0+.25*tall, z0+.6*tall, h); c = cheek(.5*(z0+z1)); front = p[(p[:, 1] < y0-3) & (np.abs(p[:, 2]-.5*(z0+z1)) < .6*(z1-z0)) & (s*(p[:, 0]-mid) > .45*c) & (s*(p[:, 0]-mid) < c-.8)]
+        rows, lows = np.linspace(z0+.1, z1-.1, 28), np.linspace(*np.quantile(x[z < z0+.35*(z1-z0)], (.05, .95)), 12); side = np.array([k[x[k].argmax()] for h in rows for k in [np.flatnonzero(np.abs(z-h) < .2)] if len(k)]); under = np.array([k[z[k].argmin()] for h in lows for k in [np.flatnonzero((np.abs(x-h) < .12) & (z < z0+.35*(z1-z0)))] if len(k)])
+        put = lambda k, keep, tuck, lift: view(np.stack((mid+s*(cheek(z[k])+keep*(x[k]-cheek(z[k]))-tuck*lobe(z[k])), y[k], z[k]+lift*lobe(z[k])), 1)); r = np.array([.08, .2, .32])*s_; out_, down = view(np.array([[mid+s, y0, z0]]))[0]-view(np.array([[mid, y0, z0]]))[0], np.array([0, 1.]); out_ /= np.linalg.norm(out_)
+        ring = np.concatenate([put(side, 1, 0, 0)+out_*s_*g for g in np.linspace(.9, 2.6, 18)]); like = skinlike(rgb, mask, view(front), ring)
+        if like is None: tell("ear", s, "no edge to go by"); return None
+        edge_ = lambda u, way: np.mean([sample(like, u-g*way)-sample(like, u+g*way) for g in r])      # skin inside and none outside. Where hair hangs before it, it says nothing
+        def fits(keep, tuck, lift): return .65*edge_(put(side, keep, tuck, lift), out_)+.35*edge_(put(under, keep, tuck, lift), down)-.05*(1-keep)**2-.05*tuck**2-.05*lift**2
+        was = fits(1, 0, 0); score, keep, tuck, lift = max((fits(a, b, c), a, b, c) for a in np.arange(.4, 1.41, .05) for b in np.arange(-.3, 1.01, .1) for c in np.arange(-.6, .61, .1)); tell("ear", "left" if s > 0 else "right", "keeps", round(keep, 2), "tucks", round(tuck, 2), "goes up", round(lift, 2), "fits", round(was, 3), "to", round(score, 3))
+        done.append((s, cheek, lobe, *((keep, tuck, lift) if score > was+.03 else (1., 0., 0.)), y0, y1, z0, z1, cKDTree(e)))
+    if all(q[3:6] == (1, 0, 0) for q in done): return None
+
+    def go(v):
+        v = np.asarray(v, float); out = v.copy()
+        for s, cheek, lobe, keep, tuck, lift, y0, y1, z0, z1, tree in done:
+            x, y, z = s*(v[:, 0]-mid), v[:, 1], v[:, 2]; i = np.flatnonzero((x > 2) & (y > y0-3) & (y < y1+4) & (z > z0-3) & (z < z1+3)); x, y, z = x[i], y[i], z[i]
+            if not len(i): continue
+            much = smooth(y0-2.2, y0-.4, y)*(1-smooth(y1+.2, y1+2.6, y))*smooth(z0-2.2, z0-.5, z)*(1-smooth(z1-1., z1+2.2, z)); over = .1*np.logaddexp(0, (x-cheek(z))/.1); by = (1-smooth(.1, 1.4, tree.query(v[i])[0]))*lobe(z); out[i, 0] -= s*(much*(1-keep)*over+tuck*by); out[i, 2] += lift*by
+        return out
+    return go
 
 
 def painted_out(pictures, views, leaves, fill, through, room=.3):

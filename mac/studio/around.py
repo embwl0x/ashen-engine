@@ -1969,7 +1969,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     found = around(pictures, tell); views, tracks = found["views"], found["tracks"]; together(lambda k: pictures[k].under_strays(views[k]), [k for k in pictures if pictures[k].close and k in views]); field = Solid(found, pictures); tell("solid")
     X = [(t[2], ((t[7]-t[2])*t[5]).sum(1), t[6]) for t in tracks]
     if X: field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X]), pictures, views, found["face"]); tell("sunk")
-    glasses = shape = leaves = bend = stands = None
+    glasses = shape = leaves = bend = stands = None; lobes = np.zeros((0, 3))
     if found["face"] is not None and len(found["marks"]) > 1:
         shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); worn_ = None if rim is None else spectacled(np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
         if worn_ is not None: shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell, covers={k: spectacles.Hidden(worn_, views[k], q, k) for k, q in pictures.items()}); rim = visage.lids(shape, found["marks"], pictures, views, tell) or rim      # the nose again, now that it is known what is glasses
@@ -1990,6 +1990,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
                 if leaves is not None: head = leaves[1], leaves[2], *head[2:]
                 lugs.painted_out(pictures, views, [] if leaves is None else leaves[0], fill, strands_through)      # an ear of its own stands before a head without one
             else: head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far)
+            lobes = head[0][head[3]] if leaves is None else np.concatenate([v for v, *_ in leaves[0]])
             skull.under(field, head, skull.covered(head, found["face"], close, views), found["face"], shape, close, views, None if leaves is None else np.concatenate([v for v, *_ in leaves[0]]))
             field.trim(pictures, views, found["face"][:, 2].min(), .12)      # hair that hangs on a jaw makes it no wider
     if found["face"] is not None and len(found["face"]): field.collar = collar.found(pictures, views, found["face"], tell)
@@ -2226,7 +2227,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     for j, k in enumerate(order): e = -sheet[k].away/(2.6*np.exp(views[k].v[3])); e[int(sheet[k].floor or 1e9):] = 1; coats.append(np.uint8(np.dstack((full[j], np.sign(e)*np.sqrt(np.minimum(np.abs(e), 1))*.5+.5))*255+.5))
     start = np.array([[-side_now(views[k]), np.exp(views[k].v[3]), *size[j]] for j, k in enumerate(order)], "f4"); even = np.stack([np.pad(e, ((0, 0), (0, 1))) for e in even]).astype("f4"); differ = differing(p, n, put, order, pictures, views, sheet, field.low if heads else None); [differ[k].update(side=round(side_now(views[k]), 1)) for k in order]
     share = seen["face"].sum(0, dtype=float); some = np.sort(np.argsort(-share-1e12*np.isin(np.arange(len(order)), asked_), kind="stable")[:min(MOST, max(4, int((share > 0).sum())))]); tell("worn", len(some), "of", len(order)); first = seen["own"][:, 0].copy(); seen, start, even, coats = seen[:, some], start[some], even[some].reshape(-1, 4), [coats[j] for j in some]; seen["own"][:, 0] = first; even = even if glow is None else np.concatenate((even, glow.reshape(-1, 4)))      # only what it wears goes with it
-    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(some), glow is not None, 0, stiff]), wears=[order[j] for j in some], skin=len(p), piece=piece, differ=differ, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
+    return dict(p=np.concatenate(P).astype("f4"), n=np.concatenate(N).astype("f4"), f=np.concatenate(F).astype("u4"), colour=np.concatenate(C).astype("f4"), seen=seen, start=start, even=even, rings=np.array([len(some), glow is not None, 0, stiff]), wears=[order[j] for j in some], skin=len(p), piece=piece, lugs=lobes[::3].astype("f4"), differ=differ, face=found["face"] if found["face"] is not None else np.zeros((0, 3)), limbs=limbs), coats, order, found, field
 
 
 def sheer(field, p, piece, pictures, views, order):

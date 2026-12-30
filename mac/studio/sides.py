@@ -179,7 +179,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     join = dict(zip(("join", "tags"), (np.frombuffer(j[0], "u1"), j[1]))) if (j := figure.rest.join) is not None else {}
     face = (out["piece"] == 0) & (out["seen"]["own"][:out["skin"], 0, 1] > 0)
     fit = any(around.graft.plans(figure, out, figure.rest.positions, out["colour"][:out["skin"]][face]))
-    with whole(file) as new: np.savez(new, key=code, **({"hands": True} if fit else {}), height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
+    with whole(file) as new: np.savez(new, key=code, **({"hands": True} if fit else {}), height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece", "lugs")})
     if (perform or hands) and fit:
         del figure, made, out, field, coats
         with np.load(file) as z: return kept(here, z, reading, hands=True)
