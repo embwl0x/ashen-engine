@@ -9,10 +9,11 @@ from .bones import hinge_lines, hinge_span
 from .moves import Mover, across
 from .muscles import CHANGE
 
-BENDS = np.radians([0, 55, 80, 105, 145])        # nothing at the first
+BENDS, STANDS = np.radians([0, 55, 80, 105, 145]), (0., 1., .8, .35, 0.)      # and how much the bone stands out there: in a folded arm it lies flat under the skin
 WAYS = np.radians([-90, -60, -30, 0, 30, 60, 90])      # round the arm, from the way it already bends at rest. Nothing at either end
-MOST, BLUNT = .5, 6.                              # of the thickness: how far the corner stands out at most, and how suddenly that stops it
-BONE = .55                                       # how broad the end of the bone is, and what lies beside it comes out half as far
+MOST, BLUNT = .2, 6.                              # of the thickness: how far the corner stands out at most, and how suddenly that stops it
+BONE = .9                                        # how broad the end of the bone is, and what lies beside it comes out half as far
+ROUND, FULL = .16, .78                            # no bone ends in an edge, and cloth over it even less
 
 
 class Elbows:
@@ -31,8 +32,8 @@ class Elbows:
             q = p[at]-j[1]; made = {}
             for m, way in enumerate(WAYS[1:-1], 1):
                 out, beside = -(np.cos(way)*inside+np.sin(way)*side), np.cos(way)*side-np.sin(way)*inside; high = np.maximum(q @ out, 0); wide = max(np.percentile(np.abs(q @ beside), 95), 1e-6); bone = .5+.5*np.exp(-((q @ beside)/(BONE*wide))**2)
-                for n, bend in enumerate(BENDS[1:], 1):
-                    far = 1/np.cos(np.minimum(bend*(.5-np.abs(t-.5)), 1.45))-1; far = far/(1+(far/MOST)**BLUNT)**(1/BLUNT); much = high*far*bone; some = much > 1e-5
+                for n, bend in enumerate(BENDS[1:-1], 1):
+                    far = 1/np.cos(np.minimum(bend*(.5-np.hypot(t-.5, ROUND)+ROUND)*FULL, 1.45))-1; far = far/(1+(far/MOST)**BLUNT)**(1/BLUNT); much = high*far*bone*STANDS[n]; some = much > 1e-5
                     row = np.zeros(some.sum(), CHANGE); row["at"], row["p"] = at[some], much[some, None]*out; rows.append(row); made[m, n] = first, len(row); first += len(row)
             self.arms.append((a, (j[1]-j[0])/np.linalg.norm(j[1]-j[0]), (j[2]-j[1])/np.linalg.norm(j[2]-j[1]), inside, side, made))
         self.rows = np.concatenate(rows) if rows else np.zeros(0, CHANGE)
