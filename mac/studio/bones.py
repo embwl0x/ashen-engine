@@ -82,6 +82,7 @@ class Skeleton:
     def bare(self):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
         s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")})
+        if hasattr(self, "hand_triangles"): s.hand_triangles, s.risen, s.ulnas = self.hand_triangles, self.risen, self.ulnas
         if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
         return s
 
@@ -223,6 +224,7 @@ class Skeleton:
             for i, l in enumerate(self.limbs):
                 j, r = (l.joints, l.radii) if len(l.joints) > 1 else (np.repeat(l.joints, 2, 0), np.repeat(l.radii, 2)); a = self.start[i]
                 for e in (0, 1): out[a:a+len(j)-1, e] = np.c_[j[e:len(j)-1+e], r[e:len(j)-1+e]]
+                if l.kind == "ulna" and hasattr(self, "hand_triangles"): continue
                 if l.kind not in ("finger", "wing", *FACE): flat[a:a+len(j)-1] = 1/l.flat
             self._round, self.flat = out, flat
         return self._round
@@ -236,6 +238,21 @@ class Skeleton:
         out = told(R, T, late, swell); out[:, 15:17] = self.round; out[:, 17, 0] = self.flat; out[:, 14, 3] = t; out[:, 17, 1] = .35*life; out[:, 17, 3] = self.sockets
         if air is not None: out[:, 14, :3] = air
         return out
+
+    def shoulders(self, R, T):
+        """Lift a joined arm and all its children after forward kinematics."""
+        broad = {}
+        T = np.array(T); C = R[self.start[self.order[0]+1]-1]
+        for l in self.limbs:
+            if l.name not in self.risen: continue
+            i = self.named[l.name]; s = slice(self.start[i], self.start[i+1]); a = l.joints[1]-l.joints[0]; d = C.T @ R[s.start] @ a; high, was = (np.degrees(np.arccos(np.clip(-v[2]/np.linalg.norm(v), -1, 1))) for v in (d, a))
+            out = 1-(d[1]**2+min(d[0]*np.sign(a[0]), 0)**2)/(d @ d); rise = .017*self.height*smooth(45., 150., high)*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = .048*self.height*up_, rise, up_
+        # Correcting the upper arm after forward kinematics also moves its children.
+        for i, child in enumerate(self.limbs):
+            if child.kind in ("finger", "ulna") and child.on in self.risen:
+                parent = self.start[self.up[i]]
+                T[self.start[i]:self.start[i+1]] += C @ self.risen[child.on]*broad[parent][1]
+        return T, broad
 
     def places(self, R, T):
         """Where the joints are, by name."""

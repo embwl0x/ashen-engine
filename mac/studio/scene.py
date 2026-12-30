@@ -647,7 +647,7 @@ class Shot:
         brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
         several = len(brought)>1 or any(isinstance(link,tuple) for k in self.meshes if data["objects"][k]["shape"]=="figure" for link in data.get("layout",{}).get(k,()))
         times = lambda k: int(np.prod([len(link[0]) for link in data.get("layout",{}).get(k,()) if isinstance(link,tuple)],dtype=int)) if FINE[0]!=FINE[1] else 1      # Linux lays out every copy
-        self.coarse = sum(len(m.skins[0]["f"])*times(k) for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure")>FINE[several]
+        self.coarse = sum((len(m.skins[0]["f"])-getattr(m,"hand_triangles",0))*times(k) for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure")>FINE[several]
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
         self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())+sum(m.triangles for m in self.places.values())
         for key in data.get("layout",{}).keys() & cost.keys():
@@ -1493,6 +1493,10 @@ def around(shot, name, item, detail):
     if thing.get("shape") == "person":
         tall = params.get("height",1.75)*scale
     elif bones := shot.meshes[name] if thing.get("shape") == "figure" else getattr(shot.sculptures.get(name),"bones",None):
+        if word == "hand" and hasattr(bones, "hand_triangles"):
+            arm = split(detail)[0]+"_arm"
+            for digit in bones.stance["photo_hands"].get(arm, ()):
+                mine.extend(part(joints, digit))
         tall = bones.height*scale                                        # its limbs know how thick they are
         wide = {l.name+(f".{k}" if k else ""):r*scale for l in bones.limbs for k,r in enumerate(l.radii)}
     else:

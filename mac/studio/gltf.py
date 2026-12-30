@@ -17,7 +17,7 @@ from .found import Broken, Drawn, Form, Found, beside, careful, clip, held, upri
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 DRAWN = {4: "triangles", 5: "strip", 6: "fan"}
-MOST = 1 << 22, 1 << 28                             # rows without backing and total numbers for expansions and shapes
+MOST = 1 << 22, 1 << 28                             # rows without backing and total numbers in such lists
 AGAIN = "Export it again where it was made, or in Blender, "
 INSTANCES = "EXT_mesh_gpu_instancing"
 CLOSED = {                                          # what a file may need that Ashen does not open, and what to do
@@ -186,7 +186,6 @@ class File:
             n, at, to = whole(few["count"]), few["indices"], few["values"]
             if not 0 < n <= count or at["componentType"] not in (5121, 5123, 5125):
                 raise Broken("The file is damaged: a list of changes has the wrong size or kind")
-            self.count(n*(width+1))
             index = self.table(at["bufferView"], whole(at.get("byteOffset"), 0), KINDS[at["componentType"]], n, 1)[:, 0]
             if index[-1] >= count or (index[1:] <= index[:-1]).any():
                 raise Broken("The file is damaged: changes must be in order and within the list")
@@ -194,10 +193,10 @@ class File:
         if not base and shape is not None:
             if "sparse" in one: return values, share, index
             return np.empty((0, width), kind), share, np.empty(0, int)
-        if not base or "sparse" in one: self.count(count*width)
         if base:
             found = self.table(one["bufferView"], whole(one.get("byteOffset"), 0), kind, count, width)
         else:
+            self.count(count*width)
             found = np.zeros((count, width), kind)
         if "sparse" in one:
             if base: found = found.copy()
@@ -220,18 +219,15 @@ class File:
 
     def shape(self, to, count):
         """Position and normal changes need not name the same points."""
-        self.count(1)
         def changes(key):
             if key not in to: return np.empty(0, int), np.empty((0, 3), "f4")
             rows, share, at = self.raw(to[key], count)
-            if at is None: self.count(rows.size)
             v = np.nan_to_num(self.floats(rows, share))
             keep = np.flatnonzero(v.any(1))
             return (keep if at is None else at[keep]), v[keep]
         i, move = changes("POSITION")
         j, tilt = changes("NORMAL")
         index = (np.union1d(i, j) if len(i) and len(j) else i if len(i) else j).astype(int, copy=False)
-        self.count(8*len(index))      # two triples and a 64-bit index per point retained, even for reused accessors
         def filled(at, v):
             if len(at) == len(index): return v
             out = np.zeros((len(index), 3), "f4")
@@ -423,7 +419,7 @@ def poses(file, meshes, nodes):
             node, path = aim(c)
             if path == "weights" and node is not None:
                 played.setdefault(node, []).append((i, a["samplers"][whole(c["sampler"])]))
-    channels, names, amounts, known = {}, [], [], {}
+    channels, names, amounts, known, used = {}, [], [], {}, set()
     for i, node in enumerate(nodes):
         mesh = meshes[node["mesh"]] if "mesh" in node else {}
         parts = mesh.get("primitives", ())
@@ -438,7 +434,8 @@ def poses(file, meshes, nodes):
             way = name, float(still[j]), *((k, t.tobytes(), v[:, j].tobytes(), mode, slopes[:, :, j].tobytes()) for k, t, v, mode, slopes in keys)
             if way not in known:
                 known[way] = len(names)
-                names.append(name if name not in names else f"{node.get('name') or i}.{name}")
+                label = name if name not in used else f"{node.get('name') or i}.{name}"
+                names.append(label); used.add(label)
                 amounts.append(100*still[j])
             channels.setdefault(i, []).append(known[way])
     return channels, names, amounts

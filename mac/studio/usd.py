@@ -131,8 +131,14 @@ def matrices(move, turn, size):
     M = np.tile(np.eye(4), (len(move), 1, 1)); M[:, :3, :3] = Rotation.from_quat(turn).as_matrix()*np.asarray(size, float)[:, None]; M[:, :3, 3] = move; return M
 
 
-def played(stage, clip, folded=()):
+def shape_meshes(stage):
+    """One animation per skin. All pieces of a skinned mesh share its shape channels."""
+    return {n.mesh for n in stage.nodes if n.skin is not None and n.mesh is not None and stage.meshes[n.mesh][2]}
+
+
+def played(stage, clip, folded=None):
     """The part of a clip that a .usdz can play: what has a surface, sees or shines, the bones, and all they hang on, and the shapes of the meshes that are `folded`."""
+    if folded is None: folded = shape_meshes(stage)
     seen, todo = set(), [i for i, n in enumerate(stage.nodes) if n.mesh is not None and n.skin is None or n.eye or n.lamp]+[j for joints, _ in stage.skins for j in joints]
     for i in todo:
         while i >= 0 and i not in seen: seen.add(i); i = stage.nodes[i].up
@@ -156,8 +162,9 @@ def fitted(stage):
         q.name = name; taken.add(name.lower())
 
 
-def write(stage, path, clip=None, say=lambda text: None, folded=()):
+def write(stage, path, clip=None, say=lambda text: None, folded=None):
     """The stage in one file, playing one clip, with the shapes of the meshes that are `folded`. Says how many bytes it took."""
+    if folded is None: folded = shape_meshes(stage)
     taken = set()
 
     def free(base):
@@ -251,9 +258,15 @@ def write(stage, path, clip=None, say=lambda text: None, folded=()):
 
     def folds(m, play, i, q, words):
         """The shapes of a mesh beside it. How much of each it takes goes along with the turns of the bones."""
-        there = [Prim(f"fold{j}", "BlendShape", m).set("pointIndices", "int[]", at, uniform=True).set("offsets", "vector3f[]", move, uniform=True).path for j, (at, move, _) in enumerate(q.shapes)]
-        m.has = {**m.has, "skel:blendShapes": ("token[]", words, {"uniform": True})}; m.to["skel:blendShapeTargets"] = there; t, w = tracks.get((i, "shapes"), (None, None))
-        play.set("blendShapes", "token[]", words, uniform=True).set("blendShapeWeights", "float[]", stage.nodes[i].shapes, **({} if t is None else {"times": np.asarray(t, float)*BEAT, "values": w}))
+        there = []
+        for j, (at, move, tilt) in enumerate(q.shapes):
+            shape = Prim(f"fold{j}", "BlendShape", m).set("pointIndices", "int[]", at, uniform=True).set("offsets", "vector3f[]", move, uniform=True)
+            if tilt is not None and tilt.any(): shape.set("normalOffsets", "vector3f[]", tilt, uniform=True)
+            there.append(shape.path)
+        m.has = {**m.has, "skel:blendShapes": ("token[]", words, {"uniform": True})}; m.to["skel:blendShapeTargets"] = there
+        t, w = tracks.get((i, "shapes"), (None, None))
+        still = stage.nodes[i].shapes or (0.,)*len(words)
+        play.set("blendShapes", "token[]", words, uniform=True).set("blendShapeWeights", "float[]", still, **({} if t is None else {"times": np.asarray(t, float)*BEAT, "values": w}))
 
     def through(i, what, still):
         """A number that may change during the clip, and how."""

@@ -378,29 +378,27 @@ def names():
 
 def load(name, hands=False):
     """A figure by its name, ready for a scene."""
-    here = folder(name)
-    if hands and not HERE and (here/"worn.npz").is_file():
-        return worn(str(here), stamp(here), True)
+    folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
         if "around" in reading and HERE: raise Problem("figure", f"{name} was made from several pictures and needs a Mac to be drawn. Export it there with ./run.sh agent export {name}, then bring the file in here")
-        if "around" in reading: mended(here); return worn(str(here), stamp(here))
+        if "around" in reading: mended(here); return worn(str(here), stamp(here, reading["around"]), hands)
         if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], **files(here)))
         return build(here, reading, *measure(reading, picture(here)))
 
 
-def stamp(here):
-    return tuple((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "mane.npz"))
+def stamp(here, pictures):
+    files = [here/n for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "mane.npz")]
+    for n in sorted(pictures): files.extend((here/"around"/n, here/"over"/(Path(n).stem+".json")))
+    return tuple(p.stat().st_mtime_ns if p.is_file() else 0 for p in files)
 
 
 @reads
 @lru_cache(maxsize=4)
 def worn(here, _, hands=False):
-    from .sides import kept, load
+    from .sides import load
     here = Path(here); reading = said(here/"reading.json")
-    if hands:       # explicitly dress an archive as it stands, even without its original pictures
-        with np.load(here/"worn.npz") as z: return kept(here, z, reading, hands=True)
-    return load(here, reading, perform=True)
+    return load(here, reading, perform=True, hands=hands)
 
 
 def mended(here):
