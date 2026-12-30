@@ -93,7 +93,7 @@ def values(data, t=0.):
 DIRECTIONS = np.array([[1., 0, 0], [0, 1., 0], [0, 0, 1.], [1., 1, 1], [1., 1, -1], [1., -1, 1], [-1., 1, 1]])
 
 
-def measure(stage, node, own, clips=(), skip=(), legacy=False):
+def measure(stage, node, own, clips=(), skip=(), legacy=False, padding=False):
     """What stays the same of a shape at its first moment however a program cuts its corners: its surface, and where that lies and
     how wide. Programs keep what hangs on bones in poses and places of their own, so that counts as it shows, wherever it lies."""
     area, first, second, looks = 0., np.zeros(3), 0., set()
@@ -120,11 +120,16 @@ def measure(stage, node, own, clips=(), skip=(), legacy=False):
                 for v in (a, b, c_, a+b+c_): moment += v.T @ (full[:, None]*v)
                 if q.uv is not None:
                     # Include where each UV lies on the surface, so a flip counts and renumbering points does not.
-                    mapped += full.sum()
                     x, y, z = (np.asarray(q.uv[j], float) for j in f.T)
-                    uv[:, 0] += full @ (x+y+z)
+                    look = stage.looks[q.look]; weight = full
+                    if not padding and all(p is None for p in (look.base, look.finish, look.normal, look.shade, look.shine)):
+                        # Blender fills missing corners with zero, sometimes before flipping V.
+                        blank = (x[:, 0] == 0) & ((x[:, 1] == 0) | (x[:, 1] == 1)) & (x == y).all(1) & (x == z).all(1)
+                        weight = full*~blank
+                    mapped += weight.sum()
+                    uv[:, 0] += weight @ (x+y+z)
                     for u, v in ((x, a), (y, b), (z, c_), (x+y+z, a+b+c_)):
-                        uv[:, 1:] += (full[:, None]*u).T @ np.c_[u, v]
+                        uv[:, 1:] += (weight[:, None]*u).T @ np.c_[u, v]
                 # The outer profile distinguishes shapes with the same moments, even after retriangulation.
                 for v in (a, b, c_):
                     reach = v @ DIRECTIONS.T
@@ -187,7 +192,7 @@ def mark(out, top, shot, times=None):
         n = stage.nodes[i]; inner.append(n.name)
         if n.up in parts: parts.add(i)
         else: n.more = {**(n.more or {}), "ashen_border" if i in borders else "ashen_part": n.name}   # copies can lose their dotted names
-    said = {"scene": shot.written, "sent": sent, "borders": [stage.nodes[i].name for i in sorted(borders)], "looks": {q.name: {**worn(q), **({"of": q.of} if q.of else {})} for q in stage.looks}, "lamps": lamps, "inner": inner}
+    said = {"uv": True, "scene": shot.written, "sent": sent, "borders": [stage.nodes[i].name for i in sorted(borders)], "looks": {q.name: {**worn(q), **({"of": q.of} if q.of else {})} for q in stage.looks}, "lamps": lamps, "inner": inner}
     if times is not None and (shot.joined or borders) and stage.clips: said["samples"] = times.tolist()
     stage.nodes[top].more = {WORD: folded(said)}
 
@@ -449,9 +454,9 @@ class Back:
         """Which camera is on when. The first one is Ashen's own camera."""
         views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}
         if any(k not in views for _, k in self.stage.cuts): return
-        rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts)]
+        rows = [(t, views[k]) for t, k in sorted(self.stage.cuts)]
         if rows and rows[0] == (0., "camera"): rows.pop(0)
-        if rows == [(round(float(c["at"]), 4), c["view"]) for c in self.data.get("cuts", ())]: return
+        if rows == [(float(c["at"]), c["view"]) for c in self.data.get("cuts", ())]: return
         new = [{"at": t, "view": v} for t, v in rows if t < self.data["duration"]]
         if new: self.data["cuts"] = new
         elif (self.stage.cuts_given or self.stage.cuts) and not rows: self.data.pop("cuts", None)
@@ -527,7 +532,6 @@ class Back:
         old = was["shape"]
         if old[0] <= 0: return
         legacy = len(old) == 5                              # earlier files kept only the sum over all axes
-        shape, looks = measure(self.stage, i, own, self.clips, legacy=legacy)
         def fits(shape):
             size = max(old[0], 1e-12); wide = np.sqrt(size)
             scale = [size, *[size*wide]*3, size**2] if legacy else [size, *[size*wide]*3, *[size**2]*6, *[wide]*(2*len(DIRECTIONS))]
@@ -535,8 +539,13 @@ class Back:
             if len(old) > len(scale): scale += [size]+([size]*3+[size*wide]*3)*2
             # Distant parts can have large moments, saved to seven significant figures.
             return len(old) == len(scale) <= len(shape) and np.allclose(shape[:len(old)], old, rtol=1e-6, atol=np.multiply(scale, 4e-3 if bent else 2e-4))
-        under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same = fits(shape); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
-        if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests, legacy))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
+        def check(skip=()):
+            shape, looks = measure(self.stage, i, own, self.clips, skip, legacy)
+            same = fits(shape)
+            if not same and not self.said.get("uv") and len(old) == len(shape) and not legacy: same = fits(measure(self.stage, i, own, self.clips, skip, padding=True)[0])
+            return same, looks
+        under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same, looks = check(); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
+        if not same and guests and (alone := check(guests))[0]: same, looks = alone      # it is as it was, and something new hangs on it
         else: self.whole.add(i)
         other = {base(n) for n in looks}-{base(n) for n in was["looks"]}
         whose = lambda n: (self.said["looks"].get(n) or self.said["looks"].get(base(n)) or {}).get("of")
@@ -747,24 +756,37 @@ class Back:
 
     def split(self, nodes, own):
         """Which nodes are things of their own. One that only holds others gives way to them."""
-        stage, out = self.stage, []; bones = {j for joints, _ in stage.skins for j in joints}; heavy = lambda i: any(stage.nodes[k].mesh is not None for k in stage.under(i))
-        for i in nodes:
-            kids = [k for k in range(len(stage.nodes)) if stage.nodes[k].up == i and k not in own]; n = stage.nodes[i]; held = {k for k in stage.under(i)}
-            alone = n.mesh is None and not n.lamp and not n.eye and len([k for k in kids if heavy(k) or any(stage.nodes[j].lamp or stage.nodes[j].eye for j in stage.under(k))]) > 0 and not held & bones and not any(t[0] == i for c in self.clips for t in c.tracks)
-            if alone: out += self.split(kids, own)
-            else: out.append(i)
+        stage, out, below = self.stage, [], {}
+        for i, n in enumerate(stage.nodes):
+            if i not in own: below.setdefault(n.up, []).append(i)
+        todo = list(nodes)
+        for i in todo:
+            n = stage.nodes[i]
+            if n.mesh is None and not getattr(n, "pivot", False): todo.extend(below.get(i, ()))
+            elif not getattr(n, "hides", False): out.append(i)
         return out
 
     def bring(self, nodes, times, own):
-        stage = self.stage; things = self.split(nodes, own); solid = [i for i in things if any(stage.nodes[k].mesh is not None and not getattr(stage.nodes[k], "hides", False) for k in stage.under(i))]; tied = {}
-        for i in solid:                                      # what one skeleton holds is one thing
+        stage = self.stage; solid = self.split(nodes, own)
+        # A suit can use several skins, and two skins can share only some bones.
+        bones = {j for joints, _ in stage.skins for j in joints}
+        tied = {}
+        def root(i):
+            while i in tied: i = tied[i]
+            return i
+        for i in solid:
+            held = set()
             for k in stage.under(i):
-                if stage.nodes[k].skin is not None:
-                    j = stage.skins[stage.nodes[k].skin][0][0]
-                    while stage.nodes[j].up >= 0 and stage.nodes[j].up != self.top and j not in things: j = stage.nodes[j].up
-                    tied[i] = j
+                if (skin := stage.nodes[k].skin) is not None: held.update(stage.skins[skin][0])
+                if k in bones: held.add(k)
+            k = i
+            while (k := stage.nodes[k].up) >= 0:
+                if k in bones: held.add(k)
+            for j in sorted(held):
+                a, b = root(i), root(j)
+                if a != b: tied[max(a, b)] = min(a, b)
         groups = {}
-        for i in solid: groups.setdefault(tied.get(i, i), []).append(i)
+        for i in solid: groups.setdefault(root(i), []).append(i)
         rows = sorted(groups.items(), key=lambda q: -sum(len(p.f) for i in q[1] for k in stage.under(i) if stage.nodes[k].mesh is not None for p in stage.meshes[stage.nodes[k].mesh][1])); room = max(1, MOST-len(self.data["objects"]))
         if len(rows) > room: rest = [i for _, some in rows[room-1:] for i in some]; rows = rows[:room-1]+[(None, rest)]
         for lead, some in rows:
@@ -778,6 +800,7 @@ class Back:
             elif made.clips: item["clip"] = "none"
             self.fresh.append(name); self.foreign or self.changed.append(f"{name} is new")
         for i in sorted({k for i in nodes for k in stage.under(i)}):
+            if i in own: continue
             if stage.nodes[i].lamp: self.bring_lamp(i, times)
             if stage.nodes[i].eye: self.bring_view(i, times)
         if self.foreign: self.lights_up(); self.frame()
@@ -791,7 +814,7 @@ class Back:
             light.update(direction=rounded(-way[0], 4), power=round(float(np.clip(power[0]/SUN, 0, 32)), 4), color=rounded(hue[0], 4)); return
         lamps = self.data.setdefault("lamps", {})
         if len(lamps) >= 64: self.notes.append("A scene has 64 lamps at most. The others stay out"); return
-        name = self.free(re.sub("^lamp_", "", n.name), lamps, "lamp", n.name); lamps[name] = {"position": rounded(at[0]), "color": hexed(hue[0]), "power": 1, **({"radius": round(float(np.clip(v["radius"], .001, 10)), 4)} if "radius" in v else {"radius": .05}), **({"aim": rounded(at[0]+way[0]), "spread": round(float(np.clip(v.get("spread", 60), 1, 175)), 2)} if v["kind"] == "spot" else {})}; path = "lamps."+name
+        name = self.free(re.sub("^lamp_", "", getattr(n, "prim", n.name)), lamps, "lamp", n.name); lamps[name] = {"position": rounded(at[0]), "color": hexed(hue[0]), "power": 1, **({"radius": round(float(np.clip(v["radius"], .001, 10)), 4)} if "radius" in v else {"radius": .05}), **({"aim": rounded(at[0]+way[0]), "spread": round(float(np.clip(v.get("spread", 60), 1, 175)), 2)} if v["kind"] == "spot" else {})}; path = "lamps."+name
         self.put(path, "position", times, at, at+1e3, 1e-3); self.put(path, "power", times, np.clip(power/LAMP, 0, 1000), power*0-1, 1e-3*max(1, power.max()), lambda v: round(float(v[0]), 3))
         if v["kind"] == "spot": self.put(path, "aim", times, at+way, at+1e3, 1e-3)
         self.foreign or self.changed.append(f"the lamp {name} is new")
@@ -799,7 +822,7 @@ class Back:
     def bring_view(self, i, times):
         T, to, roll, fov, *_ = self.eyes(i, times); n = self.stage.nodes[i]
         if self.foreign and not getattr(self, "filmed", False): self.filmed, path = True, "camera"
-        else: views = self.data.setdefault("views", {}); name = self.free(n.name, {*views, "camera"}, "view"); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
+        else: views = self.data.setdefault("views", {}); name = self.free(getattr(n, "prim", n.name), {*views, "camera"}, "view", n.name); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
         self.eyes_of[i] = path.partition(".")[2] or "camera"
         for field, v, near, form in (("eye", T, 1e-3, rounded), ("target", to, 1e-3, rounded), ("fov", fov[:, None], .05, lambda v: round(float(np.clip(v[0], 3, 140)), 3))): self.put(path, field, times, v, v+1e3, near, form)
         if np.abs(roll).max() > .1: self.put(path, "roll", times, roll, roll+1e3, .05, lambda v: round(float(v[0]), 3))

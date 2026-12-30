@@ -36,12 +36,19 @@ def read(path):
     stage.notes = list(dict.fromkeys(getattr(stage, "notes", ()))); return stage
 
 
+@careful
 def modelled(path):
     """A model of a kind that holds no world, as a stage."""
-    from . import models
+    from . import model, paint
     from .export import Out
-    name, _ = models.take_in(path); out = Out(None); out.model(models.load(name), name); out.stage.notes = out.left
-    if path.suffix.lower() == ".fbx": watched(path, models.load(name), out.stage)
+    meta, arrays, paints = model.read(path.read_bytes(), path, scene=True)
+    def packed(q, tile):
+        mask = q["clear"] == "holes"
+        maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=q["clear"] == "blend")
+        return paint.Paint(maps, numbers, unlit=q.get("unlit", False), cutoff=max(0., q["cutoff"]) if mask else -1.)
+    made = model.Model(meta, arrays, [packed(*p) for p in paints])
+    out = Out(None); out.model(made, path.stem); out.stage.notes = meta["notes"]+out.left
+    if path.suffix.lower() == ".fbx": watched(path, made, out.stage)
     return out.stage
 
 

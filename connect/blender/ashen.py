@@ -45,9 +45,15 @@ def take(path, sky=None):
     ends = [k for a in bpy.data.actions if a not in moves for k in a.frame_range]; s.frame_start, s.frame_end = 0, max(1, math.ceil(max(ends, default=1)))
     if new and any(WORD in o for o in new): s.view_settings.view_transform = "Khronos PBR Neutral" if "Khronos PBR Neutral" in s.view_settings.bl_rna.properties["view_transform"].enum_items else "Standard"
     still(path, ""); s.view_settings.exposure = _told[path].get("exposure", 0); beat = s.render.fps/s.render.fps_base
+    cuts = {}; used = {m.name for m in s.timeline_markers}
     for q in _told[path].get("cuts", ()):                  # a marker on the timeline changes the camera, as a cut does
         eye = next((o for o in eyes if re.sub(r"\.\d+$", "", o.name) == q["camera"]), None)
-        if eye: s.timeline_markers.new(q["camera"], frame=round(q["at"]*beat)).camera = eye
+        if not eye: continue
+        name = q["camera"][:48]; i = 1
+        while name in used: i += 1; name = f"{q['camera'][:48]} {i}"
+        m = s.timeline_markers.new(name, frame=round(q["at"]*beat)); m.camera = eye
+        cuts[m.name] = [m.frame, q["at"]]; used.add(m.name)
+    s["ashen_cuts"] = json.dumps(cuts)
     heard = os.path.splitext(path)[0]+".wav"
     if os.path.isfile(heard): line = s.sequence_editor_create(); (line.strips if hasattr(line, "strips") else line.sequences).new_sound("Ashen", heard, 1, 0)
     if sky and os.path.isfile(sky): heaven(sky)
@@ -81,8 +87,11 @@ def heaven(path):
 
 def give(path):
     """Everything in the scene as a .glb that Ashen takes back."""
-    s = bpy.context.scene; cuts = [{"at": m.frame/(s.render.fps/s.render.fps_base), "camera": m.camera.name} for m in sorted(s.timeline_markers, key=lambda m: m.frame) if m.camera]
-    s["cuts"] = cuts
+    s = bpy.context.scene; old = json.loads(s.get("ashen_cuts", "{}"))
+    def seconds(m):
+        frame, at = old.get(m.name, (None, None))
+        return at if m.frame == frame else m.frame*s.render.fps_base/s.render.fps
+    s["cuts"] = [{"at": seconds(m), "camera": m.camera.name} for m in sorted(s.timeline_markers, key=seconds) if m.camera]
     air = background(s.world)
     if air: s["sky"] = air
     wide = {o: o.data for o in s.objects if o.type == "LIGHT" and o.data.type == "AREA"}      # files have no lamps with a surface, so each goes as a wide spot as strong
@@ -135,14 +144,21 @@ class Link:
     def scene(self): return next((s for s in bpy.data.scenes if uid(s) == self.uid), None)
 
     # places as files have them
+    def frame(self, o):
+        parent = self.here.get(self.parents[uid(o)]) if uid(o) in self.parents else o.parent
+        world = parent.matrix_world if parent else Matrix.Identity(4)
+        return world if parent and parent.type in ("CAMERA", "LIGHT") else world @ UP
+
     def where(self, o):
-        M = UP.inverted() @ o.matrix_local if o.type in ("CAMERA", "LIGHT") else UP.inverted() @ o.matrix_local @ UP; at, turn, size = M.decompose(); out = {"move": [*at], "turn": [turn.x, turn.y, turn.z, turn.w], "size": [*size]}
+        M = self.frame(o).inverted_safe() @ o.matrix_world
+        if o.type not in ("CAMERA", "LIGHT"): M = M @ UP
+        at, turn, size = M.decompose(); out = {"move": [*at], "turn": [turn.x, turn.y, turn.z, turn.w], "size": [*size]}
         if o.type == "CAMERA": del out["size"]; out["fov"] = [upright(o.data)]
         if o.type == "LIGHT": del out["size"]; out["power"] = [o.data.energy/(1 if o.data.type == "SUN" else 4*math.pi)]; out["hue"] = [*o.data.color]
         return out
 
     def place(self, o, q):
-        now = self.where(o); at, turn, size = (q.get(k, now.get(k, d)) for k, d in (("move", 0), ("turn", 0), ("size", (1, 1, 1)))); M = Matrix.LocRotScale(Vector(at), Quaternion((turn[3], *turn[:3])), Vector(size)); o.matrix_local = UP @ M if o.type in ("CAMERA", "LIGHT") else UP @ M @ UP.inverted()
+        now = self.where(o); at, turn, size = (q.get(k, now.get(k, d)) for k, d in (("move", 0), ("turn", 0), ("size", (1, 1, 1)))); M = Matrix.LocRotScale(Vector(at), Quaternion((turn[3], *turn[:3])), Vector(size)); o.matrix_world = self.frame(o) @ (M if o.type in ("CAMERA", "LIGHT") else M @ UP.inverted())
         if o.type == "CAMERA" and "fov" in q: upright(o.data, q["fov"][0])
         if o.type == "LIGHT":
             if "power" in q: o.data.energy = q["power"][0]*(1 if o.data.type == "SUN" else 4*math.pi)
@@ -172,17 +188,25 @@ class Link:
             name = re.sub(r"\.\d{3}$", "", d.name)
             if name != d.name and name not in some: d.name = name
         self.brought = {uid(d) for _, d in fresh}; self.on = k; self.world = self.made = 0; self.stuck = self.asked = None; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
+        self.parents = {uid(o): uid(o.parent) if o.parent else None for o in s.objects}
         self.first = {}; [self.first.setdefault(str(o.get(WORD)), uid(o)) for o in s.objects if o.get(WORD)]; self.base = {}; self.learn(); self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
         self.edits = {n: e for k, e in self.edits.items() if (n := k if k in self.base else self.called.get(k)) in self.base}      # what Ashen has not seen yet is made once more
         stood = {self.called[k]: M for k, M in stood.items()}
-        for u, row in self.known.items():
+        for u, row in self.ordered():
             if row[0] in stood and row[0] in self.edits:      # it may hang under something else now
                 o = self.at(u); was = o.matrix_local.copy(); o.matrix_world = stood[row[0]]; bpy.context.view_layer.update(); now = self.where(o); o.matrix_local = was; bpy.context.view_layer.update(); mine = self.edits[row[0]]; mine.update({w: [mine[w][0], now[w], *mine[w][2:]] for w in ("move", "turn", "size") if w in mine and w in now})
             if row[0] in self.edits: self.change(row, self.at(u), {w: e[1] for w, e in self.edits[row[0]].items()})
         for name, row in self.paints.items():
             if row[0] in self.edits: self.change(row, bpy.data.materials.get(name), {w: e[1] for w, e in self.edits[row[0]].items()})
 
-    def at(self, u): return next((o for o in self.scene.objects if uid(o) == u), None)
+    def at(self, u): return self.here.get(u)
+
+    def ordered(self):
+        def depth(item):
+            o, n = self.at(item[0]), 0
+            while o and o.parent: o = o.parent; n += 1
+            return n
+        return sorted(((u, row) for u, row in self.known.items() if u in self.here), key=depth)
 
     def change(self, row, d, new):
         """Set some values of a thing or a material, and know them."""
@@ -205,7 +229,7 @@ class Link:
 
     def learn(self):
         """How everything is now, to see what changes from here. A copy goes by its own name, as the first of them has the one Ashen gave."""
-        bpy.context.view_layer.update(); s = self.scene; self.names = {o.name for o in s.objects}; self.known = {}
+        bpy.context.view_layer.update(); s = self.scene; self.names = {o.name for o in s.objects}; self.known = {}; self.here = {uid(o): o for o in s.objects}
         for o in s.objects:
             key = str(o.get(WORD, "")); own = key and self.first.get(key) == uid(o)
             if len(key) < 200 and (own or self.world) and not self.moves(o): self.known[uid(o)] = [key if own else o.name, self.where(o), self.wear(o)]
@@ -227,7 +251,7 @@ class Link:
 
     def gather(self):
         """What somebody changed here since the last time."""
-        s = self.scene; tell = False; at = time.time(); bpy.context.view_layer.update(); here = {uid(o): o for o in s.objects}; rows = [(row, self.where(here[u])) for u, row in self.known.items() if u in here]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
+        s = self.scene; tell = False; at = time.time(); bpy.context.view_layer.update(); self.here = here = {uid(o): o for o in s.objects}; rows = [(row, self.where(here[u])) for u, row in self.known.items() if u in here]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
         for row, now in rows:
             new = {k: v for k, v in now.items() if off(v, row[1].get(k, v))}
             if not new: continue
@@ -260,10 +284,11 @@ class Link:
             if self.on and (self.asked[1] > seen or self.dirty or self.stuck or self.made > seen): return      # first Ashen takes in what was new here by then
             self.called = q.get("names", {}).get("blender", {}); self.load(q["world"]); self.due = True
         self.mark = mark; things = q.get("things", {}); s = self.scene
-        for name, row in (*self.known.items(), *self.paints.items()):      # everything is as Ashen says, but for what it has not seen yet
+        for name, row in (*self.ordered(), *self.paints.items()):      # everything is as Ashen says, but for what it has not seen yet
             key = row[0]
             if key not in self.base: continue
-            mine = self.edits.get(key, {}); told = {**self.base[key], **things.get(key, {})}; new = {w: v for w, v in told.items() if w not in mine and w in row[1] and off(v, row[1][w], 6e-3 if w in ("color", "hue") else 1e-4)}
+            if name in self.here: row[1] = self.where(self.at(name))
+            mine = self.edits.get(key, {}); told = {**self.base[key], **things.get(key, {}), **{w: e[1] for w, e in mine.items()}}; new = {w: v for w, v in told.items() if w in row[1] and off(v, row[1][w], 6e-3 if w in ("color", "hue") else 1e-4)}
             if new: self.change(row, bpy.data.materials.get(name) if key.startswith("materials.") else self.at(name), new)
         if q.get("look") != self.look: self.look = q.get("look"); show(os.path.join(self.theirs, "look.png"))
 
@@ -280,7 +305,12 @@ class Link:
         if not getattr(bpy.context.window_manager, "ashen_through", False): return None
         for a in getattr(bpy.context.screen, "areas", ()):
             if a.type == "VIEW_3D" and a.spaces.active.region_3d.view_perspective != "CAMERA":
-                r = a.spaces.active; at, turn, _ = (UP.inverted() @ r.region_3d.view_matrix.inverted()).decompose(); return {"move": [round(v, 4) for v in at], "turn": [round(v, 5) for v in (turn.x, turn.y, turn.z, turn.w)], "fov": [2*math.atan(36/r.lens*9/16)]}
+                r = a.spaces.active.region_3d; world = r.view_matrix.inverted(); half = 1/abs(r.window_matrix[1][1])
+                fov = 2*math.atan(half)
+                if not r.is_perspective:                      # Ashen's narrowest lens, framed at the pivot
+                    fov = math.radians(3); world.translation = r.view_location+world.col[2].xyz*(half/math.tan(fov/2))
+                at, turn, _ = (UP.inverted() @ world).decompose()
+                return {"move": [round(v, 4) for v in at], "turn": [round(v, 5) for v in (turn.x, turn.y, turn.z, turn.w)], "fov": [fov]}
 
 
 def uid(d): return getattr(d, "session_uid", None) or d.as_pointer()

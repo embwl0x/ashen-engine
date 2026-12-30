@@ -391,7 +391,7 @@ public sealed class Ashen : MonoBehaviour
             var lamps = doc.At("extensions").At(Lamps).Rows("lights").ToArray();
             var eyes = doc.Rows("cameras").ToArray();
             var scene = doc.Rows("scenes").First().At("extras");
-            Heaven(Path.ChangeExtension(path, ".hdr"), scene.Float("exposure"));
+            Heaven(Path.ChangeExtension(path, ".hdr"));
             var targets = new Dictionary<string, Row>();
             for (int i = 0; i < nodes.Length; i++) {
                 var q = nodes[i]; var t = byName["N" + i].Single();
@@ -402,7 +402,7 @@ public sealed class Ashen : MonoBehaviour
                     var camera = t.gameObject.AddComponent<Camera>(); camera.enabled = key == "camera";
                     camera.fieldOfView = lens.Float("yfov") * Mathf.Rad2Deg; camera.nearClipPlane = lens.Float("znear"); camera.farClipPlane = lens.Float("zfar");
                     if (sky) t.gameObject.AddComponent<Skybox>().material = sky;
-                    t.localRotation *= Back;
+                    Expose(camera, scene.Float("exposure"));
                 }
                 if (q.At("extensions").ContainsKey(Lamps)) {
                     var v = lamps[q.At("extensions").At(Lamps).Int("light")]; var lamp = t.gameObject.AddComponent<Light>();
@@ -413,9 +413,15 @@ public sealed class Ashen : MonoBehaviour
                         lamp.spotAngle = v.At("spot").Float("outerConeAngle") * 2 * Mathf.Rad2Deg;
                         lamp.innerSpotAngle = v.At("spot").Float("innerConeAngle") * 2 * Mathf.Rad2Deg;
                     }
-                    t.localRotation *= Back;
                 }
                 var row = rows[t] = new Row(t); targets["nodes/" + i] = row;
+                if (row.camera || row.lamp) {
+                    t.localRotation *= Back;
+                    foreach (Transform child in t) {
+                        child.localPosition = Back * child.localPosition;
+                        child.localRotation = Back * child.localRotation;
+                    }
+                }
                 if (row.camera) targets["cameras/" + q.Int("camera")] = row;
                 if (row.lamp) targets["extensions/" + Lamps + "/lights/" + q.At("extensions").At(Lamps).Int("light")] = row;
                 if (key.Length > 0 && key.Length < 200) known.TryAdd(key, row);
@@ -441,8 +447,26 @@ public sealed class Ashen : MonoBehaviour
             foreach (var t in all) original[t] = Shape(t);
         }
 
+        // Use the linked camera's own URP stack. Projects without URP can still load the link.
+        static void Expose(Camera camera, float stops)
+        {
+            if (stops == 0) return;
+            var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            Type Find(string name) => pipeline?.GetType().Assembly.GetType("UnityEngine.Rendering.Universal." + name);
+            var methods = Find("CameraExtensions");
+            if (methods == null) { Debug.LogWarning("Ashen: camera exposure needs URP."); return; }
+            var data = methods.GetMethod("GetUniversalAdditionalCameraData").Invoke(null, new object[] { camera });
+            data.GetType().GetProperty("renderPostProcessing").SetValue(data, true);
+            var mode = Enum.Parse(Find("VolumeFrameworkUpdateMode"), "ViaScripting");
+            methods.GetMethod("SetVolumeFrameworkUpdateMode").Invoke(null, new object[] { camera, mode });
+            methods.GetMethod("UpdateVolumeStack", new[] { typeof(Camera) }).Invoke(null, new object[] { camera });
+            var stack = data.GetType().GetProperty("volumeStack").GetValue(data);
+            var color = Fast.Call(stack, "GetComponent", Find("ColorAdjustments"));
+            Fast.Call(color.GetType().GetField("postExposure").GetValue(color), "Override", stops);
+        }
+
         // Ashen writes uncompressed RGBE, top row first. A sky on these cameras leaves the project's environment alone.
-        void Heaven(string path, float exposure)
+        void Heaven(string path)
         {
             if (!File.Exists(path)) return;
             var bytes = File.ReadAllBytes(path); int p = 0;
@@ -457,7 +481,7 @@ public sealed class Ashen : MonoBehaviour
             }
             panorama.SetPixels(pixels); panorama.Apply();
             sky = new Material(Shader.Find("Skybox/Panoramic")) { hideFlags = HideFlags.DontSave };
-            sky.SetTexture("_MainTex", panorama); sky.SetFloat("_Exposure", Mathf.Pow(2, exposure));
+            sky.SetTexture("_MainTex", panorama); sky.SetFloat("_Exposure", 1);
         }
 
         // Ashen writes one looping clip with packed float samples and LINEAR interpolation.
