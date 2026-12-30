@@ -98,7 +98,7 @@ def waiting(folders=None):
             folders.extend(root/box for root in checkouts()[0] for box in own)
     for folder in folders:
         for file in folder.glob("*.[0-9]*"):
-            if (pid := number(file.suffix[1:])) and not alive(pid):
+            if (pid := number(file.suffix[1:])) and (file not in HELD if pid == os.getpid() else not alive(pid)):      # a number is given out again
                 back(file)
         files.extend(folder.glob("*.json"))
     return sorted(files, key=lambda f: f.name)

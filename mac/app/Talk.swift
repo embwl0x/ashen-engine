@@ -187,8 +187,8 @@ struct Blank: View {
         GeometryReader { room in
             ZStack {
                 Color(red: 0.035, green: 0.035, blue: 0.04)
-                Ellipse().fill(RadialGradient(colors: [Color(red: 1, green: 0.86, blue: 0.68).opacity(0.17), .clear], center: .center, startRadius: 0, endRadius: room.size.width*0.33))
-                    .frame(width: room.size.width*0.72, height: room.size.height*0.3).position(x: room.size.width/2, y: room.size.height*0.6)
+                Circle().fill(RadialGradient(stops: (0...8).map { i in let x = Double(i)/8; return .init(color: Color(red: 1, green: 0.86, blue: 0.68).opacity(0.17*pow(1-x, 1.7)), location: x) }, center: .center, startRadius: 0, endRadius: room.size.width*0.38))
+                    .frame(width: room.size.width*0.76, height: room.size.width*0.76).scaleEffect(y: 0.22).position(x: room.size.width/2, y: room.size.height*0.6)
             }
         }
         .ignoresSafeArea()

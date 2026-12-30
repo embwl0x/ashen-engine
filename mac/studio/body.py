@@ -1,6 +1,7 @@
 """Measured people in a continuous underlayer. Rest and posed meshes are in metres, Z up."""
 from functools import cache, cached_property, partial
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,12 +19,33 @@ from .steps import WALK, RUN, between, course, ease, spin, tread
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
               stocky=dict(bmi=33,muscle=.66,proportions=.34),toddler=dict(age=2))
+SAID = {**dict.fromkeys("woman lady female".split(),dict(sex=0,age=(20,65))),**dict.fromkeys("man guy male".split(),dict(sex=1,age=(20,65))),
+        "girl":dict(sex=0,age=(6,15)),"boy":dict(sex=1,age=(6,15)),**dict.fromkeys(("child","kid"),dict(age=(6,12))),**dict.fromkeys(("teenager","teen"),dict(age=(14,18))),
+        "young":dict(age=(20,30)),**dict.fromkeys(("old","elderly"),dict(age=(68,84))),"grandmother":dict(sex=0,age=(65,82)),"grandfather":dict(sex=1,age=(65,82)),
+        **dict.fromkeys("person someone somebody adult".split(),dict(age=(20,65)))}
 GRIP = dict(relaxed=[.24,.18,.24,.29,.34],open=[0]*5,fist=[.84,1,1,1,1],
             handle=[.82,.79,.8,.82,.83],phone=[.42,.36,.46,.54,.69],cup=[.61,.48,.54,.57,.59])
 SIDE = (("_l",1),("_r",-1))
 AXES = ("female male","baby child young old","minmuscle averagemuscle maxmuscle",
         "minweight averageweight maxweight","minheight averageheight maxheight",
         "uncommonproportions averageproportions idealproportions","african asian caucasian")
+
+
+def called(words):
+    """Who somebody means with "an old man" or "a woman of 40": sex, an age or a range of ages, and one of PEOPLE as like. None for anything else."""
+    said = re.findall(r"[a-z]+|\d+",words.lower())
+    said = [w for w in said if w not in ("a","an","the","of","year","years","aged","age","s")]
+    if not said: return None
+    q = {}
+    young = {"young","old","elderly"}
+    for w in sorted(said,key=lambda w: (w.isdigit(),w in young)):          # how old comes after who
+        if w.isdigit() and 1<=int(w)<=110: q["age"] = int(w)
+        elif w=="old" and any(v.isdigit() for v in said): continue
+        elif w=="young" and q.get("age",(20,))[0]<20: continue
+        elif w in SAID: q.update(SAID[w])
+        elif w in PEOPLE: q["like"] = w
+        else: return None
+    return q
 
 
 @cache
@@ -42,13 +64,15 @@ def sample(who):
     validate(q,PHYSIQUE,"body")
     if "like" in q:
         name = q.pop("like")
-        if name not in PEOPLE: raise ValueError("Try describe body or give a row such as dict(age=38)")
-        q = PEOPLE[name] | q
+        row = PEOPLE.get(name) or called(name)
+        if row is None: raise ValueError('Say who in plain words such as "a woman", "an old man", "a stocky man of 50", or give a row such as dict(age=38,sex=0). Sex runs from 0 for female to 1 for male')
+        q = PEOPLE.get(row.get("like"),{}) | {k:v for k,v in row.items() if k!="like"} | q
     if min(q.get(k,1) for k in "height weight bmi waist shoulder inseam shoe arms".split())<=0:
         raise ValueError("Give positive measures in cm and kg with inseam shorter than height")
     if not sum(q.get("ancestry",[1])): raise ValueError("Give three ancestry shares such as [1,1,1]")
     rng = np.random.default_rng(q.setdefault("seed",0))
     sex = q.setdefault("sex",int(rng.integers(2)))
+    if isinstance(q.get("age"),tuple): q["age"] = rng.uniform(*q["age"])
     age = q.setdefault("age",rng.uniform(18,84))
     years = [1,2,5,10,15,20,25,45,65,85]
     def curve(f,m):

@@ -320,7 +320,7 @@ def sleeved(here, out, coats, code, names):
     """The coat of a kept figure with what bent arms show of its sleeves, as more pictures after its own."""
     if (z := worn_inside(here, code, names)) is None: return coats
     old = out["seen"]; many, more, on = old.shape[1], len(z["start"]), z["on"]; seen = np.zeros((len(old), many+more), old.dtype); seen[:, :many] = old; row = seen[on]; m = z["face"].astype(int).sum(1)/255
-    face = row["face"].astype(int); face[:, :many] = np.round(face[:, :many]*(1-m[:, None])); face[:, many:] = z["face"]; best = face.argmax(1); face[np.arange(len(on)), best] += 255-face.sum(1); row["face"] = np.clip(face, 0, 255)
+    face = row["face"].astype(int); face[:, :many] = np.round(face[:, :many]*(1-m[:, None])); face[:, many:] = z["face"]; best = face.argmax(1); face[np.arange(len(on)), best] += np.where(m > 0, 255-face.sum(1), 0); row["face"] = np.clip(face, 0, 255)
     row["at"][:, many:], row["see"][:, many:], row["own"][:, many:] = z["at"], 159, row["own"][:, many-1:many]; row["own"][:, 1] = np.round(row["own"][:, 1]*(1-m[:, None])); seen[on] = row      # 159 is as light as the picture itself
     even = out["even"].reshape(-1, 12, 4); one = np.zeros((more, 12, 4), "f4"); one[..., :3] = 1; first = len(out["start"]); rings = out["rings"].copy(); rings[0] = first+more
     out.update(seen=seen, start=np.concatenate((out["start"], z["start"])).astype("f4"), even=np.concatenate((even[:first], one, even[first:])).reshape(-1, 4).astype("f4"), rings=rings); return [*coats, *(np.asarray(Image.open(p)) for p in sorted(here.glob("sleeve-[0-9][0-9].png")))]

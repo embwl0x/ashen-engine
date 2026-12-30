@@ -102,9 +102,11 @@ def strands_through(rgb, hole, known, size):
     """Hair goes on in a hole the way it runs round it: every spot takes its colour from both ends of the strand it lies on. `size` is how many pixels a centimetre has."""
     known = known & ~hole
     if not hole.any() or not known.any(): return rgb
-    y, x = np.nonzero(hole); m = int(size); box = np.s_[max(0, y.min()-m):y.max()+m, max(0, x.min()-m):x.max()+m]; whole, rgb, hole, known = rgb, rgb[box], hole[box], known[box]; free = hole | ~known
+    y, x = np.nonzero(hole); m = int(size); box = np.s_[max(0, y.min()-m):y.max()+m, max(0, x.min()-m):x.max()+m]; whole, rgb, hole, known = rgb, rgb[box], hole[box], known[box]
+    if not known.any(): return whole      # nothing beside it to go on from
+    free = hole | ~known
     g = blur(rgb.mean(2)*known, 1.)/np.maximum(blur(known.astype(float), 1.), 1e-3); gy, gx = np.gradient(g); sure = (distance_transform_edt(known) > 3).astype(float); s = .24*size; m = blur(sure, s)+1e-6; c, d, e = (blur(v*sure, s)/m for v in (gx*gx-gy*gy, 2*gx*gy, gx*gx+gy*gy))
-    near = distance_transform_edt(~free) < 4; open_ = free | near; field = np.dstack((c, d))/(e+1e-7)[..., None]; field[open_] = spread(field, open_); way = .5*np.arctan2(field[..., 1], field[..., 0])+np.pi/2; y, x = np.nonzero(hole); tint = np.where(free[..., None], 0., rgb); tint[free] = spread(rgb, free); got, much = tint[y, x]/(8*size), 1/(8*size)      # along the strands is across their slope
+    near = distance_transform_edt(~free) < 4; open_ = free | near; field = np.dstack((c, d))/(e+1e-7)[..., None]; field[open_] = spread(field, open_) if not open_.all() else 0; way = .5*np.arctan2(field[..., 1], field[..., 0])+np.pi/2; y, x = np.nonzero(hole); tint = np.where(free[..., None], 0., rgb); tint[free] = spread(rgb, free); got, much = tint[y, x]/(8*size), 1/(8*size)      # along the strands is across their slope
     for sign in (1, -1):
         p = np.stack((y, x), 1).astype(float); ahead = sign*np.stack((np.sin(way[y, x]), np.cos(way[y, x])), 1); run, bent = np.zeros((2, len(y))); go = np.arange(len(y))
         for _ in range(4*max(hole.shape)):
