@@ -444,7 +444,7 @@ class Binding:
         return out
 
 
-TIP, BESIDE = .85, .1                            # how far in from the middle of an elbow the skin turns, in halves of its thickness: over the tip of the bone, and beside it
+TIP, BESIDE, LONG = 1., 0., .45                 # how far in from the middle of an elbow the skin turns, in halves of its thickness: over the tip of the bone and beside it. And how far along the arm the tip goes
 
 
 def hinge_lines(s, move):
@@ -530,7 +530,7 @@ def pointed(s, p, bind, skin):
         if len(ids) < 50: continue
         x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[1]).T; ring = np.abs(x) < .25*l.radii[1]
         if ring.sum() < 8: continue
-        low, high = np.percentile(np.c_[y[ring], z[ring]], [2, 98], axis=0); r, wide = (high-low)/2; side = (z-(high[1]+low[1])/2)/wide; much = smooth(high[0]-.6*r, low[0]+.3*r, y)*np.exp(-(x/(.7*r))**2)
+        low, high = np.percentile(np.c_[y[ring], z[ring]], [2, 98], axis=0); r, wide = (high-low)/2; side = (z-(high[1]+low[1])/2)/wide; much = smooth(high[0]-.6*r, low[0]+.3*r, y)*np.exp(-(x/(LONG*r))**2)
         if out is bind: out = bind.copy()
         now = (out["middle"][ids]-j[1]) @ inside; out["middle"][ids] += ((r*(BESIDE+(TIP-BESIDE)*np.exp(-(side/.5)**2))-now)*much)[:, None]*inside
     return out
