@@ -393,6 +393,8 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         for n, data in pending.items(): put(here/"around"/n, data)
     looks = reading.get("looks"); taught = looks is not None and (knew != set(looks) or any(k and k != (was or {}).get(w) for w, k in looks.items())); facts = lambda q: {k: v for k, v in q.items() if k not in ("looks", "folder", "from")}
     done = had is not None and not pending and not taught and facts(reading) == facts(had) and finished(here, reading)      # whole, and nothing new to learn from: it stays as it is, with what was made on it since
+    only = not done and had is not None and not taught and finished(here, reading) and touch.adds(here, had, reading, pending)      # one more picture that goes over all the others: nothing else is made again
+    done = done or only
     if not done: put(here/"undone", "")
     if old and not done: touch.dated(here, old)
     put(file, json.dumps(moved(reading, HERE, INSIDE), indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
@@ -405,6 +407,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         many = f"A figure takes up to {MOST} pictures and here are {len(names)}. "*(len(names) > MOST)
         return dict(step="1 of 2: say the sides", do=many+(f"Look at the sheet and give the side of {', '.join(unsaid)} in degrees with `change`: 0 from the front, 90 facing the right edge of the picture, -90 facing the left edge, 180 from behind. null leaves one out." if unsaid else "Leave some out with null."),
                     change=say(set={n: 90 if unsaid else None for n in unsaid or names[MOST:]}), next=say(), ready=False, **answer)
+    if only: touch.sleeve(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
     figure = load(here, reading, tell); flat = [q for q in figure.pictures if not q.get("above")]; can = figure.mover.can(); liked = [m for m in ("walk", "wave", "dance", "look", "hop", "sway", "turn") if m in can][:4]
     if near is not None:
         if not (here/"overlay.npz").is_file(): raise Problem("near", "This figure was made before Ashen kept its cameras. Touch its pictures once and bring it in again")
@@ -412,7 +415,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         tale = "Look at it: your picture, the figure from the same place, half of each, and both outlines, yellow for the picture and red for the figure. Lines that do not meet in the third show what is off."+(" Below them is its shape without paint. What is wrong there is shape, and what is wrong only above is paint, which comes from the pictures in the last field."+(" The two between are the figure before the last change." if (here/"before"/"worn.npz").is_file() else "") if share else f" Name one picture too, such as '{Path(some[0]).stem} {near}', to see the shape without paint, the figure before and which picture painted what.")
         parts = getattr(laid, "ranked", None)
         if parts: tale = "Look at all of it: each part of the body on your picture and beside it on the figure, the least alike first, with how unlike they are, from 0 to 1. Mind what is another shape, doubled, cut off or missing. A hand held another way in one picture is no fault. `parts` has a `closer` look at each."
-        return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
+        return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"redraw": redraw} if (redraw := touch.again(name, here, reading, laid)) else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say) if not done or (here/"fit.json").is_file() else {}
     if not done:
         touch.sleeve(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)

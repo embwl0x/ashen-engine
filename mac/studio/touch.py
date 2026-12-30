@@ -21,12 +21,15 @@ VIEWS = (((("right", 72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("left", -7
 LIFTED = ((("arm", 62, 0), (-3, 64), "up"), (("arm-back", 122, 0), (-3, 64), "up"), (("arm-high", 90, 0), (2, 60), "high"))     # one arm from ahead and from behind: side as for the right arm, above its joint and the width. One more has both from the front, where a forearm hides neither
 INNER = (("inner", 15, 0), ("inner-in", -40, 5))   # one bent arm from ahead and from the side of the body, as for the right arm: the inside of the sleeve and into its cuff
 SLEEVE = 46                                      # centimetres such a picture is wide
+SEAM = 160, 8, 15.                               # where an arm meets the back, as for the right one: from where, and how far round the shoulder it counts
 UP = {"do": "cheer", "at": 1.4}
 BENT = {"bend": .62, "at": 0.}                   # both forearms up and the palms ahead, the hands this share of an arm away from the shoulders
 HIGH = {"reach": .97, "at": 0.}                  # straight up, by this share of its length. Only so the skin shows that goes from the top of the shoulder down to the armpit
 FAR = 300.
 ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms clean and crisp: whole edges, straight seams, every button, strap and badge once, no smears, no doubled lines and no stray patches. Where cloth and skin are mixed up, put them right as the other pictures have them. Leave the face and the hair exactly as they are.",
        "sleeve": "The arm is bent, and the inside of the sleeve, the cuff and the crook of the elbow are smeared, because no picture shows them. Draw what is really there: the cloth of the sleeve with its seams and all of its pattern, as whole and as bright as on the rest of it, folds that run together in the crook and fan out from it, the cuff or the hem as one whole crisp band all the way round, and clean bare skin beyond it. Where the arm is bare, clean skin. Every outline stays exactly where it is, of the arm, the elbow, the cuff, the wrist and the hand. If the tool moves one, give it this one picture alone. Leave the face, the hair, the chest and the hands exactly as they are.",
+       "seam": "An arm meets the back here, and the pictures the figure is made from do not agree about it, so seams are torn or doubled, edges jump and the cloth changes its shade along a hard line. Draw what is really there. On clothes: where the other pictures show a seam round the arm, that one seam, whole from the top of the shoulder down to the armpit, the seams of the back and of the sleeve running cleanly into it, and the same cloth on both sides. Where they show none, none: the cloth and its pattern run on without a break. On bare skin: plain, clean skin. Every outline stays exactly where it is. Leave the neck, the collar and the hair exactly as they are.",
+       "spot": "Something in the middle of it is torn, doubled, smeared, cut off or of the wrong colour. Put it right as the other pictures have it: whole edges, straight seams, every part once, one even light. Every outline of the figure stays exactly where it is, and so does all that is right already.",
        "hair": "Make the hair clean: fine crisp strands that run one way, each bun, braid or curl one whole shape, no smears and no patches. The outline of the hair stays. Leave the face and the clothes exactly as they are.",
        "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: what the other pictures show of how they are made. Where those show a seam round the arm, one clear seam there, the seam under the sleeve and the side seam. Where those show none, none: the cloth and its pattern run on without a break from the chest and the back over the shoulder into the sleeve, and from the armpit down the side. Folds only as that cloth has them. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. An edge or a band across the top of the arm that no other picture shows is a fault of this one: paint it out. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
 
@@ -34,6 +37,9 @@ FADE = 3.                                        # centimetres over which what a
 
 
 def bends(c): return "bend" in c.get("pose", {})
+
+
+def rests(c): return "rest" in c.get("pose", {})
 
 
 def camera(here, name):
@@ -78,12 +84,12 @@ def fitting(here, names):
 
 def lifts(here, names):
     """Those with the arms up, over whatever arms."""
-    return [n for n in posed(here, names) if not bends(camera(here, n))]
+    return [n for n in posed(here, names) if not bends(c := camera(here, n)) and not rests(c)]
 
 
 def inside(here, names):
-    """Those that show the inside of its sleeves, on the arms it has now."""
-    now = armed(here); return sorted(n for n in posed(here, names) if bends(c := camera(here, n)) and c.get("arms", 0) == now)
+    """Those worn over all the others, on the arms it has now: the inside of its sleeves, and single spots drawn again."""
+    now = armed(here); return sorted(n for n in posed(here, names) if (bends(c := camera(here, n)) or rests(c)) and c.get("arms", 0) == now)
 
 
 def rounds(figure, at):
@@ -91,8 +97,22 @@ def rounds(figure, at):
     k = figure.height/170; out = [[(what, dict(side=side, tip=tip, far=FAR, at=[float(at[0]), float(at[1]), figure.chin+z], size=1/wide, band=[figure.chin+b for b in band], pull=pull), ask) for (what, side, tip), (z, wide), band, pull, ask in some] for some in VIEWS]
     arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]
     if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
-    if (figure.piece == 5).any(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER])
+    if (figure.piece == 5).any(): out.append([(f"{what}-{l.name[:-4]}", dict(side=side*way, tip=tip, far=FAR, at=mid, size=1/SLEEVE, pose=BENT), "sleeve") for l, way, mid in bent_arms(figure) for what, side, tip in INNER]); out.append([(f"seam-{'right' if j[0] < at[0] else 'left'}", round_a(j-[0, 0, 4], SEAM[0] if j[0] < at[0] else -SEAM[0], SEAM[1], SEAM[2]), "seam") for j in arms])
     return out
+
+
+def round_a(at, side, tip, reach):
+    """The camera for one spot of a figure that stands as in its pictures. What is drawn over it counts this far round the spot."""
+    return dict(side=side, tip=tip, far=FAR, at=[round(float(q), 3) for q in at], size=round(1/(2.7*reach), 5), pose={"rest": reach, "at": 0.})
+
+
+@contextmanager
+def at_ease(figure, c):
+    """The figure with its arms where they were in its pictures, for a view that is drawn over those."""
+    if "pose" in c and not rests(c): yield; return
+    was = figure.stance, figure.mover.stance; figure.stance = figure.mover.stance = {"turns": {}}
+    try: yield
+    finally: figure.stance, figure.mover.stance = was
 
 
 def bent_arms(figure):
@@ -132,22 +152,32 @@ def seen_from(name, figure, c, back):
 def wanted(name, figure, reading, here):
     """The next views to be drawn over, each drawn now, or none when all are there."""
     from .figures import load
-    from .render import glimpse
-    from .scene import Shot
     if getattr(figure, "chin", None) is None or "head" not in figure.named: return []
     late = {*posed(here, reading["around"])}-{*fitting(here, reading["around"]), *inside(here, reading["around"])}; have = {Path(n).stem for n in (*reading["around"], *reading["without"]) if n not in late}; made = load(name); k = made.height/170; todo = next((left for some in rounds(figure, made.limbs[made.named["head"]].joints.mean(0)[:2]/k) if (left := [v for v in some if START+v[0] not in have])), [])
     if not todo: return []
-    on = stands(here); rest, mover = made.stance, made.mover; was = mover.stance; (here/"over").mkdir(exist_ok=True); out = []
-    level = [(n, a) for n, a in reading["around"].items() if not n.startswith(START)]
-    edge = np.asarray(Image.open(here/"around"/min(level, key=lambda q: abs(q[1]))[0]).convert("RGB").resize((64, 64)), float)[:12, [*range(8), *range(56, 64)]]/255; back = (np.median(edge, (0, 1))**2.2).round(4).tolist()      # before the backdrop of its own pictures
-    try:
-        for what, c, ask in todo:
-            up = "pose" in c; made.stance = mover.stance = was if up else {"turns": {}}      # its arms where they were in the pictures
-            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back, "who": made.mover.built[1], **({"arms": now} if (now := armed(here)) else {})} if up else {}), **({"with": on} if on else {})}))
-            near = [n for n, _ in sorted(level, key=lambda q: abs((q[1]-c["side"]+180) % 360-180))[:2]]; first = f" Give it the same seams and folds as {out[-1]['save_as']}, drawn just before, which I give you too." if up and out and out[-1]["side"]*c["side"] > 0 else ""
-            out.append(dict(side=c["side"], save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(near)}, which I give you as well.{first} The same light and brightness, no bright rim round the figure, the same plain backdrop."))
-    finally: made.stance, mover.stance = rest, was
+    (here/"over").mkdir(exist_ok=True); out = []
+    for v in todo: out.append(drawn_over(name, made, here, reading, *v, out))
     return out
+
+
+def spot(name, here, reading, place, at, eye, reach):
+    """One place of a finished figure to be drawn again, seen as the picture did that shows it."""
+    from .figures import load
+    made = load(name); (here/"over").mkdir(exist_ok=True); side = int(round(float(np.degrees(np.arctan2(-eye[0], -eye[1]))))); tip = round(float(np.degrees(np.arcsin(np.clip(eye[2], -1, 1)))), 1)
+    return drawn_over(name, made, here, reading, f"spot-{place.replace(' ', '-')}-{side % 360}", round_a(at, side, tip, reach), "spot")
+
+
+def drawn_over(name, made, here, reading, what, c, ask, before=()):
+    """The figure as it is now from such a camera, kept with that camera, and what to ask an image tool for."""
+    from .render import glimpse
+    from .scene import Shot
+    level = [(n, a) for n, a in reading["around"].items() if not n.startswith(START)]; on = stands(here)
+    edge = np.asarray(Image.open(here/"around"/min(level, key=lambda q: abs(q[1]))[0]).convert("RGB").resize((64, 64)), float)[:12, [*range(8), *range(56, 64)]]/255; back = (np.median(edge, (0, 1))**2.2).round(4).tolist()      # before the backdrop of its own pictures
+    up = "pose" in c; stem = START+what; guide = here/"over"/f"{stem}.jpg"
+    with at_ease(made, c): put(guide, glimpse(Shot(seen_from(name, made, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95)
+    put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back, "who": made.mover.built[1], **({"arms": now} if (now := armed(here)) else {})} if up else {}), **({"with": on} if on else {})}))
+    near = [n for n, _ in sorted(([q for q in level if q[0] in (on or ())] or level) if rests(c) else level, key=lambda q: abs((q[1]-c["side"]+180) % 360-180))[:2]]; last = before[-1] if before else None; first = f" Give it the same seams and folds as {last['save_as']}, drawn just before, which I give you too." if up and last and last["side"]*c["side"] > 0 else ""
+    return dict(side=c["side"], save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(near)}, which I give you as well.{first} The same light and brightness, no bright rim round the figure, the same plain backdrop.")
 
 
 def light(c): return np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
@@ -168,7 +198,7 @@ def lifted(name, figure, c, size=1024):
     from .scene import Shot
     k = figure.height/170; mid = np.array(c["at"]); plan, right, up, out = seen_from(name, figure, c, c.get("back", [0, 0, 0]))
     how, settings = resolve({"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}, "preview", "hd", size, size, 1, 60); shot = Shot(plan); shot.meshes.update({q: figure for q in shot.meshes if q.startswith("figure")})
-    with performing(figure, c.get("who")), Drawing(shot, how, settings, (size, size), action="preview") as draw: seen = np.asarray(draw(c["pose"]["at"])()).copy()[..., :3]; p, n = draw.renderer.bent(figure.rest); n = np.nan_to_num(n)      # a point without a face of its own faces nowhere
+    with at_ease(figure, c), performing(figure, c.get("who")), Drawing(shot, how, settings, (size, size), action="preview") as draw: seen = np.asarray(draw(c["pose"]["at"])()).copy()[..., :3]; p, n = draw.renderer.bent(figure.rest); n = np.nan_to_num(n)      # a point without a face of its own faces nowhere
     q = p/k-mid; near = q @ out; scale = c["far"]/(c["far"]-near); at = np.stack((.5+c["size"]*scale*(q @ right), .5-c["size"]*scale*(q @ up)), 1); toward = mid+out*c["far"]-p/k; toward /= np.linalg.norm(toward, axis=1, keepdims=True); return seen, at, near, (n*toward).sum(1)
 
 
@@ -224,6 +254,18 @@ def record(here, code):
             if str(z["key"]) == code: return {k: z[k] for k in z.files}
 
 
+def adds(here, had, reading, new):
+    """Whether all that is new are pictures worn over the others, so a finished figure stays as it is under them."""
+    plain = lambda r: {**{k: v for k, v in r.items() if k not in ("looks", "folder", "from")}, "around": {n: a for n, a in r["around"].items() if n not in over}}
+    over = {*inside(here, had["around"]), *inside(here, reading["around"])}; return {*new} <= over and plain(had) == plain(reading)
+
+
+def again(name, here, reading, laid):
+    """A place that was looked at in one picture, ready to be drawn again, or None for a look at more than that."""
+    if (at := getattr(laid, "looked", None)) is None or not reading: return None
+    out = spot(name, here, reading, *at); return {**out, "when": "Only where the paint is wrong and the shape below it is right. Have an image tool draw it as `draw` says, compare it with `over`, save it in the folder under `save_as` and bring the figure again. It goes over what is there and changes nothing else."}
+
+
 def renumber(here, code, to, undo=None):
     """Follow only this figure's points back through the old mouth and on through a new fit."""
     from .shared import said, whole
@@ -271,29 +313,55 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     from scipy.spatial import cKDTree
     from .around import smooth
     from .crew import hands
-    S = 1024; k = figure.height/170; cloth = figure.piece == 5; on = np.flatnonzero(cloth); P = figure.rest.positions/k; p = P[on]; W = np.zeros((len(on), len(names)), "f4"); AT = np.zeros((len(on), len(names), 2), "u2"); coats, start = [], []
+    S = 1024; k = figure.height/170; cloth = figure.piece == 5; P = figure.rest.positions/k
+    for c in (camera(here, n) for n in names):      # a single spot may lie anywhere
+        if rests(c): cloth = cloth | (np.linalg.norm(P-c["at"], axis=1) < c["pose"]["rest"]+3)      # further than its paint, which ends softly
+    on = np.flatnonzero(cloth); p = P[on]; W = np.zeros((len(on), len(names)), "f4"); AT = np.zeros((len(on), len(names), 2), "u2"); coats, start = [], []
     plain = copy(figure); plain.coat = copy(figure.coat); plain.coat.rings = np.array([figure.coat.rings[0], 0, *figure.coat.rings[2:]]); plain.rest = copy(figure.rest); plain.rest.worn = copy(figure.rest.worn); plain.rest.worn.set = plain.coat
-    def rim(q, c):
-        """How far inside the outline of a picture each of its places lies, in centimetres."""
-        full = binary_fill_holes(np.pad(gaussian_filter(q.sum(2), 1.5) > .35, 1)); return distance_transform_edt(np.pad(full, 2, "edge"))[3:-3, 3:-3]/(c["size"]*S)
+    corners = np.asarray(figure.rest.corners).reshape(-1, 3)
+    def ahead(at, deep, cells=256):
+        """How far ahead whatever is nearest lies, all over a picture. A close one looks between the points of a figure, so its triangles count whole."""
+        near = corners[((at[corners] > -.02) & (at[corners] < 1.02)).all((1, 2))]; out = np.full(cells*cells, -1e9); wide = np.ptp(at[near], axis=1).max(1)*cells
+        for least, fine in ((-1, 3), (3, 8), (8, 20), (20, 40)):      # no cell of a triangle is skipped, and a small one is asked only a few times
+            some = near[(wide > least) & ((wide <= fine) | (fine == 40))]; A, D = at[some], deep[some]
+            for i in range(fine+1 if len(some) else 0):
+                for j in range(fine+1-i): u = np.array([i, j, fine-i-j])/fine; q = np.tensordot(A, u, (1, 0)); m = ((q >= 0) & (q < 1)).all(1); np.maximum.at(out, (q[m, 1]*cells).astype(int)*cells+(q[m, 0]*cells).astype(int), D[m] @ u)
+        return out.reshape(cells, cells)
+    def rim(q, c, sure=False):
+        """How far inside the outline of a picture each of its places lies, in centimetres. What is `sure` to be the figure may be as dark as the night behind it."""
+        full = binary_fill_holes(np.pad((gaussian_filter(q.sum(2), 1.5) > .35) | sure, 1)); return distance_transform_edt(np.pad(full, 2, "edge"))[3:-3, 3:-3]/(c["size"]*S)
     for j, n in enumerate(names):
         c = camera(here, n); new = light(np.asarray(Image.open(here/"around"/n).convert("RGB").resize((S, S), Image.LANCZOS), "f4")/255); now, at, deep, faces = lifted(name, figure, c, S); bare = light(lifted(name, plain, c, S)[0]/255.) if figure.coat.rings[1] else None; now = light(now/255.)
-        within = (at > .004).all(1) & (at < .996).all(1); cell = (np.clip(at, 0, .9999)*512).astype(int); cell = cell[:, 1]*512+cell[:, 0]; front = np.full(512*512, -1e9); np.maximum.at(front, cell[within], deep[within]); front = front.reshape(512, 512); free = within & (deep > maximum_filter(front, 3).ravel()[cell]-.9)
-        l = min((l for l in figure.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")), key=lambda l: np.linalg.norm(l.joints[0]/k-c["at"])); J = l.joints/k; u, v = J[1]-J[0], J[2]-J[1]; long, low = np.linalg.norm(u), np.linalg.norm(v); a, b = (p-J[0]) @ u/long, (p-J[1]) @ v/low
-        spot = (np.clip(at, 0, .9999)*S).astype(int); see = lambda q: q[spot[:, 1], spot[:, 0]]; trunk = (figure.piece == 0) & free & (faces > .5) & (P[:, 2] < J[0, 2]-2); gain = np.median(np.log((see(new)[trunk]+.004)/(see(now)[trunk]+.004)), 0) if trunk.sum() > 50 else np.zeros(3)
-        new = np.clip(new/np.exp(gain), 0, 1); worn = new if bare is None else np.clip(bare*np.exp(np.clip(np.log((new+.004)/(now+.004)), -1.6, 1.6)), 0, 1)      # the glow round a figure of light is added as it is drawn, so its coat must not have it too
-        off = np.abs(rim(new, c)-rim(now, c))*(rim(new, c) < 2.5); good = 1-smooth(.3, .8, gaussian_filter(off, 6)); step = maximum_filter(front, 27).ravel()[cell][on]-deep[on]; lean = np.sqrt(np.maximum(1-faces[on]**2, 0))/np.maximum(faces[on], .15)
-        ok = smooth(.55, .95, see(good)[on])*(1-smooth(0, 1., step-1.2-1.4*lean))      # nothing from where its outline was drawn elsewhere, and nothing beside the edge of what lies before it
-        away = 1. if bare is not None else smooth(.2*long, .4*long, np.linalg.norm(p-J[1], axis=1))      # round the point of an elbow no other picture sees any better. A figure of light has nothing but glow along its edge
-        if bare is not None: ok *= smooth(.6, 2.4, see(rim(new, c))[on])
-        W[:, j] = ok*free[on]*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.1+.12*away, .34+.26*away, faces[on])*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b)); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
+        within = (at > .004).all(1) & (at < .996).all(1); cell = (np.clip(at, 0, .9999)*512).astype(int); cell = cell[:, 1]*512+cell[:, 0]; front = np.full(512*512, -1e9); np.maximum.at(front, cell[within], deep[within]); front = front.reshape(512, 512); free = within & (deep > maximum_filter(front, 3).ravel()[cell]-.9); one = rests(c); sure = False; brink = maximum_filter(front, 27).ravel()[cell][on]-deep[on]-1.2
+        if one: solid = ahead(at, deep); cell = (np.clip(at, 0, .9999)*256).astype(int); cell = cell[:, 1]*256+cell[:, 0]; free = within & (deep > maximum_filter(solid, 3).ravel()[cell]-.9); sure = np.kron(distance_transform_edt(np.pad(solid > -1e8, 1, "edge"))[1:-1, 1:-1]/(c["size"]*256) > 1.2, np.ones((4, 4), bool)); brink = maximum_filter(solid, 5).ravel()[cell][on]-deep[on]-3      # where an arm goes over into the back is just what one of them shows
+        if not one: l = min((l for l in figure.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")), key=lambda l: np.linalg.norm(l.joints[0]/k-c["at"])); J = l.joints/k; u, v = J[1]-J[0], J[2]-J[1]; long, low = np.linalg.norm(u), np.linalg.norm(v); a, b = (p-J[0]) @ u/long, (p-J[1]) @ v/low
+        spot = (np.clip(at, 0, .9999)*S).astype(int); see = lambda q: q[spot[:, 1], spot[:, 0]]; trunk = free & (faces > .5) & (np.ones(len(P), bool) if one else (figure.piece == 0) & (P[:, 2] < J[0, 2]-2)); gain = np.median(np.log((see(new)[trunk]+.004)/(see(now)[trunk]+.004)), 0) if trunk.sum() > 50 else np.zeros(3)
+        new = np.clip(new/np.exp(gain), 0, 1); worn = new if bare is None else np.clip(bare*np.exp(np.clip(np.log((new+.004)/(now+.004)), *((-3, 3) if rests(c) else (-1.6, 1.6)))), 0, 1)      # the glow round a figure of light is added as it is drawn, so its coat must not have it too
+        inner = rim(new, c, sure); off = np.abs(inner-rim(now, c, sure))*(inner < 2.5); good = 1-smooth(.3, .8, gaussian_filter(off, 6)); lean = np.sqrt(np.maximum(1-faces[on]**2, 0))/np.maximum(faces[on], .15)
+        ok = smooth(.55, .95, see(good)[on])*(1-smooth(0, 1., brink-1.4*lean))      # nothing from where its outline was drawn elsewhere, and nothing beside the edge of what lies before it
+        away = 1. if bare is not None or one else smooth(.2*long, .4*long, np.linalg.norm(p-J[1], axis=1))      # round the point of an elbow no other picture sees any better. A figure of light has nothing but glow along its edge
+        if bare is not None: ok *= smooth(.6, 2.4, see(inner)[on])
+        W[:, j] = ok*free[on]*smooth(.1+.12*away, .34+.26*away, faces[on])*(1-smooth(.75, 1, np.linalg.norm(p-c["at"], axis=1)/c["pose"]["rest"]) if one else np.where(figure.piece[on] == 5, 1, 0)*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b))); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
         dark = np.where(worn < .0031308, worn*12.92, 1.055*np.maximum(worn, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S]); tell(n, "light", np.exp(gain).round(2), "places", int((W[:, j] > .3).sum()))
     much = np.minimum(W.max(1)/.6, 1); few = slice(None, None, 4); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
     like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
-    lead = (W*np.array([1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
-    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004
-    return dict(on=on[keep], at=AT[keep], face=np.round(255*share[keep]*much[keep, None]).astype("u1"), start=np.array(start, "f4")), coats
+    lead = (W*np.array([1.8 if rests(camera(here, n)) else 1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
+    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004; worn = np.zeros(len(P), bool); worn[on[keep]] = True; worn[corners[worn[corners].any(1)]] = True; keep = worn[on]      # a triangle at the edge asks all its three where it lies, or a crack runs along it
+    at, face, start = AT[keep], np.round(255*share[keep]*much[keep, None]).astype("u1"), np.array(start, "f4"); one = [j for j, n in enumerate(names) if rests(camera(here, n))]
+    if len(one) > 1:      # a figure wears only so many pictures, and spots that do not touch each other can share a sheet of four
+        row = np.full(len(P), -1); row[on[keep]] = np.arange(int(keep.sum())); near = row[corners]; near = near[(near >= 0).all(1)]; sheets = []
+        for j in one:
+            has = face[:, j] > 0; has[near[has[near].any(1)]] = True; sheet = next((s for s in sheets if len(s[0]) < 4 and not (s[1] & has).any()), None)
+            if sheet is None: sheet = [[], np.zeros(len(face), bool)]; sheets.append(sheet)
+            sheet[0].append((j, has)); sheet[1] |= has
+        rest = [j for j in range(len(names)) if j not in one]; AT, F, C, B = [at[:, rest]], [face[:, rest]], [coats[j] for j in rest], [start[rest]]
+        for some, _ in sheets:
+            page, to, much = np.zeros((2*S, 2*S, 4), "u1"), np.full((len(face), 2), 32768, "u2"), np.zeros(len(face), "u1")
+            for i, (j, has) in enumerate(some): q = np.array([i % 2, i//2]); page[q[1]*S:(q[1]+1)*S, q[0]*S:(q[0]+1)*S] = coats[j]; to[has] = np.round(((np.clip(at[has, j]/65535*2-.5, .001, .999)+q)/2+.5)/2*65535); much[has] = face[has, j]
+            AT.append(to[:, None]); F.append(much[:, None]); C.append(page); B.append([[start[some[0][0], 0], np.mean([start[j, 1] for j, _ in some]), 2*S, 2*S]])
+        at, face, coats, start = np.concatenate(AT, 1), np.concatenate(F, 1), C, np.concatenate(B).astype("f4"); names = [*(names[j] for j in rest), *(" and ".join(names[j] for j, _ in some) for some, _ in sheets)]
+    return dict(on=on[keep], at=at, face=face, start=start, called=json.dumps(names)), coats
 
 
 def sleeve(here, name, figure, code, names, tell=lambda *a: None):
@@ -318,6 +386,7 @@ def worn_inside(here, code, names):
 def sleeved(here, out, coats, code, names):
     """The coat of a kept figure with what bent arms show of its sleeves, as more pictures after its own."""
     if (z := worn_inside(here, code, names)) is None: return coats
+    if len(there := np.flatnonzero(z["on"] < len(out["seen"]))) < len(z["on"]): z = {**z, **{q: z[q][there] for q in ("on", "at", "face")}}      # the hands it performs with are not there on every load
     old = out["seen"]; many, more, on = old.shape[1], len(z["start"]), z["on"]; seen = np.zeros((len(old), many+more), old.dtype); seen[:, :many] = old; row = seen[on]; m = z["face"].astype(int).sum(1)/255
     face = row["face"].astype(int); face[:, :many] = np.round(face[:, :many]*(1-m[:, None])); face[:, many:] = z["face"]; best = face.argmax(1); face[np.arange(len(on)), best] += 255-face.sum(1); row["face"] = np.clip(face, 0, 255)
     row["at"][:, many:], row["see"][:, many:], row["own"][:, many:] = z["at"], 159, row["own"][:, many-1:many]; row["own"][:, 1] = np.round(row["own"][:, 1]*(1-m[:, None])); seen[on] = row      # 159 is as light as the picture itself

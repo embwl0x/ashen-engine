@@ -371,7 +371,11 @@ class Laid:
 
     def wears(self):
         """The names of the pictures a figure wears, as its coat numbers them."""
-        if getattr(self.figure, "wears", None): return self.figure.wears
+        if (own := getattr(self.figure, "wears", None)):      # then come those of its face and its cuffs, and last its sleeves and single spots
+            worn, more = [], len(self.figure.coat.start)-len(own)
+            if (self.here/"sleeves.npz").is_file():
+                with np.load(self.here/"sleeves.npz") as z: worn = json.loads(str(z["called"])) if "called" in z else sorted(p.name for p in (self.here/"around").glob(touch.START+"inner*"))
+            return [*own, *["one of its own"]*(more-len(worn)), *worn[:more]]
         sides = {n: np.degrees(np.arctan2(self.views[n].turn[1][0], self.views[n].turn[1][1])) for n in self.names}; way = min((1, -1), key=lambda w: sum(min(abs((w*b-a+180) % 360-180) for b in sides.values()) for a, *_ in self.figure.coat.start)); sides = {n: way*a for n, a in sides.items()}; return [min(sides, key=lambda n: abs((sides[n]-a+180) % 360-180)+20*abs(np.exp(self.views[n].v[3])/s-1)) for a, s, *_ in self.figure.coat.start]
 
     def taken_apart(self, n, box, top):
@@ -405,12 +409,20 @@ class Laid:
             for j, q in enumerate((self.picture(n), self.last[n][0], clay[n][0])): at = ((3*i+j) % across*wide, (3*i+j)//across*wide); page.paste(Image.fromarray(q).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((wide-(4 if j == 2 else 0), wide-4), Image.LANCZOS), at); word = (f"{i+1}. {a} {f:.2f}", Path(n).stem[:22], "its shape")[j]; d.text((at[0]+8, at[1]+6), word, font=font(18, word), fill=(255, 225, 120), stroke_width=3, stroke_fill="black", anchor="la")
         return page, list(dict.fromkeys(n for _, n, *_ in some))
 
+    def under(self, n, x, y):
+        """Where on the figure a pixel of a picture lies, in centimetres, or None beside it."""
+        v = self.views[n]; p = self.figure.rest.positions/(self.figure.height/170); i = np.flatnonzero(np.hypot(*(v(p)-[x, y]).T) < .6*np.exp(v.v[3])); return p[i[((p[i]-v.mid) @ v.eye).argmax()]].astype(float) if len(i) else None
+
     def closer(self, near):
         """A place by name, in one picture or in those that see it best, as large as the page allows."""
         if str(near).lower().strip() in ("everything", "all"): return self.everything()
         spots = self.places(); words = str(near).lower().strip(); more = {m: q for m, q in {"face": ("eyes", "chin"), "head": ("hair", "chin"), "brows": ("eyes", "eyes"), "jaw": ("left jaw", "right jaw")}.items() if all(a in spots for a in q)}; stems = {Path(n).stem.lower(): n for n in self.names}; one = next((stems[s] for s in sorted(stems, key=len, reverse=True) if words.startswith(s)), None) or next((n for s, n in stems.items() if len(words.split()[0]) > 1 and s.startswith(words.split()[0])), None) if words and words not in spots and words not in more else None      # `left hand` is a place, also beside a picture called left-90
         place = words[len(Path(one).stem):].strip() if one and words.startswith(Path(one).stem.lower()) else " ".join(words.split()[1:]) if one else words
-        if (place or not one) and place not in spots and place not in more: raise Problem("near", f"Name a picture, a place, or both, such as '{Path(self.names[0]).stem} {next(iter(spots))}'. Places: {', '.join([*spots, *more])}")
+        pixel = [float(q) for q in place.split()] if one and re.fullmatch(r"\d+(\.\d+)?( \d+(\.\d+)?){1,2}", place := place.replace(",", " ").strip()) else None
+        if pixel:
+            if (at := self.under(one, *pixel[:2])) is None: raise Problem("near", f"There is nothing of the figure at {pixel[0]:g}, {pixel[1]:g} in {one}, which is {self.size[self.names.index(one)][0]} by {self.size[self.names.index(one)][1]} pixels")
+            wide = pixel[2]/np.exp(self.views[one].v[3]) if len(pixel) > 2 else 14.; self.looked = " ".join(str(round(q)) for q in pixel[:2]), at, self.views[one].eye, float(np.clip(wide/2, 2.5, 16)); x, y = pixel[:2]; box = [int(x), int(y), int(1.3*wide*np.exp(self.views[one].v[3]))]; return self.taken_apart(one, box, self.tile(one, box, 960, self.drawn([one], 2048)).resize((2560, 640), Image.LANCZOS)), [one]
+        if (place or not one) and place not in spots and place not in more: raise Problem("near", f"Name a picture, a place, or both, such as '{Path(self.names[0]).stem} {next(iter(spots))}', or a picture and a pixel of it, such as '{Path(self.names[0]).stem} 512 380'. Places: {', '.join([*spots, *more])}")
         at = lambda n: self.views[n](np.mean([spots[a] for a in more[place]], 0) if place in more else spots[place])
         if one and not place: w, h = self.size[self.names.index(one)]; some = [(one, [int(w/2), int(h/2), int(max(w, h))])]
         else:
@@ -426,4 +438,5 @@ class Laid:
             if not some: raise Problem("near", f"No picture shows the {place}")
         drawn = self.drawn([n for n, _ in some], 2048); wide = 960 if len(some) == 1 else 640; rows = [self.tile(n, box, wide, drawn) for n, box in some]; page = Image.new("RGB", (4*wide, sum(r.height for r in rows))); [page.paste(r, (0, i*r.height)) for i, r in enumerate(rows)]
         if len(some) == 1: page = self.taken_apart(*some[0], page.resize((2560, 640), Image.LANCZOS))
+        if len(some) == 1 and place: self.looked = (place, seen, self.views[some[0][0]].eye, 7. if across == 18 else 10.) if (seen := self.under(some[0][0], *at(some[0][0]))) is not None else None
         return page, [n for n, _ in some]
