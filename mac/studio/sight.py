@@ -11,7 +11,8 @@ from PIL import Image
 import numpy as np
 from scipy.ndimage import binary_dilation, binary_opening, binary_propagation, gaussian_filter, gaussian_filter1d, grey_opening, label, map_coordinates, percentile_filter
 from scipy.optimize import differential_evolution, least_squares
-from scipy.sparse import coo_matrix, diags
+from scipy.sparse import coo_matrix, csr_matrix, diags
+from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
@@ -207,6 +208,14 @@ def raised(q, C):
     return np.degrees(np.arctan2(q[:, 2]-C[2], -(q[:, 1]-C[1])))
 
 
+def bounded(skin, m):
+    """How far each place round an eye lies from where the skin goes on without it, in radii of the eye. A few points that were left out amid the others belong to them."""
+    out = np.ones(skin.many, bool); out[m.near] = out[m.inner] = out[m.lip[0]] = False; e = np.concatenate((skin.f[:, :2], skin.f[:, 1:], skin.f[:, ::2])); a = e[out[e].all(1)]
+    _, of = connected_components(csr_matrix((np.ones(len(a), bool), a.T), (skin.many, skin.many)), False); few = out & (np.bincount(of)[of] < .02*len(m.near)); edge = e[out[e].any(1) & ~out[e].all(1)]
+    few &= np.isin(of, of[np.unique(edge[out[edge]])]); m.near = np.union1d(m.near, np.flatnonzero(few)); out &= ~few; edge = e[out[e].any(1) & ~out[e].all(1)]; edge = np.unique(edge[~out[edge]])
+    return cKDTree(skin.p[edge]).query(skin.p[m.near])[0]/m.R if len(edge) else np.full(len(m.near), 9.)
+
+
 def lidded(q, m, view, rgb):
     """How many degrees each place of the skin turns as the lid shuts. All that lies between the two lids gathers on the lower one, also
     the strip of the eye that is painted on the skin inside them. The lashes go with it and fold together, and what lies between them and the brow is drawn out."""
@@ -216,7 +225,7 @@ def lidded(q, m, view, rgb):
     x = np.linspace(*np.quantile(np.concatenate([a for a, _ in lines]), (0, 1)), 120); step = x[1]-x[0]
     def line(e, h): i = np.argsort(e); return np.interp(x, e[i], h[i])
     up, low = (line(*l) for l in lines); e, h = q[m.rim, 0], raised(q[m.rim], m.C); px = view(q[m.rim]); a, b = o.edge(px[:, :1]); top = np.abs(px[:, 1]-a[:, 0]) < np.abs(px[:, 1]-b[:, 0]); ends = (x > e.min()) & (x < e.max()); up = np.where(ends, np.maximum(up, line(e[top], h[top])), up)
-    need = np.maximum(up-low, 0); need += PAST*np.minimum(need/.5, 1); need = np.minimum(need, np.minimum(np.arange(120), np.arange(120)[::-1])*need.max()/3); high = raised(v, m.C)-np.interp(v[:, 0], x, up); far = np.maximum(high, 0)
+    need = np.maximum(up-low, 0); need += PAST*np.minimum(need/.5, 1); need = np.minimum(need, np.minimum(np.arange(120), np.arange(120)[::-1])*need.max()/3); high = raised(v, m.C)-np.interp(v[:, 0], x, up); far = np.maximum(raised(v, m.C)-np.interp(v[:, 0], x, (up-1.2*np.abs(x[:, None]-x)/m.R/np.radians(1)).max(1)), 0)      # from the nearest of the line, since it drops steeply at a corner and straight down to it would be a long way
     grid = np.arange(-60, 180)*step+x[0]; unit_ = np.radians(1)*m.R/step; soft = [np.pad(need, 60)]+[gaussian_filter1d(np.pad(need, 60), z*.45*unit_) for z in (6, 12, 24, 48)]; every = np.stack([np.interp(v[:, 0], grid, y) for y in soft], 1); level = np.interp(far, (0, 6, 12, 24, 48), np.arange(5)); i = np.minimum(level.astype(int), 3); r = np.arange(len(v)); full = every[r, i]*(1-level+i)+every[r, i+1]*(level-i)
     column = np.clip(((v[:, 0]-grid[0])/step/4).astype(int), 0, 59)
     def along(k, share, still):
@@ -282,7 +291,7 @@ def finished(d, limbs, skin, made, view, rgb, tell):
     parts = []
     height = d["_height"]/170
     for e, m in enumerate(made):
-        turn = lidded(skin.p, m, view, rgb); at_ = np.zeros(skin.many); at_[m.near] = turn; at_[m.lip[0]] = at_[m.lip[1]]; m.near = np.union1d(m.near, m.lip[0]); turn = at_[m.near]; most = float(np.ceil(turn.max())); lid, eye = bones+2*e+1, bones+2*e; tell("lid", m.side, "shuts", most); i = m.near[turn > 0]; w = np.round(np.clip(turn[turn > 0]/most, 0, 1)*65535); b = body["bind"]; b["bone"][i] = [lid, head, 0, 0]; b["weight"][i] = np.stack((w, 65535-w, 0*w, 0*w), 1); b["middle"][i] = m.C*height
+        free = bounded(skin, m); turn = lidded(skin.p, m, view, rgb)*smooth(0, .4, free); at_ = np.zeros(skin.many); at_[m.near] = turn; at_[m.lip[0]] = at_[m.lip[1]]; m.near = np.union1d(m.near, m.lip[0]); turn = at_[m.near]; most = float(np.ceil(turn.max())); lid, eye = bones+2*e+1, bones+2*e; tell("lid", m.side, "shuts", most); i = m.near[turn > 0]; w = np.round(np.clip(turn[turn > 0]/most, 0, 1)*65535); b = body["bind"]; b["bone"][i] = [lid, head, 0, 0]; b["weight"][i] = np.stack((w, 65535-w, 0*w, 0*w), 1); b["middle"][i] = m.C*height
         limbs += [dict(name=f"{m.side}_eye", on="head", joints=[m.C.tolist()], radii=[m.R], goes=round(min(2.04*m.o.iris[2]/m.k/m.R, 1), 3), **{"as": "eye"}), dict(name=f"{m.side}_lid", on="head", joints=[m.C.tolist()], radii=[m.R], goes=most, **{"as": "lid"})]
         deep = m.inner[m.inner < count]; tree = cKDTree(d["p"][deep]); lit = np.median(d["seen"]["see"][deep, skin.coat])/255*LIT*d["even"].reshape(-1, 4)[(skin.coat+1)*(len(d["even"])//int(d["rings"][0]+3*d["rings"][1]))-1, :3]; full = light(rgb); wide = np.stack([gaussian_filter(full[..., k], .6*m.k) for k in range(3)], -1).sum(2)
         def tone(q, c):

@@ -330,9 +330,9 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
         q = d["acts"][a:a+many]; a += many
         if name.endswith((HIGH, LOW, "_lid")): rows[name] = np.zeros((len(P), 6), "f4"); rows[name][q["at"]] = np.c_[q["go"], q["light"], q["hue"]]/FINE
         else: rows[name] = q
-    on = np.flatnonzero(np.any([(np.abs(v) > 0).any(1) for v in rows.values() if v.dtype != ACT], 0)); on = on[on < len(P)]; drawn_on = np.isin(on, np.concatenate([np.zeros(0, int), *lips.lids])); skin = on[(d["seen"]["own"][on].reshape(len(on), -1, 4)[:, 0, 0] != -127) | drawn_on]; drawn_on = np.isin(skin, on[drawn_on]); by_eye = np.zeros(len(skin), bool); solid = np.clip(d["seen"]["own"][skin[drawn_on]].reshape(drawn_on.sum(), -1, 4)[:, 0, 2]/127, 0, 1)
+    on = np.flatnonzero(np.any([(np.abs(v) > 0).any(1) for v in rows.values() if v.dtype != ACT], 0)); on = on[on < len(P)]; drawn_on = np.isin(on, np.concatenate([np.zeros(0, int), *lips.lids])); skin = on[(d["seen"]["own"][on].reshape(len(on), -1, 4)[:, 0, 0] != -127) | drawn_on]; drawn_on = np.isin(skin, on[drawn_on]); by_eye = np.zeros(len(skin), bool); most = np.full(len(skin), 1.6); solid = np.clip(d["seen"]["own"][skin[drawn_on]].reshape(drawn_on.sum(), -1, 4)[:, 0, 2]/127, 0, 1)
     for q in limbs:
-        if q.get("as") == "lid": by_eye |= np.linalg.norm(P[skin]-np.array(q["joints"][0]), axis=1) < q["radii"][0]*1.25
+        if q.get("as") == "lid": far_ = np.linalg.norm(P[skin]-np.array(q["joints"][0]), axis=1)/q["radii"][0]; by_eye |= far_ < 1.25; most = np.minimum(most, .7+.9*smooth(1.25, 1.8, far_))
     def free(k):
         """Where the light of a look is held back: along lips that are open, for there the red ends sharp."""
         a, b = (P[lips.at[q]]+rows[k][lips.at[q], :3] for q in (lips.rim, lips.low)); q = np.linalg.norm(a-b, axis=1) > .06; q = np.concatenate((lips.at[lips.rim][q], lips.at[lips.low][q])); return smooth(.06, .16, cKDTree(P[q]).query(P[skin], workers=hands())[0]) if len(q) else np.ones(len(skin))
@@ -344,7 +344,8 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
         """How much further red and blue go than green round each place: a fold in a face is warm, not grey. Broadly, and from bare skin alone, for an eye or a brow beside it has a colour of its own."""
         q = q[..., :3].astype("f4"); on = np.zeros(q.shape[:2], "f4"); i = u[bare].astype(int); i = i[((i >= 0) & (i < [q.shape[1], q.shape[0]])).all(1)]; on[i[:, 1], i[:, 0]] = 1; on = binary_closing(on > 0, iterations=2).astype("f4")
         few = gaussian_filter(on, .12*size); q = np.log(gaussian_filter(q*on[..., None], (.12*size, .12*size, 0))/np.maximum(few, .02)[..., None]/255+.03); return see(q[..., ::2]-q[..., 1:2], u), smooth(.05, .3, see(few[..., None], u)[:, 0])
-    lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
+    lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); most = np.minimum(most, .2+1.4*smooth(.3, 0, d["bind"]["weight"][skin, 0]/65535*any_lid)); most[drawn_on] = .06      # how much lighter a look may make a place changes slowly along the skin, or one side of a line makes up for the other
+    owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
     def keep():
         out, names = [], []
         for name, v in rows.items():
@@ -389,7 +390,7 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
         tell("settled", r, off)
         if r == rounds: break
         for k, v in add.items():      # a lid drawn from a picture has its colour already
-            if rows[k].dtype != ACT: rows[k][skin, 4:] = np.clip(rows[k][skin, 4:]+.8*v[:, 1:], -.9, .9); rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v[:, 0], -2.2, np.where(drawn_on, .06, np.where(any_lid, .2, np.where(by_eye, .7, 1.6 if not k.endswith(LOW) else .4+1.2*free(k)))))
+            if rows[k].dtype != ACT: rows[k][skin, 4:] = np.clip(rows[k][skin, 4:]+.8*v[:, 1:], -.9, .9); rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v[:, 0], -2.2, most if not k.endswith(LOW) else np.minimum(most, .4+1.2*free(k)))
         for v in rows.values():                                                # the inside of a lip has the light of its edge
             if v.dtype != ACT:
                 for i, j in lips.behind: n = len(lips.rim)+2; q = v[lips.at[np.maximum(j, 0)], 3:]*(j >= 0)[:, None]; v[i, 3:] = gaussian_filter1d(q.reshape(-1, n, 3), .03*n, axis=1, mode="nearest").reshape(-1, 3) if len(q) % n == 0 else q
