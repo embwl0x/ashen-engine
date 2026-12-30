@@ -396,25 +396,28 @@ class Mover:
                         new = doing.align(r @ bone,Q @ way) @ r
                         turn[finger+(f".{k}" if k else "")] = old.T @ new
                         old = new
-        self.led = True
         return turn,body+spin(-UP*face) @ (Q @ [*xy,0]+self.middle_of)-self.middle_of,face
 
     def sequence(self, rows, t, heading, life, put):
         # Carry the path of every completed move, including turns, into the next.
-        place, angle, previous = np.zeros(3), 0., None
+        place, angle, previous, busy = np.zeros(3), 0., None, np.zeros(2)
         for a,b,item in rows:
             at = np.clip(t-a,0,b-a)
-            if capture.recorded(item): turn,go,face = self.recorded(item,at/(b-a))
-            else: turn,go,face = self.at([{**item,"from":0.,"to":b-a}],at,heading,life,put)
+            had = busy
+            if capture.recorded(item): (turn,go,face),busy = self.recorded(item,at/(b-a)),np.ones(2)
+            else:
+                turn,go,face,_,busy = self.moved([{**item,"from":0.,"to":b-a}],at,heading,life,put)
+                busy = np.array(busy)
             angle += face
             place += spin(UP*angle) @ go
             now = turn,spin(-UP*angle) @ place,angle
             if t<b:
-                if previous and at<.35: now = self.blend(previous,now,at/min(.35,b-a))
+                if previous and at<.35:
+                    u = at/min(.35,b-a)
+                    now,busy = self.blend(previous,now,u),had+(busy-had)*ease(0,1,u)
                 break
             previous = now
-        self.went = now[1]*[1,1,0]
-        return now
+        return *now,now[1]*[1,1,0],busy
 
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
