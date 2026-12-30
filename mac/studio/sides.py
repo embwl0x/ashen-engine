@@ -150,10 +150,13 @@ def key(here, reading):
 
 def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     """The figure of a folder, made once and kept."""
-    reading = counted(here, reading); code, file = key(here, reading), here/"worn.npz"
+    file = here/"worn.npz"
+    if hands and file.is_file():                       # fit the saved body, even without the pictures it came from
+        with np.load(file) as z: return kept(here, z, reading, hands=True)
+    reading = counted(here, reading); code = key(here, reading)
     if file.is_file():
         with np.load(file) as z:
-            if str(z["key"]) == code: return kept(here, z, reading, hands=hands or (perform and "hands" in z))
+            if str(z["key"]) == code: return kept(here, z, reading, hands=perform and "hands" in z)
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell, perform=perform, hands=hands)
@@ -237,7 +240,10 @@ def kept(here, z, reading, *, hands=False):
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, hands=hands, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), bind=z["bind"], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
-    figure.coat.raised = touch.kept(here, len(figure.rest.positions), touch.told(here, str(z["key"]), touch.posed(here, reading["around"]))) if figure.rest.join is not None else None
+    figure.coat.raised = None
+    if figure.rest.join is not None and (here/"raised.npz").is_file():
+        posed = touch.posed(here, reading["around"])
+        if all((here/"around"/n).is_file() for n in posed): figure.coat.raised = touch.kept(here, len(figure.rest.positions), touch.told(here, str(z["key"]), posed))
     if (here/"lean.npz").is_file():
         with np.load(here/"lean.npz") as d: figure.lean = lean.Lean({k: d[k] for k in d.files if k != "names"}, figure)
     return figure
@@ -394,10 +400,12 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         if parts: tale = "Look at all of it: each part of the body on your picture and beside it on the figure, the least alike first, with how unlike they are, from 0 to 1. Mind what is another shape, doubled, cut off or missing. A hand held another way in one picture is no fault. `parts` has a `closer` look at each."
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
-    if touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell): figure = load(here, reading)
-    if any([one(here, figure.saved_height, tell) for one in (sight.set_eyes, muscles.set_face)]+[mane.grow(here, reading.get("hair"), tell)]): figure = load(here, reading); can = figure.mover.can()
+    touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell)
+    for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
+    mane.grow(here, reading.get("hair"), tell)
+    figure = figures.load(name); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
-    answer["moving"] = moving.kept(here, name, reading, lambda: figures.load(name), ask)
+    answer["moving"] = moving.kept(here, name, reading, lambda: figure, ask)
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))
     if arms and not out: better.append(dict(why="The arms hang against the body, so what is behind them is guessed when they lift. Have the whole figure drawn anew with the arms held out, and put these in place of the whole pictures you have.", pictures=to_draw(ROUND)))

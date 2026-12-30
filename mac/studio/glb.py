@@ -57,6 +57,15 @@ class Piece:
     dye: np.ndarray = None                               # where its base picture lies, when the others lie elsewhere
 
 
+def remapped(shapes, source, count):
+    """A point split along a seam takes its folds to every copy."""
+    back = np.full(count, -1, "i4")
+    for at, move, tilt in shapes:
+        back[at] = np.arange(len(at)); rows = back[source]; back[at] = -1
+        take = np.flatnonzero(rows >= 0); i = rows[take]
+        yield take, move[i], None if tilt is None else tilt[i]
+
+
 @dataclass
 class Look:
     """A material. Pictures are arrays: base in sRGB, finish with roughness in green and metal in blue."""

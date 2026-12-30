@@ -12,7 +12,7 @@ import zipfile
 import numpy as np
 
 from .crew import each
-from .glb import OF_LOOKS, eight, packed, packs, srgb
+from .glb import OF_LOOKS, eight, packed, packs, remapped, srgb
 from .lighter import Sheet
 
 SPECK = .002                                             # the size of what is not there yet. Other programs cannot place what has none
@@ -123,7 +123,8 @@ def stained(both):
     """Colours at the points as a picture. The pictures it has already stay where they are."""
     q, look = both
     sheet = Sheet(q.p, q.f, 1024); ink, = sheet.spread(np.arange(len(sheet.dot)), (q.ink if q.ink.shape[1] == 4 else np.c_[q.ink, np.ones(len(q.ink), q.ink.dtype)])[sheet.source]); src = sheet.source; ink = np.c_[srgb(ink[:, :3]*look.color[:3]), ink[:, 3]*look.color[3]]; more = q.uv is not None and any(a is not None for a in (look.finish, look.normal, look.shade, look.shine))
-    return replace(q, p=q.p[src], n=q.n[src], f=sheet.f, uv=q.uv[src] if more else sheet.uv, dye=sheet.uv if more else None, ink=None, bones=None if q.bones is None else q.bones[src], weights=None if q.weights is None else q.weights[src]), replace(look, base=sheet.filled(eight(ink)), color=(1., 1., 1., 1.), ways=((10497, 10497, 0, 0), *look.ways[1:]))
+    shapes = list(remapped(q.shapes, src, len(q.p)))
+    return replace(q, p=q.p[src], n=q.n[src], f=sheet.f, uv=q.uv[src] if more else sheet.uv, dye=sheet.uv if more else None, ink=None, shapes=shapes, bones=None if q.bones is None else q.bones[src], weights=None if q.weights is None else q.weights[src]), replace(look, base=sheet.filled(eight(ink)), color=(1., 1., 1., 1.), ways=((10497, 10497, 0, 0), *look.ways[1:]))
 
 
 def matrices(move, turn, size):

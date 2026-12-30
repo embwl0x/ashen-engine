@@ -82,8 +82,7 @@ class Skeleton:
 
     def bare(self):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")})
-        if hasattr(self, "hand_triangles"): s.hand_triangles, s.risen, s.ulnas = self.hand_triangles, self.risen, self.ulnas
+        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas")})
         if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
         return s
 
@@ -413,28 +412,40 @@ class Binding:
         return out
 
 
+def hinge_lines(s, move):
+    """The elbow of each arm and the folds above each ankle."""
+    legs = {leg.name: leg for leg in move.walkers}
+    for name in move.arms+move.legs:
+        i = s.named[name]; l = s.limbs[i]
+        if len(l.joints) < 3: continue
+        yield i, [1.] if name in move.arms else np.diff((legs.get(name) or Leg(l, move.ahead, move.side)).fold)
+
+
+def hinge_span(j, k, count):
+    """Leave the next joint its own stretch, even on a short, many-jointed leg."""
+    v = np.diff(j[k-1:k+2], axis=0); length = np.linalg.norm(v, axis=1)
+    if length.min() < 1e-8: return
+    a, c = v/length[:, None]
+    if a @ c < -.95: return
+    limit = min(length[0]*(.5 if k > 1 else .75), length[1]*(.5 if k < count else .75))
+    return (a+c)/np.linalg.norm(a+c), c-a, limit
+
+
 def hinges(s, p, bind, skin):
     """Give each hinge the section of its own limb. Do this before splitting off twist."""
     move = Mover(s)      # the hands and stance need not have been fitted yet
     owner = np.take_along_axis(bind["bone"], bind["weight"].argmax(1)[:, None], 1)[:, 0]
-    legs = {leg.name: leg for leg in move.walkers}
     hands = [b for i, l in enumerate(s.limbs) if l.kind in ("finger", "ulna") or l.name in move.arms
              for b in range(s.start[i]+(2 if l.name in move.arms else 0), s.start[i+1])]
     if hands: skin = skin & ~((bind["weight"] > 0) & np.isin(bind["bone"], hands)).any(1)
-    for name in move.arms+move.legs:
-        i = s.named[name]; l = s.limbs[i]; j = l.joints
-        if len(j) < 3: continue
-        folds = [1.] if name in move.arms else np.diff((legs.get(name) or Leg(l, move.ahead, move.side)).fold)
+    for i, folds in hinge_lines(s, move):
+        l = s.limbs[i]; j = l.joints
         for k, fold in enumerate(folds, 1):
             b = s.start[i]+k
             ids = np.flatnonzero(skin & ((owner == b-1) | (owner == b)))
-            if not len(ids): continue
-            v = np.diff(j[k-1:k+2], axis=0); length = np.linalg.norm(v, axis=1)
-            if length.min() < 1e-8: continue
-            a, c = v/length[:, None]
-            if a @ c < -.95: continue
-            along = (a+c)/np.linalg.norm(a+c)
-            way = c-a if np.linalg.norm(c-a) > .1 else fold*move.ahead
+            if not len(ids) or not (span := hinge_span(j, k, len(folds))): continue
+            along, turn, limit = span
+            way = turn if np.linalg.norm(turn) > .1 else fold*move.ahead
             inside = across(along, way, [0, 0, 1], move.side)
             x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[k]).T
             ring = (np.abs(x) < .25*l.radii[k]) & (np.hypot(y, z) < 2*l.radii[k])
@@ -443,9 +454,8 @@ def hinges(s, p, bind, skin):
             r, wide = (high-low)/2
             if min(r, wide) < 1e-8: continue
             inner = smooth(low[0], high[0], y)
-            # Leave the next joint its own stretch, even on a short, many-jointed leg.
-            reach = min(4.5*r, length[0]*(.5 if k > 1 else .75), length[1]*(.5 if k < len(folds) else .75))
-            far = (np.hypot(y, z)-np.abs(x)*np.linalg.norm(c-a))/max(r, wide)
+            reach = min(4.5*r, limit)
+            far = (np.hypot(y, z)-np.abs(x)*np.linalg.norm(turn))/max(r, wide)
             m = (np.abs(x) < reach) & (far < 2)
             ids, x, inner = ids[m], x[m], inner[m]
             width = reach*(1-inner/5)
@@ -459,15 +469,17 @@ def hinges(s, p, bind, skin):
             bone, w = bind["bone"][ids], bind["weight"][ids]/65535.
             pair = (bone == b-1) | (bone == b)
             share = smooth(.5, 1, (w*pair).sum(1))*smooth(1, .8, np.abs(x)/reach)*smooth(2, 1.5, far[m])
-            other = np.argsort(-w*~pair, axis=1)[:, :2]
-            old = np.c_[(w*(bone == b-1)).sum(1), (w*(bone == b)).sum(1), np.take_along_axis(w*~pair, other, 1)]
-            new = old*(1-share[:, None]); new[:, :2] += np.c_[1-t, t]*share[:, None]
+            use = share > 0
+            ids, share, t, pivot = ids[use], share[use, None], t[use], pivot[use]
+            old = np.c_[(w*(bone == b-1)).sum(1), (w*(bone == b)).sum(1), w*~pair]
+            new = old[use]*(1-share); new[:, :2] += np.c_[1-t, t]*share
+            top = np.argsort(-new, axis=1, kind="stable")[:, :4]
+            new = np.take_along_axis(new, top, 1); new /= new.sum(1, keepdims=True)
             quant = np.rint(65535*new).astype(int)
             quant[np.arange(len(ids)), new.argmax(1)] += 65535-quant.sum(1)
-            bind["bone"][ids, :2] = [b-1, b]
-            bind["bone"][ids, 2:] = np.take_along_axis(bone, other, 1)
+            bind["bone"][ids] = np.take_along_axis(np.c_[np.broadcast_to([b-1, b], (len(ids), 2)), bone[use]], top, 1)
             bind["weight"][ids] = quant
-            bind["middle"][ids] += share[:, None]*(pivot-bind["middle"][ids])
+            bind["middle"][ids] += share*(pivot-bind["middle"][ids])
     return bind
 
 
