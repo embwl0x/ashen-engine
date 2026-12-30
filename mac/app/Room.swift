@@ -144,9 +144,9 @@ final class Room: NSView, NSMenuItemValidation {
         stage.neared = { [weak self] by in self?.bench?.closer(by) }
         library.taken = { [weak self] in self?.taken() }
         looks.addressed = library.taken ?? {}
-        looks.chooseTo = { [weak self] person, now in
-            guard let self, var note = self.looks.note, !Note.going.contains(note.id) else { return }
-            note.makers = person.map { [$0] } ?? []; note.keep()
+        looks.chooseTo = { [weak self] who, stays, now in
+            guard let self, let note = self.looks.note, !Note.going.contains(note.id) else { return }
+            if stays { note.pick = who }
             self.looks.note = note
             self.looks.missing = nil
             if now { self.send(wait: true) }
