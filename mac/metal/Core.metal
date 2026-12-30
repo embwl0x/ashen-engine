@@ -2588,10 +2588,11 @@ inline bool sharpGlass(float rough) { return rough*rough<.003f; }
 inline bool windowFace(const device CoreObject &o, float rough) {
     return !pathWater(o) && !o.paint && o.finish.z<32.f && sharpGlass(rough);
 }
+// Up to 6 cm, as three panes or a shop front have. Light then runs on at most a finger's width beside the line drawn here.
 inline bool windowBack(GlassWay front, CoreMet hit, CoreHit back, float3 dir) {
     return hit.geometry_id==front.object && sharpGlass(back.finish.x) &&
            dot(back.normal,dir)>0.f && dot(front.n,back.normal)<=-.9995f &&
-           (hit.distance-front.at)*-dot(front.n,dir)<=.01f;
+           (hit.distance-front.at)*-dot(front.n,dir)<=.06f;
 }
 #endif
 inline float3 glassDone(GlassWay into, float3 share) {

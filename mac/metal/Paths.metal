@@ -420,6 +420,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         bool rested = false, turned = false, lens = true;
         float3 line = view.eyeAndPlane.xyz;
         bool window = false;
+        struct { float3 n = 0.f, way = 0.f; bool turned = false; } sheet;      // how the path went straight into a window
         // Only absorption nests. A bend never saves a sampling weight to restore later.
         float4 media[4];
         int depth = 0;
@@ -449,7 +450,8 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
             window = false;
             if (pick.x<s.clear) {
                 window = !behind && acrossWindow(s,line,way,step,world,mesh,at,next);
-                const bool straight = s.pane || window || leavingWindow;
+                // Light may go to and fro between the two sides before it leaves.
+                const bool straight = s.pane || window || leavingWindow || (behind && abs(dot(sheet.n,s.n))>.9995f);
                 float3 n = behind ? -s.n : s.n;
                 if (!straight) n = faced(n,v);
                 const bool inside = behind && !s.pane;
@@ -470,9 +472,12 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 } else {
                     if (straight) {
                         l = way;
+                        if (window) sheet = {s.n,way,turned};
+                        else if (inside && dot(way,sheet.way)>.9999f) turned = sheet.turned;
                         near = !turn && s.pane ? far+step : pastHit(at.distance);
                     } else {
                         lens = false; turned = true; chance = 0.f;
+                        sheet.n = 0.f;
                         l = refract(way,h,eta);
                     }
                     if (s.pane) {
