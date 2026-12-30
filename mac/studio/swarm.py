@@ -215,6 +215,7 @@ class Swarm:
         many = cls(one.mesh, spots, color=look.color, roughness=look.roughness, metallic=look.metallic, grain=look.grain, shadow=one.casts_shadow,
                    traced=getattr(one, "traced", True), light=getattr(one, "light", False), **extra).placed(turns, own)
         many.material = look
+        if hasattr(one,"finish_mask"): many.finish_mask = one.finish_mask
         many.records[:, 31] = holds(one)
         if getattr(look, "matter", 0):
             many.records[:, 30] = look.matter

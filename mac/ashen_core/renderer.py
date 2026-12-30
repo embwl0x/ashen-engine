@@ -189,11 +189,11 @@ def _flashes(a, b):
 
 def _rays(item, mixed=None):
     """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet, bit 3 for
-    light, and the next two for a material that mirrors."""
+    light, the next two for a material that mirrors, then explicit model roughness and metal."""
     mat = getattr(item, "material", None)
     if mixed is None: mixed = finishes(item.mesh)
     flags = mirrors(mat, mixed) if mixed or getattr(mat, "matter", 0) else 0
-    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*flags
+    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*flags + 64*getattr(item, "finish_mask", 0)
 
 
 def _wear(renderer, handle, worn, turned, seen=None, lit=False):
@@ -1217,8 +1217,8 @@ class Renderer:
             raise ValueError("For more than 64 lamps use s.light(time=21) and Film on a ray tracing Mac, or use emission")
 
         # Paths meet glowing geometry itself. Only real lamps go after a Photo view.
-        glows = [*(lamps if many else ()),*(getattr(scene,"glows",()) if traced and not self._paths else ())]
-        if many: lamps = lamps[:0]
+        glows = [*lamps[64:],*(getattr(scene,"glows",()) if traced and not self._paths else ())]
+        lamps = lamps[:64]
 
         sky = getattr(scene,"atmosphere",())
         if len(sky):

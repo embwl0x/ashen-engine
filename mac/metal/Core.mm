@@ -180,6 +180,28 @@ struct Mesh {
             low = simd_min(low,at); high = simd_max(high,at);
         }
     }
+    // A sheet has no second interface. Test the points used by the triangles, before placement.
+    bool pane() const {
+        const auto &m = shared();
+        const auto p = static_cast<const float *>(m.memory.data.contents);
+        const auto c = corners ? reinterpret_cast<const uint32_t *>(p + m.cornerOffset/sizeof(float)) : nullptr;
+        auto point = [&](NSUInteger i) {
+            const auto q = p + 3*(c ? c[i] : i);
+            return simd_double3{q[0],q[1],q[2]};
+        };
+        const NSUInteger n = corners ?: count;
+        simd_double3 a = 0, normal = 0;
+        for (NSUInteger i=0;i+2<n;i+=3) {
+            a = point(i);
+            normal = simd_cross(point(i+1)-a,point(i+2)-a);
+            if (simd_length_squared(normal)>0) break;
+        }
+        for (NSUInteger i=0;i<n;++i) {
+            const auto d = point(i)-a;
+            if (std::abs(simd_dot(normal,d)) > 1e-6*simd_dot(simd_abs(normal),simd_abs(d))) return false;
+        }
+        return true;
+    }
     float surface() {
         if (rest) return rest->surface();
         if (area >= 0) return area;
@@ -440,6 +462,8 @@ struct CoreRenderer {
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(Kind kind) { return (kind & (smoky - 1))/living; }
     static constexpr Kind cloth = 1LL<<32, portraits = 1LL<<33; // rays can meet thin cloth or a figure in scene light
+    static constexpr Kind mist = 1LL<<34; // paths cross local volumes or precipitation
+    Kind airKind = 0;
     Kind wornRays = 0;
     Kind added = 0;            // what this frame adds to every kind
     Kind grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
@@ -490,6 +514,7 @@ struct CoreRenderer {
         macros[@"ASHEN_SMOKE"] = @(kind & smoky ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
+        if (kind & mist) macros[@"ASHEN_MIST"] = @1;
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         if (compute) macros[@"ASHEN_KERNEL"] = @1;
         if (flags & Paths && compute && !(kind & lamplit)) macros[@"ASHEN_EMPTY_AIR"] = @1;
@@ -744,7 +769,7 @@ struct CoreRenderer {
     Kind lightKind(bool lit) const { return anyTag | (lit ? day | solar : added & nature ? added & (nature | solar) : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage | cloth | (lit ? portraits : 0))) : 0); }
 
     // What a path can meet decides the code that carries the light.
-    Kind pathKind() const { return anyTag | (added & (solar | lamplit | among | glazed | listed | foliage | cloth | portraits)) | (recipes ? matter : 0); }
+    Kind pathKind() const { return anyTag | airKind | (added & (solar | lamplit | among | glazed | listed | foliage | cloth | portraits)) | (recipes ? matter : 0); }
 
     // Everything one frame draws with, once it is known what is in it and how it is lit.
     void prepare(const float *view, bool reflected) {
@@ -765,7 +790,7 @@ struct CoreRenderer {
             want(jobs, settle, [=] { return kernel(@"coreSettle"); });
         }
         if (view[22*4+1] > 0 || added & nature) {
-            const Kind kind = lightKind(false);
+            const Kind kind = lightKind(false) | airKind;
             want(jobs, air[kind], [=] { return kernel(@"coreAir", kind); });
         }
         for (const Run &run : casting) {
@@ -1420,7 +1445,7 @@ struct CoreRenderer {
         meshes.erase(it);
     }
 
-    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4, Shines = 8, Metal = 16, Polished = 32 };
+    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4, Shines = 8, Metal = 16, Polished = 32, SetRough = 64, SetMetal = 128 };
 
     // As many shadow maps of the sun as the scene has asked for so far.
     void sunMaps(NSUInteger levels) {
@@ -1768,8 +1793,8 @@ struct CoreRenderer {
                     return;
                 }
                 if (!end) {
-                    members[i] = 64*m.name + casts[i];
-                    same = same && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&63)));
+                    members[i] = 256*m.name + casts[i];
+                    same = same && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&255)));
                 }
                 const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
                 o.points = base;
@@ -1784,12 +1809,14 @@ struct CoreRenderer {
                 o.wrap = m.detail == 1 || m.detail == 3 ? shared + 2*block : o.wrapped ? shared + 4*block : o.surface ? shared : 0;
                 if (m.hair) o.wrapped = 1; // combed ribbons, with their original points at wrap
                 o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
+                if (o.paint) o.wrapped = casts[i % count] >> 6;
                 o.wear = m.wear ? m.wear.gpuAddress : 0;
                 o.marks = m.marks ? m.marks.gpuAddress : 0;
                 o.glows = 0; o.upto = 0;
                 o.name = names[i % count];
                 if (flags & Paths) {
                     if (sways(o)) o.breeze = time;
+                    else if (clears(o.albedo[3]) && m.pane()) o.breeze = -1;
                     o.emission = o.turn[7];
                     o.triangles = (m.corners ?: m.count)/3;
                 }
@@ -2115,7 +2142,7 @@ struct CoreRenderer {
     }
 
     void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false, Texture soft = nil) {
-        const Kind kind = lightKind(grid);
+        const Kind kind = lightKind(grid) | airKind;
         auto &with = air[join ? ~kind : kind];
         auto e = [cmd computeCommandEncoder];
         check(e, "Could not encode light transport");
@@ -2141,6 +2168,7 @@ struct CoreRenderer {
         Buffer from = viewed(view);
         [e setBuffer:from offset:0 atIndex:1];
         if (flags & Paths && !grid) {
+            if (airKind) [e setTexture:facts[0] atIndex:3];
             const unsigned overflow = view[90];
             Buffer extra = from;
             if (overflow && view[89]>0) {
@@ -2184,6 +2212,7 @@ struct CoreRenderer {
         for (int i = 0; i < 5; ++i) [e setTexture:facts[i] atIndex:i+1];
         [e setTexture:sums atIndex:6];
         if (recipes) [e setTexture:pieces atIndex:7], [e setTexture:curves atIndex:8];
+        if (airKind) [e setTexture:shadow atIndex:9];
         [e setAccelerationStructure:world.tree atBufferIndex:2];
         [e setBuffer:objects.data offset:0 atIndex:3];
         [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
@@ -2445,8 +2474,9 @@ struct CoreRenderer {
                 coated |= (o[15] > 0 || pools) && (!reflected || rises(*order[i], o, view[12*4+3]));
                 if (const Paint *paint = order[i]->shared().paint) { // a model or a picture brings its own finish
                     const float *of = static_cast<const PaintRecord *>(paint->record.contents)->numbers;
-                    metal |= of[5] > .3f && of[4] < .85f;
-                    sharp |= of[5] > .3f && of[4] < .1f;
+                    const float rough = casts[i] & SetRough ? o[28] : of[4], amount = casts[i] & SetMetal ? o[29] : of[5];
+                    metal |= amount > .3f && rough < .85f;
+                    sharp |= amount > .3f && rough < .1f;
                 }
             }
         }
@@ -2524,6 +2554,11 @@ struct CoreRenderer {
         if (view[91]>0) added |= solar;
         if (daylight) added |= day;
         if (view[natureCount]>0) added |= nature;
+        airKind = 0;
+        if (flags & Paths && added & nature && built) {
+            const float *sky = view+viewBytes/4, *rows = sky+4*skyRows(sky);
+            if (rows[2]>0 || rows[4*4]>.001f) airKind = nature | mist | lamplit;
+        }
         recipes = flags & Paths && pieces && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & matter; });
         objects.lastUse = world.lastUse = serial;
         prepare(view, reflected);

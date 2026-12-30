@@ -977,7 +977,9 @@ class Stage:
                 self.meshes[key] = mesh; self.scene.objects.append(out[part]); continue
             one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission, **look)
             one.transform, one.position = turn @ M[:3, :3], turn @ M[:3, 3]+one.position
-        for one in out.values(): one.model,one.moving = True,moving
+        for one in out.values():
+            one.model,one.moving = True,moving
+            one.finish_mask = int("roughness" in look) + 2*("metallic" in look)
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
             axes = {k:turn@W[:3,:3] for k,W in zip(made.nodes,nodes)}
