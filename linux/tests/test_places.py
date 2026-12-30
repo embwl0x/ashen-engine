@@ -53,13 +53,13 @@ class NativePictureHelpers(unittest.TestCase):
         self.assertEqual(masks.shape, (0, 40, 50))
         self.assertEqual(seen, {"people": [], "faces": []})
 
-    def test_several_pictures_say_they_need_a_mac(self):
-        from studio import around, sides
+    def test_several_pictures_need_a_plain_backdrop(self):
+        from studio import plainly, sides
         from studio.schema import Problem
-        with tempfile.TemporaryDirectory() as tmp, patch.object(around, "native", object):      # on a Mac too
+        with tempfile.TemporaryDirectory() as tmp, patch.object(plainly, "needed", return_value=True):      # on a Mac too
             here = Path(tmp); (here/"around").mkdir()
             Image.fromarray(np.uint8(stripes(64, 48)*255)).save(here/"around"/"front-0.jpg")
-            with self.assertRaisesRegex(Problem, "several pictures needs a Mac"):
+            with self.assertRaisesRegex(Problem, "backdrop is not plain in front-0.jpg"):
                 sides.load(here, {"around": {"front-0.jpg": 0}})
 
 

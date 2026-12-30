@@ -122,7 +122,7 @@ ACTIONS = {
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
 PLACE = "Building or drawing a figure from pictures needs OpenGL on Linux or a Mac."
-IMPORT = ("Bring in a model, a scene or a picture. One figure on a plain backdrop becomes a figure that walks and waves. Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. A figure from several sides needs a Mac.", {
+IMPORT = ("Bring in a model, a scene or a picture. One figure on a plain backdrop becomes a figure that walks and waves. Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. For a figure from several sides pass their folder, with every file named by its side, such as front-0.png and right-90.png.", {
     **ACTIONS["bring"][1],
     "picture":{"type":"string","description":"A picture or the name of a saved figure or place."},
     "set":{"type":"object","description":"Change a model or a place, or put the joints of a figure right, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels of the picture."},

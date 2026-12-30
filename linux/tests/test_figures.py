@@ -153,14 +153,13 @@ class FiguresFromAPicture(unittest.TestCase):
             self.bring(self.picture("doll.png", doll()))
         self.assertEqual(self.kept(), [])
 
-    def test_several_sides_still_need_a_mac(self):
-        from studio.schema import Problem
+    def test_too_few_sides_ask_for_more(self):
         sides = self.folder/"anna"
         sides.mkdir()
         doll().save(sides/"front-0.png")
-        with patch("studio.figures.sys", SimpleNamespace(platform="linux")), self.assertRaisesRegex(Problem, "several pictures needs a Mac.*one picture at a time"):
-            self.bring(sides)
-        self.assertEqual(self.kept(), [])
+        few = self.bring(sides)
+        self.assertEqual((few["step"], few["ready"]), ("1 of 2: more sides", False))
+        self.assertIn("back-180.jpg", [q["save_as"] for q in few["pictures"]])
 
     def test_a_figure_from_several_sides_is_refused_by_name(self):
         """It may have been copied over from a Mac. Drawn here it would be wrong without a word."""
@@ -169,7 +168,7 @@ class FiguresFromAPicture(unittest.TestCase):
         from studio.schema import Problem
         (figures.HOME/"anna").mkdir(parents=True)
         (figures.HOME/"anna/reading.json").write_text(json.dumps({"around": {}, "kind": "person"}))
-        with patch.object(figures, "HERE", True), self.assertRaisesRegex(Problem, "anna was made from several pictures and needs a Mac"):
+        with patch.object(figures, "HERE", True), self.assertRaisesRegex(Problem, "anna was made from several pictures and was not built here"):
             figures.load("anna")
 
     def test_a_part_inside_another_needs_a_colour_of_its_own(self):
@@ -238,7 +237,7 @@ class FiguresFromAPicture(unittest.TestCase):
         backend = OpenGLStudio()
         self.assertTrue(backend.capabilities()["figures"])
         told = agent.run("guide", {}, backend=backend)["picture"]
-        self.assertRegex(told, "bring fox.*several sides need a Mac")
+        self.assertRegex(told, "bring fox.*several sides need a plain or a transparent backdrop")
         kind = agent.inputs("bring", backend=backend)["properties"]["kind"]["enum"]
         self.assertLessEqual({"person", "animal", "thing", "place"}, set(kind))
         for asked in ("figure", "s.bring"):

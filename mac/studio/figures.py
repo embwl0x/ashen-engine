@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+from shutil import rmtree
 import sys
 from zipfile import is_zipfile
 
@@ -52,6 +53,7 @@ KINDS = {
     "thing": {"body": dict(points=[(0, .85, .2), (0, .5, .2), (0, .15, .2)])},
 }
 ROOM = r"OUT_OF_MEMORY|cannot create (buffer|framebuffer|renderbuffer|texture)|framebuffer is not complete"      # what OpenGL and moderngl say on a full card
+ARMS = {"down": None, "up": [(.2, .15), (.2, 0)], "out": [(.24, .24), (.38, .24)], "hip": [(.2, .36), (.1, .46)], "front": [(.14, .38), (.02, .32)]}      # where an elbow and a wrist may be
 OPTIONS = ("points", "on", "near", "behind", "flat", "like", "shift", "back")
 INK = ("#ff5a5f", "#ffd166", "#4dd599", "#4cc9f0", "#c77dff", "#ff9f1c", "#a0e426", "#ff70a6", "#72ddf7", "#f4f1de")
 
@@ -62,14 +64,20 @@ def rim_of(h, w):
     rim = np.zeros((h, w), bool); e = max(2, round(.03*h)); rim[:e] = rim[:, :e] = rim[:, -e:] = True; return rim
 
 
-def unlike(image, rim):
-    """What differs clearly from a plain backdrop, wherever it is, what is backdrop beyond doubt, and all that looks like it, a shadow
-    on it included. None where it is not plain. A head has other colours than the body and lies nearer to the rim. A shadow is the backdrop made darker and does not count."""
+def backdrop(image, rim):
+    """How far every pixel is from a plain backdrop, how far the backdrop is from itself, and what may be a shadow on it, which is the backdrop made darker. None where it is not plain."""
     h, w = rim.shape; y, x = np.mgrid[:h, :w]; q = np.stack((x.ravel()/w, y.ravel()/h), 1); M = np.column_stack((np.ones(len(q)), q, q**2, q[:, :1]*q[:, 1:])); a = image.reshape(-1, 3); edge = rim.ravel()
     back = M @ np.linalg.lstsq(M[edge], a[edge], rcond=None)[0]; off = np.abs(a-back).max(1); noise = np.sort(off[edge])[int(.93*edge.sum())]
     if noise > .06: return None
-    part = a/np.maximum(back, .02); shade = (part.mean(1) > .35) & (part.mean(1) < 1) & (np.ptp(part, axis=1) < .1); bare = (off < max(.03, noise)).reshape(h, w); name, _ = label(bare | rim)
-    return binary_opening(((off > max(.12, 2.5*noise)) & ~shade).reshape(h, w)) & ~rim, bare & np.isin(name, np.unique(name[rim])), bare, shade.reshape(h, w)
+    part = a/np.maximum(back, .02); return off.reshape(h, w), noise, ((part.mean(1) > .35) & (part.mean(1) < 1) & (np.ptp(part, axis=1) < .1)).reshape(h, w)
+
+
+def unlike(image, rim):
+    """What differs clearly from a plain backdrop, wherever it is, what is backdrop beyond doubt, and all that looks like it, a shadow
+    on it included. None where it is not plain. A head has other colours than the body and lies nearer to the rim. A shadow does not count."""
+    if (found := backdrop(image, rim)) is None: return None
+    off, noise, shade = found; bare = off < max(.03, noise); name, _ = label(bare | rim)
+    return binary_opening((off > max(.12, 2.5*noise)) & ~shade) & ~rim, bare & np.isin(name, np.unique(name[rim])), bare, shade
 
 
 def trimmed(mask, clear, parts):
@@ -186,13 +194,12 @@ def joined(parts):
     return np.array(points, float), bones, at
 
 
-def draft(rgba, kind):
-    """A first reading of a picture nobody has read: the usual figure of its kind, slid onto this one."""
+def draft(rgba, kind, poses=ARMS):
+    """A first reading of a picture nobody has read: the usual figure of its kind, slid onto this one. A person may hold each arm in any of `poses`."""
     mask = outline(rgba); f = Frame(mask); wide = (f.right-f.left)/f.H
     if HERE and f.H < 64: raise Problem("picture", f"The figure is only {f.H:.0f} pixels tall in this picture, too small to find its joints. Use one that shows it at least 600 pixels tall")
     f.mask = mask; kind = kind or ("animal" if wide > .92 else "person"); usual = KINDS[kind]; P, bones, at = joined(usual); R = P[:, 2].copy(); P = P[:, :2]; starts = []
     if kind == "person":
-        poses = {"down": None, "up": [(.2, .15), (.2, 0)], "out": [(.24, .24), (.38, .24)], "hip": [(.2, .36), (.1, .46)], "front": [(.14, .38), (.02, .32)]}
         for a in poses:
             for b in poses:
                 Q = P.copy()
@@ -381,8 +388,11 @@ def load(name, hands=False):
     folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
-        if "around" in reading and HERE: raise Problem("figure", f"{name} was made from several pictures and needs a Mac to be drawn. Export it there with ./run.sh agent export {name}, then bring the file in here")
-        if "around" in reading: mended(here); return worn(str(here), stamp(here, reading["around"]), hands)
+        if "around" in reading: mended(here)
+        if "around" in reading and HERE:
+            from .sides import built_here
+            if not built_here(here): raise Problem("figure", f"{name} was made from several pictures and was not built here. OpenGL would draw what a Mac built wrong. Build it here with ./run.sh agent bring {name}, or export it on the Mac with ./run.sh agent export {name} and bring that file in")
+        if "around" in reading: return worn(str(here), stamp(here, reading["around"]), hands)
         if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], hinges=hinged(reading, saved), **files(here)))
         return build(here, reading, *measure(reading, picture(here)))
 
@@ -438,12 +448,18 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         first, *rest = q.items(); return f"./run.sh agent {action} {shlex.quote(str(first[1]))}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
     patience = 30 if way == "mcp" else 600
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
-        if sys.platform == "linux": raise Problem("picture", "A figure from several pictures needs a Mac, which finds the figure in each picture by itself. Here bring in one picture at a time")
         from .sides import advance, called
         while True:
             name = called(path) if path.is_dir() else source
             with alone(local(HOME/name), patience):
-                if not path.is_dir() or name == called(path): mended(HOME/name); return advance(source, name, change, height, way, ask, near=near)      # another folder of that name may have come first
+                if path.is_dir() and name != called(path): continue      # another folder of that name may have come first
+                own = HOME/name/"reading.json"; was = own.read_text() if own.is_file() else None; known = (HOME/name).exists(); mended(HOME/name)
+                try: return advance(source, name, change, height, way, ask, near=near)
+                except Exception:                                     # as with one picture, new ones that cannot be read leave what was here, or nothing. What somebody has set stays, and so does a figure that is built
+                    if HERE and not change:
+                        if was: put(own, was)
+                        elif not known and not (HOME/name/"worn.npz").is_file(): rmtree(HOME/name, ignore_errors=True)
+                    raise
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
     whole = im = None
