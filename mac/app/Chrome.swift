@@ -25,7 +25,7 @@ final class Looks: ObservableObject {
     @Published var making: String?                    // the scene that gets its first picture
     @Published var mail = Mail()
     @Published var talk: Talk?                        // somebody directs, and there may be no film yet
-    @Published var wide = 640.0
+    @Published var wide = 640.0, tall = 260.0         // the room there is for what somebody says
     var direct: () -> Void = {}, goLive: () -> Void = {}, tell: () -> Void = {}, roll: () -> Void = {}, fresh: () -> Void = {}, hear: () -> Void = {}
     var lines = [String: String]()                    // older mailboxes carry only the note
     @Published var kept = Set(UserDefaults.standard.stringArray(forKey: "waiting") ?? []) {

@@ -96,6 +96,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | New meshes or shader effects | [Python](STUDIO.md#python-shots) · [Custom Metal](STUDIO.md#custom-metal) · [Astra](ASTRA.md) | `describe s.mesh` |
 | Hear traffic, crowds, surf and falls from the camera | [Sound](SOUND.md). Use `--soundtrack auto` to include music. | `render metropolis --soundtrack effects` |
 | Music, cues, recordings or a new mix | [Theme](examples/ashen_theme.json) · [Rescore](SOUND.md#add-recordings-or-revise-a-movie) | `sound 8 --mix @examples/ashen_theme.json` or `score MOVIE --soundtrack auto` |
+| Direct a film before it exists | [Say what you want to see](MAC.md#direct-a-film-that-is-not-there-yet) in the Mac app and watch rough pictures follow | `listen`, `say "The street is wet now."` |
 | A change from the [Mac app](MAC.md#open-a-film-and-change-it) | Run `./run.sh show PATH` to open it. [Locate the edit](STUDIO.md#what-they-pointed-at) with `change` or `only_this`. | `listen`, `point TAKE .68 .45`, `describe HAND` |
 | Land things on their sound | [Three stones](examples/landing.py) · [One list for both](SOUND.md#land-on-the-sound) | `./run.sh shot examples/landing.py render` |
 | Compare a new version, or keep its sound | [Side by side](STUDIO.md#compare-two-versions) · [The same sound](SOUND.md#add-recordings-or-revise-a-movie) | `watch NEW --beside EARLIER` or `score NEW --keep-sound EARLIER` |

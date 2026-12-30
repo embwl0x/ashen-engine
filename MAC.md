@@ -24,6 +24,12 @@ Opening another Ashen folder, or `./run.sh app` in it, shows what is made there.
 
 The strip shows the takes of the folder you watch. While you are live, the app goes where your agent works, in that folder or in a worktree of it, and stays with one until it rests for a few seconds. What lies in the other worktrees waits behind **Other work**. Outside the editor, ⌘D compares a take with its neighbour. Press it again to return. ⌘L goes live. ⌘R shows what is open in the Finder.
 
+## Direct a film that is not there yet
+
+Choose Direct in the bar. Type what you want to see or press the microphone and talk. What you say goes to your agent when you pause, and speech becomes words on your Mac. The agent answers under the picture and shows a rough picture of it, then changes that with everything you say. Click a spot in the picture to talk about just that. Press Roll to have it drawn for real. New film starts with an empty set. The pictures are in the library like all others.
+
+Your agent hears you with `./run.sh agent listen` and answers with `./run.sh agent say "The street is wet now."`. If nobody listens yet, the app has a line to copy for your agent. A talk is kept in `takes/.live/talk/`.
+
 ## Bridge
 
 Rendering the original flight requires the [full repository](ONBOARDING.md#2-get-the-engine) with terrain and artwork. You can score a local copy of the finished video using just the Mac engine ZIP.

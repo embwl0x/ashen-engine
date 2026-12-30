@@ -851,6 +851,8 @@ def commands(backend):
                     dict(description=point.__doc__,schema=record({**POINT,**TIME},"take","spot"),
                          example=dict(action="inspect",take="shot-…",spot=[.5,.5])))}
     if not backend:
+        from .talk import HOW as SAY
+        out["say"] = "CLI","Answer the person who directs you live in the viewer.",dict(description=SAY,example="./run.sh agent say \"The street is wet now.\"")
         out["listen"] = "CLI","Get comments and feedback from the viewer.",dict(description=HOW,example="./run.sh agent listen --wait 600")
     return out
 

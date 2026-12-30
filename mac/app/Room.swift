@@ -134,7 +134,8 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     override func layout() {
-        let wide = min(640, bounds.width-40); if looks.wide != wide { DispatchQueue.main.async { self.looks.wide = wide } }
+        let wide = min(640, bounds.width-40), tall = min(260, max(90, bounds.height-170))
+        if looks.wide != wide || looks.tall != tall { DispatchQueue.main.async { self.looks.wide = wide; self.looks.tall = tall } }
         fitBench(); super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height))
     }
 

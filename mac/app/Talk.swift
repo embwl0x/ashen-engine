@@ -111,16 +111,19 @@ final class Ear {
     var hears: (String, Bool) -> Void = { _, _ in }, turned: (State) -> Void = { _ in }
     private let engine = AVAudioEngine()
     private var maker: SFSpeechRecognizer?, asks: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, rest: Timer?
-    private var on = false, words = "", round = 0
+    private var on = false, asked = false, words = "", round = 0
     private static let pause = 1.6                                   // seconds without a new word
 
     func toggle() { on ? stop() : start() }
 
     private func start() {
-        guard !App.quiet else { return }
+        guard !App.quiet, !asked else { return }
+        asked = true
         SFSpeechRecognizer.requestAuthorization { may in
             AVCaptureDevice.requestAccess(for: .audio) { hears in
                 DispatchQueue.main.async { [self] in
+                    guard asked else { return }          // called off while the question was open
+                    asked = false
                     guard may == .authorized, hears else { turned(.no("Ashen may not listen. System Settings, Privacy & Security, has it under Microphone and Speech Recognition.")); return }
                     guard let maker = SFSpeechRecognizer(), maker.supportsOnDeviceRecognition else { turned(.no("This Mac cannot turn speech into words by itself yet. Turn on Dictation in System Settings, Keyboard, then try again.")); return }
                     self.maker = maker
@@ -172,6 +175,7 @@ final class Ear {
     }
 
     func stop() {
+        asked = false
         guard on else { return }
         on = false; round += 1
         rest?.invalidate(); rest = nil
@@ -240,9 +244,9 @@ struct Director: View {
                             .frame(maxWidth: .infinity, alignment: one.mine ? .trailing : .leading).padding(one.mine ? .leading : .trailing, 60).id(one.id)
                     }
                 }
-                .padding(14)
+                .padding(.horizontal, 14).padding(.top, 34).padding(.bottom, 14)
             }
-            .frame(height: 260).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .frame(height: face.tall).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 Button { talk.whole = false } label: { Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Only what was said last").accessibilityLabel("Only what was said last").padding(4)
