@@ -50,6 +50,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
+| `ASHEN_THREE_POSES=1` | Pose a shutter of 16 or more subframes at nine times and let the card fill in the rest (OpenGL 4.3). Off by default. A frame where that would show a dot is posed in full |
 
 ### Draw on another device
 
