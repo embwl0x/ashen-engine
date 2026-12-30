@@ -340,20 +340,20 @@ struct Recipient: View {
     var body: some View {
         if let note = face.note {
             let to = face.mail.recipient(note), gone = face.missing == note.id && to?.here == false
-            let label = to?.name ?? "Whoever is free"
+            let label = to?.name ?? "Whoever is free", drew = { (id: String?) in note.makers?.contains { $0.id == id } == true ? " · drew this" : "" }
             VStack(alignment: .leading) {
                 if gone { Text(label+" is away. Send to someone else or wait?").fixedSize(horizontal: false, vertical: true) }
                 if face.mail.supports.contains(note.home) || to != nil {
                     Menu {
                         ForEach(face.mail.people, id: \.id) { person in
-                            pick(person.name+(person.listening ? " · listening" : ""), [person], note, gone)
+                            pick(person.name+drew(person.id)+(person.listening ? " · listening" : ""), [person], note, gone)
                         }
                         Divider()
-                        pick("Whoever made it", nil, note, gone)
+                        pick("Whoever drew it", nil, note, gone)
                         pick("Whoever is free", [], note, gone)
-                    } label: { Text(gone ? "Send to…" : label).lineLimit(1) }
+                    } label: { Text(gone ? "Send to…" : label+drew(to?.id)).lineLimit(1) }
                     .menuStyle(.borderlessButton).fixedSize()
-                } else { Text(label) }
+                } else { Text(label+drew(to?.id)) }
                 if gone { Button("Wait for "+label) { face.chooseTo(to.map { [$0] }, false, true) }.buttonStyle(.link) }
             }
             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
