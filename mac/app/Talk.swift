@@ -18,8 +18,10 @@ final class Talk: ObservableObject {
     @Published var asks = 0                                     // the line wants the keyboard
     @Published var picked = false                               // the person said who it goes to
     @Published var shows = false                                // there is a picture
-    private(set) var takes = Set<String>(), began = 0.0, others = [String: Double]()          // others: takes nobody is known to have drawn, and since when they are here
-    private var size = -1, sent: String?
+    private(set) var takes = Set<String>(), began = 0.0
+    private var others = [String: Double](), seeks = false            // others: takes nobody is known to have drawn, and since when they are here
+    private var past = Set<String>()                                  // what was begun for something else
+    private var size = -1
 
     var isNew: Bool { lines.isEmpty }
     var said: Line? { lines.last { $0.mine } }
@@ -40,7 +42,7 @@ final class Talk: ObservableObject {
     }
     static func blank(in home: String) -> Talk {
         let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd-HHmmss"
-        let talk = Talk(day.string(from: Date()), home)
+        let talk = Talk(day.string(from: Date())+"-"+UUID().uuidString.prefix(4).lowercased(), home)
         talk.began = Date().timeIntervalSince1970
         return talk
     }
@@ -56,8 +58,10 @@ final class Talk: ObservableObject {
             let when = d["when"] as? Double ?? 0
             if began == 0 || when > 0 && when < began { began = when }
             if let take = d["take"] as? String { takes.insert(take) }
-            if let one = d["by"] as? [String: Any], let who = Session.read([one], one["root"] as? String ?? home).first { by = who }
-            if let note = d["took"] as? String { taken.insert(note) }
+            if let note = d["took"] as? String {
+                taken.insert(note)
+                if let one = d["by"] as? [String: Any], let who = Session.read([one], one["root"] as? String ?? home).first { by = who }
+            }
             if let says = d["says"] as? String {
                 lines.append(Line(id: n, says: String(says.prefix(600)), mine: d["by"] == nil, when: when))
                 if let note = d["id"] as? String { last = note }
@@ -66,7 +70,7 @@ final class Talk: ObservableObject {
         if lines != self.lines { self.lines = lines }
         let heard = last.map(taken.contains) ?? true
         if heard != self.heard { self.heard = heard }
-        if let by, by.id != to?.id, heard { to = by }                  // whoever took it on has it from now on
+        if let by, by.id != to?.id, !picked { to = by }                // whoever took it on has it from now on, unless the person chose
         return true
     }
 
@@ -85,51 +89,85 @@ final class Talk: ObservableObject {
         return true
     }
 
-    /// What was drawn for this talk: by the one who took it on, since it began. Who drew a picture is written a moment after the picture.
-    func mine(_ works: [Work], _ roots: [String]) -> [Work] {
-        guard let to else { return [] }
+    /// What was drawn for this talk: by the one who took it on, since it began.
+    func mine(_ works: [Work]) -> [Take] { works.flatMap(\.takes).filter { takes.contains($0.path) && !$0.isCheck } }
+
+    /// A picture that was begun before this film is not of it, however late it is done.
+    func leave(_ runs: [Running]) { for run in runs where run.began < began { past.insert(run.folder) } }
+
+    /// Look for its pictures among the new ones, away from the main thread. Who drew a picture is written a moment after the picture.
+    func seek(_ works: [Work], on queue: DispatchQueue, _ found: @escaping () -> Void) {
+        guard let to, !seeks else { return }
         let now = Date().timeIntervalSince1970
-        for take in works.flatMap(\.takes) where take.date.timeIntervalSince1970 >= began-1 && !takes.contains(take.path) {
-            let since = others[take.path]
-            guard since == nil || now-since! < 20 && now-take.date.timeIntervalSince1970 < 60 else { continue }          // of an old one it is known at once or never
-            if since == nil { others[take.path] = now }
-            if Picture.of(take).contains(where: { $0.makers(roots).contains { $0.id == to.id } }) { others[take.path] = nil; takes.insert(take.path); add(["take": take.path]) }
+        let new = works.flatMap(\.takes).filter { take in
+            let date = take.date.timeIntervalSince1970
+            guard date >= began, !takes.contains(take.path), !past.contains(take.path) else { return false }
+            guard let since = others[take.path] else { others[take.path] = now; return true }
+            return now-since < 20 && now-date < 60                     // of an old one it is known at once or never
         }
-        return works.compactMap { work in
-            var work = work
-            work.takes = work.takes.filter { takes.contains($0.path) }
-            return work.takes.isEmpty ? nil : work
+        guard !new.isEmpty else { return }
+        seeks = true
+        queue.async { [home] in
+            let roots = Library.homes(home), mine = new.filter { Picture.of($0).contains { $0.makers(roots).contains { $0.id == to.id } } }.map(\.path)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.seeks = false
+                for path in mine where self.takes.insert(path).inserted { self.others[path] = nil; self.add(["take": path]) }
+                if !mine.isEmpty { found() }
+            }
         }
     }
-    func isBy(_ run: Running) -> Bool { to.map { to in run.began >= began-1 && run.who.contains { $0.id == to.id } } ?? false }
+    func isBy(_ run: Running) -> Bool { to.map { to in run.began >= began && run.who.contains { $0.id == to.id } } ?? false }
     var isWaitingForMaker: Bool { let now = Date().timeIntervalSince1970; return others.values.contains { now-$0 < 20 } }
+
+    /// Write a line into a talk that may not be the one that goes on now.
+    static func add(_ line: [String: Any], to id: String, in home: String) { Talk(id, home).add(line) }
 }
 
 /// Words that are spoken, turned into writing on this Mac. Nothing of it leaves the Mac. After a short rest what was said goes off, and it listens on.
 final class Ear {
     enum State: Equatable { case off, on, no(String) }
     var hears: (String, Bool) -> Void = { _, _ in }, turned: (State) -> Void = { _ in }
-    private let engine = AVAudioEngine()
-    private var maker: SFSpeechRecognizer?, asks: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, rest: Timer?
-    private var on = false, asked = false, words = "", round = 0
-    private static let pause = 1.6                                   // seconds without a new word
 
-    func toggle() { on ? stop() : start() }
+    /// Where the sound goes. It comes on a thread of its own, and between two stretches of speech it waits here.
+    private final class Sink {
+        private let lock = NSLock()
+        private var ask: SFSpeechAudioBufferRecognitionRequest?, kept: [AVAudioPCMBuffer] = []
+        func take(_ sound: AVAudioPCMBuffer) {
+            lock.lock(); defer { lock.unlock() }
+            if let ask { ask.append(sound) } else if kept.count < 200 { kept.append(sound) }
+        }
+        func turn(to new: SFSpeechAudioBufferRecognitionRequest?, forget: Bool = false) {
+            lock.lock(); defer { lock.unlock() }
+            ask?.endAudio()
+            ask = new
+            if forget { kept = [] }
+            if let new { kept.forEach(new.append); kept = [] }
+        }
+    }
+
+    private let engine = AVAudioEngine(), sink = Sink()
+    private var maker: SFSpeechRecognizer?, task: SFSpeechRecognitionTask?, rest: Timer?
+    private var on = false, asked = false, ends = false, words = "", round = 0
+    private static let pause = 1.6, last = 1.2                       // seconds without a new word, and those left for the last corrections
+
+    func toggle() { on || asked ? stop() : start() }
 
     private func start() {
-        guard !App.quiet, !asked else { return }
+        guard !App.quiet else { return }
         asked = true
         SFSpeechRecognizer.requestAuthorization { may in
             AVCaptureDevice.requestAccess(for: .audio) { hears in
                 DispatchQueue.main.async { [self] in
-                    guard asked else { return }          // called off while the question was open
+                    guard asked else { return }                      // called off while the question was open
                     asked = false
+                    guard !on else { return }
                     guard may == .authorized, hears else { turned(.no("Ashen may not listen. System Settings, Privacy & Security, has it under Microphone and Speech Recognition.")); return }
                     guard let maker = SFSpeechRecognizer(), maker.supportsOnDeviceRecognition else { turned(.no("This Mac cannot turn speech into words by itself yet. Turn on Dictation in System Settings, Keyboard, then try again.")); return }
                     self.maker = maker
-                    let input = engine.inputNode, form = input.outputFormat(forBus: 0)
+                    let input = engine.inputNode, form = input.outputFormat(forBus: 0), sink = sink
                     guard form.sampleRate > 0, form.channelCount > 0 else { turned(.no("There is no microphone.")); return }
-                    input.installTap(onBus: 0, bufferSize: 2048, format: form) { [weak self] sound, _ in self?.asks?.append(sound) }
+                    input.installTap(onBus: 0, bufferSize: 2048, format: form) { sound, _ in sink.take(sound) }
                     engine.prepare()
                     do { try engine.start() } catch { input.removeTap(onBus: 0); turned(.no("The microphone does not answer.")); return }
                     on = true
@@ -144,35 +182,48 @@ final class Ear {
     private func next() {
         guard on, let maker else { return }
         round += 1
+        rest?.invalidate(); rest = nil; task?.cancel()
         let mine = round, ask = SFSpeechAudioBufferRecognitionRequest()
         ask.requiresOnDeviceRecognition = true
         ask.shouldReportPartialResults = true
         ask.contextualStrings = ["Ashen", "camera", "close-up", "dolly", "pan", "tilt", "cut", "roll"]
-        words = ""; asks = ask
+        words = ""; ends = false
+        sink.turn(to: ask)
         task = maker.recognitionTask(with: ask) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.on, mine == self.round else { return }
                 if let said = result?.bestTranscription.formattedString, !said.isEmpty, said != self.words {
                     self.words = said
                     self.hears(said, false)
-                    self.rest?.invalidate()
-                    self.rest = .scheduledTimer(withTimeInterval: Ear.pause, repeats: false) { [weak self] _ in self?.over() }
+                    guard mine == self.round else { return }         // the person writes now
+                    if !self.ends { self.wait(Ear.pause) { $0.end() } }
                 }
-                if error != nil || result?.isFinal == true {                // it gives up after a long silence, and listens again
-                    if self.words.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now()+0.4) { if mine == self.round { self.next() } } } else { self.over() }
-                }
+                guard error != nil || result?.isFinal == true else { return }
+                if self.words.isEmpty { self.wait(0.4) { $0.next() } } else { self.over() }          // it gives up after a long silence, and listens again
             }
         }
     }
+    private func wait(_ seconds: Double, _ then: @escaping (Ear) -> Void) {
+        rest?.invalidate()
+        rest = .scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self.map(then) }
+    }
 
+    /// Nothing more comes. The last corrections may.
+    private func end() {
+        ends = true
+        sink.turn(to: nil)
+        wait(Ear.last) { $0.over() }
+    }
     private func over() {
-        rest?.invalidate(); rest = nil
         let said = words
-        round += 1
-        asks?.endAudio(); task?.cancel()
+        task?.cancel()
+        words = ""
         if !said.isEmpty { hears(said, true) }
         next()
     }
+
+    /// What was said up to now went off already, or somebody goes on by hand.
+    func drop() { if on { task?.cancel(); sink.turn(to: nil, forget: true); next() } }
 
     func stop() {
         asked = false
@@ -180,7 +231,8 @@ final class Ear {
         on = false; round += 1
         rest?.invalidate(); rest = nil
         engine.stop(); engine.inputNode.removeTap(onBus: 0)
-        asks?.endAudio(); task?.cancel(); asks = nil; task = nil
+        sink.turn(to: nil, forget: true)
+        task?.cancel(); task = nil
         turned(.off)
     }
 }
@@ -274,39 +326,45 @@ struct Director: View {
         .glass(Capsule())
     }
 
+    private var trouble: String? { if let why = talk.why { return why }; if case .no(let why) = talk.ear { return why }; return nil }
     private var foot: some View {
-        HStack(spacing: 10) {
-            if let why = talk.why { Text(why).fixedSize(horizontal: false, vertical: true) }
-            else if case .no(let why) = talk.ear { Text(why).fixedSize(horizontal: false, vertical: true) }
-            else {
-                let to = face.mail.director(talk)
+        let to = face.mail.director(talk), away = to?.here != true
+        return VStack(spacing: 6) {
+            if let trouble { Text(trouble).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 10) {
                 if !face.mail.people.isEmpty {
-                    Menu { ForEach(face.mail.people, id: \.id) { one in Toggle(one.name+one.state, isOn: Binding(get: { one.id == to?.id }, set: { _ in talk.to = one; talk.picked = true })) } }
+                    Menu { ForEach(face.mail.people.filter(\.directs), id: \.id) { one in Toggle(one.name+one.state, isOn: Binding(get: { one.id == to?.id }, set: { _ in talk.picked = true; talk.to = one })) } }
                         label: { Text(to?.name ?? "Whoever is free") }
                         .menuStyle(.borderlessButton).fixedSize()
                 }
                 if let does = face.status { HStack(spacing: 6) { Ember(alive: true); Text(does) } }
-                else if !talk.heard { Text(to?.listening == true ? "" : to == nil ? "waits for an agent" : "hears it at its next step") }
-                else if to?.listening != true, talk.isNew {
+                else if away, !talk.heard || talk.isNew {
                     Button(face.copied ? "Copied" : "Nobody listens yet. Copy the line for your agent") {
                         Room.copy(Words.direct(talk.home)); face.copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now()+2) { face.copied = false }
                     }.buttonStyle(.plain).underline()
                 }
+                else if !talk.heard, to?.listening != true { Text("hears it at its next step") }
                 if !talk.isNew { Button("New film", action: face.fresh).buttonStyle(.plain).help("Begin with a blank set. This one stays in the library") }
             }
+            .lineLimit(1)
         }
-        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75)).monospacedDigit().lineLimit(2)
+        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75)).monospacedDigit()
         .shadow(color: .black.opacity(0.7), radius: 4)
         .frame(minHeight: 18)
     }
 }
 
+extension Session {
+    /// Its Ashen can answer somebody who directs.
+    var directs: Bool { Reader.stamp(root+"/mac/studio/talk.py") != nil }
+}
+
 extension Mail {
     /// Who hears what is said: the one who took it on, or whoever listens, the one that worked last first.
     func director(_ talk: Talk) -> Session? {
-        let own = talk.to.flatMap { sessions[$0.id] }
+        let own = talk.to.flatMap { sessions[$0.id] }.flatMap { $0.directs ? $0 : nil }
         if let own, own.here || talk.picked { return own }
-        return sessions.values.filter(\.listening).max { $0.last < $1.last } ?? own.flatMap { $0.recent ? $0 : nil }
+        return sessions.values.filter { $0.listening && $0.directs }.max { $0.last < $1.last } ?? own.flatMap { $0.recent ? $0 : nil }
     }
 }

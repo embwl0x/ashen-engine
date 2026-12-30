@@ -59,9 +59,10 @@ def took(note):
 
 
 def mine():
+    """The talk this session took a note from last."""
     me = {one["id"] for one in who.current()}
-    all = files()
-    return next((f for f in all if any((d.get("by") or {}).get("id") in me for d in lines(f))), None)
+    took = [(max((d.get("when") or 0 for d in lines(f) if d.get("took") and (d.get("by") or {}).get("id") in me), default=0), f) for f in files()]
+    return max((t for t in took if t[0]), default=(0, None), key=lambda t: t[0])[1]
 
 
 def main(words):

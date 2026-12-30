@@ -38,6 +38,7 @@ struct Note: Codable {
     var guessed: Bool?                                  // nobody has said so yet, so it keeps looking too
     var shown: Bool?                                    // it is from who only showed it, until it turns out who drew it
     var pictures: [Picture]?
+    var talk: String?                                   // the film it belongs to while somebody directs
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
 
@@ -181,7 +182,7 @@ struct Delivery: Equatable {
     }
 
     func hand(to other: Session?) -> Bool {
-        let folder = Delivery.folder(root, other)
+        let folder = other == nil && Reader.json(file)?["direct"] != nil ? root+"/takes/.live/direct" : Delivery.folder(root, other)
         try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let target = folder+"/"+(file as NSString).lastPathComponent
         let base = root+"/takes/.live/", stem = (file as NSString).deletingPathExtension
@@ -273,7 +274,7 @@ struct Mail {
         }
         for root in roots {
             let base = root+"/takes/.live/"
-            for box in ["said"]+Reader.list(base+"for").map({ "for/"+$0 }) {
+            for box in ["said", "direct"]+Reader.list(base+"for").map({ "for/"+$0 }) {
                 let folder = base+box+"/"
                 for name in Reader.list(folder) {
                     let ext = (name as NSString).pathExtension
@@ -287,7 +288,7 @@ struct Mail {
                     }
                     guard let d = Reader.json(file), let words = d["says"] as? String else { continue }
                     let id = String(box.dropFirst(4))
-                    let to = box == "said" ? nil : sessions[id] ?? Session(id: id, name: d["recipient"] as? String ?? "the maker", root: root)
+                    let to = !box.hasPrefix("for/") ? nil : sessions[id] ?? Session(id: id, name: d["recipient"] as? String ?? "the maker", root: root)
                     waiting.append(Delivery(file: file, root: root, saved: d["line"] as? String, words: words, to: to))
                 }
             }

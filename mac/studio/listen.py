@@ -19,6 +19,7 @@ from . import talk, who
 
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
+DIRECT = SAID.parent/"direct"                   # what somebody who directs says to whoever is free. An Ashen that cannot answer does not look here
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
 TOLD = SAID.parent/"told"
 AGAIN = 600                                  # seconds that answers go on repeating a note
@@ -73,20 +74,21 @@ def number(word):
 def boxes(listening=False):
     people = who.current()
     if not listening and not who.reads(people):
-        return [SAID]
-    return [SAID, *(SAID.parent/"for"/one["id"] for one in people)]
+        return [SAID, *([DIRECT] if people else [])]
+    return [SAID, DIRECT, *(SAID.parent/"for"/one["id"] for one in people)]
 
 
 def mailboxes(roots):
     for root in roots:
         yield root/SAID
+        yield root/DIRECT
         folder = root/SAID.parent/"for"
         if not folder.is_dir():
             with suppress(OSError):
                 if root == ROOT or b"takes/.live/for/" in (root/"mac/studio/listen.py").read_bytes():
                     folder.mkdir(parents=True, exist_ok=True)
             if not folder.is_dir(): continue
-        for box in boxes(True)[1:]: yield root/box
+        for box in boxes(True)[2:]: yield root/box
 
 
 def waiting(folders=None):
@@ -205,7 +207,7 @@ def heard(*, local=False):
 
 def said_again(mine):
     """In one move, so that it never waits in two places."""
-    live = mine.parent.parent if mine.parent.name == SAID.name else mine.parent.parent.parent
+    live = mine.parent.parent if mine.parent.name in (SAID.name, DIRECT.name) else mine.parent.parent.parent
     for _ in range(3):                                                    # a sweep can clear the empty folder away meanwhile
         with suppress(OSError):
             box = live/TOLD.name/who.current()[0]["id"]

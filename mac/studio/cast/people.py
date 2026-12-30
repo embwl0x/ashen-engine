@@ -165,8 +165,10 @@ def person(value,i):
         if name=="person" or name in sculpture.names():
             if base:=portrait(name): return changed(base,q)
     from .. import body
-    if isinstance(name,str) and name not in WHO and (who:=body.called(name)) and "like" not in who:
-        value = {**({"male":who["sex"]} if "sex" in who else {}),"age":list(who["age"]) if isinstance(who["age"],tuple) else who["age"],**q}
+    if isinstance(name,str) and name not in WHO and (who:=body.called(name)):
+        years = {} if "age" not in who else {"age":list(who["age"]) if isinstance(who["age"],tuple) else who["age"]}
+        if "like" in who: q = {"body":{"like":who["like"],**({"sex":who["sex"]} if "sex" in who else {}),**({} if isinstance(years.get("age"),list) else years)},**q}
+        value = {**({"male":who["sex"]} if "sex" in who else {}),**years,**q}
     q = row(value,WHO)
     mix = q.pop("mix",None)
     if not mix: return q
