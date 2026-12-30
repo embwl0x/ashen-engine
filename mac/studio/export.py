@@ -697,7 +697,7 @@ class Out:
             t = np.unique(np.minimum(np.asarray(t, "f4").astype(float), long)); now = [pose(data, float(q)) for q in t]
             for q, p in zip(t, now):
                 dynamics.apply_drops(shot.drops, p, float(q))
-                if shot.flights or shot.joined: placement(shot,p,q,carried)
+                placement(shot,p,q,carried)
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
         keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits if hit["at"] < long]      # where a fall turns round

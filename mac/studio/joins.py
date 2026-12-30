@@ -79,6 +79,7 @@ class Frame:
         if outer is not None and len(other.R)!=1: outer = np.repeat(outer,len(other.R),axis=0)
         if inner is not None and len(self.R)!=1: inner = np.tile(inner,(len(self.R),)+(1,)*(inner.ndim-1))
         frame = Frame(*compose(self.R,self.T,other.R,other.T),ids,births(outer,inner))
+        frame.party = other.party or self.party
         if self.chosen and other.ids is None: frame.chosen = True
         return frame
 
@@ -99,7 +100,7 @@ class Frame:
         rows = np.flatnonzero(self.ids==i) if self.ids is not None else []
         if len(rows)!=1: fail(name,f"No single copy {i} of {name}")
         frame = Frame(self.R[rows],self.T[rows])
-        frame.party = self.party
+        frame.party,frame.row = self.party,rows[0]
         if self.born is not None:
             # Keep its identity for motion, but the chosen copy carries any number of local rows.
             frame.ids,frame.born,frame.chosen = self.ids[rows],self.born[rows],True
@@ -107,14 +108,15 @@ class Frame:
 
     def camera(self, camera):
         from ashen_core.scene import view_matrix
+        from .view import bearing
         if len(self.T)!=1: fail("camera","Choose one copy for the camera, such as birds.3")
         eye,target = camera["eye"],camera["target"]
         across,vertical = view_matrix(eye,target)[:2,:3]
+        if camera.get("_spin") is None: camera["_spin"] = camera.get("roll",0)
         roll = np.radians(camera.get("roll",0))
         up = self.R[0]@(np.sin(roll)*across+np.cos(roll)*vertical)
         eye,target = tuple(self.point(eye)[0]),tuple(self.point(target)[0])
-        right,level = view_matrix(eye,target)[:2,:3]
-        camera.update(eye=eye,target=target,roll=float(np.degrees(np.arctan2(right@up,level@up))))
+        camera.update(eye=eye,target=target,roll=bearing(eye,target,up))
 
     def lights(self, lamp):
         rows = np.broadcast_to(np.asarray(lamp,float),(len(self.R),4,4)).copy()
@@ -129,7 +131,9 @@ class Frame:
         if self.chosen or self.ids is None and len(self.R)==1: return self.then(local)
         if len(self.R)!=len(local.R): fail("swarm","Give one local pose per parent copy")
         born = births(self.born,local.born)
-        return Frame(self.R@local.R,self.T+(self.R@local.T[...,None])[...,0],self.ids,born)
+        frame = Frame(self.R@local.R,self.T+(self.R@local.T[...,None])[...,0],self.ids,born)
+        frame.party = local.party or self.party
+        return frame
 
     def first(self,one):
         from .ways import put
@@ -163,6 +167,11 @@ def drawn(one):
     return Frame(rows[:,:,:3],rows[:,:,3],ids,getattr(one,"born",None))
 
 
+def members(scene,name):
+    """The contents of a Python group, including nested groups but not later passengers."""
+    return getattr(scene,"groups",{}).get(name)
+
+
 def links(p):
     return {k:item["on"] for kind in ("objects","groups") for k,item in p.get(kind,{}).items() if "on" in item}
 
@@ -189,6 +198,8 @@ def check_links(p):
 
 
 class Frames:
+    fasten = anchors = None
+
     def __init__(self, objects, links, roots=None, posed=None, make=None, time=0., moving=()):
         self.make,self.time = make,time
         self.moving = moving
@@ -200,7 +211,9 @@ class Frames:
                 if key not in posed["objects"]:
                     self.roots[key] = Frame(np.eye(3),lamp["position"])
                     if "on" in lamp: self.links[key] = lamp["on"]
-                if "on" in lamp: self.links["lamp "+key] = lamp["on"]
+                if "on" in lamp:
+                    self.roots["lamp "+key] = Frame(np.eye(3),lamp["position"])
+                    self.links["lamp "+key] = lamp["on"]
 
     def parent(self, key):
         if key not in self.outer:
@@ -210,7 +223,7 @@ class Frames:
             try:
                 frame = copies = WORLD
                 if key in self.parts: frame = self.parent(self.parts[key])
-                elif key in self.links: frame = self.find(self.links[key])
+                elif key in self.links: frame = self.mount(self.links[key],key)
                 if self.posed:
                     for link in reversed(self.posed.get("layout",{}).get(key,())):
                         if isinstance(link,str):
@@ -225,6 +238,22 @@ class Frames:
             finally:
                 self.active.pop()
         return self.outer[key]
+
+    def host(self,key):
+        while key and key not in self.objects and key not in self.roots and not (self.posed and (key in self.posed["objects"] or key in self.posed.get("groups",{}))):
+            key = key.rpartition(".")[0]
+        return key
+
+    def mount(self,name,key,point=None):
+        if self.fasten or self.anchors is not None:
+            owner = self.host(name.removesuffix(".*"))
+            owner = self.parts.get(owner,owner)
+            if self.fasten and (frame:=self.fasten(name,key,owner)) is not None: return frame
+        frame = self.find(name)
+        if self.anchors is not None:
+            if point is None: point = self.base(key).T[0]
+            self.anchors[name,key] = owner,frame,frame.point(point)
+        return frame
 
     def find(self, name):
         if not isinstance(name,str) or not name: fail("object","Give on a name, such as hero.head")
@@ -247,9 +276,7 @@ class Frames:
                     ids.extend(numbers if len(numbers)==len(f.R) else f.ids)
                 rank = np.argsort(ids)
                 return Frame(np.concatenate([f.R for f in rows])[rank],np.concatenate([f.T for f in rows])[rank],np.asarray(ids)[rank])
-        key = name
-        while key and key not in self.objects and key not in self.roots and not (self.posed and (key in self.posed["objects"] or key in self.posed.get("groups",{}))):
-            key = key.rpartition(".")[0]
+        key = self.host(name)
         if not key: fail(self.active[-1] if self.active else "object",f"No object called {name}")
         return self.single(key,name[len(key)+1:])
 
@@ -271,7 +298,11 @@ class Frames:
 
     def single(self,key,detail):
         number,_,rest = detail.partition(".")
-        index = int(number) if number.lstrip("-").isdigit() else None
+        index = None
+        if number.startswith("-") or number.isdigit():
+            if not number.removeprefix("-").isdecimal(): fail(key,f"Give a whole copy number, such as {key}.1")
+            try: index = int(number)
+            except ValueError: fail(key,"Give a shorter copy number")
         if index is not None or number=="*": detail = rest
         one = self.objects.get(key)
         if self.make and key in self.posed["objects"]:
@@ -295,7 +326,7 @@ class Frames:
             local = drawn(one).then(Frame(*one.mesh.origin_frame))
         else: local = self.base(key)
         result = outer.swarm(local) if hasattr(one,"records") and key not in self.roots else outer.then(local)
-        result.party = getattr(one,"_float_party",outer.party)
+        result.party = getattr(one,"_float_party",result.party)
         return result if index is None else result.select(key,index)
 
     def apply(self, scene, keys, camera, lamps):
@@ -303,11 +334,14 @@ class Frames:
         for key in self.links: self.parent(key)
         if getattr(scene,"still",False) and (self.links or "on" in camera or self.posed is not None):
             scene.origins = {k:self.origin(k) for k,o in self.objects.items() if not hasattr(o,"records")}
-        view = self.find(camera.pop("on")) if "on" in camera else WORLD
+        view = self.mount(camera.pop("on"),None,camera["eye"]) if "on" in camera else WORLD
         if view is not WORLD: view.camera(camera)
-        lights = {i:self.find(name) for i,name in lamps.items()}
+        lights = {i:self.mount(name,i,scene.lamps[i][0][:3]) for i,name in lamps.items()}
         glows = [(self.parent(name),rows) for name,rows in vars(scene).pop("carried_glows",())]
-        sources = [(self.find(name),row) for name,row in getattr(scene,"sources",())]
+        sources = []
+        for i,(name,row) in enumerate(getattr(scene,"sources",())):
+            item = row["kind"] if isinstance(row.get("kind"),dict) else row
+            sources.append((self.mount(name,("volume",i),item.get("pos",item.get("position",(0,0,0)))),row))
         frames = [self.parent(key) for key in keys]
         scene.riding = {key for key,frame in zip(keys,frames) if frame is not WORLD}
         for i,frame in enumerate(frames):

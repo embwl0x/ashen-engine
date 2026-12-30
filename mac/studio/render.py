@@ -136,9 +136,8 @@ def cast(poses):
     for k, crowd in enumerate(zip(*changed)):
         middle = crowd[len(crowd)//2]
         if hasattr(middle.mesh, "born"):
-            for one, obj in zip(changed, crowd):
-                one[k] = same_particles(middle, obj)
-            continue
+            crowd = [same_particles(middle,obj) for obj in crowd]
+            for one,obj in zip(changed,crowd): one[k] = obj
         ids = [motion_ids(o) for o in crowd]
         if any(i is not None and i.dtype.names for i in ids) and any(i is None or not i.dtype.names for i in ids):
             raise ValueError("Give born throughout the motion of a swarm")
@@ -187,7 +186,9 @@ def joined(crowd, ids, every):
             field[moving] = getattr(one, k)[stays]
             setattr(whole, k, field)
         whole.ids, whole.count = every, len(every)
-        if every.dtype.names: whole.ids, whole.born = every["copy"], every["born"]
+        if every.dtype.names:
+            whole.ids = every["copy"]
+            whole.born = every["born"] if one.born.ndim==1 else np.column_stack([every[k] for k in every.dtype.names[1:]])
         whole.low, whole.high = low.copy(), high.copy()
         yield whole
 
@@ -242,7 +243,7 @@ def bend(opening, middle, closing, u, height):
     camera_distance = np.linalg.norm(target-eye)
     if drift*pixels > camera_distance or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
         return "the camera turns sharply"
-    if abs(off(ca.roll, cm.roll, cb.roll))*height > 57:                    # a corner that would land a dot away
+    if abs(off(ca.spin,cm.spin,cb.spin))*height>57 or reach(cm.matrix(1)[:2,:3]-ca.between(cb,u).matrix(1)[:2,:3])*height>2:
         return "the camera rolls sharply"
     p, q, r = (np.asarray(getattr(s, "lamps", ()), float).reshape(-1, 4, 4) for s in (a, m, b))
     if not len(p) == len(q) == len(r):

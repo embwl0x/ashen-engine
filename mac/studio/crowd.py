@@ -469,7 +469,7 @@ class Crowd:
             main = Swarm(box(.34,.22,1.8),start[keep],turn[keep],height[keep])
             main.outline = True
             check.crowd += main.count
-            self.locate(main,start,turn)
+            self.locate(main,start,turn,lap)
             yield [main]
             return
         def sidestep(at,step):
@@ -694,10 +694,11 @@ class Crowd:
         if not city:
             if len(R)>1:
                 for part in out: part.outer = part.who//self.count
-            self.locate(out[0],start,turn)
+            self.locate(out[0],start,turn,lap)
         yield out
 
-    def locate(self,main,start,turn):
+    def locate(self,main,start,turn,lap):
+        main.laps = lap[self.present]
         feet = start.reshape(-1,self.count,3)
         rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
         main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)

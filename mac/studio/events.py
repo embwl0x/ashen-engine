@@ -1,4 +1,6 @@
 """One clock for what lands in a shot: the motion ends and its sound begins on the same frame."""
+import math
+
 from .schema import Problem
 
 
@@ -9,6 +11,8 @@ class Timeline:
     frame rate keeps the same seconds."""
 
     def __init__(self, fps, events):
+        if type(fps) not in (int,float) or not 0<fps<math.inf:
+            raise Problem("timeline.fps","Give a positive frame rate, such as 24 or 60")
         for name, e in events.items():
             if type(e.get("frame")) is not int or e["frame"] < 0: raise Problem(f"timeline.{name}.frame", "Give the frame it lands on, a whole number from 0")
         self.fps, self.events = fps, events

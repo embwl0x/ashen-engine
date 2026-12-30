@@ -21,7 +21,7 @@ from .world import geometry, settle, Sparks
 from . import dynamics, ways, joins
 from .pictures import movie
 from .sculpt import rotate, triangle_count
-from .view import Camera, near_plane
+from .view import Camera, follow, near_plane
 
 CUT_TIME = itemgetter("at")
 
@@ -773,6 +773,17 @@ class Shot:
             camera.pop("on",None)                    # the flight was planned in world metres
             camera.update(self.flights[view](time))
             camera["roll"] += turn
+        if not raw:
+            prefix = "camera." if view=="camera" else "views."+view+"."
+            all_tracks = self.data.get("tracks",{})
+            tracks = {k:all_tracks[k] for k in (prefix+"eye",prefix+"target") if k in all_tracks}
+            if view in getattr(self,"flights",{}):
+                follow(self,time,view,camera,self.flights[view])
+            elif tracks:
+                def read(t):
+                    p = pose(dict(self.data,objects={},tracks=tracks),t)
+                    return p["camera"] if view=="camera" else p["views"][view]
+                follow(self,time,view,camera,read,(t for row in tracks.values() for t,_ in row))
         if not local and "on" in camera:
             (frames or self.sample(time)).find(camera.pop("on")).camera(camera)
         return camera
@@ -825,7 +836,7 @@ class Shot:
             scene.glows = getattr(frozen,"glows",())
             scene._static_token = frozen._static_token
         else:
-            self.stand(scene, p, time, wind, camera=camera)
+            self.stand(scene, p, time, wind, camera=camera, raw=raw)
             if any(k in p for k in ("volumes","water","weather")):
                 from .nature import apply_json
                 apply_json(scene, p, time)
@@ -967,7 +978,7 @@ class Shot:
         props.spaces = {k:frame for k in self.targets if (frame:=deed_frame(items[k] if posed else ways.standing(self.data,"objects",k,t)))}
         return props,Props(self.targets,person)
 
-    def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
+    def stand(self, scene, p, time, wind, only=None, camera=None, query=None, raw=False):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         from .act import Shown
         looks = p["materials"]
@@ -978,7 +989,12 @@ class Shot:
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = dict(p["camera"])
         frames = self.frames(p,time) if self.joined and not only else None
-        if frames and "on" in camera: frames.find(camera.pop("on")).camera(camera)
+        if frames and self.actions:
+            if raw: frames.anchors = scene.anchors = {}
+            else:
+                from .pieces import mounts
+                frames.fasten = mounts(self,scene,self.actions,Camera.aimed(**{k:camera[k] for k in ("eye","target","roll","fov") if k in camera}))
+        if frames and "on" in camera: frames.mount(camera.pop("on"),None,camera["eye"]).camera(camera)
         scene.pixels = getattr(self,"picture_height",None) or getattr(self,"piece_detail",None) or self.city_pixels
         fine = getattr(scene,"faces",())
         def breeze(key):
