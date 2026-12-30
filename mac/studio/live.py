@@ -101,13 +101,17 @@ def show(file, name=None):
         if file.suffix.lower() in (".mp4", ".mov", ".m4v"): who.made(file, shown=True)
         return
     from PIL import Image
-    with Image.open(file) as image:
-        image = image.convert("RGB")
+    for _ in range(9):                                                     # by whoever drew the very picture that is shown
+        stamp = who.told(file)
+        with Image.open(file) as image: image = image.convert("RGB")
+        by = who.maker(file, [root/"takes/.live" for root in checkouts()[0]])
+        if who.told(file) == stamp: break
+    else: by = None
     image.thumbnail((3840, 3840))
     FOLDER.mkdir(parents=True, exist_ok=True)
     fresh = FOLDER/f"{os.getpid()}.show"
     image.save(fresh, "JPEG", quality=92)
-    pull(remember(fresh, name or file.stem, who.maker(file, [root/"takes/.live" for root in checkouts()[0]])), start=False)
+    pull(remember(fresh, name or file.stem, by), start=False)
 
 
 def opened(file):

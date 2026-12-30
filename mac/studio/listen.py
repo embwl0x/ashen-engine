@@ -109,10 +109,14 @@ def take(files):
     """The notes among these that nobody else got, each with the name it has now."""
     out = []
     for file in files:
+        again = file.parent.parent.name == TOLD.name
         mine = file.with_suffix(f".{os.getpid()}")
         try:
             if mine.exists(): continue
             os.replace(file, mine)
+            if again and any(one.stem == mine.stem for _, one in out):      # who had it ended between saying it and clearing it away
+                mine.unlink(missing_ok=True)
+                continue
         except OSError:
             continue
         try:
@@ -120,7 +124,7 @@ def take(files):
             if not isinstance(note, dict): raise ValueError
             note.pop("line", None)
             note.pop("recipient", None)
-            if file.parent.parent.name == TOLD.name: note["again"] = True
+            if again: note["again"] = True
             out.append((note, mine))
             HELD.append(mine)
         except OSError:
@@ -184,18 +188,27 @@ def heard(*, local=False):
     if os.environ.get("ASHEN_NOTES") == "leave": return []
     people = who.current()
     prints = who.reads(people) and not people[0].get("client")          # a connection's answer always reaches its agent
-    before = [note for note, _, age in told() if age < AGAIN] if prints else []
     new = take(waiting())
+    fresh = {mine.stem for _, mine in new}
+    before = [note for note, file, age in told() if age < AGAIN and file.stem not in fresh] if prints else []
     if prints: SAYS.extend(mine for _, mine in new)
     return understood(new, local=local)+before
+
+
+def said_again(mine):
+    for _ in range(3):                                                    # a sweep can clear the empty folder away meanwhile
+        with suppress(OSError):
+            who.write(ROOT/TOLD/who.current()[0]["id"]/(mine.stem+".json"), mine.read_text())
+            return True
+    return False
 
 
 def given():
     """The answer with the notes is out."""
     for mine in HELD:
-        with suppress(OSError, ValueError):
-            if mine in SAYS: who.write(ROOT/TOLD/who.current()[0]["id"]/(mine.stem+".json"), json.loads(mine.read_text()))
-        with suppress(OSError): mine.unlink(missing_ok=True)
+        if mine in SAYS and not said_again(mine): back(mine)              # better twice than never
+        else:
+            with suppress(OSError): mine.unlink(missing_ok=True)
     for folder in {mine.parent for mine in HELD}: tidy(folder)
     HELD.clear()
     SAYS.clear()
@@ -243,7 +256,12 @@ def wait(seconds=None):
     end = time.monotonic()+seconds if seconds is not None else None
     while True:
         all, books = checkouts()
-        folders = [*mailboxes(all), *(root/TOLD/one["id"] for root in all for one in who.current() if (root/TOLD).is_dir())]
+        folders = [*mailboxes(all)]
+        for root in all:
+            if not (root/SAID.parent/"for").is_dir(): continue
+            with suppress(OSError):                                       # there before the watch begins, or the first one to come would wake nobody
+                (root/TOLD).mkdir(exist_ok=True)
+                folders.extend(root/TOLD/one["id"] for one in who.current())
         watch = Watch(folders+books)      # before the look, so that nothing slips through
         try:
             left = None if end is None else max(0, end-time.monotonic())

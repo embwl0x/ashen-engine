@@ -24,6 +24,7 @@ struct Note: Codable {
     var take: Take, home: String                       // home: the Ashen whose agent it is for
     var makers: [Session]?                              // who drew it. nil keeps looking
     var guessed: Bool?                                  // nobody has said so yet, so it keeps looking too
+    var shown: Bool?                                    // it is from who only showed it, until it turns out who drew it
     var pictures: [Picture]?
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
@@ -35,8 +36,11 @@ struct Note: Codable {
         else if pane.take?.media == take.media { pictures = pane.pictures }
     }
 
+    /// Who drew it can still turn out.
+    var isOpen: Bool { makers == nil || guessed == true || shown == true }
+
     mutating func locate(_ mail: Mail) {
-        guard makers == nil || guessed == true else { return }
+        guard isOpen else { return }
         let supports = mail.supports
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
         // Who drew the picture, or the one it was made from, comes before whoever only showed it. The latest of each.
@@ -53,7 +57,7 @@ struct Note: Codable {
             known += some.sorted { $0.date > $1.date }
         }
         if let one = known.first(where: { !$0.shown }) ?? known.first {
-            home = one.root; makers = one.who; guessed = nil
+            home = one.root; makers = one.who; guessed = nil; shown = one.shown ? true : nil
             return
         }
         // Somebody put this together outside of Ashen, so no drawing says whose it is. It is by whoever works beside it.

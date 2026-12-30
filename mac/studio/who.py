@@ -91,7 +91,7 @@ def register():
 def number(name, address):
     """Keep the number with the name, even when only a waiting note still knows it."""
     book = FOLDER/"numbers"/digest(name)
-    lines = book.read_text().splitlines() if book.exists() else []
+    lines = book.read_text(errors="replace").splitlines() if book.exists() else []
     if address in lines: return lines.index(address)+1
     lines.append("")
     index = lines.index("")
@@ -206,7 +206,7 @@ def forget():
             continue
         for kind in ("around", "names"): (FOLDER/kind/address).unlink(missing_ok=True)
     for book in FOLDER.glob("numbers/*"):
-        lines = book.read_text().splitlines()
+        lines = book.read_text(errors="replace").splitlines()
         recent = book.stat().st_mtime >= before
         left = [a if a in keep or recent and a not in known else "" for a in lines]
         if not any(left): book.unlink()

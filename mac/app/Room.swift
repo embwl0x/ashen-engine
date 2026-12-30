@@ -146,7 +146,7 @@ final class Room: NSView, NSMenuItemValidation {
         looks.addressed = library.taken ?? {}
         looks.chooseTo = { [weak self] who, stays, now in
             guard let self, var note = self.looks.note, !Note.going.contains(note.id) else { return }
-            if stays { note.pick = who }
+            if stays { note.pick = who; note.keep() }
             self.looks.note = note
             self.looks.missing = nil
             if now { self.send(wait: true) }
@@ -1422,8 +1422,10 @@ final class Room: NSView, NSMenuItemValidation {
                 }
                 guard let addressed else { return }
                 if var note = face.note, note.id == addressed.id {
-                    if note.makers == nil || note.guessed == true, addressed.makers != nil || note.home != addressed.home {
-                        note.home = addressed.home; note.makers = addressed.makers; note.guessed = addressed.guessed; note.settle(); note.keep()
+                    if note.isOpen, addressed.makers != nil || note.home != addressed.home {
+                        note.home = addressed.home; note.makers = addressed.makers; note.guessed = addressed.guessed; note.shown = addressed.shown
+                        if note.guessed != true && note.shown != true { note.settle() }
+                        note.keep()
                         face.note = note
                     }
                     self.age(old)
