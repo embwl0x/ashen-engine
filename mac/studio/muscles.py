@@ -459,11 +459,13 @@ def set_face(here, height, tell=lambda *a: None, files=None):
             if len(np.shape(q)) and len(q) == many and len(new[k]) == len(new["p"]): i = np.flatnonzero((new[k][went].view("u1").reshape(many, -1) != q.view("u1").reshape(many, -1)).any(1)); kept[k+"@on"], q = i, q[i]
             kept[k] = q
         with whole(still) as file: np.savez(file, **kept, went=went)
-    new["does"] = json.dumps({**(json.loads(str(new["does"])) if made else {}), "of": of})
-    with whole(here/"worn.npz") as file: np.savez(file, **new)
     if made and made[2]:
         from .looks import settled
+        with whole(here/"worn.npz") as file: np.savez(file, **new)
         settled(here, made[2], made[3], tell)
+        with np.load(here/"worn.npz") as z: new.update(acts=z["acts"], does=z["does"])
+    new["does"] = json.dumps({**(json.loads(str(new["does"])) if made else {}), "of": of})
+    with whole(here/"worn.npz") as file: np.savez(file, **new)
     return bool(made)
 
 

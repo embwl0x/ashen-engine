@@ -6,8 +6,10 @@ scene, and each knot moves the points round it as a bone does."""
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 from shutil import copyfileobj
-from tempfile import SpooledTemporaryFile
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from zipfile import ZipFile
 
 import numpy as np
@@ -280,12 +282,15 @@ def regrade(source, target):
         if "form" not in d or len(d["knots"]) != ROUND*DOWN: raise ValueError("This figure has no gown net")
         changed = grade(d, float(z["height"]))
     changed.update(settled(dict(d, **changed)))
-    with ZipFile(source) as old, ZipFile(target, "x") as new:
-        for name in old.namelist():
-            with new.open(name, "w") as out:
-                if name.startswith("cloth.") and name[6:-4] in changed: np.save(out, changed[name[6:-4]])
-                else:
-                    with old.open(name) as part: copyfileobj(part, out)
+    with NamedTemporaryFile(dir=Path(target).parent) as file:
+        with ZipFile(source) as old, ZipFile(file, "w") as new:
+            for name in old.namelist():
+                with new.open(name, "w") as out:
+                    if name.startswith("cloth.") and name[6:-4] in changed: np.save(out, changed[name[6:-4]])
+                    else:
+                        with old.open(name) as part: copyfileobj(part, out)
+        file.flush()
+        os.link(file.name, target)
 
 
 def soft(d, scale=1.):

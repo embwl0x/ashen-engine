@@ -7,14 +7,14 @@ A part of the body goes by the side it shows itself, so a turned head leans as a
 from copy import copy
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, uniform_filter, zoom
+from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, uniform_filter, uniform_filter1d, zoom
 from scipy.sparse import bmat, coo_matrix, diags
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 from .bones import MARK
 from .crew import hands
-from .threads import together
+from .threads import batches, together
 
 STEP, MOST, NEAR = 3.5, 2.5, 20.      # centimetres between two places that shift, how far one may, and degrees over which pictures give way to each other
 
@@ -47,14 +47,34 @@ def outline(own, drawn, view, p, n, fine):
 def matched(photo, drawn, own, shown, view, p, close):
     """Where what is drawn on a figure lies in the picture: points, how far each is off in pixels, and how sure that is. Only what has a pattern of its own can say so."""
     s = float(np.exp(view.v[3])); fine = 9. if close else 5.; k = fine/s; grey = lambda a: zoom(gaussian_filter(np.asarray(a, "f4") @ np.float32([.3, .5, .2])/255, .35/k), k, order=1); a, b = grey(photo), grey(drawn); both = zoom((own & shown).astype("f4"), k, order=1) > .5
-    half = int(round((1. if close else 2.2)*fine)); wide = 2*half+1; mean = lambda q: uniform_filter(q, wide, mode="constant"); share = mean(both.astype("f4"))+1e-6; a, b = (np.where(both, q-mean(q*both)/share, 0) for q in (a, b)); va, vb = mean(a*a), mean(b*b)+1e-7; most = int(round((1.1 if close else 1.6)*fine)); n = 2*most+1; score = np.full((n, n, *a.shape), -1., "f4")
-    def one(at):
-        i, j = at; q, v = (np.roll(m, (most-i, most-j), (0, 1)) for m in (a, va)); score[i, j] = mean(q*b)/np.sqrt((v+1e-7)*vb)
-    together(one, [(i, j) for i in range(n) for j in range(n)]); step = max(2, int(round((.6 if close else 1.4)*fine))); y, x = (q.ravel() for q in np.mgrid[half:a.shape[0]-half:step, half:a.shape[1]-half:step]); ok = both[y, x] & (share[y, x] > .75) & (np.sqrt(np.minimum(va, vb)[y, x]) > .018); y, x = y[ok], x[ok]
+    half = int(round((1. if close else 2.2)*fine)); wide = 2*half+1; mean = lambda q: uniform_filter(q, wide, mode="constant"); share = mean(both.astype("f4"))+1e-6; a, b = (np.where(both, q-mean(q*both)/share, 0) for q in (a, b)); va, vb = mean(a*a), mean(b*b)+1e-7; most = int(round((1.1 if close else 1.6)*fine)); n = 2*most+1
+    step = max(2, int(round((.6 if close else 1.4)*fine))); y, x = (q.ravel() for q in np.mgrid[half:a.shape[0]-half:step, half:a.shape[1]-half:step]); ok = both[y, x] & (share[y, x] > .75) & (np.sqrt(np.minimum(va[y, x], vb[y, x])) > .018); y, x = y[ok], x[ok]
     if not len(y): return np.zeros(0, int), np.zeros((0, 2)), np.zeros(0)
-    c = score[:, :, y, x]; flat = c.reshape(n*n, -1); top = flat.argmax(0); i, j = np.divmod(top, n); best = flat[top, np.arange(len(y))]; inside = (i > 0) & (i < n-1) & (j > 0) & (j < n-1); i, j = np.clip(i, 1, n-2), np.clip(j, 1, n-2); o = np.arange(len(y))
-    bow = lambda l, m, r: np.clip(.5*(l-r)/np.minimum(l-2*m+r, -1e-6), -.5, .5); dy = i-most+bow(c[i-1, j, o], c[i, j, o], c[i+1, j, o]); dx = j-most+bow(c[i, j-1, o], c[i, j, o], c[i, j+1, o]); far = np.hypot(np.arange(n)[:, None, None]-i, np.arange(n)[None, :, None]-j); second = np.where(far > .45*half+1, c, -1).reshape(n*n, -1).max(0)
-    sure = np.clip((best-.6)/.3, 0, 1)*np.clip((best-second)/.12, 0, 1)*inside; q = view(p)*k; depth = (p-view.mid) @ view.turn[1]; spot = np.round(q).astype(int); good = ((spot >= 0) & (spot < np.array(a.shape)[::-1])).all(1); order = np.flatnonzero(good)[np.argsort(-depth[good], kind="stable")]; first = np.full(a.shape, -1); first[spot[order, 1], spot[order, 0]] = order; own_ = first[y, x]
+    # Overlap the shifted pictures in strips. Filter down whole columns, then across just the
+    # rows we sample so neither running sum starts over at a seam.
+    h, w = y[-1]+half+1, x.max()+half+1; rows, at = np.unique(y, return_inverse=True); strips = batches(w, 240)
+    padded = np.pad(a, most, mode="wrap"); vb = vb[y, x]; c = np.empty((len(y), n, n), "f4").transpose(1, 2, 0)
+    def one(pair):
+        i, j = pair; down = np.empty((len(rows), w), "f4")
+        for strip in strips:
+            q = padded[i:i+h, j+strip.start:j+strip.stop]*b[:h, strip]
+            down[:, strip] = uniform_filter1d(q, wide, axis=0, mode="constant", output=q)[rows]
+        v = va[(y+i-most)%va.shape[0], (x+j-most)%va.shape[1]]
+        c[i, j] = uniform_filter1d(down, wide, axis=1, mode="constant", output=down)[at, x]/np.sqrt((v+1e-7)*vb)
+    together(one, [(i, j) for i in range(n) for j in range(n)])
+    del padded, b, va, vb, both, share
+    flat = c.reshape(n*n, -1); top = flat.argmax(0); i, j = np.divmod(top, n); best = flat[top, np.arange(len(y))]; inside = (i > 0) & (i < n-1) & (j > 0) & (j < n-1); i, j = np.clip(i, 1, n-2), np.clip(j, 1, n-2); o = np.arange(len(y))
+    bow = lambda l, m, r: np.clip(.5*(l-r)/np.minimum(l-2*m+r, -1e-6), -.5, .5); dy = i-most+bow(c[i-1, j, o], c[i, j, o], c[i+1, j, o]); dx = j-most+bow(c[i, j-1, o], c[i, j, o], c[i, j+1, o])
+    second = np.empty_like(best)
+    for part in batches(len(y), 2048):
+        far = np.hypot(np.arange(n)[:, None, None]-i[part], np.arange(n)[None, :, None]-j[part])
+        second[part] = np.where(far > .45*half+1, c[:, :, part], -1).reshape(n*n, -1).max(0)
+    del c, flat, far
+    sure = np.clip((best-.6)/.3, 0, 1)*np.clip((best-second)/.12, 0, 1)*inside
+    spot, depth = np.empty((len(p), 2), int), np.empty(len(p))
+    for part in batches(len(p)):
+        spot[part] = np.round(view(p[part])*k); depth[part] = (p[part]-view.mid) @ view.turn[1]
+    good = ((spot >= 0) & (spot < np.array(a.shape)[::-1])).all(1); order = np.flatnonzero(good)[np.argsort(-depth[good], kind="stable")]; first = np.full(a.shape, -1); first[spot[order, 1], spot[order, 0]] = order; own_ = first[y, x]
     keep = (own_ >= 0) & (sure > .1); own_, off, sure, at = own_[keep], np.stack((dx, dy), 1)[keep]/k, sure[keep], np.stack((x, y), 1)[keep]
     if len(own_) < 12: return own_[:0], off[:0], sure[:0]
     d, j = cKDTree(at).query(at, 9, distance_upper_bound=3.2*step); there = j < len(at); j = np.minimum(j, len(at)-1); w = sure[j]*there; near = (off[j]*w[..., None]).sum(1)/w.sum(1, keepdims=True); apart = (np.linalg.norm(off[j]-near[:, None], axis=2)*w).sum(1)/w.sum(1)/s      # what its neighbours do not say as well is chance
