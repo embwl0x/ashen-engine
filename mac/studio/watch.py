@@ -72,7 +72,7 @@ class Reel:
             more["also"] = cell_w, cell_h, self.kept
         # A film at 120 frames a second still shows its jumps at 60.
         step = max(1, round(self.fps/60))
-        self.bright, self.high, self.low, self.flat = [], [], [], []
+        self.black, self.high, self.low, self.flat = [], [], [], []
         self.change, self.cells, self.odd = [0.], [], []
         self.rate = self.fps/step
         # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
@@ -91,7 +91,7 @@ class Reel:
                     yield large
                     large = large[piece:]
                 x = flicker.halved(frame[None].astype(np.float32))[0]
-                self.bright.append(float(x.mean()))
+                self.black.append(float((x < 6).mean()))
                 self.high.append(float((x > 250).mean()))
                 self.low.append(float(np.percentile(x, 96)))
                 if i//step % 6 == 0:
@@ -121,14 +121,14 @@ class Reel:
             if coming is None:
                 break
             large = coming
-        if not self.bright:
+        if not self.black:
             raise Problem("film", f"{self.path.name} holds no pictures")
-        self.change, self.bright, self.high, self.low = (np.array(a) for a in (self.change, self.bright, self.high, self.low))
+        self.change, self.black, self.high, self.low = (np.array(a) for a in (self.change, self.black, self.high, self.low))
         self.cells = np.array([np.zeros((9, 16))]+self.cells, np.float32)
         blank = [np.zeros((9, 16))]
-        self.odd = np.array(blank+self.odd+blank if self.odd else blank*len(self.bright), np.float32)
+        self.odd = np.array(blank+self.odd+blank if self.odd else blank*len(self.black), np.float32)
         self.restless = np.concatenate(self.restless)
-        self.count = len(self.bright)
+        self.count = len(self.black)
         self.times = times[::step] if times is not None else np.arange(self.count)/self.rate
         self.samples = np.asarray(samples)
         self.edges = np.append(self.times, max(self.seconds, self.times[-1]))
@@ -294,6 +294,7 @@ def pictures(reel, shots, meant, fade_out, draft=False):
         if b-a < 4:
             continue
         dark = runs(reel.low[a:b] < 9)
+        nearly = times[b]-times[a] >= 1 and (reel.black[a:b] > .9).mean() >= .8
         for x, y in dark:
             ends = (x == 0 and s is shots[0]) or (y == b-a and s is shots[-1])
             if times[a+y]-times[a+x] > (1.5 if ends else .3):
@@ -303,11 +304,13 @@ def pictures(reel, shots, meant, fade_out, draft=False):
             middle = slice(a+(b-a)//4, a+3*(b-a)//4+1)
             if np.median(reel.low[middle]) < 46:
                 found.append(finding("dark", (times[a]+times[b])/2, f"{name} is very dark. Its brightest parts are at {np.median(reel.low[middle])/255:.0%}.", "Raise look.exposure for this shot, or bring a light closer.", wrong=False, shot=name))
+            elif nearly:
+                found.append(finding("dark", (times[a]+times[b])/2, f"Almost all of {name} stays black apart from a few bright spots.", "If you meant to show more, bring a light closer or raise look.exposure.", wrong=False, shot=name))
         burnt = float(np.median(reel.high[a:b]))
         if burnt > .22:
             found.append(finding("bright", (times[a]+times[b])/2, f"{burnt:.0%} of {name} is burnt out to white.", "Lower look.exposure for this shot, or the power of its light.", wrong=False, shot=name))
         flat = np.median(reel.flat[a//6:max(a//6+1, b//6)] or [0])
-        if flat > .72 and not dark:
+        if flat > .72 and not dark and not nearly:
             found.append(finding("empty", (times[a]+times[b])/2, f"{flat:.0%} of {name} is empty.", "Put something behind the subject or come closer, unless the space is meant.", wrong=False, shot=name))
     return found
 
@@ -552,7 +555,7 @@ def cuts(reel):
     return [i for i in kept[:199] if same[i][1][2] < .62 and same[i][1][4] < min(same[i][0][4], same[i][2][4])-.12]
 
 
-def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=(), draft=False):
+def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=(), draft=False, declared=()):
     """Watch a movie from start to end. Gives the sheet and what stands out, the worst first. `known` was found before.
     A draft has fewer samples, so its light may flicker where the full size does not."""
     path = Path(path)
@@ -562,7 +565,7 @@ def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="",
         shots = [dict(name=f"shot {i+1}" if len(edges) > 2 else path.stem, start=reel.edges[a], end=reel.edges[b], fade=0) for i, (a, b) in enumerate(zip(edges, edges[1:]))]
     heard, info = listen(path, reel, cues, silent)
     meant = [c["at"] for c in cues if c["kind"] not in ("footstep", "rise")]+(info["hits"] if info else [])
-    found = pictures(reel, shots, meant, fade_out, draft)
+    found = pictures(reel, shots, [*meant, *declared], fade_out, draft)
     found = sorted([*map(dict, known), *found, *heard], key=lambda f: (not f["wrong"], f["at"]))
     kinds = {}
     for f in sorted(found, key=lambda f: f["at"]):               # the second of a kind gets a number, so that `fine` can name each

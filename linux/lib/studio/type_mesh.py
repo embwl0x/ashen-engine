@@ -14,6 +14,10 @@ from .letters import _bidi, face, instead, opened
 from .world import settle
 
 
+class Letters(Mesh):
+    read = letters = True
+
+
 @lru_cache(maxsize=32)
 def _font(which):
     if which is None:
@@ -170,7 +174,7 @@ def _extrude(shape, depth, bevel):
     normals = np.cross(xyz[:, 1]-xyz[:, 0], xyz[:, 2]-xyz[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
     keep = lengths > 0
-    return settle(Mesh(xyz[keep].reshape(-1, 3), np.repeat(normals[keep]/lengths[keep,None], 3, 0)))
+    return settle(Letters(xyz[keep].reshape(-1, 3), np.repeat(normals[keep]/lengths[keep,None], 3, 0)))
 
 
 def _batches(shapes):
@@ -226,5 +230,5 @@ def build(text, font, depth, bevel, align, spacing, line, separate):
         return settle(Mesh(np.eye(3, dtype='f4')*1e-6, np.tile([0,-1,0], (3,1))))
     if len(result) == 1:
         return result[0]
-    return settle(Mesh(np.concatenate([m.positions for m in result]),
-                       np.concatenate([m.normals for m in result])))
+    return settle(Letters(np.concatenate([m.positions for m in result]),
+                          np.concatenate([m.normals for m in result])))

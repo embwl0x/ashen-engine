@@ -180,6 +180,26 @@ def ends(p):
     return np.array([v.min() for v in p.T]), np.array([v.max() for v in p.T])
 
 
+def bounds(q, faces, near, far):
+    """Uncropped picture bounds. A triangle can cross both depth limits without a vertex between them."""
+    z = q[:, 2]
+    keep = (z >= near) & (z <= far)
+    shown = q if keep.all() else q[keep]
+    if faces is not None and len(shown) != len(q):
+        faces = np.asarray(faces).reshape(-1, 3)
+        for plane in (near, far):
+            ahead = z >= plane
+            if ahead.all() or not ahead.any(): continue
+            side = ahead[faces]
+            crossing = faces[side.any(1) & ~side.all(1)]
+            a, b = crossing.ravel(), crossing[:, [1, 2, 0]].ravel()
+            cut = ahead[a] != ahead[b]
+            a, b = q[a[cut]], q[b[cut]]
+            shown = np.vstack((shown, a+(b-a)*((plane-a[:, 2:])/(b-a)[:, 2:])))
+    if len(shown):
+        return np.concatenate(ends(shown[:, :2]/shown[:, 2:]))
+
+
 def spread(place, p):
     """The points of a mesh in each of its copies."""
     out = np.empty((len(place), len(p), 3), np.result_type(place, p))
@@ -258,14 +278,13 @@ class Thing:
         for k, (p, corners, gap) in enumerate(self.parts):
             q = lens.onto(p)
             reach += ends(p)
-            box.append(ends(np.stack(lens.over(q), 1)))
+            if (part := bounds(q, corners, lens.near, lens.far)) is not None:
+                box.append(part)
             if k not in self.panes or self.clear:
                 dab(self.flat, lens, q, gap) if corners is None else fill(self.flat, lens, q, corners)
         self.low, self.high = np.min(reach, 0) if reach else np.zeros(3), np.max(reach, 0) if reach else np.zeros(3)
         self.dots = np.flatnonzero(np.isfinite(self.flat))
-        # Its box in the picture, also where it leaves it. A point without a place leaves it without one.
-        low, high = np.min([b[0] for b in box], 0) if box else np.full(3, np.nan), np.max([b[1] for b in box], 0) if box else 0
-        self.box = (low[0], low[1], high[0], high[1]) if np.isfinite(low).all() else None
+        self.box = (*np.min(box, 0)[:2], *np.max(box, 0)[2:]) if box else None
 
     @property
     def size(self):
@@ -360,6 +379,11 @@ def beneath(p, lands):
 
 
 # ---- one moment ---------------------------------------------------------------------------------
+def in_front(depth):
+    """Leave room for two surfaces that touch."""
+    return depth-np.maximum(.004*depth, .002)
+
+
 class Moment:
     """What the camera sees at one time."""
 
@@ -401,7 +425,7 @@ class Moment:
         if not self.solid or len(self.solid) == 1 and self.solid[0] is thing:
             return 0., {}
         own = thing.flat[dots]
-        limit = own-(np.maximum(.004*own, .002) if margin is None else margin)
+        limit = in_front(own) if margin is None else own-margin
         if not but:
             # The thing's own depth cannot beat the strict, nonnegative margin.
             depth, owner = self.front
@@ -474,17 +498,19 @@ class Moment:
             named = self.shot.attention.at(self.time)[0]
         T, wide = self.lens.target, 2*self.lens.away*np.tan(np.radians(self.lens.camera.fov)/2)
         at = {k: t for k, t in self.things.items() if t.size and (t.low-.1*t.size <= T).all() and (T <= t.high+.1*t.size).all()}
-        people = [named] if named in self.people else sorted((k for k in at if k in self.people), key=lambda k: np.linalg.norm((self.things[k].low+self.things[k].high)/2-T))[:1]
+        people = [named] if named in self.people else []
+        aimed = min((k for k in at if k in self.people), key=lambda k: np.linalg.norm((at[k].low+at[k].high)/2-T), default=None)
+        if aimed and aimed not in people: people.append(aimed)
         thing = named if named in self.things and named not in self.people else None
         if not people and not thing:
             things = [t for t in at.values() if t.size < 1.5*wide and t.shape not in (*AIR, "place")]
             within = lambda t, o: o.size > t.size and not o.clear and (2*o.low < t.low+t.high).all() and (t.low+t.high < 2*o.high).all()
             thing = min((t for t in things if not any(within(t, o) for o in things)), key=lambda t: t.size, default=None)      # not the core in a shell
             thing = thing and thing.name
-        if not people:
+        if not people and not thing:
             tall = {k: self.tall(t) for k, t in self.people.items() if len(t.dots)}
-            people = [k for k, v in tall.items() if v >= .6*max(tall.values()) and (not thing or v > .25)]
-        return people, thing, part
+            people = [k for k, v in tall.items() if v >= .6*max(tall.values())]
+        return people, thing, part if named in self.people else ""
 
     def buried(self):
         """The things of which all that stands highest and furthest out lies under the land."""
@@ -517,11 +543,11 @@ class Moment:
                 if not every[read]:
                     continue
                 size = np.sort(np.ptp(np.asarray(one.mesh.positions)[::max(1, len(one.mesh.positions)//200)] @ one.transform.T, axis=0))
-                if size[2] > 60 or not (found := spots(one, read)):
+                back = read and np.linalg.solve(one.transform, lens.eye-one.position)[1] > 0
+                if back and (name in towns or not getattr(one.mesh, "letters", False)): continue
+                if size[2] > 60 or not (found := spots(one, read, back)):
                     continue
-                p, face = found
-                if read and ((lens.eye-p)*face).sum(1).mean() < 0:
-                    continue                          # one sees its back
+                p, _ = found
                 x, y, far = lens.see(p)
                 on = np.isfinite(far)
                 on[on] = (x[on] >= 0) & (x[on] < lens.w) & (y[on] >= 0) & (y[on] < lens.h)
@@ -529,11 +555,16 @@ class Moment:
                     continue                          # too small to be read
                 covered = None
                 if read:
-                    depth = self.front[0][y[on].astype(int)*lens.w+x[on].astype(int)]
+                    dots = y[on].astype(int)*lens.w+x[on].astype(int)
+                    depth = self.front[0][dots]
+                    hidden = depth < in_front(far[on])
+                    if back:
+                        if len(t.dots) >= 12 and (~hidden).sum() > .4*len(p): out["letters", name] = {}
+                        continue
                     if name in towns and (depth > .99*far[on]-.1).mean() < .25:
                         continue                      # behind another house, and nobody put it there by hand
                     covered = on.copy()
-                    covered[on] = depth < far[on]-np.maximum(.004*far[on], .002)
+                    covered[on] = hidden
                     if not covered.any(): continue
                 if read not in among:
                     among[read] = boxes([o for _, o in every[read]])
@@ -573,21 +604,21 @@ class Moment:
             elif face and (face[0] or 0) > .6:
                 out["hidden", k] = dict(what="head" if t.away(lens) or not t.frames else "face", share=face[0], by=face[1])
             if face and t.box:
-                x0, y0, x1, y1 = t.box
-                shown = max(0, min(x1, lens.w)-max(x0, 0))*max(0, min(y1, lens.h)-max(y0, 0))/max(1e-6, (x1-x0)*(y1-y0))
                 beyond = face[2][3]
+                chest = t.joints["chest"] if "chest" in t.joints else t.head()[0]-[0, 0, .16*t.size]
+                x, y, _ = lens.see(chest)
                 handy = any(np.linalg.norm(v-lens.target) < .15*t.size for q, v in t.joints.items() if q.endswith("_palm"))
-                if beyond["all"] > .35 and shown > (.75 if handy or beyond["all"] > .95 else .3):
+                if beyond["all"] > .35 and 0 <= x < lens.w and 0 <= y < lens.h and (not handy or k == people[0] and part == "head"):
                     out["cut", k] = dict(edge=max(("top", "bottom", "left", "right"), key=beyond.get))
             held = [s for s, h in (getattr(t.one, "grasps", None) or {}).items() if h["held"]]
             for side in ("left", "right"):
                 palm = t.joints.get(side+"_palm")
-                if palm is not None and (side in held or part.startswith(side+"_") or np.linalg.norm(palm-lens.target) < .12) and ("hidden", k) not in out:
+                if palm is not None and (side in held or k == people[0] and part.startswith(side+"_") or np.linalg.norm(palm-lens.target) < .12) and ("hidden", k) not in out:
                     if (hand := self.hand(t, side)) and hand[0] > .8 and k not in hand[1]:
                         out["hidden", k, side] = dict(what=f"{side} hand", share=hand[0], by=hand[1])
         if thing and thing not in self.people and len(self.things[thing].dots) >= 12:
             t = self.things[thing]
-            share, by = self.cover(t, t.dots, max(.5*t.size, .1*lens.away), people)
+            share, by = self.cover(t, t.dots, but=people)
             if share > .8:
                 out["hidden", thing] = dict(what="", share=share, by=by)
         for k, t in self.people.items():
@@ -886,11 +917,10 @@ class Moments(Reader):
                     cost["grounds"] = sum(bool(automatic(k,o)) for k,o in zip(self.shot.meshes,picture.objects))
                 issues = contacts(now) | lamps(picture, now.lens, list(self.shot.data.get("lamps", {})))
                 out.update(cost=cost, actors=details.actors, times=details.times, holds=details.holds, issues=issues, blows=details.blows)
-                visible = now.numbers()
                 for k, q in now.things.items():
                     if not k or k != q.called or q.clear or q.crowds or not q.size or q.water or q.joints: continue
                     if any(getattr(o.material,"emission",0) or getattr(o,"light",False) for o,_ in q.ones): continue
-                    hidden = len(q.dots) >= 24 and visible.get(k, {}).get("visible") == 0 and now.cover(q,q.dots,.1*q.size)[0] == 1
+                    hidden = len(q.dots) >= 24 and now.cover(q, q.dots)[0] == 1
                     out["shown"][k] = not hidden and not outside(q, now.lens)
             return out
         except Exception as problem:
@@ -1038,6 +1068,8 @@ def said(shot, parts, seen, see, called, every):
                     f = facts[len(facts)//2]
                     ground = called[f["on"]]
                     tell(f"{name} is under {ground} {when}, out of anybody's sight.", f"Raise {name} by {f['off']:.1f} m, or ask {ground}.at(x, y) for the height to stand it on.")
+                elif kind == "letters":
+                    found.append(finding(kind, at, f"The camera sees the back of the letters in {name} {when}.", "Turn the letters to face the camera.", wrong=False))
                 elif kind == "stuck":
                     f, lot = max(facts, key=lambda f: f["share"]), (key[2] or "")[len(key[1])+1:].split(".")
                     on, much, among = called[f["on"]], f"{100*f['share']:.0f}%", next((g for g in held if g[0] == f["on"] and not f["read"]), None)

@@ -68,8 +68,8 @@ def seen(p, way, faces, normals):
     return first, back
 
 
-def spots(one, front):
-    """Points all over a thing and the way out from each. Of letters and pictures only the side one reads counts."""
+def spots(one, front, back=False):
+    """Points all over a thing and the way out from each. For letters and pictures sample just the side in view."""
     mesh = one.mesh
     if getattr(mesh, "normals", None) is None:
         return None
@@ -81,7 +81,8 @@ def spots(one, front):
     q, out = p[corners] @ one.transform.T+one.position, n[corners].sum(1) @ np.linalg.inv(one.transform)
     size = np.linalg.norm(np.cross(q[:, 1]-q[:, 0], q[:, 2]-q[:, 0]), axis=1)
     if front:
-        size = size*(n[corners].sum(1)[:, 1] < -2.7)
+        y = n[corners].sum(1)[:, 1]
+        size = size*(y > 2.7 if back else y < -2.7)
     if not size.sum() > 0:
         return None
     luck = np.random.default_rng(3)

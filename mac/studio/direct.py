@@ -406,7 +406,9 @@ class Stage:
             first = len(self.scene.objects)
             camera = self._detail()
             wheel(self.scene,list(self.meshes).index(key),kind,metres,road,camera.eye,camera.fov,camera.target,rider=key)
-            for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
+            parts = {f"{key}.part{j}":part.mesh for j,part in enumerate(self.scene.objects[first:])}
+            dict.update(self.meshes,parts)
+            if parts and hasattr(self.meshes,"grown"): self.meshes.grown(key,list(parts))
 
     def _parts(self,name,out,on,turn,pos):
         if on is None: on = self.inside
