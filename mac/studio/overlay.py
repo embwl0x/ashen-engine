@@ -381,11 +381,7 @@ class Laid:
 
     def wears(self):
         """The names of the pictures a figure wears, as its coat numbers them."""
-        if (own := getattr(self.figure, "wears", None)):      # then come those of its face and its cuffs, and last its sleeves and single spots
-            worn, more = [], len(self.figure.coat.start)-len(own)
-            if (self.here/"sleeves.npz").is_file():
-                with np.load(self.here/"sleeves.npz") as z: worn = json.loads(str(z["called"])) if "called" in z else sorted(p.name for p in (self.here/"around").glob(touch.START+"inner*"))
-            return [*own, *["one of its own"]*(more-len(worn)), *worn[:more]]
+        if getattr(self.figure, "wears", None): return self.figure.wears
         sides = {n: np.degrees(np.arctan2(self.views[n].turn[1][0], self.views[n].turn[1][1])) for n in self.names}; way = min((1, -1), key=lambda w: sum(min(abs((w*b-a+180) % 360-180) for b in sides.values()) for a, *_ in self.figure.coat.start)); sides = {n: way*a for n, a in sides.items()}; return [min(sides, key=lambda n: abs((sides[n]-a+180) % 360-180)+20*abs(np.exp(self.views[n].v[3])/s-1)) for a, s, *_ in self.figure.coat.start]
 
     def taken_apart(self, n, box, top):

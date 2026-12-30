@@ -384,6 +384,11 @@ def worn_inside(here, code, names):
     with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) and len(z["start"]) == len(list(here.glob("sleeve-[0-9][0-9].png"))) else None
 
 
+def sheets(here, code, names):
+    """What the pictures of sleeves and single spots are called, one name for each sheet the figure wears."""
+    z = worn_inside(here, code, names); return [] if z is None else json.loads(str(z["called"])) if "called" in z else inside(here, names)
+
+
 def yields(here, code, names, more):
     """What was drawn over older arms lies crumpled on these. Where single spots show the cloth as it is now, it makes way."""
     z = worn_inside(here, code, names)
