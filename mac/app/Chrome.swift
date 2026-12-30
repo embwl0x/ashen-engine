@@ -338,7 +338,7 @@ struct Recipient: View {
     @ObservedObject var face: Looks
 
     var body: some View {
-        if let note = face.note, note.makers != nil {
+        if let note = face.note {
             let to = face.mail.recipient(note), gone = face.missing == note.id && to?.here == false
             let label = to?.name ?? "Whoever is free"
             VStack(alignment: .leading) {

@@ -1,5 +1,5 @@
 """Open notes wait in takes/.live/said, addressed ones in takes/.live/for/ADDRESS.
-An answer takes notes from here. A listener watches every checkout.
+An answer takes open notes from here, a listener from every checkout. Addressed notes follow the session.
 A claimed note carries the number of that process until the answer is out. Should the process end before, the note waits again.
 Only what comes with Python is used here, so that waiting costs next to nothing."""
 import argparse
@@ -47,7 +47,7 @@ def checkouts():
             all.append(tree)
         elif book.is_dir():
             books.append(book)
-    return list(dict.fromkeys(p.resolve() for p in all)), books
+    return list(dict.fromkeys(Path(os.path.abspath(p)) for p in all)), books
 
 
 def alive(pid):
@@ -81,7 +81,12 @@ def mailboxes(roots):
 
 def waiting(folders=None):
     files = []
-    for folder in folders or (ROOT/b for b in boxes()):
+    if folders is None:
+        said, *own = boxes()
+        folders = [ROOT/said]
+        if own:
+            folders.extend(root/box for root in checkouts()[0] for box in own)
+    for folder in folders:
         for file in folder.glob("*.[0-9]*"):
             if (pid := file.suffix[1:]).isdecimal() and len(pid) <= 10 and 1 < int(pid) <= 2147483647 and not alive(int(pid)):
                 back(file)

@@ -1126,7 +1126,7 @@ final class Room: NSView, NSMenuItemValidation {
         if pane.take == nil { (drawn, second) = hold() }
         guard let take = pane.take ?? drawn.flatMap(running) else { return }
         if take.isFilm { pause(); second = pane.frame }
-        unfold(Note.of(take.path) ?? Note(take, at, at: second, live: pane.live?.run), on: take)
+        unfold(Note.of(take.path) ?? Note(take, at, at: second, on: pane), on: take)
         spot.add(CAAnimation.fade(0, 1, 0.2), forKey: "in")
         if !App.quiet { window?.makeKey() }
     }
@@ -1209,7 +1209,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func toss(_ note: Note) { notes.async { for file in [note.frame, note.seen] { try? FileManager.default.removeItem(atPath: file) } } }
 
     private func write(_ words: String) {
-        guard var note = looks.note ?? take.map({ Note($0) }), !Note.going.contains(note.id) else { return }
+        guard var note = looks.note ?? take.map({ Note($0, on: stage.pane) }), !Note.going.contains(note.id) else { return }
         let first = note.isEmpty
         note.says = words
         looks.note = words.isEmpty && pointed == nil ? nil : note
@@ -1218,7 +1218,7 @@ final class Room: NSView, NSMenuItemValidation {
         toss(note)
         guard pointed != nil else { return }
         let take = now(note)                             // the next word begins another note, about what is there now
-        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil), live: stage.pane.live?.run)
+        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil), on: stage.pane)
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
     private func begun() {
@@ -1293,11 +1293,11 @@ final class Room: NSView, NSMenuItemValidation {
     /// Leave the note, away from the main thread. The words are kept until they lie on the disk.
     private func post(_ note: Note, to: Session?, old: Bool) {
         let says = note.says.trimmingCharacters(in: .whitespacesAndNewlines)
-        var take = note.take
-        if note.isDrawn { take.media = note.frame }
+        let take = note.take
         let line = Words.note(says, take, note.spot, at: note.at, drawn: note.isDrawn, old: old, thing: note.thing.map { (note.title ?? "")+($0.contains(", ") ? "" : " (\($0))") })
         Room.copy(line)
         var own: [String: Any] = ["says": says, "spot": [(note.spot.x*1e4).rounded()/1e4, (note.spot.y*1e4).rounded()/1e4], "when": ISO8601DateFormatter().string(from: Date())]          // the one that stays beside the take
+        own["id"] = note.id
         own["at"] = note.at.map { ($0*1000).rounded()/1000 }
         own["thing"] = note.thing; own["view"] = note.view?.said
         own["hand"] = note.hand.flatMap { try? JSONSerialization.jsonObject(with: $0) }
@@ -1305,11 +1305,11 @@ final class Room: NSView, NSMenuItemValidation {
         var out = own
         let addressed = looks.mail.supports.contains(to?.root ?? note.home)
         if addressed { out["line"] = line; out["recipient"] = to?.name }
-        if note.isDrawn { out["drawing"] = take.path } else { own["file"] = (take.media as NSString).lastPathComponent }
+        if !note.isDrawn { own["file"] = (take.media as NSString).lastPathComponent }
         out["pixel"] = [Int((note.spot.x*Double(take.width)).rounded()), Int((note.spot.y*Double(take.height)).rounded())]
         notes.async { [weak self] in
             let home = to?.root ?? note.home
-            out["file"] = take.media
+            out["file"] = note.isDrawn ? take.path : take.media
             if !take.path.hasPrefix(home+"/takes/"), let scene = Reader.source(take) {          // it lies somewhere else, so say where it was made
                 out["scene"] = scene; out["take"] = take.from; out["receipt"] = take.scene == nil ? nil : take.receipt
             }
@@ -1338,17 +1338,18 @@ final class Room: NSView, NSMenuItemValidation {
         for base in [path, name] { try? Reader.files.createDirectory(atPath: (base as NSString).deletingLastPathComponent, withIntermediateDirectories: true) }
         func copy(_ file: String, _ end: String) -> Bool { (try? FileManager.default.copyItem(atPath: file, toPath: name+end)) != nil }
         let file = path+".json", new = path+"."+UUID().uuidString+".new"
-        if note.isDrawn {
+        if note.isDrawn, Reader.files.fileExists(atPath: note.frame) {
             guard copy(note.frame, "-frame.jpg") else { return nil }
+            said["drawing"] = note.take.path
             said["file"] = name+"-frame.jpg"
         }
         if copy(note.seen, ".jpg") { said["seen"] = name+".jpg" }
         defer { try? Reader.files.removeItem(atPath: new) }
         if let data = try? JSONSerialization.data(withJSONObject: said, options: [.withoutEscapingSlashes]),
            (try? data.write(to: URL(fileURLWithPath: new), options: .withoutOverwriting)) != nil,
-           renamex_np(new, file, UInt32(RENAME_EXCL)) == 0 { return file }
+           note.publish(new, as: file) { return file }
         if said["seen"] != nil { try? Reader.files.removeItem(atPath: name+".jpg") }
-        if note.isDrawn { try? Reader.files.removeItem(atPath: name+"-frame.jpg") }
+        if said["drawing"] != nil { try? Reader.files.removeItem(atPath: name+"-frame.jpg") }
         return nil
     }
 
@@ -1420,7 +1421,7 @@ final class Room: NSView, NSMenuItemValidation {
                 }
                 guard let addressed else { return }
                 if var note = face.note, note.id == addressed.id {
-                    if note.makers == nil {
+                    if note.makers == nil, addressed.makers != nil || note.home != addressed.home {
                         note.home = addressed.home; note.makers = addressed.makers; note.keep()
                         face.note = note
                     }

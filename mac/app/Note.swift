@@ -1,6 +1,20 @@
 import CryptoKit
 import Foundation
 
+/// Identify the picture when it goes on stage. The same name can belong to somebody else by the first word.
+struct Picture: Codable {
+    let path: String, stamp: [Int64]?
+
+    init(_ file: String) {
+        path = Folder.real(file)
+        stamp = Reader.movieStamp(path).map { Array($0.prefix(3)) }
+    }
+
+    static func of(_ take: Take) -> [Picture] {
+        [take.media, take.from == nil ? nil : take.movie].compactMap { $0.map(Picture.init) }
+    }
+}
+
 /// Words for the agent that are not sent yet, with everything they are about. A note has all of that from its first word on:
 /// nothing that happens later changes it, and what is sent is what it holds. It is gone when it lies on the disk for the
 /// agent or was taken back with Escape. Until then it waits where it was written, also when the app has ended meanwhile.
@@ -8,29 +22,32 @@ struct Note: Codable {
     var says = "" { didSet { keep() } }
     var id = UUID().uuidString
     var take: Take, home: String                       // home: the Ashen whose agent it is for
-    var makers: [Session]?
+    var makers: [Session]?                              // nil keeps looking, [] means whoever is free
+    var pictures: [Picture]?
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
 
-    init(_ take: Take, _ spot: CGPoint = CGPoint(x: 0.5, y: 0.5), at: Double? = nil, live: Running? = nil) {
+    init(_ take: Take, _ spot: CGPoint = CGPoint(x: 0.5, y: 0.5), at: Double? = nil, on pane: Pane) {
         self.take = take; self.spot = spot; self.at = at
         home = Folder.watched ?? ""
-        if let live, take.media.isEmpty, live.folder == take.path { home = live.root; makers = live.who }
+        if let live = pane.live?.run, take.media.isEmpty, live.folder == take.path { home = live.root; makers = live.who }
+        else if pane.take?.media == take.media { pictures = pane.pictures }
     }
 
     mutating func locate(_ supports: Set<String>) {
         guard makers == nil else { return }
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
-        for path in [take.media, take.from == nil ? nil : take.movie].compactMap({ $0 }) {
-            let key = SHA256.hash(data: Data(Folder.real(path).precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
+        for picture in pictures ?? [] {
+            let key = SHA256.hash(data: Data(picture.path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
             let suffix = "/takes/.live/made/"+key
             if let root = supports.max(by: { (Reader.stamp($0+suffix) ?? 0) < (Reader.stamp($1+suffix) ?? 0) }),
                let record = Reader.json(root+suffix) {
-                guard let stamp = Reader.movieStamp(path), record["stamp"] as? [Int64] == Array(stamp.prefix(3)) else { break }
-                home = root; makers = Session.read(record["who"], root); return
+                guard let stamp = picture.stamp, record["stamp"] as? [Int64] == stamp else { break }
+                let found = Session.read(record["who"], root)
+                if !found.isEmpty { home = root; makers = found }
+                return
             }
         }
-        makers = []
     }
 
     var isEmpty: Bool { says.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -43,16 +60,40 @@ struct Note: Codable {
     private func file(_ end: String) -> String { Library.cache.appendingPathComponent("note-\(id)\(end).jpg").path }
 
     /// Whether another film or picture lies there by now. The ones that were only looked at are never drawn again.
-    var isOld: Bool { !isDrawn && !take.isLook && !take.isCheck && Reader.stamp(take.media).map { abs($0-take.date.timeIntervalSince1970) > 0.001 } == true }
+    var isOld: Bool {
+        guard !isDrawn && !take.isLook && !take.isCheck else { return false }
+        if let stamp = pictures?.first?.stamp { return Picture(take.media).stamp != stamp }
+        return Reader.stamp(take.media).map { abs($0-take.date.timeIntervalSince1970) > 0.001 } == true
+    }
 
     private static var all: [String: Note] = UserDefaults.standard.data(forKey: "unsent").flatMap { try? PropertyListDecoder().decode([String: Note].self, from: $0) } ?? [:] {
         didSet { UserDefaults.standard.set(all.isEmpty ? nil : try? PropertyListEncoder().encode(all), forKey: "unsent") }
     }
-    /// The one about a take, when none of that is on its way.
-    static func of(_ path: String) -> Note? { all.values.first { $0.take.path == path && !going.contains($0.id) } }
+    /// The rename consumes the temporary file, even when the reader takes the note before we return.
+    private var posting: String { "posting."+id }
+    func publish(_ new: String, as file: String) -> Bool {
+        let defaults = UserDefaults.standard
+        defaults.set(new, forKey: posting)
+        if defaults.synchronize(), renamex_np(new, file, UInt32(RENAME_EXCL)) == 0 { return true }
+        defaults.removeObject(forKey: posting)
+        defaults.synchronize()
+        return false
+    }
+
+    static func of(_ path: String) -> Note? {
+        for note in all.values where note.take.path == path && !going.contains(note.id) {
+            if let new = UserDefaults.standard.string(forKey: note.posting) {
+                if Reader.stamp(new) == nil && errno == ENOENT { note.forget(); continue }
+                UserDefaults.standard.removeObject(forKey: note.posting)
+                if UserDefaults.standard.synchronize() { unlink(new) }
+            }
+            return note
+        }
+        return nil
+    }
     static var going: Set<String> = []
     func keep() { if !isEmpty { Note.all[id] = self } else if Note.all[id] != nil { forget() } }
-    func forget() { Note.all[id] = nil }
+    func forget() { Note.all[id] = nil; UserDefaults.standard.removeObject(forKey: posting) }
 }
 
 struct Session: Codable, Equatable {
@@ -101,7 +142,30 @@ struct Delivery: Equatable {
     func hand(to other: Session?) -> Bool {
         let folder = Delivery.folder(root, other)
         try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        return renamex_np(file, folder+"/"+(file as NSString).lastPathComponent, UInt32(RENAME_EXCL)) == 0
+        let target = folder+"/"+(file as NSString).lastPathComponent
+        let base = root+"/takes/.live/", stem = (file as NSString).deletingPathExtension
+        guard stem.hasPrefix(base+"said/") else { return renamex_np(file, target, UInt32(RENAME_EXCL)) == 0 }
+
+        // Older readers tidy said. Claim the words, link their pictures first, then replace the words whole.
+        let mine = stem+".\(getpid())"
+        guard renamex_np(file, mine, UInt32(RENAME_EXCL)) == 0 else { return false }
+        defer { renamex_np(mine, file, UInt32(RENAME_EXCL)) }
+        guard var note = Reader.json(mine) else { return false }
+        var changed = false
+        for (key, end) in [("seen", ".jpg"), ("file", "-frame.jpg")] {
+            let old = stem+end
+            guard note[key] as? String == old, let stamp = Reader.movieStamp(old) else { continue }
+            let pictures = base+"pictures", new = pictures+"/"+(old as NSString).lastPathComponent
+            try? Reader.files.createDirectory(atPath: pictures, withIntermediateDirectories: true)
+            guard link(old, new) == 0 || Reader.movieStamp(new) == stamp else { return false }
+            note[key] = new
+            changed = true
+        }
+        if changed {
+            guard let data = try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]),
+                  (try? data.write(to: URL(fileURLWithPath: mine), options: .atomic)) != nil else { return false }
+        }
+        return renamex_np(mine, target, UInt32(RENAME_EXCL)) == 0
     }
 }
 
@@ -178,8 +242,9 @@ struct Mail {
             let folder = root+"/takes/.live/pictures/"
             for file in Reader.list(folder) where file.hasSuffix(".jpg") {
                 let stem = String(file.dropLast(file.hasSuffix("-frame.jpg") ? 10 : 4))
-                guard let dot = stem.firstIndex(of: "."), let ms = Double(stem[..<dot]), ms/1000 < week,
-                      UUID(uuidString: String(stem[stem.index(after: dot)...])) != nil, !pending.contains(stem) else { continue }
+                let parts = stem.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+                guard let ms = Int64(parts[0]), Double(ms)/1000 < week,
+                      parts.count == 1 || UUID(uuidString: String(parts[1])) != nil, !pending.contains(stem) else { continue }
                 unlink(folder+file)
             }
         }

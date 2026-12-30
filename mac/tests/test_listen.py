@@ -23,7 +23,7 @@ class Notes(unittest.TestCase):
         for module in (film, update): self.enterContext(patch.object(module, "ROOT", self.root))
         self.enterContext(patch.object(who, "HERE", None))
         self.enterContext(patch.object(listen, "SAID", self.live/"said"))
-        self.enterContext(patch.object(listen, "checkouts", return_value=([listen.ROOT], [])))
+        self.enterContext(patch.object(listen, "ROOT", self.root))
         self.enterContext(patch.object(listen, "understood", lambda notes, **kw: [n for n, _ in notes]))
         self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID="one", CLAUDE_CODE_SESSION_ID="", ASHEN_AS="", ASHEN_NOTES=""))
         self.one = who.current()
@@ -43,10 +43,25 @@ class Notes(unittest.TestCase):
         listen.given()
         self.assertTrue(self.file.exists())
         who.HERE = self.one
-        with patch.object(listen, "checkouts", side_effect=AssertionError):
-            self.assertEqual(listen.heard(), [{"says": "here"}])
+        self.assertEqual(listen.heard(), [{"says": "here"}])
         listen.given()
         self.assertFalse(listen.waiting())
+
+    def test_return_in_another_tree(self):
+        for name in ("x", "y"):
+            tree, book = self.root/name, self.root/".git/worktrees"/name
+            tree.mkdir()
+            book.mkdir(parents=True)
+            (tree/".git").write_text(f"gitdir: {book}\n")
+            (book/"gitdir").write_text(f"{tree}/.git\n")
+        listen.ROOT, listen.SAID = tree, Path("takes/.live/said")
+        other = self.root/"x"/self.file.relative_to(self.root)
+        other.parent.mkdir(parents=True)
+        other.write_text('{"says":"there"}')
+        (self.live/"said/3.json").write_text("{}")
+        with patch("subprocess.Popen", side_effect=AssertionError):
+            self.assertCountEqual(listen.heard(), [{"says":"here"}, {"says":"there"}])
+        self.assertTrue((self.live/"said/3.json").exists())
 
     def test_nested(self):
         os.environ["CLAUDE_CODE_SESSION_ID"] = "outer"
@@ -86,6 +101,25 @@ class Notes(unittest.TestCase):
         self.file.rename(new)
         self.assertFalse(listen.take(due))
         self.assertEqual(listen.heard(), [{"says":"here"}])
+
+    def test_old_pictures_during_hand_on(self):
+        pictures = self.live/"pictures"
+        pictures.mkdir()
+        claim = listen.SAID/f"1.{os.getpid()}"
+        claim.write_text("{}")
+        for name in ("1.jpg", "1-frame.jpg"):
+            old = listen.SAID/name
+            old.touch()
+            os.utime(old, (1, 1))
+            listen.tidy(listen.SAID)
+            os.link(old, pictures/name)
+        note = dict(seen=str(pictures/"1.jpg"), file=str(pictures/"1-frame.jpg"))
+        claim.write_text(json.dumps(note))
+        claim.replace(self.file)
+        listen.tidy(listen.SAID)
+        self.assertFalse(list(listen.SAID.iterdir()))
+        self.assertEqual(listen.heard(), [note])
+        self.assertTrue(all(Path(p).exists() for p in note.values()))
 
     def test_cached_guide(self):
         self.assertIn("person_watching", agent.run("guide", {"ask":"HAND"}))
@@ -200,6 +234,41 @@ class Notes(unittest.TestCase):
     def test_failed_write(self):
         with self.assertRaises(TypeError): who.write(self.box/"new", object())
         self.assertEqual(list(self.box.iterdir()), [self.file])
+
+    def test_old_sessions(self):
+        self.file.unlink()
+        os.environ["CODEX_THREAD_ID"] = "two"
+        who.seen()
+        second = who.current()[0]["id"]
+        waiting = self.live/"for"/second
+        waiting.mkdir()
+        (waiting/"2.123").touch()
+        retired = self.live/"numbers"/who.digest("Old name")
+        retired.write_text(self.box.name+"\n")
+        for kind in ("around", "names", "for", "numbers"):
+            for file in (self.live/kind).iterdir(): os.utime(file, (1, 1))
+        who.sweep()
+        self.assertFalse(self.box.exists())
+        self.assertFalse(retired.exists())
+        for kind in ("around", "names"):
+            self.assertEqual(list((self.live/kind).iterdir()), [self.live/kind/second])
+        self.assertEqual((self.live/"numbers"/who.digest("Codex")).read_text().splitlines(), ["", second])
+        os.environ["CODEX_THREAD_ID"] = "three"
+        who.seen()
+        self.assertEqual(who.current()[0]["number"], 1)
+
+    def test_present_and_returning(self):
+        self.file.unlink()
+        with who.listening("Ivy"):
+            for kind in ("around", "names", "for"):
+                os.utime(self.live/kind/self.box.name, (1, 1))
+            who.sweep()
+            self.assertTrue(self.box.exists())
+        who.seen()
+        (self.live/".swept").unlink()
+        who.sweep()
+        self.assertTrue(self.box.exists())
+        self.assertEqual(who.current()[0]["alias"], "Ivy")
 
 
 if __name__ == "__main__":

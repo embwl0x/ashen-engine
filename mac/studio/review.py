@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import who
 from .schema import Problem
 from .shared import font
 
@@ -98,6 +99,7 @@ def _sheet(dest, title, times, current, before=None):
         out.paste(picture, (x+(w-picture.width)//2, y+label+(h-picture.height)//2))
     with dest.open("xb") as target:
         out.save(target, "JPEG", quality=92, subsampling=0)
+    who.made(dest)                              # already visible while the rest of the sheets and clip are made
     return str(dest)
 
 

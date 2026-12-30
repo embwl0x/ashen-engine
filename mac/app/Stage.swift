@@ -8,6 +8,7 @@ final class Pane {
     private var part = CGRect(x: 0, y: 0, width: 1, height: 1), box = CGRect.zero
     var size = CGSize(width: 16, height: 9)
     var take: Take?
+    var pictures = [Picture]()
     var live: (run: Running, second: Double?)?
     private(set) var player: AVPlayer?
     private var ready: NSKeyValueObservation?, ended: NSObjectProtocol?, cover: CALayer?
@@ -310,13 +311,15 @@ final class Stage: NSView {
     /// `then` hears whether the take could be opened. When it could not, the stage is empty.
     func show(_ take: Take, _ way: Way, muted: Bool, plays: Bool, then: ((Bool) -> Void)? = nil) {
         let side = Int(max(bounds.width, bounds.height, 640)*scale)
-        load({ () -> (CGImage, (room: CGImage, glow: CGImage), CGImage?)? in
+        load({ () -> (CGImage, (room: CGImage, glow: CGImage), CGImage?, [Picture])? in
+            let pictures = Picture.of(take)
             guard let image = Pixels.still(take, side: side), let light = Pixels.light(image) else { return nil }
-            return (image, light, take.isFilm && plays ? Pixels.frame(take.media, at: 0, side: side) : nil)
+            return (image, light, take.isFilm && plays ? Pixels.frame(take.media, at: 0, side: side) : nil, pictures)
         }) { [self] made in
-            guard let (image, light, first) = made else { clear(); then?(false); return }
+            guard let (image, light, first, pictures) = made else { clear(); then?(false); return }
             let fresh = Pane()
             fresh.take = take
+            fresh.pictures = pictures
             fresh.size = CGSize(width: max(1, take.width), height: max(1, take.height))
             fresh.picture.contents = image
             if take.isFilm {
@@ -438,6 +441,7 @@ final class Stage: NSView {
         guard let take else { return }
         let side = Int(max(bounds.width, bounds.height)*scale), fresh = Pane()
         fresh.take = take
+        fresh.pictures = Picture.of(take)
         fresh.size = CGSize(width: max(1, take.width), height: max(1, take.height))
         fresh.layer.backgroundColor = nil
         fresh.layer.mask = mask

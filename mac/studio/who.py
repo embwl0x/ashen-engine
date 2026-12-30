@@ -66,7 +66,9 @@ def write(file, data):
     file.parent.mkdir(parents=True, exist_ok=True)
     new = file.with_name(f".{os.urandom(8).hex()}.new")
     try:
-        with new.open("x") as f: json.dump(data, f)
+        with new.open("x") as f:
+            if isinstance(data, str): f.write(data)
+            else: json.dump(data, f)
         os.replace(new, file)
     finally:
         new.unlink(missing_ok=True)
@@ -76,19 +78,26 @@ def reads(people):
     return len(people) == 1 and (not people[0].get("pid") or bool(people[0].get("client")))
 
 
+@contextmanager
+def register():
+    """Returning and being forgotten cannot happen together."""
+    import fcntl
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    with (FOLDER/".sessions").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def number(name, address):
     """Keep the number with the name, even when only a waiting note still knows it."""
-    import fcntl
     book = FOLDER/"numbers"/digest(name)
-    book.parent.mkdir(parents=True, exist_ok=True)
-    with book.open("a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.seek(0)
-        n = 0
-        for n, line in enumerate(f, 1):
-            if line.strip() == address: return n
-        f.write(address+"\n")
-        return n+1
+    lines = book.read_text().splitlines() if book.exists() else []
+    if address in lines: return lines.index(address)+1
+    lines.append("")
+    index = lines.index("")
+    lines[index] = address
+    write(book, "\n".join(lines).rstrip()+"\n")
+    return index+1
 
 
 def seen(*, client=None, name=None, listen=False):
@@ -99,6 +108,7 @@ def seen(*, client=None, name=None, listen=False):
         HERE = identity(client)
         ordinary = reads(HERE)
         if not listen and not ordinary: return
+    with suppress(Exception), register():
         now = time.time()
         for one in HERE:
             # A name or a listener can change between two presence updates.
@@ -152,12 +162,47 @@ def made(path):
         write(FOLDER/"made"/key, dict(path=path, who=who, stamp=[s.st_size, s.st_mtime_ns, s.st_ino]))
 
 
+def forget():
+    """Keep active sessions, their mail and their numbers. A blank line leaves later numbers in place."""
+    before = time.time()-30*86400
+    keep, known = set(), set()
+    for file in [*FOLDER.glob("listening/*"), *FOLDER.glob("*.json"), *FOLDER.glob("around/*")]:
+        with suppress(Exception):
+            d = json.loads(file.read_text())
+            around = file.parent.name == "around"
+            pid = int(file.name) if file.parent.name == "listening" else d.get("pid")
+            if not pid or not (p := process(pid)): continue
+            start = p[2]/1e6
+            if (abs(start-d["began"]) < 1e-6 if around else start <= d.get("began", file.stat().st_mtime)+.001):
+                keep.update(one["id"] for one in ([d] if around else d["who"]))
+    for kind in ("names", "around", "for"):
+        for file in FOLDER.glob(kind+"/*"):
+            known.add(file.name)
+            if file.stat().st_mtime >= before: keep.add(file.name)
+    for address in known-keep:
+        box = FOLDER/"for"/address
+        try: box.rmdir()
+        except FileNotFoundError: pass
+        except OSError:
+            keep.add(address)
+            continue
+        for kind in ("around", "names"): (FOLDER/kind/address).unlink(missing_ok=True)
+    for book in FOLDER.glob("numbers/*"):
+        lines = book.read_text().splitlines()
+        recent = book.stat().st_mtime >= before
+        left = [a if a in keep or recent and a not in known else "" for a in lines]
+        if not any(left): book.unlink()
+        elif left != lines: write(book, "\n".join(left).rstrip()+"\n")
+
+
 def sweep():
     folder = FOLDER/"made"
     with suppress(OSError):
-        last = folder/".swept"
-        if last.exists() and time.time()-last.stat().st_mtime < 3600: return
-        last.touch()
+        with register():
+            last = FOLDER/".swept"
+            if last.exists() and time.time()-last.stat().st_mtime < 3600: return
+            last.touch()
+            forget()
         for old in folder.iterdir():
             if old.name.startswith("."): continue
             with suppress(OSError, ValueError, KeyError, TypeError):
