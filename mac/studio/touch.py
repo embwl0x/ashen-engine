@@ -3,7 +3,7 @@
 Ashen draws the figure as it is now, from a few cameras of its own. An image tool draws the same views again with clean
 hair and clothes. Saved under the names given, they go back on the figure from the very cameras they were drawn over, only
 at the heights they were asked for, so a face that is right stays as it is. The second round is drawn over the first, so
-both show the same thing where they meet. The third shows the arms up. It is worn only as an arm goes up."""
+both show the same thing where they meet. The third shows the arms up, to the side and straight. It is worn only as an arm goes up."""
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -17,12 +17,13 @@ START = "over-"
 #        name, side, above level, middle of the picture above the chin and its width in centimetres, from and to above the chin, how much it is worn before the others, what is asked for
 VIEWS = (((("right", 72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("left", -72, 16), (-10, 60), (-37, 6), 1.2, "clothes"), (("crown", 0, 42), (20, 39), (9, 60), .4, "hair")),
          ((("chest", 0, 15), (-4, 54), (-28, 6), 2.2, "clothes"), (("back", 180, 15), (-4, 54), (-28, 6), 2., "clothes"), (("nape", 180, 35), (20, 39), (9, 60), .5, "hair")))
-LIFTED = ((("arm", 62, 0), (-3, 64)), (("arm-back", 122, 0), (-3, 64)))     # one arm from ahead and from behind: side as for the right arm, above its joint and the width. One more has both from the front, where a forearm hides neither
+LIFTED = ((("arm", 62, 0), (-3, 64), "up"), (("arm-back", 122, 0), (-3, 64), "up"), (("arm-high", 90, 0), (2, 60), "high"))     # one arm from ahead and from behind: side as for the right arm, above its joint and the width. One more has both from the front, where a forearm hides neither
 UP = {"do": "cheer", "at": 1.4}
+HIGH = {"reach": .97, "at": 0.}                  # straight up, by this share of its length. Only so the skin shows that goes from the top of the shoulder down to the armpit
 FAR = 300.
 ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms clean and crisp: whole edges, straight seams, every button, strap and badge once, no smears, no doubled lines and no stray patches. Where cloth and skin are mixed up, put them right as the other pictures have them. Leave the face and the hair exactly as they are.",
        "hair": "Make the hair clean: fine crisp strands that run one way, each bun, braid or curl one whole shape, no smears and no patches. The outline of the hair stays. Leave the face and the clothes exactly as they are.",
-       "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: what the other pictures show of how they are made. Where those show a seam round the arm, one clear seam there, the seam under the sleeve and the side seam. Where those show none, none: the cloth and its pattern run on without a break from the chest and the back over the shoulder into the sleeve, and from the armpit down the side. Folds only as that cloth has them. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
+       "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: what the other pictures show of how they are made. Where those show a seam round the arm, one clear seam there, the seam under the sleeve and the side seam. Where those show none, none: the cloth and its pattern run on without a break from the chest and the back over the shoulder into the sleeve, and from the armpit down the side. Folds only as that cloth has them. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. An edge or a band across the top of the arm that no other picture shows is a fault of this one: paint it out. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
 
 FADE = 3.                                        # centimetres over which what a picture with the arms up shows gives way to the others
 
@@ -56,11 +57,30 @@ def posed(here, names):
     return [n for n in names if (c := camera(here, n)) and "pose" in c]
 
 
+def armed(here):
+    """How the arms of the figure were made whole, or 0 where they were not. What was drawn over other arms does not lie on these."""
+    if not (here/"worn.npz").is_file(): return 0
+    with np.load(here/"worn.npz") as z: return int(z["whole_arms"]) if "whole_arms" in z else 0
+
+
+def fitting(here, names):
+    """Those with the arms up that were drawn over the arms it has now."""
+    now = armed(here); return [n for n in posed(here, names) if camera(here, n).get("arms", 0) == now]
+
+
 def rounds(figure, at):
     """Every view worth drawing over, round by round: its name, its camera and what is asked for."""
     k = figure.height/170; out = [[(what, dict(side=side, tip=tip, far=FAR, at=[float(at[0]), float(at[1]), figure.chin+z], size=1/wide, band=[figure.chin+b for b in band], pull=pull), ask) for (what, side, tip), (z, wide), band, pull, ask in some] for some in VIEWS]
     arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]
-    if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP), "arm") for j in arms for (what, side, tip), (z, wide) in LIFTED)])
+    if figure.rest.join is not None and UP["do"] in figure.mover.can(): out.append([("arm-front", dict(side=0, tip=0, far=FAR, at=[float(at[0]), float(at[1]), float(np.mean([j[2] for j in arms])-3)], size=1/98, pose=UP), "arm"), *((f"{what}-{'right' if j[0] < at[0] else 'left'}", dict(side=side if j[0] < at[0] else -side, tip=tip, far=FAR, at=[float(j[0]), float(j[1]), float(j[2]+z)], size=1/wide, pose=UP if how == "up" else HIGH), "arm") for (what, side, tip), (z, wide), how in LIFTED for j in arms)])
+    return out
+
+
+def reached(figure, share):
+    """Both arms straight up from their own shoulders."""
+    out = {}
+    for l in figure.limbs:
+        if "arm" in l.name and l.kind not in ("finger", "ulna"): j = l.joints; side = np.sign(j[1][0]-j[0][0]) or 1; out[l.name] = {"at": ((j[0]+[0, 0, share*np.linalg.norm(np.diff(j[:4], axis=0), axis=1).sum()])*100).round(2).tolist(), "elbow": [float(side), 0, 0]}
     return out
 
 
@@ -68,7 +88,8 @@ def seen_from(name, figure, c, back):
     """A scene of the figure alone before such a camera, and the axes of that camera."""
     from .figures import stage
     k = figure.height/170; turn = np.radians([-c["side"], c["tip"]]); mid = np.array(c["at"]); out = np.array([np.sin(turn[0])*np.cos(turn[1]), -np.cos(turn[0])*np.cos(turn[1]), np.sin(turn[1])]); right = np.array([np.cos(turn[0]), np.sin(turn[0]), 0])
-    plan = stage(name, figure, [{"life": 0, **({"do": c["pose"]["do"]} if "pose" in c else {})}], aspect="square"); plan["camera"] = dict(eye=((mid+out*c["far"])*k).round(5).tolist(), target=(mid*k).round(5).tolist(), fov=float(np.degrees(2*np.arctan(.5/c["size"]/c["far"])))); plan["objects"].pop("ground")
+    pose = c.get("pose", {}); how = {"do": pose["do"]} if "do" in pose else {"pose": reached(figure, pose["reach"])} if "reach" in pose else {}
+    plan = stage(name, figure, [{"life": 0, **how}], aspect="square"); plan["camera"] = dict(eye=((mid+out*c["far"])*k).round(5).tolist(), target=(mid*k).round(5).tolist(), fov=float(np.degrees(2*np.arctan(.5/c["size"]/c["far"])))); plan["objects"].pop("ground")
     plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": back, "zenith": back}; return plan, right, np.cross(out, right), out
 
 
@@ -78,7 +99,7 @@ def wanted(name, figure, reading, here):
     from .render import glimpse
     from .scene import Shot
     if getattr(figure, "chin", None) is None or "head" not in figure.named: return []
-    have = {Path(n).stem for n in (*reading["around"], *reading["without"])}; made = load(name); k = made.height/170; todo = next((left for some in rounds(figure, made.limbs[made.named["head"]].joints.mean(0)[:2]/k) if (left := [v for v in some if START+v[0] not in have])), [])
+    late = {*posed(here, reading["around"])}-{*fitting(here, reading["around"])}; have = {Path(n).stem for n in (*reading["around"], *reading["without"]) if n not in late}; made = load(name); k = made.height/170; todo = next((left for some in rounds(figure, made.limbs[made.named["head"]].joints.mean(0)[:2]/k) if (left := [v for v in some if START+v[0] not in have])), [])
     if not todo: return []
     on = stands(here); rest, mover = made.stance, made.mover; was = mover.stance; (here/"over").mkdir(exist_ok=True); out = []
     level = [(n, a) for n, a in reading["around"].items() if not n.startswith(START)]
@@ -86,7 +107,7 @@ def wanted(name, figure, reading, here):
     try:
         for what, c, ask in todo:
             up = "pose" in c; made.stance = mover.stance = was if up else {"turns": {}}      # its arms where they were in the pictures
-            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back} if up else {}), **({"with": on} if on else {})}))
+            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back, **({"arms": now} if (now := armed(here)) else {})} if up else {}), **({"with": on} if on else {})}))
             near = [n for n, _ in sorted(level, key=lambda q: abs((q[1]-c["side"]+180) % 360-180))[:2]]; first = f" Give it the same seams and folds as {out[-1]['save_as']}, drawn just before, which I give you too." if up and out and out[-1]["side"]*c["side"] > 0 else ""
             out.append(dict(side=c["side"], save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(near)}, which I give you as well.{first} The same light and brightness, no bright rim round the figure, the same plain backdrop."))
     finally: made.stance, mover.stance = rest, was
@@ -102,7 +123,7 @@ def lifted(name, figure, c, size=1024):
     from .scene import Shot
     k = figure.height/170; mid = np.array(c["at"]); plan, right, up, out = seen_from(name, figure, c, c.get("back", [0, 0, 0]))
     how, settings = resolve({"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}, "preview", "hd", size, size, 1, 60); shot = Shot(plan); shot.meshes.update({q: figure for q in shot.meshes if q.startswith("figure")})
-    with Drawing(shot, how, settings, (size, size), action="preview") as draw: seen = np.asarray(draw(c["pose"]["at"])()).copy()[..., :3]; p, n = draw.renderer.bent(figure.rest)
+    with Drawing(shot, how, settings, (size, size), action="preview") as draw: seen = np.asarray(draw(c["pose"]["at"])()).copy()[..., :3]; p, n = draw.renderer.bent(figure.rest); n = np.nan_to_num(n)      # a point without a face of its own faces nowhere
     q = p/k-mid; near = q @ out; scale = c["far"]/(c["far"]-near); at = np.stack((.5+c["size"]*scale*(q @ right), .5-c["size"]*scale*(q @ up)), 1); toward = mid+out*c["far"]-p/k; toward /= np.linalg.norm(toward, axis=1, keepdims=True); return seen, at, near, (n*toward).sum(1)
 
 
@@ -110,7 +131,7 @@ def raised(name, figure, here, names, tell=lambda *a: None):
     """What pictures with the arms up show of places that no other picture can, worn only as an arm goes up. The cloth
     under an arm lies on itself for as long as the arm hangs, so what is there is known from nowhere else."""
     from types import SimpleNamespace
-    from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter
+    from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter, grey_closing, minimum_filter
     from scipy.spatial import cKDTree
     from .around import smooth
     from .crew import hands
@@ -118,9 +139,9 @@ def raised(name, figure, here, names, tell=lambda *a: None):
     near = (tag > 0)*np.where(tag == 1, (1-smooth(20, 28, far.min(1)))*(1-smooth(3, 6, p[:, 2]-np.array([j[2] for j in arms])[far.argmin(1)])), 1-smooth(40, 46, far.min(1)))      # a neck and a collar other pictures show
     under = np.flatnonzero((tag == 1) & (hid > .3)); m = np.flatnonzero((tag == 1) & (near > 0))      # so they do the chest and the back. What lay under the arm is new, and the side that it hung before
     if len(m): near[m] *= np.maximum(1-smooth(2, 5, cKDTree(p[under]).query(p[m], workers=hands())[0]) if len(under) else 0, 1-smooth(.45, .75, np.abs(figure.rest.normals[m, 1])))
-    side = np.sign([j[0]-np.mean([a[0] for a in arms]) for j in arms])[far.argmin(1)]; S = 1024; seen = np.zeros((len(p), len(names)), figure.rest.worn.seen.dtype); W = np.zeros((len(p), len(names)), "f4"); coats, start = [], []
+    side = np.sign([j[0]-np.mean([a[0] for a in arms]) for j in arms])[far.argmin(1)]; S = 1024; seen = np.zeros((len(p), len(names)), figure.rest.worn.seen.dtype); W = np.zeros((len(p), len(names)), "f4"); straight = np.zeros_like(W); coats, start = [], []
     for i, l in enumerate(q for q in figure.limbs if "arm" in q.name):      # the outside of an arm other pictures show, with all that is sewn on it
-        way = l.joints[1]-l.joints[0]; way /= np.linalg.norm(way); out = np.array([np.sign(way[0]) or 1., 0, 0]); out -= way*(out @ way); m = (tag > 1) & (far.argmin(1) == i); near[m] *= 1-smooth(-.1, .35, figure.rest.normals[m] @ (out/np.linalg.norm(out)))*smooth(4, 7, (p[m]-arms[i]) @ way)*(1-smooth(.1, .4, hid[m]))
+        way = l.joints[1]-l.joints[0]; way /= np.linalg.norm(way); out = np.array([np.sign(way[0]) or 1., 0, 0]) if abs(way[0]) < .95 else np.array([0, 0, 1.]); out -= way*(out @ way); m = (tag > 1) & (far.argmin(1) == i); near[m] *= 1-smooth(-.1, .35, figure.rest.normals[m] @ (out/np.linalg.norm(out)))*smooth(4, 7, (p[m]-arms[i]) @ way)*(1-smooth(.1, .4, hid[m]))
     for j, n in enumerate(names):
         c = camera(here, n); new = light(np.asarray(Image.open(here/"around"/n).convert("RGB").resize((S, S), Image.LANCZOS), "f4")/255); now, at, deep, faces = lifted(name, figure, c, S); now = light(now/255.)
         inside = (at > .004).all(1) & (at < .996).all(1); cell = (np.clip(at, 0, .9999)*256).astype(int); cell = cell[:, 1]*256+cell[:, 0]; front = np.full(256*256, -1e9); np.maximum.at(front, cell[inside], deep[inside]); free = inside & (deep > front[cell]-1.2)
@@ -130,15 +151,17 @@ def raised(name, figure, here, names, tell=lambda *a: None):
         step = np.log((now+.004)/(new+.004)); usual = np.median(step[ok], 0) if ok.any() else np.zeros(3); ok = ok & (np.abs(step-usual).max(2) < .35); more = soft(ok.astype("f4")); gain = np.exp(usual+np.stack([soft((step[..., a]-usual[a])*ok) for a in range(3)], -1)/(more+.1)[..., None])      # where it shows another thing than before, cloth for skin, that says nothing about the light
         tell(n, "light", np.round(np.exp(usual), 2)); new = np.clip(new*np.clip(gain, .5, 2), 0, 1)
         spot = (np.clip(at, 0, .9999)*256).astype(int); clear = smooth(1.5, 4.5, rim[spot[:, 1], spot[:, 0]])      # the light along its outline belongs to that view
+        ahead = grey_closing(np.maximum(front, deep[inside].min()-20).reshape(256, 256), 7); brim = distance_transform_edt(ahead-minimum_filter(ahead, 3) < 6)/(c["size"]*256); clear *= np.where(tag > 1, smooth(.4, 1.4, brim[spot[:, 1], spot[:, 0]]), 1)      # an arm drawn a little thinner than it is would wear the cheek behind it
         w = free*smooth(.25, .6, faces)*clear*(np.where(tag > 1, 1-smooth(22, 27, far.min(1)), 1) if c["side"] else 1);      # from the side a forearm goes past the head, and its picture would give it hair
-        own = side*np.sign(c["side"]) <= 0; m = np.flatnonzero(inside & (near > 0) & own & (deep > front[cell]-6)); there = np.c_[at[m]/c["size"], deep[m]]; about = w[m][cKDTree(there).query(there, 40, workers=hands())[1]].mean(1)      # in the crease between the two it shows what lies round it
+        own = side*np.sign(c["side"]) <= 0; m = np.flatnonzero(inside & (near > 0) & own & (deep > front[cell]-6)); there = np.c_[at[m]/c["size"], deep[m]]; about = w[m][cKDTree(there).query(there, range(1, min(40, len(m))+1), workers=hands())[1]].mean(1) if len(m) else w[m]      # in the crease between the two it shows what lies round it
         W[:, j] = .6*w*near*(tag > 1); W[m, j] = np.maximum(w[m], smooth(.05, .35, about)*(1-smooth(22, 27, far.min(1)[m])))*near[m];      # past the chest it sees the front of the other arm, which the forearm hides from its own side
-        seen["at"][:, j] = np.round((np.clip(at, -.5, 1.5)+.5)/2*65535); dark = np.where(new < .0031308, new*12.92, 1.055*np.maximum(new, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S])
-    much = np.minimum(W.max(1)/.25, 1); like = np.c_[p, 3*figure.rest.normals]      # where they end and others show the cloth too, the one turns into the other bit by bit. In a crease no other does
+        straight[:, j] = np.clip(faces, 0, 1); seen["at"][:, j] = np.round((np.clip(at, -.5, 1.5)+.5)/2*65535); dark = np.where(new < .0031308, new*12.92, 1.055*np.maximum(new, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S])
+    much = np.minimum(W.max(1)/.25, 1); W = (W*(.5+.5*straight))**12      # two drawn by hand never have their lines at the very same place, so each place shows the one that saw it best
+    like = np.c_[p, 3*figure.rest.normals]      # where they end and others show the cloth too, the one turns into the other bit by bit. In a crease no other does
     for part, wide in ((tag == 1, FADE), (tag > 1, .3*FADE)):      # an arm is too thin for a broad one
         on, off = (np.flatnonzero(part & q) for q in (much > 0, (much <= 0) & (far.min(1) < 30) & (hid < .1)))
-        if len(on) and len(off): much[on] *= np.maximum(smooth(0, wide, cKDTree(like[off]).query(like[on], 12, workers=hands())[0].mean(1)), smooth(.1, .4, hid[on]))
-    seen["face"] = np.round(255*W**3/np.maximum((W**3).sum(1, keepdims=True), 1e-6)*much[:, None]); tell("raised", int((much > 0).sum()), "points"); return SimpleNamespace(pictures=coats, start=np.array(start, "f4"), seen=seen)
+        if len(on) and len(off): much[on] *= np.maximum(smooth(0, wide, cKDTree(like[off]).query(like[on], range(1, min(12, len(off))+1), workers=hands())[0].mean(1)), smooth(.1, .4, hid[on]))
+    seen["face"] = np.round(255*W/np.maximum(W.sum(1, keepdims=True), 1e-30)*much[:, None]); tell("raised", int((much > 0).sum()), "points"); return SimpleNamespace(pictures=coats, start=np.array(start, "f4"), seen=seen)
 
 
 def keep(here, more, code, corners):
@@ -162,9 +185,10 @@ def renumber(here, code, to, undo=None):
     from .sides import counted
     if not (here/"raised.npz").is_file() or not (here/"reading.json").is_file(): return
     names = counted(here, said(here/"reading.json"))["around"]
-    if (r := record(here, told(here, str(code), posed(here, names)))) is None: return
+    if (r := record(here, told(here, str(code), fitting(here, names)))) is None: return
     if undo is not None:
         many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
+    r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair, which grows anew
     on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
     with whole(here/"raised.npz") as file: np.savez(file, **dict(r, on=on[i], seen=r["seen"][i]))
 
@@ -186,6 +210,6 @@ def lift(here, name, figure, code, names, tell=lambda *a: None):
     """Put the pictures with the arms up on a figure that has none of them yet. True when there is something new.
 
     `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
-    names = sorted(posed(here, names))
+    names = sorted(fitting(here, names))
     if not names or figure.rest.join is None or getattr(figure.coat, "raised", None) is not None: return False
     keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
