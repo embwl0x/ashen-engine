@@ -187,7 +187,16 @@ class Skeleton:
         for k, v in (pose or {}).items():
             if k in put: continue
             v = v if np.ndim(v) == 2 else rotate(*v).astype(float); total[k] = total[k] @ v if k in total else v
-        return self.mover.hands(total, go, put) if put else total, go, face
+        return self.aimed(total, go, put), go, face
+
+    def aimed(self, total, go, put):
+        """The joints with every hand where it was put. An arm that goes up takes its shoulder along, so each hand aims as much short of its point as its own shoulder will carry it."""
+        out = self.mover.hands(dict(total), go, put) if put else total; reach = [k for k, q in put.items() if "at" in q and k in self.named] if self.whole_arms else (); was = 0.
+        for _ in range(4 if reach else 0):
+            R, T = self.turns(out); up = (self.shoulders(R, T)[0]-T)[[self.start[self.named[k]] for k in reach]]
+            if np.abs(up-was).max() < 5e-4: break
+            was = up; out = self.mover.hands(dict(total), go, {**put, **{k: {**put[k], "at": np.asarray(put[k]["at"], float)-100*v} for k, v in zip(reach, up)}})
+        return out
 
     def breath(self, t, life=1.):
         """How much every bone's surroundings swell with a breath, as a share of their thickness."""
