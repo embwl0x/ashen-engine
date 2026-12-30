@@ -2,6 +2,7 @@
 
 weight.py works out how a body moves that does something, and here a figure takes that pose with the limbs it has. steps.py puts
 the feet of one that walks where they belong. Moves add up, so a figure can walk and wave."""
+import os
 from functools import partial
 import json
 import zlib
@@ -411,7 +412,17 @@ class Mover:
             for _, g, f, r, q in ends: r = (Z := spin(UP*(f-face))) @ r; q = (q+g) @ Z.T; g = 0; P = [r[c+min(k, m-1)] @ leg.joints[k]+q[c+min(k, m-1)]+g for k in range(leg.ankle+1)]; d = P[-1]-P[0]; d = d/np.linalg.norm(d); out = P[1]-P[0]; knee = r[c] @ self.ahead*.15*self.long+(out-d*(out @ d)); there.append((P[0], P[-1], knee, r[c:c+m]))
             far = np.linalg.norm(there[1][1]-there[0][1]); turned = np.degrees(np.arccos(np.clip((np.trace(there[0][3][-1].T @ there[1][3][-1])-1)/2, -1, 1))); v = float(ease(.04+.30*(n % 2), .66+.30*(n % 2), u)); step = min(.16*self.long, .30*far+.0012*self.long*turned)*np.sin(np.pi*v) if far > .02*self.long or turned > 8 else 0.
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], there[0][1]+(there[1][1]-there[0][1])*v+UP*step, v, there))
-        room = [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]; k = .004*self.long; slack = .5*(1-np.cos(2*np.pi*u)); body = body.copy(); low = body[2]-k*np.logaddexp(0, min(500., (body[2]-min(room))/k)); body[2] += (low-body[2])*min(1, 6*slack)
+        room = [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]; k = .004*self.long; slack = .5*(1-np.cos(2*np.pi*u)); body = body.copy(); low = body[2]-k*np.logaddexp(0, min(500., (body[2]-min(room))/k))
+        if os.environ.get("ASHEN_STEADY_BLEND"):
+            # Each of the two poses already stands as low as its own legs need. Come down only for what lies between them, so
+            # that nothing comes and goes at every pose: poses a few milliseconds apart would shake the body otherwise.
+            over = lambda hip, ankle, leg: hip[2]-ankle[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip-ankle)[:2]**2), (.3*leg.reach[0])**2))
+            give = lambda x: -k*np.logaddexp(0, min(500., x/k))
+            ends_over = [max(over(there[e][0], there[e][1], leg) for leg, *_, there in feet) for e in (0, 1)]
+            x = body[2]-min(room); part_ = lambda q: q[0]+(q[1]-q[0])*w
+            # Never higher above what the legs reach than the poses themselves are.
+            body[2] += min(give(x)-part_([give(q) for q in ends_over]), max(0., part_(ends_over))-x, 0.)
+        else: body[2] += (low-body[2])*min(1, 6*slack)
         for leg, before, hip, q, v, there in feet:
             ways = [facing(-UP, self.ahead, a-h, knee) for h, a, knee, _ in there]; way = ways[0] @ part(ways[0].T @ ways[1], v); way = spin(between(way @ -UP, q-hip-body)) @ way; rows = leg.bend(hip+body, q, way); held = [leg.bend(h, a, w) for (h, a, *_), w in zip(there, ways)]
             for k, r in enumerate(rows): own = [held[e][k].T @ there[e][3][k] for e in (0, 1)]; rows[k] = r @ own[0] @ part(own[0].T @ own[1], v)
