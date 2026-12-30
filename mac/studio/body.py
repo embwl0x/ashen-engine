@@ -937,6 +937,12 @@ class Body(SimpleNamespace):
         if led:
             for k,_ in SIDE: keep["hand"+k] = max(keep["hand"+k],has("hand"+k))      # what is held may only be known once the body stands
             if led[0]: M,T = lead(self,M,T,*led,origin,world,turn or {},keep,ground)
+            if led[0] and led[1].get("recorded"):
+                # Somebody else's arms went round somebody else's body. Here they go round this one.
+                from .bounds import around
+                from .capture import bones
+                key,second,at = bones(self,led[1])
+                M,T = around(self,M,T,[k for k,_ in SIDE if keep["hand"+k]<.5],key,second,at)
         path = rows[0][1].get("_path")
         if led and path and (not path.support or leads(led[0],below)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]

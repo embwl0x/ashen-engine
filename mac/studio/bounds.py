@@ -134,17 +134,19 @@ def ways(s, q, R, T):
     return out
 
 
-def kept(s, q, R, T, about=None):
+def kept(s, q, R, T, about=None, whole=True):
     """The same bones with every arm outside the body. `about` gives what `ways` said round this moment and how much each
-    counts: there are often two ways round a thing, and an arm that looks a little back and ahead goes over from one into the other."""
+    counts: there are often two ways round a thing, and an arm that looks a little back and ahead goes over from one into the other.
+    Without `whole` that is all: what little is left inside gives way as cloth does, and the arm never jerks."""
     if about is None: turns = ways(s, q, R, T)
     else: at, share = about; turns = sum(w*k for w, k in zip(share, at))
     for a, turn in zip(q.arms.values(), turns):
         J, arm = shoulder(s, a, R, T)
         Q = Rotation.from_rotvec(R[s.start[s.up[a.limb]]+s.grown[a.limb]] @ turn).as_matrix()
         # Start with the smooth turn. Only points still inside have a say, the deepest most.
-        for step in range(2*STEPS):
-            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); on = d < 0
+        step = 0
+        for step in range(2*STEPS*whole):
+            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); d = d-np.minimum(0, q.near+a.spare); on = d < 0      # an armpit lies in it from the start
             if not on.any(): break
             along = np.cross(x[on], way[on]); depth = -d[on]; w = (depth/depth.max())**2
             go = (along*w[:, None]).T @ depth/max(w @ (along*along).sum(1), 1e-12)
@@ -156,3 +158,46 @@ def kept(s, q, R, T, about=None):
 def evened(t):
     """The ticks round time t and how much each of them counts."""
     k = np.arange(int(np.ceil((t-3*EVEN)*TICK)), int(np.floor((t+3*EVEN)*TICK))+1); w = np.exp(-.5*((k/TICK-t)/EVEN)**2); return k, w/w.sum()
+
+
+def person(b):
+    """The body of a measured person as one limb for each bone, and what is solid of it."""
+    if "_solid" not in b.__dict__:
+        names = list(b.joints); up = [int(i) for i in b.parent]; ends = {"upperarm_l": "lowerarm_l", "upperarm_r": "lowerarm_r"}
+        limbs = [SimpleNamespace(name=k, kind="", joints=np.array([b.joints[k], b.joints[ends[k]]] if k in ends else [b.joints[k]], float)) for k in names]
+        s = SimpleNamespace(limbs=limbs, start=np.arange(len(names)+1), up=up, grown=[0]*len(names), order=range(len(names)), named={k: i for i, k in enumerate(names)}, mover=SimpleNamespace(arms=list(ends), trunk="pelvis"))
+        bone = np.argsort(-b.weights, 1)[:, :4]; b._solid = s, solid(s, b.points, b.normals, bone, np.take_along_axis(b.weights, bone, 1))
+    return b._solid
+
+
+def eased(b, s, q):
+    """How far out from straight down each arm of a person hangs when it just clears their own sides."""
+    if "_eased" not in b.__dict__:
+        many = len(s.limbs); R, T = np.repeat(np.eye(3)[None], many, 0), np.zeros((many, 3)); out = {}
+        for name, a in q.arms.items():
+            J, arm = shoulder(s, a, R, T); side = a.side[0]; hang = Rotation.align_vectors([[0, 0, -1.]], [b.joints["hand"+name[-2:]]-J])[0].as_matrix()
+            clear = [min(np.percentile(felt(q, arm @ (Rotation.from_euler("xy", [ahead, -side*x], degrees=True).as_matrix() @ hang).T+J, R, T)[0]-a.spare, 2) for ahead in (-15, 0, 15)) for x in range(0, 46, 3)]
+            out[name] = np.radians(np.interp(0, np.maximum.accumulate(clear)+1e-9*np.arange(16), np.arange(0, 46, 3)))
+        b._eased = out
+    return b._eased
+
+
+def opened(b, s, q, R, T):
+    """The bones with each arm held out as far as this body needs it to hang, less the higher it is raised."""
+    for name, a in q.arms.items():
+        J, _ = shoulder(s, a, R, T); chest = R[s.up[a.limb]]; side = a.side[0]
+        d = chest.T @ R[a.limb] @ (b.joints["lowerarm"+name[-2:]]-b.joints[name]); d = d/np.linalg.norm(d); low = np.clip(-d[2]/.8, 0, 1); need = eased(b, s, q)[name]
+        more = need-np.arctan2(side*d[0], max(-d[2], .2)); more = .5*(more+np.hypot(more, .06))*low*low*(3-2*low)
+        R, T = turned(R, T, a, J, Rotation.from_rotvec(chest @ [0, -side*more, 0]).as_matrix())
+    return R, T
+
+
+def around(b, R, T, free, key, t, at):
+    """The bones of a person at second t of a recorded move, with the arms that are free taken round the body. `at` gives the
+    bones at another second of it, so the arms go round as evenly as they do on a figure."""
+    from .bones import Samples
+    s, q = person(b)
+    if not q or not free: return R, T
+    ticks, share = evened(t); got = b.__dict__.setdefault("_ways", Samples()).read(key, t, ticks, 100, lambda k: ways(s, q, *opened(b, s, q, *at(k/TICK))))
+    use = [i for i, k in enumerate(q.arms) if k[-2:] in free]; names = list(q.arms); q = SimpleNamespace(**{**q.__dict__, "arms": {names[i]: q.arms[names[i]] for i in use}})
+    return kept(s, q, *opened(b, s, q, R, T), ([g[use] for g in got], share), False)

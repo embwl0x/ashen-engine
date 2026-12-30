@@ -435,8 +435,19 @@ def pose(item, sizes, u):
             W[thigh], W[shin] = swing @ W[thigh], swing @ W[shin]
     digits = {k:[F @ unit(at(v)) for v in ways] for k,ways in take.digits.items()}
     lift = at(air)
-    return dict(recorded=True, at=points, turn=W, lift=lift, home=(xy[:2],yaw-origin), fingers=at(take.curls), digits=digits,
+    return dict(recorded=True, source=(item,sizes,float(u)), at=points, turn=W, lift=lift, home=(xy[:2],yaw-origin), fingers=at(take.curls), digits=digits,
                 twist=(0,0), eyes=(0,0), soon=(1,1), down=at(take.soles)<.055, sits=False, fixed=0)
+
+
+def bones(b, q):
+    """Which move this is, the second it is at, and the bones of a body at any second of it."""
+    from .led import SIDE, lead
+    item, sizes, u = q["source"]
+    long = duration(item)
+    still, zero = np.tile(np.eye(3),(len(b.joints),1,1)), np.zeros((len(b.joints),3))
+    keep = dict(body=0.,head=0.) | {"hand"+k:0. for k,_ in SIDE}
+    def at(t): return lead(b,still,zero,1.,pose(item,sizes,t/long),np.zeros(3),np.eye(3),{},keep,None)
+    return json.dumps(item,sort_keys=True,default=str), u*long, at
 
 
 def landings(item, sizes, long):
@@ -466,7 +477,8 @@ def timeline(actions):
         else:
             start = item.get("from",end)
             stop = item.get("to",start+ROUND.get(item["move"],(2.,))[0])
-        if start<end or stop<=start: raise ValueError("Put moves in order, each after the one before it")
+        if rows and rows[-1][0]<start<end and not (recorded(rows[-1][2]) or "to" in rows[-1][2]): rows[-1] = rows[-1][0],start,rows[-1][2]      # a move of no given length ends where the next one starts
+        elif start<end or stop<=start: raise ValueError("Put moves in order, each after the one before it")
         if start>end: rows.append((end,start,dict(move="idle")))
         rows.append((start,stop,item))
         end = stop
