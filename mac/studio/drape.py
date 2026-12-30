@@ -6,7 +6,9 @@ scene, and each knot moves the points round it as a bone does."""
 from __future__ import annotations
 
 import json
+from shutil import copyfileobj
 from tempfile import SpooledTemporaryFile
+from zipfile import ZipFile
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
@@ -29,6 +31,7 @@ FREE, LOOSE = .4, .6                            # the same for a gown, which swi
 WARP, BIAS, BEND = 4e-7, 5e-5, 2e-4               # how far a gown gives along its threads, askew and in a fold. Threads hardly stretch. A fold is no pleat: it opens, wanders and comes back elsewhere
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
 OVER = .14                                        # how far below its edge, as a share of her height, the hips still hold a gown out
+HEM = .03                                         # metres turned back at the bottom
 TUCKED = .12                                      # how far down a gown the skin under it goes with it
 
 
@@ -111,7 +114,13 @@ def net(s, tone, axis, height, legs):
         """The four knots each point lies between, how much of each, and how far below the edge that is held it is."""
         u = turn(q); below = down(q, u)/(H-1); v = np.clip(below, 0, 1)*(DOWN-1); u = u/W*ROUND-.5; c0, d0 = np.floor(u).astype(int), np.minimum(v.astype(int), DOWN-2); u, v = u-c0, v-d0
         return np.stack([knot(c0+m, d0+n) for m, n in ((0, 0), (1, 0), (0, 1), (1, 1))], 1), np.stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v), 1), below
-    return x, np.r_[straight, skew, past], np.r_[np.full(len(straight), WARP), np.full(len(skew), BIAS), np.full(len(past), BEND)], face, d == 0, place, dict(form=form, heavy=np.float32(LIGHT), calm=np.float32(LOOSE))
+    return x, np.r_[straight, skew, past], face, d == 0, place, dict(form=form, heavy=np.float32(LIGHT), calm=np.float32(LOOSE))
+
+
+def clearance(x, b):
+    """Room between each knot and a leg capsule."""
+    v = b[4:7]-b[:3]; u = np.clip((x-b[:3]) @ v/max(v @ v, 1e-9), 0, 1)
+    return np.linalg.norm(x-b[:3]-u[:, None]*v, axis=1)-(b[3]+(b[7]-b[3])*u)
 
 
 def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
@@ -125,7 +134,7 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
     place = gown = None
     if tone is not None and len(one) == outer.sum() and tube(q, tri, edge, outer, axis, height):
         gown = net(s, tone[at][one], axis, height, legs)
-    if gown: x, link, give, face, held, place, more = gown; which, share, _ = place(q); mix = np.random.default_rng(0).permutation(len(link))
+    if gown: x, link, face, held, place, more = gown; which, share, _ = place(q)
     else:
         top = s[:, 2] > s[:, 2].max()-.008*height; t = tri[outer[tri].all(1)]; name = np.full(len(q), -1); name[one] = np.arange(len(one)); t = name[t]; t = t[(t >= 0).all(1)]; area = .5*np.linalg.norm(np.cross(s[t[:, 1]]-s[t[:, 0]], s[t[:, 2]]-s[t[:, 0]]), axis=1).sum(); gap = np.sqrt(area/most/.75)
         if not gap: return None
@@ -140,7 +149,7 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
         k = np.array(knots); D = dijkstra(web, False, k, limit=4*gap); near = np.sort(np.where(np.eye(len(k), dtype=bool), 9, D[:, k]), 1)[:, :6]; gap = float(np.median(near[:, :4])); own = D.argmin(0); own[~np.isfinite(D.min(0))] = -1
         corner = own[t]; corner = corner[(corner >= 0).all(1) & (corner[:, 0] != corner[:, 1]) & (corner[:, 1] != corner[:, 2]) & (corner[:, 0] != corner[:, 2])]; face = corner[np.unique(np.sort(corner, 1), axis=0, return_index=True)[1]]
         beside = np.unique(np.sort(np.concatenate((face[:, :2], face[:, 1:], face[:, ::2])), 1), axis=0); hop = csr_matrix((np.ones(2*len(beside)), (beside.ravel("F"), beside[:, ::-1].ravel("F"))), (len(k),)*2); two = ((hop @ hop) > 0).toarray() & ~(hop.toarray() > 0) & ~np.eye(len(k), dtype=bool); a, b = np.nonzero(np.triu(two)); straight = np.linalg.norm(s[k[a]]-s[k[b]], axis=1) > 1.45*gap; a, b = a[straight], b[straight]
-        link = np.concatenate((beside, np.c_[a, b])); give = np.r_[np.full(len(beside), 2e-7), np.full(len(a), 6e-6)]; mix = np.random.default_rng(0).permutation(len(link)); x = s[k].astype("f4"); held = s[k][:, 2] > s[:, 2].max()-.012*height
+        link = np.concatenate((beside, np.c_[a, b])); give = np.r_[np.full(len(beside), 2e-7), np.full(len(a), 6e-6)]; x = s[k].astype("f4"); held = s[k][:, 2] > s[:, 2].max()-.012*height
         # each point goes with the four knots nearest along the cloth, and what the fifth would have is taken off them
         j = np.argsort(D, 0, kind="stable")[:5]; d = np.take_along_axis(D, j, 0); d = np.where(np.isfinite(d), d, 9.); w = np.maximum(1-d[:4]/np.maximum(d[4:], 1e-6), 0)**2; back = cKDTree(s).query(q, workers=hands())[1]; which, share = j[:4].T[back], (w/np.maximum(w.sum(0), 1e-9)).T[back]; more = {}
     bodies, bone = [], []
@@ -156,9 +165,11 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
                 for side in (-1, 1): ends = [(c_+side*max(b_-a_, 0)*deep+side*max(a_-b_, 0)*wide, min(a_, b_)) for c_, a_, b_ in (g, h)]; bodies.append(np.r_[ends[0][0], ends[0][1], ends[1][0], ends[1][1]]); bone.append(begin+c)
     bodies = np.array(bodies, "f4").reshape(-1, 8)
     for b in bodies:                                                      # where it lies close to a leg in the pictures, it lies on it
-        v = b[4:7]-b[:3]; u = np.clip((x-b[:3]) @ v/max(v @ v, 1e-9), 0, 1); room = np.linalg.norm(x-b[:3]-u[:, None]*v, axis=1)-(b[3]+(b[7]-b[3])*u); b[[3, 7]] += np.clip(room.min()-.002, -.03, .006)
-    out = dict(knots=x, links=link[mix].astype("u4"), give=give[mix].astype("f4"), faces=face.astype("u4"), held=held, hip=weights(x).astype("f4"), bodies=bodies, bone=np.array(bone, int))
-    out.update(more); out["soft"] = (FIRM*((FREE if gown else SOFT)/FIRM)**smooth(0, (.2 if gown else .11)*height, s[:, 2].max()-x[:, 2])).astype("f4")      # it leaves the hips the way the cloth above comes to them, and swings freely further down
+        b[[3, 7]] += np.clip(clearance(x, b).min()-.002, -.03, .006)
+    mix = np.random.default_rng(0).permutation(len(link))
+    out = dict(knots=x, links=link[mix].astype("u4"), faces=face.astype("u4"), held=held, hip=weights(x).astype("f4"), bodies=bodies, bone=np.array(bone, int), **more)
+    if gown: out.update(grade(out, height))
+    else: out.update(give=give[mix].astype("f4"), soft=(FIRM*(SOFT/FIRM)**smooth(0, .11*height, s[:, 2].max()-x[:, 2])).astype("f4"))
     return dict(out, **once(settled, out)), at, which, share, place
 
 
@@ -199,7 +210,9 @@ def of(skeleton, p, n, f, piece, bind, colour=None):
 def cloth(d, x, pull):
     """The knots, and beside each a place that draws it gently."""
     n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
-    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.3, grip=.12, rub=.25 if "form" in d else 0.)
+    # The skin between two knots can turn below them. Leave half a stitch at the floor.
+    floor = .5*np.sqrt(wide/n) if "form" in d else 0.
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
     a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0; return c
 
 
@@ -220,18 +233,59 @@ def settled(d):
     return dict(pull=pull, hang=c.p[:len(x)].copy()) if "form" in d else dict(pull=pull)
 
 
-def weave(d):
+def weave(d, warp=WARP, bias=BIAS, bend=BEND):
     """The first nets gave a diagonal and a fold the same stiffness. Tell them apart by their ends."""
     n = len(d["knots"]); a, b = d["links"].astype(int).T
     if n == ROUND*DOWN:                              # earlier, irregular gowns had at most 2400 knots
         down = abs(a//ROUND-b//ROUND); across = abs(a%ROUND-b%ROUND)
         across = np.minimum(across, ROUND-across)
-        return np.select([down+across == 1, (down == 1) & (across == 1)], [WARP, BIAS], BEND).astype("f4")
+        return np.select([down+across == 1, (down == 1) & (across == 1)], [warp, bias], bend).astype("f4")
     # On an irregular gown every link beyond a triangle edge goes by way of a shared neighbour.
     f = d["faces"]; g = np.roll(f, -1, axis=1)
     edges = np.minimum(f, g)*n+np.maximum(f, g)
     beside = np.isin(np.minimum(a, b)*n+np.maximum(a, b), edges)
-    return np.where(beside, WARP, BEND).astype("f4")
+    return np.where(beside, warp, bend).astype("f4")
+
+
+def grade(d, height):
+    """How much of a gown can swing, from the seat down to the turned edge."""
+    x = d["knots"]; z = x[:, 2].reshape(DOWN, ROUND)
+    depth = (z[0]-z)/height
+    room = np.full(len(x), np.inf)
+    for b in d["bodies"]: np.minimum(room, clearance(x, b), out=room)
+    # A short drop ends before the cloth clears the thighs. Use the same measure of spare room as folds.
+    free = smooth(OVER, np.maximum(2*OVER, depth[-1]-OVER), depth)*smooth(.01, .05, room.reshape(z.shape)/height)
+    # A trough has slack on either side. Measure the slope into it in stitch lengths.
+    p = d["form"][:, :2].reshape(DOWN, ROUND, 2)
+    r = np.linalg.norm(p-p.mean(1, keepdims=True), axis=2)
+    slope = sum((np.roll(r, i, 1)-r)/np.maximum(np.linalg.norm(np.roll(p, i, 1)-p, axis=2), 1e-9) for i in (-1, 1))/2
+    weight = float(d.get("heavy", LIGHT))/LIGHT
+    ease = free*(1+slope)*2/(1+weight)
+    # A fitted skirt keeps the hold of a coat. Only where it clears the legs does it swing free.
+    soft = FIRM*(SOFT/FIRM)**smooth(0, .2, depth)*(FREE/SOFT)**free*(1+ease)
+    # The threads carry the weight below them. Shear can give, and a bend can give on both sides.
+    a, b = d["links"].astype(int).T; middle = lambda v: (v.ravel()[a]+v.ravel()[b])/2
+    # A bend turns at the skipped knot, including across the seam.
+    across = (b-a+ROUND//2) % ROUND-ROUND//2
+    fold = ease[(a//ROUND+b//ROUND)//2, (a+across//2) % ROUND]
+    give = weave(d, WARP/(1+weight*middle(depth[-1]-depth)), BIAS*(1+middle(ease)), BEND*(1+2*fold))
+    give /= 1+.5*smooth(HEM, 0, middle(z-z[-1]))
+    return dict(give=give, soft=soft.ravel().astype("f4"))
+
+
+def regrade(source, target):
+    """Write a new worn.npz with the gown graded and settled. Stream the untouched parts of the figure."""
+    with np.load(source) as z:
+        d = {k[6:]: z[k] for k in z.files if k.startswith("cloth.")}
+        if "form" not in d or len(d["knots"]) != ROUND*DOWN: raise ValueError("This figure has no gown net")
+        changed = grade(d, float(z["height"]))
+    changed.update(settled(dict(d, **changed)))
+    with ZipFile(source) as old, ZipFile(target, "x") as new:
+        for name in old.namelist():
+            with new.open(name, "w") as out:
+                if name.startswith("cloth.") and name[6:-4] in changed: np.save(out, changed[name[6:-4]])
+                else:
+                    with old.open(name) as part: copyfileobj(part, out)
 
 
 def soft(d, scale=1.):
@@ -432,6 +486,7 @@ def fall(d, h, before, first, poses):
         c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-float(d.get("calm", CALM))/RATE))
         if "soft" in d and n <= 255:
             away = around(d, c.p[:n].astype(float), bodies)
+            away[:, 2] = np.maximum(away[:, 2], c.floor-c.p[:n, 2])
             c.p[:n] += away.astype("f4"); c.v[:n] += (.5*RATE*away).astype("f4")
         frames[i] = c.p[:n]
     return frames, (c.p, c.v, c.pins, c.bodies)
