@@ -1,5 +1,6 @@
 """Poses that change at every moment must not pile up, and bones stay the same to the last bit."""
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -49,18 +50,19 @@ class Lagged(unittest.TestCase):
         self.assertLess(len(asked), 90+48+20)                   # one walk, and the moment of each pose
 
     def test_a_dozen_who_set_off_at_different_times_keep_their_walks(self):
+        from studio import moves
         from test_moves import person
-        body, asked = person(), []
-        at = body.mover.at
-        body.mover.at = lambda *a: asked.append(a) or at(*a)
-        for k in range(3):
-            for i in range(12):
-                body.trailing(1+k/192, [{"move": "walk", "from": -.1*i}], {"head": [0, 0, k+i]}, 1.)
-            if k == 0: first = len(asked)
-        self.assertLess(len(asked)-first, first/4)
+        body, made, keep = person(), [], moves.Mover.keep
+        # Moments that go into the walks, whoever worked them out: this process or the crew.
+        with mock.patch.object(moves.Mover, "keep", lambda mover, *a: made.append(a) or keep(mover, *a)):
+            for k in range(3):
+                for i in range(12):
+                    body.trailing(1+k/192, [{"move": "walk", "from": -.1*i}], {"head": [0, 0, k+i]}, 1.)
+                if k == 0: first = len(made)
+        self.assertGreaterEqual(first, 12*90)
+        self.assertLess(len(made)-first, first/4)
 
     def test_all_bodies_share_one_room(self):
-        from unittest import mock
         from test_moves import person
         from studio import moves
         crowd = [person() for _ in range(3)]
@@ -73,6 +75,17 @@ class Lagged(unittest.TestCase):
                 self.assertLessEqual(size(), 10**6)
                 self.assertEqual(len(next(reversed(body.mover.recalled.values())).known), 20)       # the newest walk is whole
         self.assertGreater(size(), 8*10**5)
+
+    def test_moments_missing_at_once_come_from_the_crew_the_same(self):
+        from studio import moves
+        from test_moves import person
+        body, plain = person(), person()
+        plain.mover.foresee = lambda *a: None                   # one after another
+        do, asked, each = [{"move": "walk"}], [], moves.each
+        with mock.patch.object(moves, "each", lambda work, items: asked.append(len(items)) or each(work, items)):
+            for t in (1., 1.01, 7.):                            # the first frame, on from it, and a jump in time
+                self.assertEqual(*([np.asarray(part).tobytes() for part in figure.trailing(t, do, {"head": [0, 0, t]}, 1.)] for figure in (body, plain)))
+        self.assertEqual(asked, [90, 90])
 
 
 if __name__ == "__main__":
