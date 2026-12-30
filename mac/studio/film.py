@@ -28,6 +28,7 @@ from . import listen, live, sound
 from .crew import each, flow
 from .effects import duration, late, overlaps, sounds
 from .machine import Machine, film as turn
+from .moves import steady
 from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import SDR_BITS, Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
@@ -245,8 +246,9 @@ def by_name(doc, change):
 class Film:
     """film.json, checked and laid out in frames."""
 
-    def __init__(self, folder, final=False, local=True, doc=None):
+    def __init__(self, folder, final=False, local=True, doc=None, calm=None):
         self.folder, self.final, self.local = unlinked(Path(folder)), final, local
+        self.calm = steady() if calm is None else calm              # who asks about a film that is there says how that was drawn
         self.sources = Sources(self.folder)
         doc = self.doc = said(self.folder/"film.json") if doc is None else doc
         validate(doc, FILM, "film")
@@ -451,6 +453,7 @@ class Film:
         if not final: draw["draft"] = True
         if "subframes" not in one["look"]: draw["auto"] = True
         if free and look["quality"] == "film": draw["free"] = True
+        if one["kind"] != "movie" and self.calm: draw["steady_blend"] = True         # it moves people differently, so what was drawn without it is another picture
         return draw
 
     def check(self):
@@ -834,7 +837,7 @@ def lead(folder, final, local, run):
         for _ in range(3):
             fresh()
             film = Film(folder, final, local, doc)
-            state["film"] = plan_key(film)
+            state.update(film=plan_key(film), **({"steady_blend": True} if film.calm else {}))
             if final and read(note).get("missing") and (done := current(film)):
                 state.update(doing="making copies", new=0, drawn=0)
                 write(work/"now.json", state)
@@ -862,6 +865,7 @@ def lead(folder, final, local, run):
             if result := finish(film, pieces, state, cues, plan): break
         else:
             raise Problem("film", f"{film.sources.changed} kept changing. Run the command again when editing is done")
+        if film.calm: result["steady_blend"] = True
         write(note, dict(result, machine=machine.told(), run=run, film=state["film"], drew=len(todo), pieces=len(pieces), took=round(time.time()-state["began"], 1),
                          made=[p.key for p in pieces]))
     except Stopped:
@@ -1283,7 +1287,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
     here = {k: str(folder/Path(done[k]).name) for k in ("movie", "share", "phone", "look") if k in done}      # also when the folder was moved since
-    answer.update(here, **{k: done[k] for k in ("sound", "missing", *(() if fresh else ("machine",))) if k in done},
+    answer.update(here, **{k: done[k] for k in ("sound", "missing", "steady_blend", *(() if fresh else ("machine",))) if k in done},
                   drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found[:12]

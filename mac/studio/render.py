@@ -27,6 +27,7 @@ from .flatten import holds, material_row, motion_ids, packed_optics, same_partic
 from .lens import moments, walk
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
+from .moves import steady
 from .scene import Shot, framing
 from .schema import Problem
 from .quality import resolve
@@ -894,6 +895,7 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
         plan["cuts"] = shot.data["cuts"]
     reusable = getattr(shot,"static",False) and args.get("reuse",True)
     plan["reuse_geometry"] = reusable
+    if steady(): plan["steady_blend"] = True
     return plan, settings, reusable
 
 
