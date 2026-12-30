@@ -84,7 +84,7 @@ struct CoreWorn {
 };
 struct CoreBind;
 struct CoreBone;
-struct CoreCloth { packed_float4 tone; float up, light; packed_float2 hue; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, how far up the arm beside it is, how much lighter a face gets there by what it does, and how much further red and blue go than green
+struct CoreCloth { packed_float4 tone; half up, fold; float light; packed_float2 hue; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, how far up the arm beside it is, how light the folds are it pulls, how much lighter a face gets there by what it does, and how much further red and blue go than green
 struct CoreWear {            // one mesh in one pose
     const device CoreWorn *set;
     const device CoreSeen *seen;
@@ -564,6 +564,26 @@ WHOLE inline float3 coreOneSkin(const device float *arm, const device float *tru
     return much*moved;
 }
 
+// How far a place on the trunk goes along with a shoulder that goes `up`. What is worn is one piece: a sleeve that goes up takes the
+// side it is sewn to along, up and a little out, less and less down to the waist and in to the middle, so a hem comes up under a raised arm.
+inline float3 coreDrawn(float3 q, const device CoreJoin &join, int a, float3 up) {
+    const float3 J = join.joint[a].xyz, side = J-.5f*(J+join.joint[1-a].xyz); const float half_ = max(length(side.xy),1e-4f), size = join.joint[a].w;
+    const float down = (J.z-q.z)/size, out = dot(q.xy-J.xy,side.xy)/(half_*half_)+1.f;
+    const float near = coreNearJoint(q,join.joint[a]), along = smoothstep(-.6f,.5f,down)*saturate((2.6f-down)/2.1f);
+    return near*up+(1.f-near)*2.f*smoothstep(0.f,.9f,out)*along*up.z*float3(.2f*side.xy/half_,1.f);
+}
+
+// How light the folds are that a raised arm pulls into the cloth it is sewn to. They run from the armpit to the front, the hem and
+// the back, each its own way and length, with a light flank and a dark one.
+inline float coreTugged(float3 q, const device CoreJoin &join, int a) {
+    const float size = join.joint[a].w; const float3 J = join.joint[a].xyz, v = (q-J)/size+float3(0,0,.35f); const bool behind = v.y > 0.f;
+    const float in = (J.x < join.joint[1-a].x ? 1.f : -1.f)*v.x+.3f, far = length(float2(in,v.z)), way = atan2(-v.z,in);
+    const float4 to = behind ? float4(.05f,.45f,.85f,1.3f) : float4(.36f,.68f,.98f,1.27f), reach = behind ? float4(1.7f,1.3f,1.9f,1.5f) : float4(1.15f,1.6f,1.5f,2.1f), bow = float4(.10f,-.05f,.05f,-.03f), broad = float4(.036f,.05f,.038f,.045f);
+    const float4 x = (way-to-bow*far*far)*max(far,.3f)/broad; // across a fold, in its own breadths
+    const float4 one = x*exp(.5f-.5f*x*x)*smoothstep(.1f,.35f,far)*(1.f-smoothstep(.5f*reach,reach,float4(far)));
+    return dot(one,float4(.8f,1.f,.75f,.9f));
+}
+
 WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin &join, const device float *grids, const device CoreBone *bones, thread float4 &tone) {
     const bool whole = join.bones.w != 0; const uint tag = mark&3u; const float hid = float(mark>>2)/63.f; // how surely no picture shows it, for the other one lay on it
     const device CoreBone &trunk = bones[join.bones.x];
@@ -572,7 +592,7 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
     const float3x3 R = transpose(float3x3(trunk.now[0].xyz,trunk.now[1].xyz,trunk.now[2].xyz));
     float3 up[2];
     for (int a = 0; a < 2; ++a) up[a] = join.lift[a].xyz*bones[join.bones[a+1]].swell.z;
-    if (tag == 1) for (int a = 0; a < 2; ++a) p += R*up[a]*coreNearJoint(rest,join.joint[a]);
+    if (tag == 1) for (int a = 0; a < 2; ++a) p += R*(whole ? coreDrawn(rest,join,a,up[a]) : up[a]*coreNearJoint(rest,join.joint[a]));
     for (int a = 0; a < 2; ++a) {
         const device CoreBone &arm = bones[join.bones[a+1]];
         const float4 b = arm.turn, c_ = trunk.turn; // the trunk's turn as the arm sees it
@@ -590,7 +610,7 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
         if (belongs <= 0.f) continue;
         const float3 bent = coreHome(arm,p); float3 qa = bent;
         if (whole) for (int t = 0; t < 4; ++t) { const float4 q = coreCap(qa,join.joint[a],join.way[a].xyz,d); qa = join.joint[a].xyz+coreTurn(float4(-q.xyz,q.w),bent-join.joint[a].xyz); }
-        const float3 high = coreHome(trunk,p); float3 qt = high-up[a]*coreNearJoint(high,join.joint[a]); qt = high-up[a]*coreNearJoint(qt,join.joint[a]);
+        const float3 high = coreHome(trunk,p); float3 qt = high; for (int t = 0; t < (whole ? 4 : 2); ++t) qt = high-(whole ? coreDrawn(qt,join,a,up[a]) : up[a]*coreNearJoint(qt,join.joint[a]));
         const float3 ga = (qa-low)*step, gt = (qt-low)*step;
         const float3 e = min(min(ga,float3(n)-1.f-ga),min(gt,float3(n)-1.f-gt));
         const float inside = belongs*smoothstep(0.f,5.f,min(e.x,min(e.y,e.z)));
@@ -686,8 +706,10 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
         float4 tone = 0.f;
         if (tags[i]) place = coreJoined(place,p,tags[i],join,grids,bones,tone);
         const uint beside = distance(p,join.joint[0].xyz) < distance(p,join.joint[1].xyz) ? 1 : 2;
-        const float up = tags[i] ? bones[join.bones[beside]].swell.w : 0.f;
-        tones[i] = {float4(tone.xyz*tone.w,tone.w),join.bones.w ? smoothstep(.08f,.35f,up) : up, // an arm that goes up ahead counts for less, and its cloth is seen all the same. Half of each would show both
+        const float up = tags[i] ? bones[join.bones[beside]].swell.w : 0.f; float tug = 0.f;
+        if (join.bones.w && (tags[i]&3u) == 1u) for (int a = 0; a < 2; ++a) { const float high = bones[join.bones[a+1]].swell.w; if (high > 0.f) tug += .7f*high*(1.f-join.way[a].w)*coreTugged(p,join,a); }
+        tug *= mix(.3f,1.f,smoothstep(.2f,.75f,abs(float(normals[i][1])))); // the light along an outline has none
+        tones[i] = {float4(tone.xyz*tone.w,tone.w),half(join.bones.w ? smoothstep(.08f,.35f,up) : up),half(tug), // an arm that goes up ahead counts for less, and its cloth is seen all the same. Half of each would show both
                     does.y ? tones[i].light : 0.f,does.y ? float2(tones[i].hue) : float2(0.f)};
     }
     bent[i] = place;
@@ -1635,7 +1657,7 @@ inline float2 coreTold(const device CoreObject &o, uint i) {
 WHOLE inline float3 coreSwing(bool stands, const device CoreObject &o, uint facet, float3 where, float3 eye, thread float &fold) {
     const device CoreWear &wear = *o.wear;
     float light = 0.f; float3 hue = 0.f; // blood makes a fold in a face go warm, and pressed lips pale
-    if (wear.tone) for (int c=0; c<3; ++c) { const device CoreCloth &q = wear.tone[o.corners[3*facet+uint(c)]]; light += where[c]*q.light; hue.xz += where[c]*float2(q.hue); }
+    if (wear.tone) for (int c=0; c<3; ++c) { const device CoreCloth &q = wear.tone[o.corners[3*facet+uint(c)]]; light += where[c]*q.light; fold += where[c]*float(q.fold); hue.xz += where[c]*float2(q.hue); }
     if (wear.bind) for (int c=0; c<3; ++c) { // cloth is dark down in a fold and light along its crest, wherever its folds go
         const CoreBind b = wear.bind[o.corners[3*facet+uint(c)]];
         for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) {
