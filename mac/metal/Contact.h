@@ -23,6 +23,7 @@ struct ClothTouch {
     int every;                              // steps between searches
     uint32_t left;                          // out: pairs that could not be kept apart
     int blocks;                             // parts of the sheet whose pairs are solved side by side, 0 one after another
+    void *kept;                             // in and out: trees and lists of edges from the step before, or null
 };
 
 namespace contact {
@@ -139,9 +140,9 @@ struct Rest {
 };
 
 class Touching {
-    const ClothTouch &c;
+    ClothTouch c;
     const size_t particles, faces;
-    const float wide;                                           // pairs closer than this are listed
+    float wide;                                                 // pairs closer than this are listed
     const float *freedom;
     const uint32_t *face;
     std::vector<uint32_t> block;                                // which part of the sheet a particle belongs to
@@ -152,6 +153,7 @@ class Touching {
     std::vector<Box> triangles, edges, skins;
     Tree triangleTree, edgeTree, skinTree;
     std::vector<V> cornerNormal, edgeNormal, faceNormal;        // of the skin, to tell inside from outside
+    std::vector<float> corner;                                  // the angle of each corner of each skin triangle
     std::vector<uint32_t> skinEdge;                             // the edge opposite each corner of a skin triangle
     struct Way { V sum; float count; bool held; };
     std::vector<Pair> pairs, tight;
@@ -160,6 +162,8 @@ class Touching {
     std::vector<Rest> rests;
     std::vector<float> deep;                                    // how far under the skin a particle was last found
     std::vector<uint32_t> used;                                 // corners that belong to some triangle
+    std::vector<uint32_t> faceOf, skinOf;                       // the arrays as the trees and lists were built from them
+    std::vector<float> flatOf;
     float since = 0;                                            // seconds from the last search
     std::vector<V> from, going;                                 // where all were then, and how fast
     bool again = false;
@@ -191,17 +195,23 @@ class Touching {
     void normals(const std::vector<V> &s) {
         std::fill(cornerNormal.begin(), cornerNormal.end(), V{0, 0, 0});
         std::fill(edgeNormal.begin(), edgeNormal.end(), V{0, 0, 0});
-        for (size_t f = 0; f < c.skinFaces; ++f) {
-            const uint32_t *id = c.skin+3*f;
-            const V cross = simd_cross(s[id[1]]-s[id[0]], s[id[2]]-s[id[0]]);
-            const V n = cross/std::max(simd_length(cross), 1e-20f);
-            faceNormal[f] = n;
-            for (int k = 0; k < 3; ++k) {
-                const V a = s[id[(k+1)%3]]-s[id[k]], b = s[id[(k+2)%3]]-s[id[k]];
-                const float cosine = simd_dot(a, b)/std::max(simd_length(a)*simd_length(b), 1e-20f);
-                cornerNormal[id[k]] += n*std::acos(simd_clamp(cosine, -1.f, 1.f));
-                edgeNormal[skinEdge[3*f+k]] += n;
+        corner.resize(3*c.skinFaces);
+        each((c.skinFaces+PIECE-1)/PIECE, [&](size_t j) {
+            for (size_t f = j*PIECE; f < std::min(c.skinFaces, (j+1)*PIECE); ++f) {
+                const uint32_t *id = c.skin+3*f;
+                const V cross = simd_cross(s[id[1]]-s[id[0]], s[id[2]]-s[id[0]]);
+                faceNormal[f] = cross/std::max(simd_length(cross), 1e-20f);
+                for (int k = 0; k < 3; ++k) {
+                    const V a = s[id[(k+1)%3]]-s[id[k]], b = s[id[(k+2)%3]]-s[id[k]];
+                    const float cosine = simd_dot(a, b)/std::max(simd_length(a)*simd_length(b), 1e-20f);
+                    corner[3*f+k] = std::acos(simd_clamp(cosine, -1.f, 1.f));
+                }
             }
+        });
+        // Added up in one order, so the sums do not depend on who computed which face.
+        for (size_t f = 0; f < c.skinFaces; ++f) for (int k = 0; k < 3; ++k) {
+            cornerNormal[c.skin[3*f+k]] += faceNormal[f]*corner[3*f+k];
+            edgeNormal[skinEdge[3*f+k]] += faceNormal[f];
         }
     }
 
@@ -240,6 +250,9 @@ public:
             }
             return out;
         };
+        faceOf.assign(ids, ids+3*faces);
+        skinOf.assign(touch.skin, touch.skin+3*touch.skinFaces);
+        flatOf.assign(touch.flat, touch.flat+3*particles);
         if (c.apart > 0) {
             edge = pairsOf(face, faces, nullptr);
             for (size_t i = 0; i < particles; ++i) flat.push_back(flatPoint(i));
@@ -281,6 +294,28 @@ public:
             for (size_t f = 0; f < c.skinFaces; ++f) middle.push_back((skinNow[c.skin[3*f]]+skinNow[c.skin[3*f+1]]+skinNow[c.skin[3*f+2]])/3.f);
             skinTree.plant(middle);
         }
+    }
+
+    // Whether what was built for the step before still serves this one. The arrays are compared by what they hold: one
+    // changed in place, or a new one where the old one lay, would pass by its address.
+    bool fits(const ClothTouch &touch, size_t count, size_t faceCount, const uint32_t *ids) const {
+        return particles == count && faces == faceCount && (touch.apart > 0) == (c.apart > 0) && touch.blocks == c.blocks && touch.skinFaces == c.skinFaces
+            && touch.skinPoints == c.skinPoints && std::equal(faceOf.begin(), faceOf.end(), ids)
+            && std::equal(skinOf.begin(), skinOf.end(), touch.skin) && std::equal(flatOf.begin(), flatOf.end(), touch.flat);
+    }
+
+    // The next step of the same sheet: trees and lists of edges stay, all that belongs to one step starts anew.
+    void renew(const ClothTouch &touch, const float *free, const uint32_t *ids) {
+        c = touch;
+        freedom = free;
+        face = ids;
+        wide = std::max(touch.apart+.001f, .007f);
+        since = 0;
+        again = false;
+        left = 0;
+        pairs.clear();
+        rests.clear();
+        if (c.skinFaces) { deep.assign(particles, -DEPTH); move(0); }
     }
 
     // The skin at a share k of the step.
@@ -338,10 +373,12 @@ public:
         }
         if (c.skinFaces) {
             normals(skinNow);
-            for (size_t f = 0; f < c.skinFaces; ++f) {
-                skins[f] = {};
-                for (int k = 0; k < 3; ++k) skins[f].take(skinNow[c.skin[3*f+k]]);
-            }
+            each((c.skinFaces+PIECE-1)/PIECE, [&](size_t j) {
+                for (size_t f = j*PIECE; f < std::min(c.skinFaces, (j+1)*PIECE); ++f) {
+                    skins[f] = {};
+                    for (int k = 0; k < 3; ++k) skins[f].take(skinNow[c.skin[3*f+k]]);
+                }
+            });
             skinTree.fit(skins);
             // How fast the skin itself moves, corner by corner.
             const auto speed = [&](size_t i) { return V{c.skinTo[3*i]-c.skinFrom[3*i], c.skinTo[3*i+1]-c.skinFrom[3*i+1], c.skinTo[3*i+2]-c.skinFrom[3*i+2]}/seconds; };
