@@ -215,6 +215,35 @@ class Between(Sculpted):
         with mock.patch.object(between, "free", lambda ctx: None):
             self.assertEqual(between.room(None, 0), between.MOST << 20)
 
+    def answering(self, *numbers):
+        """A driver that writes `numbers` when asked what is free."""
+        def ask(name, said):
+            for k, number in enumerate(numbers):
+                said[k] = number
+        return ask
+
+    def test_a_card_with_nothing_free_has_no_room(self):
+        from ashen_core import between
+        for extension in ("GL_NVX_gpu_memory_info", "GL_ATI_meminfo"):
+            ctx = mock.Mock(extensions={extension})
+            with self.subTest(extension=extension):
+                with mock.patch.object(between, "_integers", lambda: self.answering(0)):
+                    self.assertEqual(between.free(ctx), 0)
+                    self.assertLess(between.room(ctx, 0), 1)
+                with mock.patch.object(between, "_integers", lambda: self.answering()):       # a name it does not answer
+                    self.assertIsNone(between.free(ctx))
+
+    def test_without_a_library_to_ask_through_the_card_has_not_said(self):
+        from ashen_core import between
+        ctx = mock.Mock(extensions={"GL_NVX_gpu_memory_info"})
+        between._integers.cache_clear()
+        self.addCleanup(between._integers.cache_clear)
+        with mock.patch.object(between.ct, "CDLL", side_effect=OSError("not here")):
+            self.assertIsNone(between.free(ctx))
+        r = self.renderer()
+        with mock.patch.object(r, "_software", False), mock.patch.object(between, "_integers", side_effect=OSError("not here")):
+            self.assertTrue(r.span(self.poses(), TIMES))
+
     def test_a_card_that_refuses_is_not_the_end(self):
         import moderngl
         from ashen_core.between import Unlike

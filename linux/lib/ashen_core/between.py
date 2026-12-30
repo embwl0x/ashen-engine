@@ -151,12 +151,15 @@ def _integers():
 
 
 def free(ctx):
-    """Bytes of memory the card of the current context has free, or None where its driver does not say."""
+    """Bytes of memory the card of the current context has free, none of it too, or None where its driver does not say."""
     for extension, name in (("GL_NVX_gpu_memory_info", 0x9049), ("GL_ATI_meminfo", 0x87FB)):
         if extension in ctx.extensions:
-            said = (ct.c_int*4)()                    # one gives one number, the other four, the first of which counts
-            _integers()(name, said)
-            if said[0] > 0:
+            said = (ct.c_int*4)(-1)                  # one gives one number, the other four, the first of which counts
+            try:
+                _integers()(name, said)
+            except (OSError, AttributeError):        # no library to ask through
+                return None
+            if said[0] >= 0:                         # else the driver wrote nothing
                 return said[0]*1024
     return None
 
