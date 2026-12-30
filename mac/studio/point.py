@@ -14,7 +14,7 @@ import numpy as np
 from . import closer, hand as hands
 from .direct import Script, Stage
 from .hand import both, laid_out, written
-from .notice import AIR
+from .notice import AIR, bounds
 from .reel import Home
 from .scene import Shot
 from .surfaces import Refinement
@@ -144,7 +144,7 @@ def named(data, key, i):
     return ".".join(words)
 
 
-def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
+def describe(shot, calls, key, one, i, vertex, q, faces, camera, start, towns=()):
     data, mesh, mat = shot.data, one.mesh, one.material
     item = data.get("objects", {}).get(key, {})
     name = whole = named(data, key, i)
@@ -167,19 +167,8 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
         if isinstance(part, tuple):
             part, info["letter"] = str(part[0]), part[1]
         name += "."+part
-    shown = q[q[:,2] >= near]
-    if len(shown) < len(q):                            # include where a floor cuts through the near plane
-        if start or hasattr(mesh,"regions"):
-            faces = faces[(faces[:,0] >= start) & (faces[:,0] < start+len(q))]-start
-        ahead = q[faces,2] >= near
-        crossing = faces[ahead.any(1) & ~ahead.all(1)]
-        if len(crossing):
-            a, b = q[crossing], q[crossing[:,[1,2,0]]]
-            keep = (a[:,:,2] >= near) != (b[:,:,2] >= near)
-            a, b = a[keep], b[keep]
-            shown = np.vstack((shown, a+(b-a)*((near-a[:,2:])/(b-a)[:,2:])))
-    xy = shown[:,:2]/shown[:,2:]
-    info["box"] = np.r_[xy.min(0),xy.max(0)].clip(0,1).round(5).tolist()
+        faces = faces[(faces[:,0] >= start) & (faces[:,0] < start+len(q))]-start
+    info["box"] = bounds(q, faces, camera.near, camera.far).clip(0,1).round(5).tolist()
     look = {k:getattr(mat,k) for k in ("color","roughness","metallic","grain","transmission","reflection","emission") if k=="roughness" or getattr(mat,k,0)}
     if hasattr(one, "records") and calls is not None:
         look.pop("color", None)
@@ -270,6 +259,7 @@ def pick(shot, at, aspect, height, look, spots, area, seen=None):
     layers = [[] for _ in spots]
     towns = getattr(scene,"towns",{})
     for one in scene.objects:
+        if getattr(one, "light", False): continue       # a pool of light on the road has no surface of its own
         key, mesh = one.owner, one.mesh
         shape = data.get("objects",{}).get(key,{}).get("shape") or getattr(one,"studio_primitive",(None,))[0]
         paint = getattr(getattr(mesh,"rest",mesh),"paint",None)
@@ -294,7 +284,7 @@ def pick(shot, at, aspect, height, look, spots, area, seen=None):
                 row = int(one.ids[i]) if calls is None and getattr(one,"ids",None) is not None and not hasattr(one,"who") else i
                 region = max((j for j in getattr(mesh,"regions",()) if j<=v), default=0)
                 if (i,region) not in details:
-                    details[i,region] = describe(shot, calls, key, one, row, v, q, faces, camera.near, region, towns)
+                    details[i,region] = describe(shot, calls, key, one, row, v, q, faces, camera, region, towns)
                 hit = details[i,region].copy()
                 d = depth*rays[k]
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
@@ -329,6 +319,10 @@ def pick(shot, at, aspect, height, look, spots, area, seen=None):
                    material=dict(horizon=list(scene.horizon),zenith=list(scene.zenith)))
     rows = [list(front(h)) for h in layers]
     result = dict(on=rows[0])
+    if height and (words := getattr(scene, "titles", ())):
+        from .titles import touches
+        if hit := [t["text"] for t in words if touches(t, round(height*aspect), height, spots)]:
+            result["titles"] = hit
     if area:
         sizes = Counter(h["name"] for row in rows for h in row)
         by_name = {h["name"]:h for row in rows for h in row}
@@ -490,7 +484,7 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
         if scene and not receipt:
             width, height = measure(file)                      # as finely as it was drawn, as far as anyone can tell
             shape = width/height
-        name, what, t, until, look, fps, aspect = closer.source(folder, file, at, point=result, receipt=receipt, local=local, scene=scene, shape=shape)
+        name, what, t, until, look, fps, aspect = closer.source(folder, file, at, point=result, spots=spots, receipt=receipt, local=local, scene=scene, shape=shape)
         if name:
             height = result.pop("height")
             result["scene_at"] = round(t,6)
@@ -508,7 +502,9 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
                 shot.data["duration"] = max(shot.data["duration"],until)
             elif action=="board":
                 t = result["at"] = float(np.linspace(0,max(0,shot.data["duration"]-1/rate),6)[i])
-            result.update(pick(shot, t, aspect, height, look, spots, area))
+            hit = pick(shot, t, aspect, height, look, spots, area)
+            if "titles" in hit: result.setdefault("titles", []).extend(hit.pop("titles"))
+            result.update(hit)
     except MemoryError as exc:
         from .agent import failure
         problem = failure(exc)

@@ -312,10 +312,10 @@ class Layer:
             self.frames = None
         if self.draw and not self.under: self.draw.__exit__(None, None, None)
 
-    def __call__(self, k):
+    def __call__(self, k, checks=None):
         with self.home:
             if not self.movie:
-                picture = self.draw(self.first+k/self.fps)
+                picture = self.draw(self.first+k/self.fps, checks)
                 self.next = k+1
                 return picture
             if k != self.next:
@@ -387,12 +387,13 @@ class Reel(Work):
         layers = [self.layers[one] for one in wanted]
         # Only an opened shot knows whether it actually gathered neighbouring views.
         overlap = max((2*l.draw.memory for l in layers if l.draw), default=0)
-        finish = blend(layers, piece, i, self.job["codec"] == "hdr")
+        checks = []
+        finish = blend(layers, piece, i, self.job["codec"] == "hdr", checks)
         for l in layers: l.under += 1
 
         def picture():
             try:
-                return finish(), agreed(l.home.sources() for l in layers), overlap
+                return finish(), agreed(l.home.sources() for l in layers), checks, overlap
             finally:
                 for l in layers:
                     l.under -= 1
@@ -400,10 +401,10 @@ class Reel(Work):
         return picture
 
     def overlap(self, item, answer):
-        return 0 if isinstance(item, dict) else answer[2]
+        return 0 if isinstance(item, dict) else answer[-1]
 
     def take(self, item, answer):
-        return answer if isinstance(item, dict) else answer[:2]
+        return answer if isinstance(item, dict) else answer[:-1]
 
     def close(self):
         while self.layers: self.layers.popitem()[1].close()
@@ -418,7 +419,12 @@ def glance(words):
         end = words["from"]+words["seconds"]
         shot.data["duration"] = max(shot.data["duration"], end)
         found = look(shot, words["aspect"], words["from"], end, fps=words["fps"], frames=words["frames"]).get("found", [])
-    return found, home.sources()
+        if words.get("paths"):
+            from .render import unlit
+            from .watch import finding
+            if note := unlit(shot, words["from"], end):
+                found.append(finding("light", words["from"], note, "Or use Film to keep the draft lighting.", wrong=False))
+    return found, [c["at"] for c in shot.data.get("cuts", ())], home.sources()
 
 
 def lettered(one):
@@ -453,7 +459,17 @@ def at_shot(layer, i, first, fps):
         raise
 
 
-def blend(draws, piece, i, hdr):
+def active(piece, i):
+    words = []
+    for one in piece.get("words", ()):
+        first, last, long = one["show"]
+        if first <= i < last:
+            part = min(1, (i-first+1)/(long+1), (last-i)/(long+1))
+            words.append(lettered(dict(one, opacity=one.get("opacity", 1)*part)))
+    return words
+
+
+def blend(draws, piece, i, hdr, checks=None):
     """Begin frame i of a piece from its layers, with its titles. Gives a call that finishes it."""
     layers = piece["layers"]
     if not draws:
@@ -462,7 +478,8 @@ def blend(draws, piece, i, hdr):
     def begin(draw, layer):
         where = layer, i, getattr(draw, "first", 0), getattr(draw, "fps", None)
         with at_shot(*where):
-            finish = draw(layer["at"]+i)
+            frame = layer["at"]+i
+            finish = draw(frame, checks) if checks is not None and len(layers) == 1 and not layer["fade"] and not piece["dim"] else draw(frame)
 
         def picture():
             with at_shot(*where): return finish()
@@ -474,20 +491,15 @@ def blend(draws, piece, i, hdr):
         if l["fade"]:
             share[k] = (l["fade"][0]+i+1)/(l["fade"][1]+1)
     dim = min(1., (piece["dim"][0]-i-1)/piece["dim"][1]) if piece["dim"] else 1.
-    words = []
-    for one in piece.get("words", ()):
-        first, last, long = one["show"]
-        if first <= i < last:
-            part = min(1, (i-first+1)/(long+1), (last-i)/(long+1))
-            words.append(lettered(dict(one, opacity=one.get("opacity", 1)*part)))
+    words = active(piece, i)
     if hdr or (len(layers) == 1 and share[0] == 1 and dim == 1):
-        return (lambda: over(started[-1](), words)) if words else started[-1]
+        return (lambda: over(started[-1](), words, checks)) if words else started[-1]
 
     def mixed():
         images = [f() for f in started]
         if not words:
             return fade(images, share[-1], dim)
         # Titles go on the rounded picture, before the final fade to black.
-        out = over(fade(images, share[-1], 1), words)
+        out = over(fade(images, share[-1], 1), words, checks if dim == 1 else None)
         return out if dim == 1 else fade([out], dim, 1)
     return mixed
