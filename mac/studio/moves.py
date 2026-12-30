@@ -300,12 +300,22 @@ class Mover:
     # ---- all of it together -------------------------------------------------------------------------
     def place(self, q): return np.asarray(q, float)*.01
 
+    def shown(self, name, q, turn, go):
+        """Where a person holds a hand to show it so: the upper arm hangs, a little forward and out, and the forearm carries the
+        hand almost straight. A palm that faces somebody has its fingers up, one that faces up or down has them ahead."""
+        i = self.f.named[name]; j = self.f.limbs[i].joints; b = self.f.start[self.f.up[i]]+self.f.grown[i]; R, T = self.f.turns(turn); out = self.sided(name)*self.right; size = np.linalg.norm(np.diff(j, axis=0), axis=1); unit = lambda v: v/max(np.linalg.norm(v), 1e-9)
+        palm = unit(np.array(q["palm"], float)) if "palm" in q else None; way = np.array(q["fingers"], float) if "fingers" in q else across(palm, UP if abs(palm[2]) < .7 else self.ahead, UP); way = unit(way)
+        pole = np.array(q["elbow"], float) if "elbow" in q else out*.35+self.ahead*.3-UP; fore = unit(way+(out*.12+self.ahead*.1)*max(way[2], 0.)); elbow = R[b] @ j[0]+T[b]+go+unit(pole)*size[0]
+        return {"elbow": pole, **q, "fingers": way}, elbow+fore*size[1]+way*size[2]
+
     def hands(self, turn, go, put):
         """Bring each arm to where its hand was put: `at` is the root of the fingers in centimetres, as the figure stands
-        on the floor. `fingers` and `palm` are ways the hand points and faces, `elbow` the way the elbow goes and `grip` closes it."""
+        on the floor. `fingers` and `palm` are ways the hand points and faces, `elbow` the way the elbow goes and `grip` closes it.
+        A hand that is only told how to point or face finds its own place, as a person shows it: elbow low, the forearm behind the hand."""
         for name, q in put.items():
             if name not in self.arms: continue
             i = self.f.named[name]; l = self.f.limbs[i]; j = l.joints; n = len(j)-1; at = self.place(q["at"])+self.went if "at" in q else None
+            if at is None and n > 2 and ("palm" in q or "fingers" in q): q, at = self.shown(name, q, turn, go)
             if at is not None and n > 1:
                 b = self.f.start[self.f.up[i]]+self.f.grown[i]; out = self.sided(name)*self.right; high = at-go-self.f.turns(turn)[0][b] @ j[0]; high = np.degrees(np.arccos(np.clip(-high[2]/max(np.linalg.norm(high), 1e-6), -1, 1)))
                 if self.kinds.get(l.on) == "shoulder": turn[l.on] = spin(self.ahead*self.sided(name)*22*float(ease(60, 175, high))) @ turn.get(l.on, I)      # an arm that goes high takes its shoulder along

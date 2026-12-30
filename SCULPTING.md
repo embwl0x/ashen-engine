@@ -296,7 +296,7 @@ A `pose` says where things go and the body works out the rest. Knees and elbows 
 
 | Joint | What it takes |
 | --- | --- |
-| An arm | `at` for the root of its fingers. `fingers`, `palm` and `elbow` are the ways they point. `grip` runs from −1 for bent back through 0 for open to 1 for a fist, or by finger: `{"index": 0, "rest": 0.9}` points. |
+| An arm | `at` for the root of its fingers. `fingers`, `palm` and `elbow` are the ways they point. Leave `at` out to show a hand: `"palm": [0, -1, 0]` alone holds a palm up to the viewer with a natural arm. `grip` runs from −1 for bent back through 0 for open to 1 for a fist, or by finger: `{"index": 0, "rest": 0.9}` points. |
 | A leg | `at` for the floor under its ankle. `toes`, `sole` and `knee` are the ways they point, `bend` lifts the toes, −90 to 90 degrees. |
 | `body` | `move` in centimetres and `turn` in degrees. Move it down to kneel or sit. |
 | Any joint | Three turns from −180 to 180 degrees, as in `"head": [4, 0, -12]` |
