@@ -72,23 +72,26 @@ def number(word):
 
 
 def boxes(listening=False):
+    """Where notes for this session lie. What somebody directs goes only to a session that is known, for the answer needs one."""
     people = who.current()
     if not listening and not who.reads(people):
-        return [SAID, *([DIRECT] if people else [])]
-    return [SAID, DIRECT, *(SAID.parent/"for"/one["id"] for one in people)]
+        return [SAID]
+    return [SAID, *(SAID.parent/"for"/one["id"] for one in people), *([DIRECT] if people else [])]
 
 
 def mailboxes(roots):
     for root in roots:
         yield root/SAID
-        yield root/DIRECT
         folder = root/SAID.parent/"for"
         if not folder.is_dir():
             with suppress(OSError):
                 if root == ROOT or b"takes/.live/for/" in (root/"mac/studio/listen.py").read_bytes():
                     folder.mkdir(parents=True, exist_ok=True)
             if not folder.is_dir(): continue
-        for box in boxes(True)[2:]: yield root/box
+        for box in boxes(True)[1:]:
+            if box == DIRECT:                    # there before the watch begins, or the first word wakes nobody
+                with suppress(OSError): (root/box).mkdir(exist_ok=True)
+            yield root/box
 
 
 def waiting(folders=None):
