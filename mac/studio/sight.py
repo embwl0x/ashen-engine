@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 import numpy as np
-from scipy.ndimage import binary_dilation, binary_opening, binary_propagation, gaussian_filter, gaussian_filter1d, grey_opening, label, map_coordinates, percentile_filter
+from scipy.ndimage import binary_dilation, binary_opening, binary_propagation, distance_transform_edt, gaussian_filter, gaussian_filter1d, grey_opening, label, map_coordinates, percentile_filter
 from scipy.optimize import differential_evolution, least_squares
 from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.csgraph import connected_components
@@ -17,6 +17,7 @@ from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 from . import eyes, mane, touch
+from .match import View
 from .threads import together
 
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -153,13 +154,37 @@ def front_view(names, views, marks):
         return min((n for n in known if fine(n) > .6*best), key=angle)
 
 
+class Painted(View):
+    """A view of a figure whose shape was put right after it was painted: where in the picture the paint of a place comes from, not where the place itself lies."""
+
+    def __init__(self, view, p, at):
+        super().__init__(view.v, view.far, view.mid); u = view(p); self.step = .5*np.exp(view.v[3]); self.low = u.min(0)-2*self.step; cell = ((u-self.low)/self.step+.5).astype(int); size = cell.max(0)+3; cell = cell[:, 0]*size[1]+cell[:, 1]
+        much, *way = (np.bincount(cell, w, size.prod()).reshape(size) for w in (None, *(at-u).T)); has = much > 0; near = tuple(distance_transform_edt(~has, return_distances=False, return_indices=True))
+        self.way = [gaussian_filter((q/np.maximum(much, 1))[near], 1., mode="nearest") for q in way]
+
+    def __call__(self, p):
+        u = super().__call__(p); at = np.moveaxis((u-self.low)/self.step, -1, 0); return u+np.stack([map_coordinates(q, at, order=1, mode="nearest") for q in self.way], -1)
+
+
+def as_painted(d, view, ahead, many):
+    """Which of its pictures shows the face in this view, and the view as its paint lies, or None where none does. `ahead` are the places that count."""
+    best = None; k = np.exp(view.v[3]); s = d["seen"]; on = np.flatnonzero(ahead); px = view(d["p"][on].astype(float))
+    for j in range(many):
+        i = np.flatnonzero(s["face"][on, j] > 60)
+        if len(i) <= 200: continue
+        at = (s["at"][on[i], j]/65535*2-.5)*d["start"][j][2:]; off = np.median(np.abs(at[::7]-px[i[::7]]).max(1))
+        if best is None or off < best[0]: best = off, j, on[i], at
+    if best is None or best[0] > max(3, .4*k): return None
+    off, j, i, at = best; return j, view if off < .5 else Painted(view, d["p"][i].astype(float), at)
+
+
 def sighted(d, limbs, names, views, marks, coats, tell=lambda *a: None):
     """A figure with the paint of its eyes on balls that turn, and lids that close over them. `d` holds what worn.npz does; nothing comes back where no picture shows two eyes."""
     if not (name := front_view(names, views, marks)) or "head" not in [l["name"] for l in limbs] or any(l.get("as") == "eye" for l in limbs): return None
     fine = lambda n: np.exp(views[n].v[3]); view = views[name]; n0 = int(d["skin"]); s = d["seen"]
     p, n = d["p"][:n0].astype(float), d["n"][:n0]; head = next(l for l in limbs if l["name"] == "head"); px = view(p); eye = view.mid+view.turn.T @ [0, -view.far, 0]; ahead = ((unit(eye-p)*n).sum(1) > .15) & (d["piece"] == 0) & (p[:, 2] > head["joints"][0][2]); front = p[ahead & (np.abs(px-np.mean([marks[name][eyes.PART == list(eyes.NAMES).index(q)].mean(0) for q in ("left_eye", "right_eye")], 0)) < 2.2*fine(name)).all(1), 1]; ahead &= p[:, 1] < (np.median(front) if len(front) else 0)+6
-    off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:n0, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:n0, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
-    if off[j] > 3: return None
+    if (one := as_painted(d, view, ahead, len(coats))) is None: return None
+    j, view = one
     rgb = coats[j][..., :3]/255.; open_ = [Opening(rgb, marks[name], f) for f in (-1, 1)]; tell("eyes", name, [np.r_[o.iris, o.p].round(1).tolist() for o in open_])
     glasses = int(d["rings"][3]) > sum(map(len, mane.ears(d, np.median(front) if len(front) else 0)))      # ears of their own are counted with them
     brows = np.concatenate([marks[name][eyes.PART == list(eyes.NAMES).index(q)] for q in ("left_brow", "right_brow")])

@@ -151,13 +151,13 @@ def unfolded(v, near, skin, view, much):
 
 def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files=None, source=None):
     """A figure with a mouth that can open and the muscles of a face. `d` holds what worn.npz does, `files` pictures of looks by their words, `source` gives one of its own as it was drawn. Nothing comes back where no picture shows a face from the front."""
-    from .sight import CLOSE, LIT, Opening, Skin, front_view, light
+    from .sight import CLOSE, LIT, Opening, Skin, as_painted, front_view, light
     if not (name := front_view(names, views, marks)) or "head" not in [l["name"] for l in limbs]: return None
     view, mark = views[name], marks[name]; k = np.exp(view.v[3])
     n0 = int(d["skin"]); p, n, s = d["p"].astype(float), d["n"], d["seen"]; head = next(l for l in limbs if l["name"] == "head"); eye = view.mid+view.turn.T @ [0, -view.far, 0]; piece = d["piece_"]; px = view(p)
     face = (piece == 0) & (p[:, 2] > head["joints"][0][2]-6); ahead = face & ((unit(eye-p)*n).sum(1) > .1); mid = mark.mean(0); ahead &= (np.abs(px-mid) < 1.2*np.ptp(mark, axis=0).max()).all(1); front = np.median(p[ahead & (np.abs(px-part(mark, "nose").mean(0)) < 2*k).all(1), 1]); ahead &= p[:, 1] < front+10
-    off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
-    if off[j] > 3: return None
+    if (one := as_painted(d, view, ahead, len(coats))) is None: return None
+    j, view = one; px = view(p)
     rgb = coats[j][..., :3]/255.; seam = Seam(rgb, mark); tell("seam", name, round(seam.sure, 3), seam.ends.round(1).tolist())
     if seam.sure < .06: return None
     # The two faces laid on each other.
@@ -475,7 +475,7 @@ def set_face(here, height, tell=lambda *a: None, files=None):
     if made:
         many = len(before["p"]); went = made[1][:many]; kept = {}
         for k, q in before.items():                                      # of what every point has, only where it changed
-            if len(np.shape(q)) and len(q) == many and len(new[k]) == len(new["p"]): i = np.flatnonzero((new[k][went].view("u1").reshape(many, -1) != q.view("u1").reshape(many, -1)).any(1)); kept[k+"@on"], q = i, q[i]
+            if len(np.shape(q)) and len(q) == many and len(new[k]) == len(new["p"]): i = np.flatnonzero((np.ascontiguousarray(new[k][went]).view("u1").reshape(many, -1) != np.ascontiguousarray(q).view("u1").reshape(many, -1)).any(1)); kept[k+"@on"], q = i, q[i]
             kept[k] = q
         with whole(still) as file: np.savez(file, **kept, went=went)
     def saved():
