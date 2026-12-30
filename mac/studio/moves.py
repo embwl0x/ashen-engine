@@ -245,7 +245,10 @@ class Mover:
                     palm = self.palms.get(name); hand = W[own+"_hand"] @ (facing(-UP, -s*self.right, bones[2], palm).T if palm is not None else hung(bones[2])); along = low @ bones[1]/size[1]; rows[1] = spin(along*.6*twist(hand @ low.T, along, s*float(q["twist"][int(own == "right")]))) @ low; rows += [hand]*(n-2)      # the forearm does most of the rolling
             for k, r in enumerate(rows): new[name+(f".{k}" if k else "")] = base.T @ r; base = r
             for k, v in new.items(): old = turn.get(k, I); done[k] = v if w > .9999 else old @ part(old.T @ v, w)
-            for f in self.fingers.get(name, ()): much = q["fingers"][int(own == "right")]; much = next((much[m] for m, word in enumerate(FINGERS) if word in f), much[1:].mean()); done.update({k: turn.get(k, I) @ v for k, v in self.curl(f, float(much)-.28).items()})
+            for f in self.fingers.get(name, ()):
+                much = q["fingers"][int(own == "right")]; much = float(next((much[m] for m, word in enumerate(FINGERS) if word in f), much[1:].mean())); jointed = self.stance.get("photo_hands", {}).get(name, ())
+                if f in jointed: rest = photo_hands.RELAXED[jointed.index(f)]; ease_ = self.curl(f, rest); done.update({k: turn.get(k, I) @ ease_[k].T @ v for k, v in self.curl(f, float(np.interp(much, (0, .28, 1), (0, rest, 1)))).items()})      # from open past at ease to a fist
+                else: done.update({k: turn.get(k, I) @ v for k, v in self.curl(f, much-.28).items()})
         turn.update(done)
 
     def tread(self, turn, path, t):
@@ -351,9 +354,11 @@ class Mover:
             busy = self.busy(path, [*walks, *slides]) if self.walkers else []; on = self.stepping(busy, t); core = self.core(told, path, busy, t)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
         for arm, fingers in self.stance.get("photo_hands", {}).items():
-            if arm in turn and "grip" not in (put or {}).get(arm, {}):
+            told = (put or {}).get(arm, {})
+            if arm in turn and "grip" not in told:
+                shown = photo_hands.SHOWN if "palm" in told or "fingers" in told else 1      # a hand that is held out to somebody opens
                 for digit, curl in zip(fingers, photo_hands.RELAXED):
-                    turn.update(self.curl(digit, curl))
+                    turn.update(self.curl(digit, curl*shown))
         shift = np.asarray(self.stance.get("shift", (0, 0, 0)))*(1-go); hips = spin(self.ahead*self.stance.get("list", 0)*(1-go))
         if life:
             for k, m in self.f.alive(t, life).items() if not core else (): add(turn, k, m)

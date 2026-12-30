@@ -6,6 +6,7 @@ from .steps import between, spin
 
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
 RELAXED = (.21, .115, .16, .205, .245)
+SHOWN = .3                                         # how much of that is left in a hand that points or shows its palm
 
 
 def unit(axis):

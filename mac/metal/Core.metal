@@ -69,7 +69,7 @@ constant float coreGlow = 2.4f; // how many centimetres in from an outline its l
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
-    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
+    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow or, below 0, how much slimmer it is than a forearm, 127 for eight times, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
 };
 #if ASHEN_WORN || ASHEN_RELIGHT
 #define CoreWornPicture texture2d<float>
@@ -1526,7 +1526,7 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
 
 #if ASHEN_WORN || ASHEN_RELIGHT
 constant float coreWornLit = 1.6f; // LIT in around.py
-struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, sheer, glow; bool own; };
+struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, slim, sheer, glow; bool own; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
@@ -1538,6 +1538,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) own += where[c]; // where no picture ever saw it, a hand, or a lock of loose hair
     out.own = own > .5f;
     for (int c=0; c<3; ++c) out.hollow += where[c]*max(0.f,float(char4(mine[c]->own).y))/127.f;
+    for (int c=0; c<3; ++c) out.slim += where[c]*max(0.f,-float(char4(mine[c]->own).y))/127.f;
     for (int c=0; c<3; ++c) out.sheer += where[c]*max(0.f,float(char4(mine[c]->own).z))/127.f;
     for (int c=0; c<3; ++c) out.glow += where[c]*exp2(float(char4(mine[c]->own).w)/32.f);
     const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
@@ -1651,8 +1652,9 @@ WHOLE inline float3 coreWorn(bool stands, const CoreWornAt in, const device Core
         const device float4 *dark = set.even+set.count.x*coreWornSteps, *half_ = dark+coreWornSteps, *light = half_+coreWornSteps; const float3 full = float3(dark[0].w,dark[1].w,dark[2].w); float3 best = own;
         const float how = log(max((own.x+own.y+own.z)/3.f,1e-3f)), to_half = saturate((how-log(.03f))/log(.13f/.03f)), to_light = saturate((how-log(.13f))/log(.38f/.13f));
         const float3 bare = -full*log(1.f-min(own/full,.97f)); const float strand = mix(1.f,clamp(pow((fine+.02f)/(broad+.02f),2.f),.25f,1.7f),known*(1.f-over.w));
+        const float slim = exp2(3.f*in.slim); // light reaches as far into a finger as it is slim, and none comes out of the dark where two of them touch
         for (int k=0; k<2; ++k) { // the outline of all of it, and closer that of one part before another
-            const float in_ = deep_[k]*(k ? 1.8f : 1.f), to = float(coreWornSteps-1)*sqrt(in_/coreGlow), on = k ? .8f : 1.f; const int low = min(int(to),coreWornSteps-2);
+            const float in_ = deep_[k]*(k ? 1.8f-.8f*in.slim : 1.f)*slim, to = float(coreWornSteps-1)*sqrt(in_/coreGlow), on = k ? (.8f-.5f*in.slim)*mix(1.f,smoothstep(.45f,.95f,to_half),min(1.f,2.f*in.slim)) : 1.f; const int low = min(int(to),coreWornSteps-2);
             const float part = to-float(low); if (in_ >= coreGlow) continue;
             const float3 lit = bare+mix(mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(half_[low].xyz,half_[low+1].xyz,part),to_half),mix(light[low].xyz,light[low+1].xyz,part),to_light)*strand*in.glow;
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it

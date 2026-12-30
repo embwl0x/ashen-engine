@@ -40,9 +40,25 @@ def normals(p, f):
     return n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
 
-def pigment(tone, colour, warm):
+@cache
+def relief(left):
+    """Light on the back of the hand: more on knuckles and cords, less between them. Painted skin has its blood there."""
+    m = whole(left); n = normals(m.p, m.t)
+    at = np.flatnonzero((n[:, 1] < -.3) & (m.w[:, 0] > .02))
+    near, few = m.p[::6], n[::6]
+    far, i = cKDTree(near).query(m.p[at], 160, distance_upper_bound=1.4)
+    i = np.minimum(i, len(near)-1)
+    w = np.exp(-(far/.7)**2)*(np.einsum("ijk,ik->ij", few[i], n[at]) > .3)
+    mean = np.einsum("ij,ijk->ik", w, near[i])/w.sum(1, keepdims=True)
+    high = np.einsum("ij,ij->i", m.p[at]-mean, n[at])-.045
+    light = np.ones(len(m.p))
+    light[at] = np.exp(1.5*np.clip(high, -.11, .11)*smooth(-.3, -.7, n[at, 1])*smooth(.02, .5, m.w[at, 0]))
+    return light
+
+
+def pigment(tone, colour, warm, light):
     """Carry the sculpt's ratios, with the mean measured on this hand. Preserve hue on painted skin."""
-    if not warm: tone = (tone @ [.213, .715, .072])[:, None]
+    if not warm: tone = (light*(tone @ [.5, .35, .15])**1.2)[:, None]
     colour = colour.mean(0)*tone/tone.mean(0)
     return colour/np.maximum(colour.max(1, keepdims=True)/.97, 1)
 
@@ -136,7 +152,7 @@ def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
     world, w = g.p, made.w[ids]
     height = (world-wrist) @ down
     g.n = normals(world, g.f)
-    colour = pigment(made.tone[ids], colour, warm)
+    colour = pigment(made.tone[ids], colour, warm, relief(np.linalg.det(F) > 0)[ids])
     if not hem:
         at = np.flatnonzero(height < start+3.5)
         far, i = cKDTree(arm_skin).query(world[at], 40)
@@ -161,6 +177,13 @@ def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
         folds.append(rows)
     g.w, g.folds, g.colour = w, folds, colour
     g.joints, g.keys, g.fan = made.joints*scale @ F.T+wrist, keys, fan
+
+
+def slender(g, wrist, down):
+    """How many times slimmer than a forearm each place is, in thirds of a power of two."""
+    girth = np.r_[2.2, 1.5, 1., .85, np.tile([.85, .78, .7], 4)]
+    thin = np.log2(3.4/(g.w/g.w.sum(1, keepdims=True) @ girth))/3
+    return np.clip(thin, 0, 1)*smooth(g.start+.5, g.start+4., (g.p-wrist) @ down)
 
 
 def warmth(colours, face, wrist):
@@ -360,6 +383,8 @@ def onto(s, o, p, surface, face):
         row = np.zeros((len(to), o["seen"].shape[1]), o["seen"].dtype)
         row["own"][:, 0] = [-127, 68, 0, -26] if warm else np.median(o["seen"]["own"][bare, 0], 0)
         row["own"][:, 0, 0] = -127
+        # Light along an outline reaches as far into a finger as a finger is wide.
+        if o["rings"][1]: row["own"][:, 0, 1] = -np.rint(127*slender(g, wrist, down))
         o["seen"][to] = row
         # In scene light the same face match as on the arm controls the skin's shine.
         flesh = float(warm)
