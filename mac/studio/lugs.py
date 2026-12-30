@@ -101,15 +101,18 @@ def skinlike(rgb, mask, skin, other):
 def home(p, ears, rgb, mask, view, tell=lambda *_: None):
     """A shift of the space round both ears that brings them to where a picture from the front shows them, or None. Before hair the outline of a head says nothing of an ear in it, but its own edge does.
     What lies behind the edge of the cheek goes towards that edge or away from it, ear and head alike, so that nothing comes through, and the lobe up or down."""
-    mid = p[np.abs(p[:, 2]-ears[:, 2].mean()) < 3, 0]; mid = .5*(mid.min()+mid.max()); mid = .5*mid+.5*np.mean([ears[ears[:, 0] > mid, 0].mean(), ears[ears[:, 0] < mid, 0].mean()]); s_ = float(np.exp(view.v[3])); done = []
+    mid = p[np.abs(p[:, 2]-ears[:, 2].mean()) < 3, 0]
+    if not len(mid) or (sides := np.sort(ears[:, 0]))[0] >= (mid := .5*(mid.min()+mid.max())) or sides[-1] <= mid or np.ptp(ears[:, 2]) < 2: return None
+    mid = .5*mid+.5*np.mean([ears[ears[:, 0] > mid, 0].mean(), ears[ears[:, 0] < mid, 0].mean()]); s_ = float(np.exp(view.v[3])); done = []
     for s in (1, -1):
-        e = ears[(ears[:, 0]-mid)*s > 0]; x, y, z = s*(e[:, 0]-mid), e[:, 1], e[:, 2]; y0, y1, z0, z1 = np.quantile(y, .02), np.quantile(y, .98), z.min(), z.max()
+        if len(e := ears[(ears[:, 0]-mid)*s > 0]) < 20: return None
+        x, y, z = s*(e[:, 0]-mid), e[:, 1], e[:, 2]; y0, y1, z0, z1 = np.quantile(y, .02), np.quantile(y, .98), z.min(), z.max()
         near = (s*(p[:, 0]-mid) > 3) & (p[:, 1] > y0-7.5) & (p[:, 1] < y0-1.8) & (p[:, 2] > z0-4) & (p[:, 2] < z1+4); q = p[near]; hs = np.arange(z0-3.5, z1+3.5, .15); width = s*(q[:, 0]-mid); edge = np.array([width[np.abs(q[:, 2]-h) < .2].max(initial=0) for h in hs])
         if (edge < 3).any(): return None
         edge = gaussian_filter1d(edge, 3); cheek = lambda h, hs=hs, edge=edge: np.interp(h, hs, edge)
         lobe = lambda h, z0=z0, tall=z1-z0: 1-smooth(z0+.25*tall, z0+.6*tall, h); c = cheek(.5*(z0+z1)); front = p[(p[:, 1] < y0-3) & (np.abs(p[:, 2]-.5*(z0+z1)) < .6*(z1-z0)) & (s*(p[:, 0]-mid) > .45*c) & (s*(p[:, 0]-mid) < c-.8)]
         rows, lows = np.linspace(z0+.1, z1-.1, 28), np.linspace(*np.quantile(x[z < z0+.35*(z1-z0)], (.05, .95)), 12); side = np.array([k[x[k].argmax()] for h in rows for k in [np.flatnonzero(np.abs(z-h) < .2)] if len(k)]); under = np.array([k[z[k].argmin()] for h in lows for k in [np.flatnonzero((np.abs(x-h) < .12) & (z < z0+.35*(z1-z0)))] if len(k)])
-        put = lambda k, keep, tuck, lift: view(np.stack((mid+s*(cheek(z[k])+keep*(x[k]-cheek(z[k]))-tuck*lobe(z[k])), y[k], z[k]+lift*lobe(z[k])), 1)); r = np.array([.08, .2, .32])*s_; out_, down = view(np.array([[mid+s, y0, z0]]))[0]-view(np.array([[mid, y0, z0]]))[0], np.array([0, 1.]); out_ /= np.linalg.norm(out_)
+        put = lambda k, keep, tuck, lift: view(np.stack((mid+s*(x[k]-(1-keep)*.1*np.logaddexp(0, (x[k]-cheek(z[k]))/.1)-tuck*lobe(z[k])), y[k], z[k]+lift*lobe(z[k])), 1)); r = np.array([.08, .2, .32])*s_; out_, down = view(np.array([[mid+s, y0, z0]]))[0]-view(np.array([[mid, y0, z0]]))[0], np.array([0, 1.]); out_ /= np.linalg.norm(out_)
         ring = np.concatenate([put(side, 1, 0, 0)+out_*s_*g for g in np.linspace(.9, 2.6, 18)]); like = skinlike(rgb, mask, view(front), ring)
         if like is None: tell("ear", s, "no edge to go by"); return None
         edge_ = lambda u, way: np.mean([sample(like, u-g*way)-sample(like, u+g*way) for g in r])      # skin inside and none outside. Where hair hangs before it, it says nothing
