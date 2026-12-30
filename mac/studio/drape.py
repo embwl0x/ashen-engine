@@ -32,6 +32,7 @@ SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the
 FREE, LOOSE = .4, .6                            # the same for a gown, which swings as far as it likes
 WARP, BIAS, BEND = 4e-7, 5e-5, 2e-4               # how far a gown gives along its threads, askew and in a fold. Threads hardly stretch. A fold is no pleat: it opens, wanders and comes back elsewhere
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
+FULL = .32                                        # how much more cloth goes round at the hem than the pictures show. It lies in folds while she stands, and opens as she turns or steps out
 OVER = .14                                        # how far below its edge, as a share of her height, the hips still hold a gown out
 HEM = .03                                         # metres turned back at the bottom
 TUCKED = .12                                      # how far down a gown the skin under it goes with it
@@ -215,7 +216,9 @@ def cloth(d, x, pull):
     # The skin between two knots can turn below them. Leave half a stitch at the floor.
     floor = .5*np.sqrt(wide/n) if "form" in d else 0.
     c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
-    a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0; return c
+    a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0
+    if "full" in d: c.rest[:-n] *= d["full"]
+    return c
 
 
 def unscaled(C):
@@ -272,7 +275,9 @@ def grade(d, height):
     fold = ease[(a//ROUND+b//ROUND)//2, (a+across//2) % ROUND]
     give = weave(d, WARP/(1+weight*middle(depth[-1]-depth)), BIAS*(1+middle(ease)), BEND*(1+2*fold))
     give /= 1+.5*smooth(HEM, 0, middle(z-z[-1]))
-    return dict(give=give, soft=soft.ravel().astype("f4"))
+    # More cloth from ring to ring, and none where it lies close to the legs.
+    more = FULL*smooth(.12, .9, depth/max(depth[-1].max(), 1e-9))*free.mean(1, keepdims=True); full = 1+np.where(across != 0, middle(more), 0)
+    return dict(give=give, soft=soft.ravel().astype("f4"), full=full.astype("f4"))
 
 
 def regrade(source, target):
@@ -289,6 +294,8 @@ def regrade(source, target):
                     if name.startswith("cloth.") and name[6:-4] in changed: np.save(out, changed[name[6:-4]])
                     else:
                         with old.open(name) as part: copyfileobj(part, out)
+            for k in sorted(changed.keys()-d.keys()):
+                with new.open(f"cloth.{k}.npy", "w") as out: np.save(out, changed[k])
         file.flush()
         os.link(file.name, target)
 

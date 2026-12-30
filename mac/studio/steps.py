@@ -7,6 +7,9 @@ from bisect import bisect_right
 from functools import lru_cache, partial
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
+
+from . import stride
 
 UP = np.array([0, 0, 1.])
 RATE = 120                                       # how finely a path is laid out, in steps a second
@@ -201,7 +204,7 @@ class Leg:
 class Path:
     """Where a figure goes while it does its moves, and where its feet stand on the way.
 
-    `walks` are (from, to, 1 for a run), `faces` (from, to, degrees) and `slides` (from, to, metres a second) in seconds. `own` is how far the scene has
+    `walks` are (from, to, 1 for a run, metres a second for somebody 1.75 m tall, how much it sways), `faces` (from, to, degrees) and `slides` (from, to, metres a second) in seconds. `own` is how far the scene has
     turned the figure at any time. While it walks that steers it, and while it stands it turns feet and all."""
 
     def __init__(self, mover, walks, faces, own, slides=()): self.m, self.walks, self.faces, self.own, self.slides, self.until = mover, walks, faces, own, slides, -np.inf
@@ -225,8 +228,9 @@ class Path:
         self.until = 10*np.ceil((max(t, 0)+ahead)/10)+ahead
         first = -np.ceil(ahead) if any(a < -1e8 for a, *_ in (*self.walks, *self.slides)) else 0.
         self.x = x = np.arange(round(first*RATE), round(self.until*RATE)+1)/RATE
-        zero = round(-first*RATE); go, quick = np.zeros_like(x), np.zeros_like(x)
-        for a, b, fast in self.walks: fade = min(.7, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); go = np.maximum(go, w); quick = np.maximum(quick, w*fast)
+        zero = round(-first*RATE); go, quick, sway, haste, of = (np.zeros_like(x) for _ in range(5))
+        for a, b, fast, pace, much in self.walks: fade = min(.7, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); go = np.maximum(go, w); quick = np.maximum(quick, w*fast); sway = np.maximum(sway, w*much); haste += w*pace; of += w
+        at = np.flatnonzero(of > 1e-9); haste = np.interp(x, x[at], haste[at]/of[at]) if len(at) else np.full_like(x, stride.SPEED); share = haste/stride.SPEED
         self.glide, slide = np.zeros_like(x), np.zeros_like(x)
         for a, b, speed in self.slides: fade = min(1.1, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); self.glide = np.maximum(self.glide, w); slide = np.maximum(slide, w*speed)
         moves = np.maximum(go, self.glide)
@@ -237,10 +241,11 @@ class Path:
         steer = np.r_[0,np.cumsum(np.diff(own)*steering)]
         self.go, self.quick, self.way = go, quick, face+steer
         self.true = face+own
-        pace = go*(m.pace*(1-quick)+m.dash*quick)
+        full = m.pace*share*(1-quick)+m.dash*quick; pace = go*full; self.sway, self.haste, self.full = sway, haste, full
 
         def gone(h, pace): c, s = np.cos(h), np.sin(h); v = np.stack((c*m.ahead[0]-s*m.ahead[1], s*m.ahead[0]+c*m.ahead[1]), 1)*pace[:, None]; at = np.vstack((np.zeros(2), np.cumsum((v[1:]+v[:-1])/2, 0)/RATE)); return at-at[zero]
-        self.at, self.world = gone(self.way, pace), gone(self.true, pace+slide); every = m.round*(1-quick)+m.quick_round*quick; self.lean = np.clip(np.degrees(np.arctan(slide*np.gradient(self.true, x)/9.81)), -28, 28) if self.slides else slide; busy = np.maximum(moves, np.minimum(np.abs(np.gradient(face, x))/np.radians(130), 1.2)); on = busy > .02
+        self.at, self.world = gone(self.way, pace), gone(self.true, pace+slide); long = share if (share == 1).all() and not sway.any() else np.array([stride.seconds(a, b) for a, b in zip(haste, sway)])/stride.seconds(stride.SPEED); self.every = every = m.round*long*(1-quick)+m.quick_round*quick; self.lean = np.clip(np.degrees(np.arctan(slide*np.gradient(self.true, x)/9.81)), -28, 28) if self.slides else slide; busy = np.maximum(moves, np.minimum(np.abs(np.gradient(face, x))/np.radians(130), 1.2)); on = busy > .02
+        spin_ = np.gradient(gaussian_filter1d(self.true, .07*RATE, mode="nearest"), x) if len(m.walkers) == 2 else np.zeros_like(x); self.spun = np.c_[spin_, gaussian_filter1d(np.gradient(spin_, x), .05*RATE, mode="nearest")]
         rate = np.maximum(np.sqrt(busy), .55)/every/RATE; self.phase = np.empty_like(x); rest = p = m.gait.duty-.004; cuts = [0, *(np.flatnonzero(np.diff(on))+1), len(x)]
         for a, b in zip(cuts, cuts[1:]):
             if on[a]: q = p+np.cumsum(rate[a:b])
@@ -255,20 +260,20 @@ class Path:
         """Where a foot belongs as the hips pass over it: the floor under the body, and the way it points."""
         x = np.interp(phase, self.phase, self.x)
         at, h, go = self.read(x, self.at, self.way, self.go)
-        home, stride = self.m.homes[leg.name]
+        home, tread_ = self.m.homes[leg.name]; sway, = self.read(x, self.sway); tread_ = tread_+(self.m.between-tread_)*stride.NARROW*sway
         yaw = self.m.stance.get("feet", {}).get(leg.name, (0, 0, 0))[2]
-        return at+flat(home*(1-go)+stride*go, h), h+np.radians(yaw)*(1-go)
+        return at+flat(home*(1-go)+tread_*go, h), h+np.radians(yaw)*(1-go)
 
     def lag(self, leg, quick): return self.m.lag[leg.name]*(1-quick)+self.m.fast_lag[leg.name]*quick
 
     def fall(self, leg, k):
-        """Footprint k of a leg: where it is, how much of a run it lands with, and when the hips pass over it. All that stays as it was when the foot landed."""
-        quick, = self.read(np.interp(k, self.rounds[leg.name], self.x), self.quick); over = k-self.lag(leg, quick)+self.m.gait.to(self.m.fast, quick).over; return self.place(leg, over), quick, over
+        """Footprint k of a leg: where it is, how fast it goes and how much of a run it lands with, and when the hips pass over it. All that stays as it was when the foot landed."""
+        quick, speed = self.read(np.interp(k, self.rounds[leg.name], self.x), self.quick, self.haste); over = k-self.lag(leg, quick)+self.m.goes(speed, quick).over; return self.place(leg, over), np.array([speed, quick]), over
 
     def foot(self, leg, t, rounds=None):
         """The ankle at time t, the way the foot points, and how foot and toes are rolled."""
         m, L = self.m, leg.long; u, = self.read(t, self.rounds[leg.name]); k = np.floor(u); u -= k
-        here, quick, over = self.fall(leg, k); gait = m.gait.to(m.fast, quick); duty = gait.duty
+        here, quick, over = self.fall(leg, k); gait = m.goes(*quick); duty = gait.duty
         if rounds is not None: rounds[leg.name] = u,duty
         # A landing needs the previous foothold. Push-off and swing need the next one.
         landing = u < duty and u < .5*duty
@@ -291,7 +296,7 @@ class Path:
             q, foot, toes = stood(u, here, now if landing else past(t))
             return q, here[1], foot, toes
         s = (u-duty)/(1-duty)
-        gait = m.gait.to(m.fast, quick+(then-quick)*float(ease(0, 1, s)))
+        gait = m.goes(*(quick+(then-quick)*float(ease(0, 1, s))))
         v = gait.at_phase(u,duty); f, up = gait.swing(v)
         off = past(np.interp(k+duty, self.rounds[leg.name], self.x))
         spot = here[0]+(other[0]-here[0])*f, here[1]+(other[1]-here[1])*float(ease(.05, .95, s))

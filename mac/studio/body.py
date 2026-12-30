@@ -9,7 +9,7 @@ from scipy.sparse import csr_matrix,diags
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import doing
+from . import doing, stride as stride_
 from .clay import normals, pose_normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
@@ -494,8 +494,13 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     dance = np.sin(2*np.pi*u*get("beat",1))*get("sway")
     lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
     # A body sways at rest only as far as both feet share its weight.
-    rock = tilt*pace+(.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance)*(path.shared if path else 1)
+    # Without a path a walk goes by the measured stride, and a run by its own swing.
+    own = 0. if path or direct or deed else pace*(1-min(1,fast))
+    hips,ribs,head,over,along = (own*q for q in stride_.trunk(phase))
+    sides,round_ = (tilt*pace,swing*pace) if path or direct or deed else (tilt*pace*min(1,fast),swing*pace*min(1,fast))
+    rock = sides+(.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance)*(path.shared if path else 1)
     shift = np.array([(.024+.015*child)*rock+.035*dance+.023*get("limp"),.43*get("drop"),-get("drop")-.023*dance**2])*scale
+    shift += np.array([over,-along,0])*.5*scale
     if direct: shift += get("_shift")
     seat = sum(w for w,r in rows if "seat" in r)
     if seat or path and path.seated:
@@ -525,11 +530,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
             strain = max(0,np.linalg.norm(d)-reach)
             lean += min(32.,140*strain/scale)*max(0,-norm(d)[1])
             shift[2] -= min(.18*scale,strain)*max(0,-norm(d)[2])
-    yaw = 6*swing*pace+11*dance
+    yaw = 6*round_+11*dance
     # The hip over the leg that carries stands high, the other one drops, and the back bends the other way.
-    tip = 3*rock+tilt*pace
-    R = dict(pelvis=rotate(y=-tip,z=-yaw),spine_01=rotate(.38*lean,2*rock),
-             spine_03=rotate(.62*lean,3*rock,2*yaw),neck_01=rotate(-.84*lean,-rock,-.7*yaw))
+    tip = 3*rock+sides
+    R = dict(pelvis=rotate(hips[0],-tip-hips[2],hips[1]-yaw),spine_01=rotate(.38*lean+.4*ribs[0],2*rock-.4*ribs[2],.4*ribs[1]),
+             spine_03=rotate(.62*lean+.6*ribs[0],3*rock-.6*ribs[2],2*yaw+.6*ribs[1]),neck_01=rotate(-.84*lean+head[0],-rock-head[2],head[1]-.7*yaw))
     if direct:
         twist = get("_twist")
         R["pelvis"] = rotate(y=-tip,z=.34*twist-yaw)
@@ -1171,12 +1176,13 @@ def walkers(people):
         t = 2*np.pi*u
         sway,swing = np.sin(t),np.cos(t-.28)
         M = np.broadcast_to(np.eye(3),(count,23,3,3)).copy()
-        M[:,1] = rot(0,-4*sway,-6*swing)
-        M[:,2] = rot(1+8*old,2*sway,12*swing)
-        M[:,15] = rot(-7*old,0,-5*swing)
+        hips,ribs,head,over,along = stride_.trunk(u)
+        M[:,1] = rot(hips[0],-hips[2],hips[1])
+        M[:,2] = rot(1+8*old+ribs[0],-ribs[2],ribs[1])
+        M[:,15] = rot(-7*old+head[0],-head[2],head[1])
         shift = np.zeros_like(j[:,0])
-        shift[:,0] = (.024+.015*child)*scale*sway
-        shift[:,1] = j[:,8,1]-j[:,3,1]
+        shift[:,0] = (.5*over+.015*child*sway)*scale
+        shift[:,1] = j[:,8,1]-j[:,3,1]-.5*along*scale
         legs,rounds = [],[]
         for i,(_,s) in enumerate(SIDE):
             v = (u+.5*i)%1
