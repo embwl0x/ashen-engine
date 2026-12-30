@@ -39,6 +39,7 @@ from gl import create_standalone_context, describe
 from studio.lifelooks import looks
 from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ranges
 from studio.matter import mirrors
+from studio.pupil import pupil
 from studio.threads import together
 from .between import Frame, Span, Unlike
 from .scene import Camera, Scene, unit, vector, view_matrix
@@ -1686,16 +1687,17 @@ class Renderer:
             if self._auto_aperture and getattr(scene, "all_sharp", False): aperture = 0
             focus = self._focus or getattr(scene, "focus_m", None)
             self._device.update(aperture_mm=aperture, focus_m=focus if aperture and focus else "target")
+            even = bool(aperture) and bool(getattr(scene, "lens_even", False))
+            if even: self._device["lens_even"] = True
+            else: self._device.pop("lens_even", None)
             if aperture:
-                radius = .0005 * aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
-                angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
-                pupil = radius * np.array([np.cos(angle), np.sin(angle)])
+                point = pupil(i, total, aperture, even)
                 distance = focus or np.linalg.norm(np.asarray(camera.target) - eye)
                 focal = np.linalg.norm(vp[:2, :3], axis=1)
-                delta = (pupil / focal) @ vp[:2, :3]
+                delta = (point / focal) @ vp[:2, :3]
                 eye = eye + delta
                 vp[:, 3] -= vp[:, :3] @ delta
-                vp[:2] += np.outer(pupil * focal / distance, vp[3])
+                vp[:2] += np.outer(point * focal / distance, vp[3])
             vp[:2] -= np.outer(jitter, vp[3])
         if geometry is None:
             geometry = self._geometry(scene, shadows, camera, vp, shown=shown)

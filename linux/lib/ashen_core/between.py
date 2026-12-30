@@ -39,7 +39,7 @@ KEPT = (11, 14, 15)         # codes among the first sixteen. Numbers from the si
 PIECE = 1 << 20             # rows that one dispatch takes
 MOST = 2048                 # MiB of card memory the kept poses may take, unless ASHEN_THREE_POSES_MIB says
 SPARE = 512 << 20           # left free for everything else, where the card says what is free
-SAME = ("all_sharp", "reflection_z", "area_radius", "softness", "panels", "world")   # what a pose says beside its rows
+SAME = ("all_sharp", "lens_even", "reflection_z", "area_radius", "softness", "panels", "world")   # what a pose says beside its rows
 
 SHADER = """#version 430
 layout(local_size_x=64) in;
