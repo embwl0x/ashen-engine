@@ -646,8 +646,7 @@ def acted(style,move,pace,seed,block=0):
 @lasting
 def folds(style,move,pace,seed,weave,block=0):
     """How the clothes of a person fall through a whole move, off the place where skin alone would take them. They hang once,
-    and whoever looks from further away takes his stitches from the same folds. Gives for each layer of cloth one film and what
-    nobody sees of it."""
+    and whoever looks from further away takes his stitches from the same folds. Gives one film per layer of cloth."""
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     b,frames,_,transforms,between,when = once(acted,style,move,pace,seed,block)
@@ -665,10 +664,10 @@ def folds(style,move,pace,seed,weave,block=0):
         layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:carried(b,v[ids],np.concatenate((turned(b,bodies),transforms[:,:len(b.joints)]))),
                              np.r_[when,len(between)]*period/len(between),wind,weave,True,7)
     out = []
-    for parts,deep,film,*_ in layers:
+    for parts,film,*_ in layers:
         off = film-carried(b,v[drape.picked(parts,v,weave)],transforms)[0]
         size = abs(off).max()/32767
-        out.append((np.rint(off/size).astype("i2"),np.float32(size),deep))
+        out.append((np.rint(off/size).astype("i2"),np.float32(size)))
     return out
 
 
@@ -774,27 +773,27 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     layers,hung = [],min(2,j+1)
     if panels:
-        for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung,block)):
+        for parts,(film,size) in zip(drape.layered(panels),once(folds,*own,hung,block)):
             if actions: film = film[offset:offset+len(frames)]
-            layers.append(drape.taken(parts,v,hung,film*size,under,p))
+            layers.append(drape.taken(parts,v,hung,film*size,p))
 
     def fit(j,t,p,n):
         weave = threads(j,shared)
-        deep = np.zeros(len(v),bool)
         cut = panels
         if distant and j==3:
             # Leave the buttons, pockets and facings with the closer weave.
-            for _,end,*_,over in panels: deep[end:over] = True
+            trim = np.zeros(len(v),bool)
+            for _,end,*_,over in panels: trim[end:over] = True
+            t = t.reshape(-1,3)[~trim[t.reshape(-1,3)].all(1)].ravel()
             cut = [(*part[:-1],part[1]) for part in panels]
-        for (own,lie),take in zip(drape.fitting(cut,v,t,weave,height),reversed(layers)):
-            film,under = take(weave)
-            deep[own[:film.shape[1]]] = under
-            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],p,n)
         bound = any(q.get("_strap") for _,_,q,*_ in panels)
         close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height,bound)
         close(p,n)
+        drawn = once(drape.fitting,cut,v,weave,b,bodyids) if layers else ()
+        for (own,lie),take in zip(drawn,reversed(layers)):
+            film = take(weave)
+            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],p,n,frames)
         if panels:
-            t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
             t = drape.lining(p,n,t,panels,b,bodyids,height,whole=not actions)
         if not shared: return t
         if j>=2:

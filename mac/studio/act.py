@@ -494,7 +494,7 @@ def appearance(key,style,color,fine):
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
-    cloth,corners,_,_,carry,limb = once(costume,key,style,color)
+    cloth,_,_,_,carry,limb = once(costume,key,style,color)
     drawn_panels = panels
     # Long hair hangs over the trunk and the shoulders as they are at the moment, folds and all.
     apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
@@ -540,7 +540,7 @@ def appearance(key,style,color,fine):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
     if fine: back = np.r_[back[:end],back[end+shift:]]
-    drawn = [(own,back[own],lie) for own,lie in fitting(panels,cloth,corners,WEAVE,height,back)]
+    drawn = [(own,back[own],lie) for own,lie in fitting(panels,cloth,WEAVE,b,ids,back)]
     # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
     parts = []
     if separate:
@@ -574,13 +574,13 @@ def appearance(key,style,color,fine):
         delta,dn = play(tick,0,actor)
         pos,n = carry(p,some)
         n[:len(ids)] = p.normals[ids]
+        close(pos[None],n[None])
         if past and panels:
             spin = ways(p)
             for (own,at,lie),off in zip(drawn,reversed(settled(past,tick,key,style,color))):
                 film = at[:len(off)]
                 folds = pos[film]+np.einsum("ijk,ik->ij",spin[limb[own[:len(off)]]],off)
-                pos[at],n[at] = (q[0] for q in lie(folds[None],n[None,film],pos[None],n[None]))
-        close(pos[None],n[None])
+                pos[at],n[at] = (q[0] for q in lie(folds[None],n[None,film],pos[None],n[None],[p]))
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
@@ -701,9 +701,9 @@ def hung(past,k,key,style,color):
     def carried(bodies,ids): return map(np.stack,zip(*(carry(p,ids) for p in bodies)))
     fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last,WEAVE,
                    lambda at:once(hung,past,-1-at,key,style,color))
-    if k<0: return [q[2:] for q in fell]
+    if k<0: return [q[1:] for q in fell]
     kept,size = {},[]
-    for n,(parts,_,film,_) in enumerate(fell):
+    for n,(parts,film,_) in enumerate(fell):
         ids = picked(parts,v,WEAVE)
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
