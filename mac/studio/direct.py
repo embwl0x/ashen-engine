@@ -238,10 +238,14 @@ class Stage:
         self.aimed = self.aimed or view
         return view
 
-    def camera(self, eye, target=(0, 0, 0), fov=45, near=None, far=250, *, focus=None, roll=0, on=None):
+    def camera(self, eye, target=(0, 0, 0), fov=45, near=None, far=250, *, focus=None, roll=0, on=None, lens_even=None):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
         such as "hero" or "hero.left_hand", "auto" for the target, a point, or metres. A name also tells inspect who matters. False keeps everything sharp.
-        `near` follows nearby things unless set in metres. `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
+        `near` follows nearby things unless set in metres. `roll` leans the camera in degrees, to the right above zero, as in a right turn.
+        `lens_even` spreads the points of an open lens more evenly, so blurred windows and rails show fewer stripes. Once given it holds until given again."""
+        if lens_even not in (None, True, False):
+            raise ValueError("lens_even is True or False")
+        if lens_even is not None: self.scene.lens_even = bool(lens_even)
         self.flight,self.view_on = None,on if on is not None else self.inside
         if focus is False: focus = None
         # An instance can still be in its parent's axes, or become a swarm.

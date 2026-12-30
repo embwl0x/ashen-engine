@@ -841,6 +841,7 @@ class Shot:
         focus = camera.pop("focus",None)
         word = focus if isinstance(focus,str) else None
         scene.focus_m, scene.all_sharp = None if word else focus or None, focus is False
+        if camera.pop("lens_even",False): scene.lens_even = True
         breathing = 0 if word else camera.pop("breathing",0)
         camera.pop("breathing",None)
         if breathing:

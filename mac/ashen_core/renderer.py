@@ -22,6 +22,7 @@ import numpy as np
 
 from studio import crew
 from studio.matter import mirrors
+from studio.pupil import pupil
 from studio.flatten import finishes, mirror, motion_ids, packed_optics, same_particles
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
@@ -1175,19 +1176,20 @@ class Renderer:
                 offset = self._offsets[i]
             jitter = 2*np.asarray(offset)/self._internal
             aperture = self._opening(scene)
+            even = bool(aperture) and travel is None and bool(getattr(scene,"lens_even",False))     # Film's looks take no lens points
+            if even: self._device["lens_even"] = True
+            else: self._device.pop("lens_even",None)
             if aperture and travel is None:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.
                 at = i if lens is None else lens
-                radius = .0005*aperture*np.sqrt((at//2+.5)/((total+1)//2))
-                angle = (at//2)*2.3999632297+(at%2)*np.pi
-                pupil = radius*np.array([np.cos(angle),np.sin(angle)])
+                point = pupil(at,total,aperture,even)
                 distance = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.asarray(camera.target)-eye)
                 focal = np.linalg.norm(vp[:2,:3],axis=1)
-                delta = (pupil/focal) @ vp[:2,:3]
+                delta = (point/focal) @ vp[:2,:3]
                 eye = eye+delta
                 vp[:,3] -= vp[:,:3] @ delta
-                vp[:2] += np.outer(pupil*focal/distance,vp[3])
+                vp[:2] += np.outer(point*focal/distance,vp[3])
             vp[:2] -= np.outer(jitter,vp[3])
         reflection = shown is not None
         shown = shown if reflection else 0.0

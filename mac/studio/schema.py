@@ -191,7 +191,8 @@ CAMERA = {"on":dict(ON,description="Mount the camera on a moving car or another 
           "near": {**number(.000001,249.999),"units":"m","description":"Near clipping plane in metres. Leave out to follow nearby things."},
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"units":"m or subject","examples":[3],"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
-          "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
+          "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."},
+          "lens_even": {"type":"boolean","description":"Spread the points of an open lens more evenly, so blurred windows and rails show fewer stripes with few subframes. Default false."}}
 CLOUDS = {name:dict(base=base,height=h,scale=scale,density=d,cover=c,stretch=stretch,detail=detail,wind=[6,1])
           for name,base,h,scale,d,c,stretch,detail in (("cumulus",1400,670,850,10,.49,1,.8),
               ("cirrus",6500,390,680,1.2,.43,6,1),("storm",610,1800,1560,19,.92,1.4,.7))}
@@ -1241,7 +1242,7 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k not in ("fly","on")}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
+ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k not in ("fly","on","lens_even")}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top", "stuff")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show","on")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
