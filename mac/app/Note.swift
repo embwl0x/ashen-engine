@@ -23,6 +23,7 @@ struct Note: Codable {
     var id = UUID().uuidString
     var take: Take, home: String                       // home: the Ashen whose agent it is for
     var makers: [Session]?                              // who drew it. nil keeps looking
+    var guessed: Bool?                                  // nobody has said so yet, so it keeps looking too
     var pictures: [Picture]?
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
@@ -35,7 +36,7 @@ struct Note: Codable {
     }
 
     mutating func locate(_ mail: Mail) {
-        guard makers == nil else { return }
+        guard makers == nil || guessed == true else { return }
         let supports = mail.supports
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
         for picture in pictures ?? [] {
@@ -45,13 +46,13 @@ struct Note: Codable {
                let record = Reader.json(root+suffix) {
                 guard let stamp = picture.stamp, record["stamp"] as? [Int64] == stamp else { break }
                 let found = Session.read(record["who"], root)
-                if !found.isEmpty { home = root; makers = found }
+                if !found.isEmpty { home = root; makers = found; guessed = nil }
                 return
             }
         }
         // Somebody put this together outside of Ashen, so no drawing says whose it is. It is by whoever works beside it.
-        guard !isDrawn, !home.isEmpty, let one = mail.neighbour(of: Folder.real(take.media), not: Folder.main(of: home)) else { return }
-        home = one.root; makers = [one]
+        guard makers == nil, !isDrawn, !home.isEmpty, let one = mail.neighbour(of: Folder.real(take.media), not: Folder.main(of: home)) else { return }
+        home = one.root; makers = [one]; guessed = true
     }
 
     var isEmpty: Bool { says.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -197,12 +198,13 @@ struct Mail {
         sessions.values.filter(\.here).sorted { $0.name < $1.name } + sessions.values.filter { !$0.here && $0.recent }.sorted { $0.seen > $1.seen }.prefix(6)
     }
 
-    /// Who worked last in the worktree that lies closest to a file: beside it, or in a folder beside it.
+    /// Who worked last in the worktree a file is in. Outside of any, in the one that lies closest: beside it, or in a folder beside it.
     func neighbour(of path: String, not main: String) -> Session? {
+        let inside = Folder.worktrees(of: main).map(Folder.real).first { path.hasPrefix($0+"/") }
         let file = path.split(separator: "/").dropLast()
         func near(_ one: Session) -> Int {
             let root = one.root.split(separator: "/"), shared = zip(file, root).prefix { $0 == $1 }.count
-            return one.root != main && root.count-shared <= 2 && !(main+"/").hasPrefix("/"+root.prefix(shared).joined(separator: "/")+"/") ? shared : 0
+            return one.root != main && inside ?? one.root == one.root && root.count-shared <= 2 && !(main+"/").hasPrefix("/"+root.prefix(shared).joined(separator: "/")+"/") ? shared : 0
         }
         let all = sessions.values.filter(\.recent).map { ($0, near($0)) }.filter { $0.1 > 0 }
         return all.max { ($0.1, $0.0.seen) < ($1.1, $1.0.seen) }?.0

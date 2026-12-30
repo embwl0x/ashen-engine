@@ -20,6 +20,7 @@ ROOM = 32 << 20                                # bytes for the field and the cel
 MANY = 160                                     # points that feel for it on each arm
 CELL, ROUND, WAY = .0085, .06, 4.              # of the mesh span: how fine the solid is kept, and how far round the body. And over how many cells the way out is evened, so it leads out of all that lies there and not from one thing into the next
 NEAR, HANGS = .012, .008                       # of the mesh span: how close an arm comes about it begins to give way, and how far off it swings by at ease
+DEEP = .008                                    # of the mesh span: what the smooth turn may leave. Chasing the last of it too jerks the arm
 HEED, MIND, STEPS, MOST = .2, .05, 8, .08      # how gently an arm gives way, how much it minds, in how many steps, and how far it goes in one
 ELBOW = .06                                    # what a turn costs that leaves the hand where it is, beside one that takes it along: an arm gives way with its elbow first
 TICK, EVEN = 20, .06                           # how often in a second the way round is looked for, and over how many seconds it is evened
@@ -152,7 +153,7 @@ def kept(s, q, R, T, about=None, whole=True):
         # Start with the smooth turn. Only points still inside have a say, the deepest most.
         step = 0
         for step in range(2*STEPS*whole):
-            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); on = d < 0
+            x = arm @ Q.T; d, way = felt(q, x+J, R, T, near=True); d = d+DEEP*q.near/NEAR; on = d < 0
             if not on.any(): break
             along = np.cross(x[on], way[on]); depth = -d[on]; w = (depth/depth.max())**2
             easy = along @ np.linalg.inv(costs(x[0])); go = (easy*w[:, None]).T @ depth/max(w @ (along*easy).sum(1), 1e-12)

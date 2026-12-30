@@ -102,7 +102,7 @@ def sample(figure, at):
     """Keep the ordinary mesh pose, including the rise of the shoulders and the cloth solver."""
     s = copy(figure); s.__dict__ = vars(figure.bare()).copy()
     s.still, s.risen, s.ulnas = figure.still, figure.risen, figure.ulnas
-    s.face = s.lean = None; s.flexion = ()
+    s.face = s.lean = s.elbows = None; s.flexion = ()
     s.drape = getattr(s, "drape", None)
     s.rest = SimpleNamespace(positions=figure.rest.positions[at], corners=(), join=True if figure.rest.join is not None else None)
     s.flesh = figure.flesh[at]; s.some = np.arange(len(at)); s.loose = bool(s.flesh["loose"].any())

@@ -5,7 +5,7 @@ Ashen takes that file in like any other. It is a program, so it runs only from t
 import ast
 from hashlib import sha256
 import json
-from contextlib import chdir, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 import re
@@ -61,7 +61,7 @@ def make(words, folder, seconds=5, seed=0):
     --set '{{"seconds": 8}}'. Name whatever the model lets one choose."""
     out = folder/"made.bvh"
     raise NotImplementedError("ask {name} for the words and return what it wrote")
-    subprocess.run(["{name}", words, str(out)], check=True)
+    subprocess.run(["{name}", words, str(out)], cwd=folder, check=True)      # what it drops beside itself lands there too
     return out
 '''
 MADE = TAKES/"made"
@@ -178,7 +178,7 @@ def made(name, words, wishes, again):
         except (OSError, ValueError, KeyError): pass
         home.mkdir(parents=True, exist_ok=True)
         try:
-            with chdir(home): out = Path(works(file).make(words, home, **wishes)).resolve()      # what a program drops beside itself lands here too
+            out = Path(works(file).make(words, home, **wishes)); out = (out if out.is_absolute() else home/out).resolve()
         except (Problem, MemoryError): raise
         except Exception as exc:
             if not any(home.iterdir()): home.rmdir()

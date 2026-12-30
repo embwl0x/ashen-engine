@@ -118,7 +118,7 @@ class Placed(Posed):
                 call = self.mesh.call
                 self.mesh = acted(None,t,*call[3:8],props,*call[-2:],source=(shot,key),company=hands)
             else:
-                obj = hands.read(props,key,t)
+                obj = hands.read(props,key,t,who=key)
                 self.position,self.transform = obj.position,obj.transform
                 return getattr(self,name)
         return super().__getattr__(name)
@@ -398,10 +398,18 @@ class Stage:
         if bodies:
             # Cloth reads the actor's placement, never the camera or the props it carries.
             actors = self.raw if self.before is not None else frames.objects
+            if self.before is not None:
+                from .act import Props,Root
+                roots = {k:o.actor[0] for k,o in actors.items() if hasattr(o,"actor") and isinstance(o.actor[0],Root)}
+                frames.walks = Props(roots,lambda k:joins.Frame(*roots[k].frame()))
             moves = [(frames.parent(key),one) for key,one in actors.items() if one.mesh.__dict__.get("person")]
             if self.before is not None:
                 self.raw.spaces = {one.face_key:(f.R[0],f.T[0]) for f,one in moves
                                    if f is not joins.WORLD and getattr(one,"face_key",None) in self.before}
+                for key in self.links.keys() & self.raw.keys():
+                    if not hasattr(self.raw[key],"actor"):
+                        f = frames.parent(key)
+                        self.raw.spaces[key] = f.R[0],f.T[0]
             for frame,one in moves: frame.first(one)
             return
         view = vars(self.view).copy()
@@ -878,14 +886,15 @@ class Stage:
                 raise Problem("person.ground","Add a named terrain before this character")
             ground = (obj.mesh,obj.position,obj.transform)
         key = name or self.unnamed()
+        opts = tall(settings,seed)
         if self.recording:
-            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
+            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=opts)
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens,turn_lag=lag),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
-        one.actor = (0,0,0),settings.get("height",1.75)
+        one.actor = joins.travel(opts,self.t)[1],opts.get("height",1.75)
         one.face_key = seat
         from . import feet
-        one.steps = partial(feet.person,tall(settings,seed),ground=feet.land(ground,pos,rotate(z=heading)) if ground else None)
+        one.steps = partial(feet.person,opts,ground=feet.land(ground,pos,rotate(z=heading)) if ground else None)
         one.known,one.follows_body = rig,True
         return one
 

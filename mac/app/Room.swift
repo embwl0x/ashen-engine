@@ -1421,8 +1421,8 @@ final class Room: NSView, NSMenuItemValidation {
                 }
                 guard let addressed else { return }
                 if var note = face.note, note.id == addressed.id {
-                    if note.makers == nil, addressed.makers != nil || note.home != addressed.home {
-                        note.home = addressed.home; note.makers = addressed.makers; note.keep()
+                    if note.makers == nil || note.guessed == true, addressed.makers != nil || note.home != addressed.home {
+                        note.home = addressed.home; note.makers = addressed.makers; note.guessed = addressed.guessed; note.keep()
                         face.note = note
                     }
                     self.age(old)
