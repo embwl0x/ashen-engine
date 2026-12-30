@@ -172,10 +172,22 @@ template <class F> void blocks(int64_t n, F f) {
 
 namespace {
 struct P { double x, y, z; };
+// What a search keeps in its grid: a face that fits well inside a cell, as its middle and how far its places reach
+// from it, or one place of a larger face, which reaches nowhere.
+struct Near { double x, y, z; float round; int32_t cell, mesh, face; };
+// Also kept, for new memory of this size costs as much as filling it: what each block of faces puts in, which points
+// are close, where each cell begins and how far anything in it reaches.
 struct Room {
-    std::vector<P> near, sorted;
-    std::vector<int64_t> of;
-    int64_t bytes() const { return int64_t((near.capacity()+sorted.capacity())*sizeof(P)+of.capacity()*sizeof(int64_t)); }
+    std::vector<std::vector<Near>> some;
+    std::vector<Near> sorted;
+    std::vector<uint8_t> close;
+    std::vector<int32_t> first, next;
+    std::vector<float> round_of;
+    int64_t bytes() const {
+        size_t n = sorted.capacity()*sizeof(Near)+close.capacity()+(first.capacity()+next.capacity())*sizeof(int32_t)+round_of.capacity()*sizeof(float);
+        for (const auto &v : some) n += v.capacity()*sizeof(Near);
+        return int64_t(n);
+    }
 };
 Room &kept = *new Room;             // there until the process ends, whoever still searches then
 std::mutex door;
@@ -202,50 +214,81 @@ extern "C" int64_t ashen_kept() {
 // (its low corner, then its high one) count, each as the points that `share` of its three corners give, `shares` of them.
 // Says whether there are any such points and leaves `away` alone when there are none, or gives -1 when one of them or
 // of the eyes is not finite. The nearest one is found in the cells of a grid, the nearest cells first and only as far as
-// one can still be nearer, which gives what a tree over all of them would. `most` is how many bytes may wait for the next call.
+// one can still be nearer, which gives what a tree over all of them would. A small face lies in the grid once and gives
+// its points only where one of them can be nearer than what was found. `most` is how many bytes may wait for the next call.
 extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, const float *const *points, const int64_t *count,
                           const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
                           double reach, float *away, int64_t most) {
     const Bench bench(most);
-    std::vector<P> &near = bench.at.near, &sorted = bench.at.sorted;
-    std::vector<int64_t> &of = bench.at.of;
-    near.clear();
+    std::vector<std::vector<Near>> &some = bench.at.some;
+    std::vector<Near> &sorted = bench.at.sorted;
+    std::vector<uint8_t> &close = bench.at.close;
+    std::vector<int32_t> &first = bench.at.first, &next = bench.at.next;
+    std::vector<float> &round_of = bench.at.round_of;
+    const int64_t K = 4096;
+    int64_t used = 0;                                   // blocks of `some` this search fills
+    for (int64_t m = 0; m < meshes; ++m) used += (triangles[m]+K-1)/K;
+    if (int64_t(some.size()) < used) some.resize(size_t(used));
+    used = 0;
+    // Cells a third of the reach wide, over the box and one reach round it. Nothing farther out can be near enough.
+    double low[3], wide = reach/3;
+    int64_t dims[3];
+    // The points between the corners of a face lie within its own triangle only where no share is below nought.
+    bool within = true;
+    for (int64_t s = 0; s < shares; ++s)
+        within &= share[3*s] >= 0 && share[3*s+1] >= 0 && share[3*s+2] >= 0 && std::abs(share[3*s]+share[3*s+1]+share[3*s+2]-1) < 1e-12;
+    const auto place = [&](int64_t m, uint32_t t, int64_t s) {
+        const float *p = points[m];
+        const uint32_t *c = corners[m]+3*size_t(t);
+        double q[3];
+        for (int x = 0; x < 3; ++x)
+            q[x] = share[3*s]*p[3*size_t(c[0])+x]+share[3*s+1]*p[3*size_t(c[1])+x]+share[3*s+2]*p[3*size_t(c[2])+x];
+        return P{q[0], q[1], q[2]};
+    };
     for (int64_t m = 0; m < meshes; ++m) {
         const float *p = points[m];
         const uint32_t *c = corners[m];
-        std::vector<uint8_t> close(static_cast<size_t>(count[m]));
+        close.resize(static_cast<size_t>(count[m]));
         blocks(count[m], [&](int64_t i) {
             bool in = true;
             for (int k = 0; k < 3; ++k) in &= p[3*i+k] > box[k] && p[3*i+k] < box[3+k];
             close[size_t(i)] = in;
         });
-        const int64_t K = 4096;
-        std::vector<std::vector<uint32_t>> some(size_t((triangles[m]+K-1)/K));
-        each(int64_t(some.size()), [&](int64_t j) {
-            for (int64_t t = j*K; t < std::min(triangles[m], (j+1)*K); ++t)
-                if (close[c[3*t]] | close[c[3*t+1]] | close[c[3*t+2]]) some[size_t(j)].push_back(uint32_t(t));
-        });
-        std::vector<size_t> from(some.size()+1, near.size());
-        for (size_t j = 0; j < some.size(); ++j) from[j+1] = from[j]+some[j].size()*size_t(shares);
-        near.resize(from.back());
-        each(int64_t(some.size()), [&](int64_t j) {
-            size_t to = from[size_t(j)];
-            for (const uint32_t t : some[size_t(j)])
-                for (int64_t s = 0; s < shares; ++s) {
-                    double q[3];
-                    for (int x = 0; x < 3; ++x)
-                        q[x] = share[3*s]*p[3*size_t(c[3*size_t(t)])+x]+share[3*s+1]*p[3*size_t(c[3*size_t(t)+1])+x]+share[3*s+2]*p[3*size_t(c[3*size_t(t)+2])+x];
-                    near[to++] = {q[0], q[1], q[2]};
+        each((triangles[m]+K-1)/K, [&](int64_t j) {
+            std::vector<Near> &own = some[size_t(used+j)];
+            own.clear();
+            for (int64_t t = j*K; t < std::min(triangles[m], (j+1)*K); ++t) {
+                if (!(close[c[3*t]] | close[c[3*t+1]] | close[c[3*t+2]])) continue;
+                double middle[3], round = 0, sum = 0;
+                for (int x = 0; x < 3; ++x) {
+                    middle[x] = (double(p[3*size_t(c[3*t])+x])+p[3*size_t(c[3*t+1])+x]+p[3*size_t(c[3*t+2])+x])/3;
+                    sum += middle[x];
                 }
+                for (int k = 0; k < 3; ++k) {
+                    double d2 = 0;
+                    for (int x = 0; x < 3; ++x) { const double d = double(p[3*size_t(c[3*t+k])+x])-middle[x]; d2 += d*d; }
+                    round = std::max(round, d2);
+                }
+                round = std::sqrt(round);
+                // A face with a corner without an end goes in whole, for the check below to find.
+                if ((within && round <= wide/2) || !std::isfinite(sum))
+                    own.push_back({middle[0], middle[1], middle[2], std::isfinite(sum) ? float(round+1e-9) : 0.f, -1, int32_t(m), int32_t(t)});
+                else
+                    for (int64_t s = 0; s < shares; ++s) {
+                        const P q = place(m, uint32_t(t), s);
+                        own.push_back({q.x, q.y, q.z, 0.f, -1, int32_t(m), -1});
+                    }
+            }
         });
+        used += (triangles[m]+K-1)/K;
     }
-    if (near.empty()) return 0;
+    size_t items = 0;
+    for (int64_t j = 0; j < used; ++j) items += some[size_t(j)].size();
+    if (!items) return 0;
     // The search for the size of a cell would never end.
-    for (const P &q : near) if (!std::isfinite(q.x+q.y+q.z)) return -1;
+    for (int64_t j = 0; j < used; ++j)
+        for (const Near &q : some[size_t(j)]) if (!std::isfinite(q.x+q.y+q.z)) return -1;
     for (int64_t i = 0; i < 3*eyes; ++i) if (!std::isfinite(eye[i])) return -1;
-    // Cells a quarter of the reach wide, over the box and one reach round it. Nothing farther out can be near enough.
-    double low[3], wide = reach/4;
-    int64_t dims[3];
     for (;;) {
         double cells = 1;
         for (int k = 0; k < 3; ++k) {
@@ -267,57 +310,87 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
         }
         return in;
     };
-    of.resize(near.size());
-    std::vector<int64_t> first(size_t(dims[0]*dims[1]*dims[2])+1, 0);
-    blocks(int64_t(near.size()), [&](int64_t i) {
-        int64_t at[3];
-        of[size_t(i)] = !cell(near[size_t(i)], at) || at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] >= dims[0] || at[1] >= dims[1] || at[2] >= dims[2]
-            ? -1 : (at[0]*dims[1]+at[1])*dims[2]+at[2];
+    each(used, [&](int64_t j) {
+        for (Near &q : some[size_t(j)]) {
+            int64_t at[3];
+            q.cell = !cell({q.x, q.y, q.z}, at) || at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] >= dims[0] || at[1] >= dims[1] || at[2] >= dims[2]
+                ? -1 : int32_t((at[0]*dims[1]+at[1])*dims[2]+at[2]);
+        }
     });
-    for (const int64_t c : of) if (c >= 0) ++first[size_t(c)+1];
+    // How far the points of anything in a cell, and of anything at all, can lie from its place in the grid.
+    first.assign(size_t(dims[0]*dims[1]*dims[2])+1, 0);
+    round_of.assign(first.size()-1, 0.f);
+    float widest_ = 0;
+    for (int64_t j = 0; j < used; ++j)
+        for (const Near &q : some[size_t(j)])
+            if (q.cell >= 0) {
+                ++first[size_t(q.cell)+1];
+                float &r = round_of[size_t(q.cell)];
+                r = std::max(r, q.round);
+                widest_ = std::max(widest_, q.round);
+            }
+    const double widest = widest_;
     for (size_t k = 1; k < first.size(); ++k) first[k] += first[k-1];
     sorted.resize(size_t(first.back()));
-    std::vector<int64_t> next(first.begin(), first.end()-1);
-    for (size_t i = 0; i < near.size(); ++i) if (of[i] >= 0) sorted[size_t(next[size_t(of[i])]++)] = near[i];
+    next.assign(first.begin(), first.end()-1);
+    for (int64_t j = 0; j < used; ++j)
+        for (const Near &q : some[size_t(j)]) if (q.cell >= 0) sorted[size_t(next[size_t(q.cell)]++)] = q;
     // The cells around one, from the nearest, with how near anything in them can be to a point of the middle one.
     struct Step { int64_t x, y, z; double least; };
     std::vector<Step> steps;
-    const int64_t R = int64_t(std::ceil(reach/wide));
+    const int64_t R = int64_t(std::ceil((reach+widest)/wide));
     for (int64_t x = -R; x <= R; ++x)
         for (int64_t y = -R; y <= R; ++y)
             for (int64_t z = -R; z <= R; ++z) {
                 double least = 0;
                 for (const int64_t d : {x, y, z}) { const double gap = double(std::max<int64_t>(0, std::abs(d)-1))*wide; least += gap*gap; }
-                if (least < reach*reach) steps.push_back({x, y, z, least});
+                if (least < (reach+widest)*(reach+widest)) steps.push_back({x, y, z, least});
             }
     std::stable_sort(steps.begin(), steps.end(), [](const Step &a, const Step &b) { return a.least < b.least; });
     const double slack = 1e-9;      // a point on the side of a cell may land in either
-    blocks(eyes, [&](int64_t i) {
-        const P e = {eye[3*i], eye[3*i+1], eye[3*i+2]};
-        const double v[3] = {e.x, e.y, e.z};
-        double best = HUGE_VAL;
-        int64_t at[3];
-        if (cell(e, at))
-            for (const Step &step : steps) {
-                const double still = std::min(best, reach*reach);
-                if (step.least*(1-1e-9) >= still) break;
-                const int64_t here[3] = {at[0]+step.x, at[1]+step.y, at[2]+step.z};
-                bool in = true;
-                double least = 0;
-                for (int k = 0; k < 3; ++k) {
-                    in &= here[k] >= 0 && here[k] < dims[k];
-                    const double side = low[k]+double(here[k])*wide, gap = std::max(0., std::max(side-v[k], v[k]-side-wide)-slack);
-                    least += gap*gap;
+    const int64_t few = 256;        // few points of an eye take long enough for every core to take some
+    each((eyes+few-1)/few, [&](int64_t block) {
+        for (int64_t i = block*few; i < std::min(eyes, (block+1)*few); ++i) {
+            const P e = {eye[3*i], eye[3*i+1], eye[3*i+2]};
+            const double v[3] = {e.x, e.y, e.z};
+            double best = HUGE_VAL, near_ = reach;     // `near_`: how near a point must be to matter, not squared
+            int64_t at[3];
+            if (cell(e, at))
+                for (const Step &step : steps) {
+                    const double outer = near_+widest;
+                    if (step.least*(1-1e-9) >= outer*outer) break;
+                    const int64_t here[3] = {at[0]+step.x, at[1]+step.y, at[2]+step.z};
+                    bool in = true;
+                    double least = 0;
+                    for (int k = 0; k < 3; ++k) {
+                        in &= here[k] >= 0 && here[k] < dims[k];
+                        const double side = low[k]+double(here[k])*wide, gap = std::max(0., std::max(side-v[k], v[k]-side-wide)-slack);
+                        least += gap*gap;
+                    }
+                    if (!in) continue;
+                    const size_t c = size_t((here[0]*dims[1]+here[1])*dims[2]+here[2]);
+                    const double cell_ = near_+round_of[c];
+                    if (least >= cell_*cell_) continue;
+                    for (int32_t j = first[c]; j < first[c+1]; ++j) {
+                        const Near &q = sorted[size_t(j)];
+                        const double dx = e.x-q.x, dy = e.y-q.y, dz = e.z-q.z, d2 = dx*dx+dy*dy+dz*dz;
+                        if (q.face < 0) {
+                            if (d2 < best) { best = d2; near_ = std::min(std::sqrt(best), reach); }
+                            continue;
+                        }
+                        const double any = near_+q.round;
+                        if (d2 >= any*any) continue;
+                        const double was = best;
+                        for (int64_t s = 0; s < shares; ++s) {
+                            const P p = place(q.mesh, uint32_t(q.face), s);
+                            const double x = e.x-p.x, y = e.y-p.y, z = e.z-p.z;
+                            best = std::min(best, x*x+y*y+z*z);
+                        }
+                        if (best < was) near_ = std::min(std::sqrt(best), reach);
+                    }
                 }
-                if (!in || least >= still) continue;
-                const size_t c = size_t((here[0]*dims[1]+here[1])*dims[2]+here[2]);
-                for (int64_t j = first[c]; j < first[c+1]; ++j) {
-                    const P &q = sorted[size_t(j)];
-                    const double dx = e.x-q.x, dy = e.y-q.y, dz = e.z-q.z;
-                    best = std::min(best, dx*dx+dy*dy+dz*dz);
-                }
-            }
-        away[i] = float(std::min(std::sqrt(best), reach));
+            away[i] = float(std::min(std::sqrt(best), reach));
+        }
     });
     return 1;
 }
