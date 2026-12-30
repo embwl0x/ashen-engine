@@ -138,7 +138,7 @@ def takes(item, card):
     elif alive not in ((0, 9, 12) if card.skin else (0, 12)) or not card.faces or len(rest.positions) < card.smallest or not sculpted(rest) or not card.holds(rest):
         return False
     bones, bind = mesh.bones, mesh.bind
-    if bones.shape[1:] != (18, 4) or len(bind) != len(rest.positions) or bind.dtype.itemsize != 36 or bind["bone"].max(initial=0) >= len(bones):
+    if bones.shape[1:] != (18, 4) or len(bind) != len(rest.positions) or bind.dtype.itemsize != 36 or card.top_bone(bind) >= len(bones):
         return False                                    # bent() says what is wrong
     return max(abs(float(x)) for x in item.position) < 128      # farther, the usual way keeps the bits float32 loses
 
@@ -167,8 +167,19 @@ class CardHair:
         self.limit = ctx.info.get("GL_MAX_SHADER_STORAGE_BLOCK_SIZE", 16 << 20)      # what OpenGL 4.3 guarantees
         self.piece = max(64, min(PIECE, self.limit//LOOK.itemsize//64*64))
         self.rest, self.held, self.pool, self.prints, self.slots, self.sides = {}, 0, {}, {}, {}, {}
+        self.tops = {}
         self.ends = ctx.buffer(ENDS.tobytes())
         self.token, self.started = 0, None
+
+    def top_bone(self, bind):
+        """The last bone that the points of a part name. It reads an array once: whoever moves a point to another bone
+        hands a new array."""
+        found = self.tops.get(id(bind))
+        if found is None or found[0]() is not bind:
+            found = self.tops[id(bind)] = weakref.ref(bind), bind["bone"].max(initial=0)
+            if len(self.tops) > 64:
+                self.tops = {k: v for k, v in self.tops.items() if v[0]() is not None}
+        return found[1]
 
     def holds(self, rest):
         """Whether the points of a part with faces and what meets where fit into blocks of this card."""
@@ -182,6 +193,7 @@ class CardHair:
         for buffer in self.pool.values():
             buffer.release()
         self.rest, self.pool, self.held, self.prints, self.slots, self.started, self.sides = {}, {}, 0, {}, {}, None, {}
+        self.tops = {}
         self.ends.release()
         for program in (self.program, self.bend, self.rows, self.mix, self.pick):
             if program:
