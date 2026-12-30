@@ -24,6 +24,7 @@ struct Note: Codable {
     var take: Take, home: String                       // home: the Ashen whose agent it is for
     var makers: [Session]?                              // who drew it. nil keeps looking
     var guessed: Bool?                                  // nobody has said so yet, so it keeps looking too
+    var shown: Bool?                                    // it is from who only showed it, until it turns out who drew it
     var pictures: [Picture]?
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
@@ -35,20 +36,29 @@ struct Note: Codable {
         else if pane.take?.media == take.media { pictures = pane.pictures }
     }
 
+    /// Who drew it can still turn out.
+    var isOpen: Bool { makers == nil || guessed == true || shown == true }
+
     mutating func locate(_ mail: Mail) {
-        guard makers == nil || guessed == true else { return }
+        guard isOpen else { return }
         let supports = mail.supports
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
+        // Who drew the picture, or the one it was made from, comes before whoever only showed it. The latest of each.
+        var known = [(root: String, who: [Session], shown: Bool, date: Double)]()
         for picture in pictures ?? [] {
+            guard let stamp = picture.stamp else { continue }
             let key = SHA256.hash(data: Data(picture.path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
             let suffix = "/takes/.live/made/"+key
-            if let root = supports.max(by: { (Reader.stamp($0+suffix) ?? 0) < (Reader.stamp($1+suffix) ?? 0) }),
-               let record = Reader.json(root+suffix) {
-                guard let stamp = picture.stamp, record["stamp"] as? [Int64] == stamp else { break }
+            let some = supports.compactMap { root -> (root: String, who: [Session], shown: Bool, date: Double)? in
+                guard let record = Reader.json(root+suffix), record["stamp"] as? [Int64] == stamp else { return nil }
                 let found = Session.read(record["who"], root)
-                if !found.isEmpty { home = root; makers = found; guessed = nil }
-                return
+                return found.isEmpty ? nil : (root, found, record["shown"] as? Bool == true, Reader.stamp(root+suffix) ?? 0)
             }
+            known += some.sorted { $0.date > $1.date }
+        }
+        if let one = known.first(where: { !$0.shown }) ?? known.first {
+            home = one.root; makers = one.who; guessed = nil; shown = one.shown ? true : nil
+            return
         }
         // Somebody put this together outside of Ashen, so no drawing says whose it is. It is by whoever works beside it.
         guard makers == nil, !isDrawn, !home.isEmpty, let one = mail.neighbour(of: Folder.real(take.media), not: Folder.main(of: home)) else { return }
@@ -90,8 +100,18 @@ struct Note: Codable {
     private static var picks: [String: [Session]] = UserDefaults.standard.data(forKey: "picks").flatMap { try? PropertyListDecoder().decode([String: [Session]].self, from: $0) } ?? [:] {
         didSet { UserDefaults.standard.set(try? PropertyListEncoder().encode(picks), forKey: "picks") }
     }
-    private var drawer: String { makers?.isEmpty == false ? makers!.map(\.id).sorted().joined(separator: " ") : (take.path as NSString).deletingLastPathComponent }
-    var pick: [Session]? { get { Note.picks[drawer] } nonmutating set { Note.picks[drawer] = newValue } }
+    private var drawer: String {
+        if let makers, !makers.isEmpty, guessed != true { return makers.map(\.id).sorted().joined(separator: " ") }
+        return isDrawn ? take.path : (take.media as NSString).deletingLastPathComponent
+    }
+    /// What was picked for this very note stays with it, whatever turns out about who drew the picture.
+    var chosen: [Session]?
+    /// Whom this one note waits for. The next ones go where they went before.
+    var waits: [Session]?
+    var pick: [Session]? { get { chosen ?? Note.picks[drawer] } set { chosen = newValue; Note.picks[drawer] = newValue } }
+
+    /// Who was picked before anybody knew who drew it.
+    func settle() { if let chosen { Note.picks[drawer] = chosen } }
 
     static func of(_ path: String) -> Note? {
         for note in all.values where note.take.path == path && !going.contains(note.id) {
@@ -210,8 +230,9 @@ struct Mail {
         return all.max { ($0.1, $0.0.seen) < ($1.1, $1.0.seen) }?.0
     }
 
-    func recipient(_ note: Note) -> Session? {
-        let makers = note.pick ?? note.makers ?? []
+    func recipient(_ note: Note) -> Session? { one(of: note.waits ?? note.pick ?? note.makers ?? []) }
+
+    func one(of makers: [Session]) -> Session? {
         let all = makers.map { maker -> Session in
             if var one = sessions[maker.id] {
                 if !one.here { one.root = maker.root }

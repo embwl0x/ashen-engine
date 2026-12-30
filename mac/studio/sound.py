@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import chain
+from math import ceil
 from pathlib import Path
 import json
 import os
@@ -50,7 +51,7 @@ OPTIONS = {
     "surfaces": {**array(SURFACE,1,64),"description":"Timed changes of floor material for footstep cues, including repeats. Start with at=0."},
     "room": {**choice(*ROOMS),"description":"Reflections on generated music, speech and effects. Default dry."},
     "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice, or eSpeak NG on Linux."},
-    "duck": {**number(0,1),"description":"How much to lower generated music during dialogue. Default 0.72."},
+    "duck": {**number(0,1),"description":"How much to lower generated music under dialogue and clips. Default 0.72."},
     "music": {**number(0,2),"description":"Level of the generated music. Default 1."},
     "effects": {**number(0,2),"description":"Level of the generated effects. Default 1."}, "sound_seed": SEED,
 }
@@ -234,8 +235,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
         if len(data)>1 and not none:
             raise Problem("soundtrack","Remove the audio options or choose effects")
         return None
-    if "duck" in data and not data.get("dialogue"):
-        raise Problem("duck","Include dialogue to lower the music during a phrase")
+    if "duck" in data and not data.get("dialogue") and not data.get("clips"):
+        raise Problem("duck","Include dialogue or a clip for the music to make room for")
     for i,line in enumerate(data.get("dialogue",[])):
         if line["at"]>=seconds:
             raise Problem(f"dialogue.{i}.at",f"Start this line before {seconds:g} seconds")
@@ -368,8 +369,8 @@ def arrange(spec, cuts=None, parts=None):
     events = score.compose(settings,seed,length,spec["score_cuts"]) if settings and spec.get("music",1) else []
     music = movements(total,settings,seed,spec.get("music",1),fx,written,events,spec["soundtrack"]=="astra")
     dialogue = spec.get("dialogue",[])
-    if dialogue:
-        music = duck(music,dialogue,spec.get("duck",.72))
+    if spec.get("music",1) and (dialogue or spec.get("clips")) and (events or written or spec["soundtrack"]=="astra") and spec.get("duck",.72):
+        music = duck(music,dialogue,spec.get("duck",.72),clear(spec) if spec.get("clips") else None)
     if parts is not None:
         music = noting(music,parts["music"])
     blocks = layer(music,cues,fx,seed,total) if cues else music
@@ -389,6 +390,23 @@ def clean(samples):
     if not samples.flags.writeable: samples = samples.copy()
     samples[~(np.abs(samples)<1000)] = 0
     return samples
+
+
+HOP = RATE//50
+
+
+def clear(spec):
+    """How much there is to hear of the clips as they sound together, 0 to 1, at every fiftieth of a second. A soft room tone counts for little."""
+    from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+    total = round(spec["seconds"]*RATE)
+    silence = (np.zeros((min(RATE,total-pos),2)) for pos in range(0,total,RATE))
+    loud = []
+    for block in overlay(silence,dict(spec,clips=[c for c in spec["clips"] if c.get("gain",1)]),None):
+        block = np.pad(block,((0,-len(block)%HOP),(0,0)))
+        loud.append((block.reshape(-1,HOP,2)**2).mean((1,2)))
+    there = np.clip((10*np.log10(np.concatenate(loud)+1e-9)+42)/18,0,1)
+    # It gives way a little early, holds between words and comes back gently.
+    return gaussian_filter1d(maximum_filter1d(there,35,mode="nearest"),7,mode="nearest")
 
 
 def overlay(blocks, spec, original):

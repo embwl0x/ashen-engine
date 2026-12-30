@@ -318,7 +318,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
         if rests(c): cloth = cloth | (np.linalg.norm(P-c["at"], axis=1) < c["pose"]["rest"]+3)      # further than its paint, which ends softly
     on = np.flatnonzero(cloth); p = P[on]; W = np.zeros((len(on), len(names)), "f4"); AT = np.zeros((len(on), len(names), 2), "u2"); coats, start = [], []
     plain = copy(figure); plain.coat = copy(figure.coat); plain.coat.rings = np.array([figure.coat.rings[0], 0, *figure.coat.rings[2:]]); plain.rest = copy(figure.rest); plain.rest.worn = copy(figure.rest.worn); plain.rest.worn.set = plain.coat
-    corners = np.asarray(figure.rest.corners).reshape(-1, 3)
+    corners = np.asarray(figure.rest.corners).reshape(-1, 3); corners = corners[(corners < len(P)).all(1)]
     def ahead(at, deep, cells=256):
         """How far ahead whatever is nearest lies, all over a picture. A close one looks between the points of a figure, so its triangles count whole."""
         near = corners[((at[corners] > -.02) & (at[corners] < 1.02)).all((1, 2))]; out = np.full(cells*cells, -1e9); wide = np.ptp(at[near], axis=1).max(1)*cells
@@ -347,7 +347,7 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
     if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     lead = (W*np.array([1.8 if rests(camera(here, n)) else 1. if "-in-" in n else .55 for n in names], "f4"))**6      # no two drawings have the same folds, so the one that looks into the crook has them
-    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004; worn = np.zeros(len(P), bool); worn[on[keep]] = True; worn[corners[worn[corners].any(1)]] = True; keep = worn[on]      # a triangle at the edge asks all its three where it lies, or a crack runs along it
+    share = lead/np.maximum(lead.sum(1, keepdims=True), 1e-30); keep = much > .004; worn = np.zeros(len(P), bool); worn[on[keep]] = True; worn[corners[worn[corners].any(1)]] = True; keep = worn[on]; much = np.where(much > .004, much, 0)      # a triangle at the edge asks all its three where it lies, or a crack runs along it
     at, face, start = AT[keep], np.round(255*share[keep]*much[keep, None]).astype("u1"), np.array(start, "f4"); one = [j for j, n in enumerate(names) if rests(camera(here, n))]; shown = face[:, one].astype(int).sum(1).astype("u1")
     if len(one) > 1:      # a figure wears only so many pictures, and spots that do not touch each other can share a sheet of four
         row = np.full(len(P), -1); row[on[keep]] = np.arange(int(keep.sum())); near = row[corners]; near = near[(near >= 0).all(1)]; sheets = []
@@ -370,6 +370,7 @@ def sleeve(here, name, figure, code, names, tell=lambda *a: None):
     names = inside(here, names); key = told(here, code, names)
     if not names or worn_inside(here, code, names) is not None: return False
     found, coats = sleeves(name, figure, here, names, tell)
+    (here/"sleeves.npz").unlink(missing_ok=True)      # should this end halfway, nothing says that they belong together
     for old in here.glob("sleeve-[0-9][0-9].png"): old.unlink()
     for j, a in enumerate(coats): put(here/f"sleeve-{j:02d}.png", Image.fromarray(a), compress_level=1)
     with whole(here/"sleeves.npz") as new: np.savez(new, key=key, **found)
@@ -380,7 +381,7 @@ def worn_inside(here, code, names):
     """What `sleeve` wrote for just this figure and these pictures, or None."""
     names = inside(here, names)
     if not names or not (here/"sleeves.npz").is_file() or not all((here/"around"/n).is_file() for n in names): return None
-    with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) else None
+    with np.load(here/"sleeves.npz") as z: return {q: z[q] for q in z.files} if str(z["key"]) == told(here, code, names) and len(z["start"]) == len(list(here.glob("sleeve-[0-9][0-9].png"))) else None
 
 
 def yields(here, code, names, more):

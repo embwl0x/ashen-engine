@@ -340,12 +340,12 @@ struct Recipient: View {
     var body: some View {
         if let note = face.note {
             let to = face.mail.recipient(note), gone = face.missing == note.id && to?.here == false
-            let label = to?.name ?? "Whoever is free", drew = { (id: String?) in note.makers?.contains { $0.id == id } == true ? " · drew this" : "" }
+            let label = to?.name ?? "Whoever is free", drew = { (id: String?) in note.guessed != true && note.makers?.contains { $0.id == id } == true ? " · drew this" : "" }
             VStack(alignment: .leading) {
                 if gone { Text(label+" is away. Send to someone else or wait?").fixedSize(horizontal: false, vertical: true) }
                 if face.mail.supports.contains(note.home) || to != nil {
                     Menu {
-                        if let makers = note.makers, let first = makers.first { pick("Whoever drew it: "+(makers.lazy.compactMap { face.mail.sessions[$0.id] }.first ?? first).name, nil, note, gone) }
+                        if let maker = face.mail.one(of: note.makers ?? []) { pick((note.guessed == true ? "Whoever works beside it: " : "Whoever drew it: ")+maker.name, nil, note, gone) }
                         else { Button("Whoever drew it: not known") {}.disabled(true) }
                         pick("Whoever is free", [], note, gone)
                         Divider()

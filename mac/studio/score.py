@@ -11,7 +11,7 @@ from .schema import Problem, UNIT, WORD, WORLDS, array, choice, number, record
 
 MODES = {"minor":[0,2,3,5,7,8,10], "major":[0,2,4,5,7,9,11], "phrygian":[0,1,3,5,7,8,10],
          "locrian":[0,1,3,5,6,8,10], "harmonic minor":[0,2,3,5,7,8,11],
-         "whole tone":[0,2,4,6,8,10], "hollow fifths":[0,7]}
+         "whole tone":[0,2,4,6,8,10], "pentatonic":[0,2,4,7,9], "hollow fifths":[0,7]}
 SHAPE = "tension weight warmth dirt space motion light".split()
 ROLE = record(dict(role=choice("drone","held","pulse","broken","motif","toll","swell","beat"),
                    voice=VOICE, register=number(24,96,"integer"), gain=number(0,3),
@@ -57,8 +57,8 @@ ROWS = {
         ("motif","felt",67,.93),("broken","reed",56,.42),("held","strings",57,.51)),
     "cinematic":row("minor",86,(.56,.75,.69,.14,.62,.58,.49),
         ("held","strings",56,.8),("drone","bass",36,.82),("motif","brass",57,.83),("beat","drum",36,1.12),("held","choir",69,.51)),
-    "ambient":row("hollow fifths",58,(.26,.35,.72,.05,.86,.14,.64),
-        ("drone","strings",48,.75),("held","choir",62,.72),("motif","glass",69,.45)),
+    "ambient":row("pentatonic",58,(.18,.35,.78,.03,.86,.2,.62),
+        ("held","strings",57,.6),("broken","felt",67,.5),("motif","glass",76,.4),("drone","bass",36,.42)),
     "tension":row("phrygian",116,(.94,.65,.33,.41,.34,.9,.19),
         ("pulse","strings",48,.84),("beat","tick",74,.48),("motif","metal",56,.56),("beat","drum",37,1.15))
 }
@@ -205,9 +205,10 @@ def compose(s, seed, seconds, cuts):
             weights.append(w*(1.45 if i==0 else 1))
         return rng.choices(range(len(steps)),weights)[0]
 
+    pitched = any(part["role"]!="beat" for part in roles)
     last = {}
     melody_until = {}
-    root = section = until = 0
+    root = section = until = began = before = turned = 0
     # Treat the pickup as its own short phrase, so even a three second film has an opening.
     spans = [max(0,first+i*bar) for i in range(ceil((seconds-first)/bar))]
     for index, at in enumerate(spans):
@@ -217,6 +218,7 @@ def compose(s, seed, seconds, cuts):
         peak = abs(hit-at)<1e-6
         if index>=until or peak:
             section += 1
+            began = at
             until = index+rng.randint(4,8)
             energy = rng.uniform(.52,1)
             rest = rng.randrange(1,len(roles)) if len(roles)>1 and section>1 and not peak else -1
@@ -225,17 +227,24 @@ def compose(s, seed, seconds, cuts):
             root = 0 if peak else walk(root)
         if at>hit and at+bar*.65>=seconds:
             root = 0
+        elif pitched and not peak and root==before and at-turned>8 and len(steps)>2:      # a chord that stays much longer is a drone
+            root = next((r for r in (walk(root) for _ in range(9)) if r!=before),(before+3)%len(steps))
+        if root!=before:
+            before,turned = root,at
         length = stop-at
         # Harmonic rhythm can also change within a bar, particularly at cuts.
         half = at+length/2
-        split = length>1.5 and (any(abs(t-half)<.18*beat for t in cuts) or rng.random()<motion*.38)
+        split = length>1.5 and (length>9 or any(abs(t-half)<.18*beat for t in cuts) or rng.random()<motion*.38)
         changes = [(at,half if split else stop,root)]
         if split:
             root = walk(root)
+            if root!=before:
+                before,turned = root,half
             changes.append((half,stop,root))
         for j,(part,voice) in enumerate(zip(roles,voices)):
             role = part["role"]
-            if not peak and (j==rest or (at>hit and at>seconds-.32*bar and j>0)):
+            if not peak and ((j==rest and stop-began<9) or     # in a slow piece a few bars without a voice are a hole
+                              (at>hit and at>seconds-.32*bar and j>0)):
                 continue
             entrance = min(hit*.79,bar*3)*j/len(roles)
             if stop<=entrance:

@@ -145,8 +145,8 @@ final class Room: NSView, NSMenuItemValidation {
         library.taken = { [weak self] in self?.taken() }
         looks.addressed = library.taken ?? {}
         looks.chooseTo = { [weak self] who, stays, now in
-            guard let self, let note = self.looks.note, !Note.going.contains(note.id) else { return }
-            if stays { note.pick = who }
+            guard let self, var note = self.looks.note, !Note.going.contains(note.id) else { return }
+            if stays { note.pick = who; note.waits = nil; note.keep() } else { note.waits = who }
             self.looks.note = note
             self.looks.missing = nil
             if now { self.send(wait: true) }
@@ -1218,7 +1218,8 @@ final class Room: NSView, NSMenuItemValidation {
         toss(note)
         guard pointed != nil else { return }
         let take = now(note)                             // the next word begins another note, about what is there now
-        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil), on: stage.pane)
+        let pane = [stage.pane, stage.other].compactMap { $0 }.first { $0.take?.media == take.media } ?? stage.pane
+        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? pane.frame : nil), on: pane)
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
     private func begun() {
@@ -1421,8 +1422,10 @@ final class Room: NSView, NSMenuItemValidation {
                 }
                 guard let addressed else { return }
                 if var note = face.note, note.id == addressed.id {
-                    if note.makers == nil || note.guessed == true, addressed.makers != nil || note.home != addressed.home {
-                        note.home = addressed.home; note.makers = addressed.makers; note.guessed = addressed.guessed; note.keep()
+                    if note.isOpen, addressed.makers != nil || note.home != addressed.home {
+                        note.home = addressed.home; note.makers = addressed.makers; note.guessed = addressed.guessed; note.shown = addressed.shown
+                        if note.guessed != true && note.shown != true { note.settle() }
+                        note.keep()
                         face.note = note
                     }
                     self.age(old)

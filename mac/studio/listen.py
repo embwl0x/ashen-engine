@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import select
 import signal
+import stat
 import sys
 import time
 
@@ -64,6 +65,11 @@ def alive(pid):
     return True
 
 
+def number(word):
+    """The process a file is named after, or None."""
+    return int(word) if word.isdecimal() and len(word) <= 10 and 1 < int(word) <= 2147483647 else None
+
+
 def boxes(listening=False):
     people = who.current()
     if not listening and not who.reads(people):
@@ -92,7 +98,7 @@ def waiting(folders=None):
             folders.extend(root/box for root in checkouts()[0] for box in own)
     for folder in folders:
         for file in folder.glob("*.[0-9]*"):
-            if (pid := file.suffix[1:]).isdecimal() and len(pid) <= 10 and 1 < int(pid) <= 2147483647 and not alive(int(pid)):
+            if (pid := number(file.suffix[1:])) and not alive(pid):
                 back(file)
         files.extend(folder.glob("*.json"))
     return sorted(files, key=lambda f: f.name)
@@ -109,10 +115,14 @@ def take(files):
     """The notes among these that nobody else got, each with the name it has now."""
     out = []
     for file in files:
+        again = file.parent.parent.name == TOLD.name
         mine = file.with_suffix(f".{os.getpid()}")
         try:
-            if mine.exists(): continue
+            if mine.exists() or not stat.S_ISREG(file.lstat().st_mode): continue      # reading from a pipe could take for ever
             os.replace(file, mine)
+            if again and any(one.stem == mine.stem for _, one in out):      # who had it ended between saying it and clearing it away
+                mine.unlink(missing_ok=True)
+                continue
         except OSError:
             continue
         try:
@@ -120,6 +130,7 @@ def take(files):
             if not isinstance(note, dict): raise ValueError
             note.pop("line", None)
             note.pop("recipient", None)
+            if again: note["again"] = True
             out.append((note, mine))
             HELD.append(mine)
         except OSError:
@@ -175,7 +186,7 @@ def told():
         for one in people:
             for file in sorted((root/TOLD/one["id"]).glob("*.json")):
                 with suppress(OSError, ValueError):
-                    note = json.loads(file.read_text())
+                    if not stat.S_ISREG(file.lstat().st_mode) or not isinstance(note := json.loads(file.read_text()), dict): continue
                     yield {k: note[k] for k in ("says", "file", "at", "spot", "seen") if k in note} | {"again": True}, file, time.time()-file.stat().st_mtime
 
 
@@ -183,18 +194,32 @@ def heard(*, local=False):
     if os.environ.get("ASHEN_NOTES") == "leave": return []
     people = who.current()
     prints = who.reads(people) and not people[0].get("client")          # a connection's answer always reaches its agent
-    before = [note for note, _, age in told() if age < AGAIN] if prints else []
     new = take(waiting())
+    fresh = {mine.stem for _, mine in new}
+    before = [note for note, file, age in told() if age < AGAIN and file.stem not in fresh] if prints else []
     if prints: SAYS.extend(mine for _, mine in new)
     return understood(new, local=local)+before
+
+
+def said_again(mine):
+    """In one move, so that it never waits in two places."""
+    live = mine.parent.parent if mine.parent.name == SAID.name else mine.parent.parent.parent
+    for _ in range(3):                                                    # a sweep can clear the empty folder away meanwhile
+        with suppress(OSError):
+            box = live/TOLD.name/who.current()[0]["id"]
+            box.mkdir(parents=True, exist_ok=True)
+            os.utime(mine)
+            os.replace(mine, box/(mine.stem+".json"))
+            return True
+    return False
 
 
 def given():
     """The answer with the notes is out."""
     for mine in HELD:
-        with suppress(OSError, ValueError):
-            if mine in SAYS: who.write(ROOT/TOLD/who.current()[0]["id"]/(mine.stem+".json"), json.loads(mine.read_text()))
-        with suppress(OSError): mine.unlink(missing_ok=True)
+        if mine in SAYS and not said_again(mine): back(mine)              # better twice than never
+        else:
+            with suppress(OSError): mine.unlink(missing_ok=True)
     for folder in {mine.parent for mine in HELD}: tidy(folder)
     HELD.clear()
     SAYS.clear()
@@ -238,13 +263,19 @@ class Watch:
 
 
 def wait(seconds=None):
-    """The notes that are here or the first to come, or none when the time is over."""
+    """The notes that are here or the first to come, or none when the time is over. What an answer said already comes too, for not every answer is read."""
     end = time.monotonic()+seconds if seconds is not None else None
     while True:
         all, books = checkouts()
-        folders = list(mailboxes(all))
+        folders = [*mailboxes(all)]
+        for root in all:
+            if not (root/SAID.parent/"for").is_dir(): continue
+            with suppress(OSError):                                       # there before the watch begins, or the first one to come would wake nobody
+                (root/TOLD).mkdir(exist_ok=True)
+                folders.extend(root/TOLD/one["id"] for one in who.current())
         watch = Watch(folders+books)      # before the look, so that nothing slips through
         try:
+            if checkouts() != (all, books): continue                      # one came while the watch was set up
             left = None if end is None else max(0, end-time.monotonic())
             now, soon, due = time.time(), None, []
             if any(file for folder in folders for file in folder.glob("*.[0-9]*")): soon = 2      # whoever has it can end without a word
@@ -299,13 +330,9 @@ def main(words):
         print(json.dumps({"error": "Problem", "path": "action", "message": "A person can point at a picture and say something only in the Ashen app on a Mac. There is nobody to listen to here."}))
         return 1
     for end in ENDS: signal.signal(end, lambda sig, _: sys.exit(128+sig))
-    with who.listening(args.name):
-        before = list(told())
-        notes = wait(0 if before else seconds)
-    if before:
-        HELD.extend(file for _, file, _ in before)
-        return send(json.dumps({"person_watching": understood(notes, 60, local=True)+[note for note, *_ in before],
-                                "next": "The notes with again came with an earlier answer. Do what is still open, then run ./run.sh agent listen in the background again."}, separators=(",", ":")))
+    with who.listening(args.name): notes = wait(seconds)
+    if any(note.get("again") for note, _ in notes):
+        return hand(notes, next="The notes with again came with an earlier answer. Do what is still open, then run ./run.sh agent listen in the background again.")
     if notes:
         return hand(notes, next="Do what they say first. Then run ./run.sh agent listen in the background again to hear what they say next.")
     return hand([], waited=seconds, next="Nobody said anything in this time. Run it again to go on listening.")

@@ -120,6 +120,7 @@ def reshaped(z, figure, go, still):
     """Everything that is kept of a figure, with the space round it shifted: skin, joints, and the cloth, which has to settle again."""
     k = figure.scale; out = dict(z); p = z["p"].astype(float); part = lambda q, much: q+(go(q)-q)*much; much = still[:, None]
     out["p"], out["n"] = part(p, much).astype("f4"), turned(z["n"], go, p, much)
+    if "lugs" in z: out["lugs"] = go(z["lugs"]).astype("f4")
     limbs = json.loads(str(z["limbs"]))
     for q in limbs: j = np.array(q["joints"], float); q["joints"] = part(j, 1-along(j, j)[:, None] if "arm" in q["name"] else 1.).tolist()
     out["limbs"] = json.dumps(limbs); bind = out["bind"] = z["bind"].copy(); bind["middle"] = part(bind["middle"]/k, much)*k

@@ -89,6 +89,7 @@ STANDS, FOLD, ROUND = .06, .28, 1.6      # how far the front of an eye stands ou
 HIGH, LOW = " high", " low"      # the two halves of a look learned from a picture: lips can speak while the brows stay
 ROOM = .15                 # centimetres from the front of a frame to the skin behind it
 STRONG = 1.5               # brows on a drawn face lie high over large eyes, and go this much further before a feeling shows in them
+SHOWS = .88                # how far shut a lid is when what a picture drew on it comes before it, all of it at once: little by little it would come through the skin in pieces
 WIDE = .16                 # how far a lid goes up in wonder, of the way it goes down to shut
 FINE = 4000                # steps in a centimetre a muscle's work is kept in
 VERSION = 1                # how the muscles move a face made from pictures
@@ -489,7 +490,9 @@ class Face:
         self.table.setflags(write=False)
         self.smile = float(does.get("smile", 0)); self.rows, a = {}, 0
         for name, n in does["rows"]: self.rows[name] = a, n; a += n
-        self.looks, self.front = does.get("looks", {}), does.get("front"); self.lids = {k: self.rows.pop(k) for k in [k for k in self.rows if k.endswith("_lid")]}; first = does.get("lashes", 1 << 40); self.lids = {k: (a, m := int((acts["at"][a:a+n] < first).sum()), a+m, n-m) for k, (a, n) in self.lids.items()}; from .portrait import VISEMES
+        self.looks, self.front = does.get("looks", {}), does.get("front"); self.lids = {k: self.rows.pop(k) for k in [k for k in self.rows if k.endswith("_lid")]}; first = does.get("lashes", 1 << 40); self.lids = {k: (a, m := int((acts["at"][a:a+n] < first).sum()), a+m, n-m) for k, (a, n) in self.lids.items()}; self.drawn = {}; from .portrait import VISEMES
+        for w, shut in self.looks.items():                             # and a look that shuts an eye may have a lid of its own
+            if w+HIGH in self.rows and 1 in shut: a, n = self.rows[w+HIGH]; m = int((acts["at"][a:a+n] < first).sum()); self.rows[w+HIGH] = a, m; self.drawn[w] = a+m, n-m, [v == 1 for v in shut]
         told = {w: VISEMES[w[4:]] for w in self.looks if w.startswith("say_") and w[4:] in VISEMES}; self.sounds = [None, *told], np.array([[0, 0, 0, 0, .3], *[[*v[:3], float(v[0] < .015 < v[1]), .3] for v in told.values()]]).T
 
     def said(self, a, r, e, l, seal):
@@ -544,6 +547,13 @@ class Face:
         full = max(0., min(1., full)); out = {k: v*(1+(STRONG-1)*full) if k.startswith("brow") and not k.endswith((HIGH, LOW)) else v for k, v in out.items()}
         if "gaze" in face: eyes_["look"] = [a+40*b for a, b in zip(eyes_["look"], face["gaze"])]
         return {k: v for k, v in out.items() if abs(v) > 1e-3 and k in self.rows}, eyes_
+
+    def shown(self, acts, shut):
+        """What pictures drew on the lids, for lids `shut` so far, by name: how far, whether it is a left one."""
+        much = {a: v for a, _, v in acts}; far = [min([v for v, left in shut.values() if left == s], default=0) for s in (False, True)]
+        out = [(*self.lids[k][2:], 1.) for k, (v, _) in shut.items() if v > SHOWS and self.lids[k][3]]
+        some = [(much.get(self.rows[w+HIGH][0], 0), a, n) for w, (a, n, on) in self.drawn.items() if all(v > SHOWS for v, o in zip(far, on) if o)]; most, a, n = max(some, key=lambda q: q[0], default=(0, 0, 0))      # of two looks at once a lid wears one, whole
+        return out+[(a, n, 1.)]*(n > 0 and most > .499)
 
     def __call__(self, face, t, limbs, held):
         """The rows of the table a pose takes and how much of each, and the turns of eyes and lids. `held` tells how each of them is turned already, as it looks round and blinks."""
