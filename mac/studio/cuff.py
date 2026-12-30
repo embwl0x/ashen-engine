@@ -4,7 +4,7 @@ from scipy.spatial import cKDTree
 
 from .bones import smooth
 
-CREASE = .4      # furthest the sleeve can reach past the joint, in centimetres
+CREASE = 1.4     # furthest a sleeve reaches past the joint of the pictures, in centimetres. The hand turns a little further on
 
 
 def line(c, t, around, radius, hand, edge):
@@ -39,7 +39,9 @@ def line(c, t, around, radius, hand, edge):
     # Leave room for the skin to turn under the hand before the cap of the arm.
     tilt = waves(around)[:, 1:len(b)] @ b[1:]
     d = t-b[0]-tilt*np.clip((min(edge+.18, 3.)-b[0])/max(tilt.max(), .01), 0, 1)
-    source = (d < -.55) & (d > -1.35) & (share < .25) & (radius > 1.2)
+    # Cloth that has some of the skin in it lies on the way from one colour to the other. A thread in the cloth does not.
+    mixed = (share > .015) & (np.linalg.norm(c-cloth-share[:, None]*way, axis=1) < share*np.linalg.norm(way))
+    source = (d < -.55) & (d > -1.35) & (share < .25) & ~mixed & (radius > 1.2)
     bare = (d > .45) & (radius > 1.2)
     if source.sum() < 60 or bare.sum() < 40 or np.mean(share[bare] > .55) < .7: return
     # Keep the photographed slope, but finish the sleeve at the wrist crease.
