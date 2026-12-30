@@ -6,6 +6,7 @@ albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
 """
 from copy import copy
+import weakref
 
 import numpy as np
 
@@ -166,6 +167,38 @@ class Finishes:
         first = count-len(self.seam)
         same, back = np.unique(self.seam, return_inverse=True)
         return np.r_[np.arange(first), same], np.r_[np.arange(first), first+back]
+
+
+_once = {}          # (what was worked out, id of the array) -> the array, weakly, and the answer
+
+
+def _fixed(array):
+    """Whether nobody can write to an array, neither itself nor through what it is a view of, down to the bytes, such as
+    those of a kept file mapped to be read."""
+    while isinstance(array, np.ndarray):
+        if array.flags.writeable:
+            return False
+        array = array.base
+    if array is None:
+        return True
+    try:
+        return memoryview(array).readonly
+    except TypeError:
+        return False
+
+
+def once_for(array, work):
+    """work(array), worked out once for an array nobody can write to, as those of the parts of a sculpture at rest are from
+    pose to pose. Other arrays are read every time. The engine repaints colours in such a part by opening it for a moment,
+    so work must not read the colours of a surface."""
+    key = work, id(array)
+    found = _once.get(key)
+    if found is not None and found[0]() is array:
+        return found[1]
+    made = work(array)
+    if _fixed(array):
+        _once[key] = weakref.ref(array, lambda _: _once.pop(key, None)), made
+    return made
 
 
 def finishes(mesh):
@@ -416,7 +449,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     if not optics:
         scene = visible_ranges(scene)
     else:
-        from .head import held_open, moving_mouth
+        from .head import held_open, lips
         from .sculpt import Figure
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
@@ -459,8 +492,8 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         end = start + size*(stop-i)
         chunk = vertices[start:end]
         if optics and isinstance(mesh, Figure) and not hasattr(mesh, "rule") and not hasattr(mesh, "damp"):
-            inside = moving_mouth(mesh.surface)
-            if inside.any():
+            inside = once_for(mesh.surface, lips)
+            if inside is not None:
                 # Both corner packers lose the indices of the lips. Keep the shared finish for later poses.
                 item = copy(item)
                 item.mesh = mesh = copy(mesh)
