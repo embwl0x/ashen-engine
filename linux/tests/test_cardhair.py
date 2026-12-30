@@ -128,9 +128,9 @@ class CardHair(Sculpted):
         card, seen = self.renderer(True), []
         lidded, start = openness.lidded, cardhair.CardHair.start
 
-        def found(scene):
+        def found(scene, *card):
             seen.append("lids")
-            return lidded(scene)
+            return lidded(scene, *card)
 
         def told(*args):
             seen.append("card")
@@ -332,14 +332,14 @@ class CardFaces(CardHair):
         collar.normals = collar.normals.copy()
         collar.normals[::97] = 0
 
-    def renderer(self, card, shapes=False):
+    def renderer(self, card, shapes=False, skin=False):
         from ashen_core import cardhair
         from ashen_core.renderer import Renderer
         few = mock.patch.object(cardhair, "FACES", 100)
         few.start()
         self.addCleanup(few.stop)
         with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1" if card else "", "ASHEN_CARD_HAIR": "",
-                                          "ASHEN_CARD_SHAPES": "1" if shapes else ""}):
+                                          "ASHEN_CARD_SHAPES": "1" if shapes else "", "ASHEN_CARD_SKIN": "1" if skin else ""}):
             r = Renderer(160, 120, 512, lifelike=True)
         self.addCleanup(r.close)
         if card and r._card is None:
@@ -476,6 +476,65 @@ class CardFaces(CardHair):
         vars(plain).pop("positions", None)
         self.rows(self.renderer(True), stage)
         self.assertIn("positions", vars(plain))
+
+    def test_skin_can_be_bent_on_the_card(self):
+        """With ASHEN_CARD_SKIN the card bends large skin too. It measures how far the lips are open, keeps the place of
+        the pores, mixes the shapes and hands back the posed skin around the eyes, where the lids are found. All comes
+        out as the usual way makes it."""
+        from ashen_core import openness
+        from studio.shapes import Formed
+        base, rng = self.made.meshes["skin"], np.random.default_rng(11)
+        count = len(base.positions)
+        lipped, surface = copy(base), base.surface.copy()
+        at = rng.choice(count, count//20, replace=False)
+        surface[at, 3:5] = -1-rng.integers(0, count, (len(at), 2))        # the two points each is measured between
+        surface[at, 5] = -9.43
+        lipped.surface = surface
+
+        def put(mesh):
+            self.made.meshes["skin"] = mesh
+            self.made.last = (None, None)
+
+        def looked(r, stage):
+            found, real = [], openness._away
+
+            def away(eye, skins, *more):
+                out = real(eye, skins, *more)
+                found.append((out, sum(len(s.positions) for s in skins)))
+                return out
+
+            with mock.patch.object(openness, "_away", away):
+                got, meshes = self.jobs(r, stage)
+            return got, sorted(getattr(mesh, "alive", 0) for mesh in meshes), found
+
+        self.addCleanup(put, base)
+        usual, card = self.renderer(False), self.renderer(True, shapes=True, skin=True)
+        moved = np.sort(rng.choice(count, count//2, replace=False))
+        shape = moved, (rng.random((len(moved), 3))-.5).astype("f4")*.003, (rng.random((len(moved), 3))-.5).astype("f4")*.4, None
+        for mesh in (lipped, Formed(lipped, [(.6, *shape)])):
+            put(mesh)
+            expected, _, lids = looked(usual, self.stage())
+            got, kinds, near = looked(card, self.stage())
+            self.assertEqual(kinds, [0, 9, 12])
+            self.assertEqual(got[3], expected[3])
+            rows, other = expected[0], got[0]
+            self.assertEqual(rows.shape, other.shape)
+            lip = rows[:, 9] == -1
+            self.assertTrue(lip.any() and ((rows[lip, 10] > 0) & (rows[lip, 10] < 1)).any(), "no lips to compare")
+            self.assertLessEqual(np.abs(other[:, :3]-rows[:, :3]).max(), 1e-5)          # .01 mm
+            lengths = np.linalg.norm(rows[:, 3:6], axis=1)*np.linalg.norm(other[:, 3:6], axis=1)
+            cosine = np.einsum("ij,ij->i", rows[:, 3:6], other[:, 3:6])[lengths > 0]/lengths[lengths > 0]
+            self.assertLessEqual(np.degrees(np.arccos(np.clip(cosine.astype("f8"), -1, 1))).max(), .1)
+            self.assertLessEqual(np.abs(other[:, 6:9]-rows[:, 6:9]).max(), 1e-3)
+            np.testing.assert_allclose(other[:, 9:11], rows[:, 9:11], rtol=0, atol=2e-3)
+            np.testing.assert_array_equal(other[:, 11:], rows[:, 11:])
+            np.testing.assert_allclose(got[1], expected[1], rtol=0, atol=2e-5)
+            np.testing.assert_allclose(got[2], expected[2], rtol=0, atol=2e-5)
+            self.assertEqual(len(near), len(lids))
+            self.assertTrue(any(away is not None and (away < .004).any() for away, _ in lids), "no eye near the skin")
+            for (away, whole), (beside, some) in zip(lids, near):
+                self.assertLess(some, whole, "the whole skin came back, not only what lies around the eye")
+                np.testing.assert_allclose(beside, away, rtol=0, atol=2e-5)             # .02 mm
 
     def test_shapes_that_move_points_in_each_pose_reuse_what_meets_where(self):
         """A correction of a joint or folds give a part new points at rest in every pose. Its corners stay."""

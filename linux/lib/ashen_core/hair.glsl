@@ -19,7 +19,7 @@ struct Look {
 layout(std430, binding = 0) readonly buffer MovingRows { Moving moving[]; };
 layout(std430, binding = 7) readonly buffer LookRows { Look look[]; };
 layout(std430, binding = 1) readonly buffer Bones { vec4 bones[]; };        // 18 for each bone, as bones.py tells them
-#if !defined(BEND_POINTS) && !defined(MIX)
+#if !defined(BEND_POINTS) && !defined(MIX) && !defined(PICK)
 layout(std430, binding = 2) writeonly buffer Rows { float rows_out[]; };
 layout(std430, binding = 3) writeonly buffer Still { vec4 still_out[]; };
 layout(std430, binding = 4) buffer Ends { int low[3], high[3]; };
@@ -33,6 +33,11 @@ layout(std430, binding = 6) readonly buffer Changes { Change change[]; };
 uniform uint turn_of;      // 0 takes a copy of the part, 1 adds one shape, 2 sets the normals and colours it changed right
 uniform float much;
 uniform bool pushes, tilts, tints;
+#elif defined(PICK)
+// Some of the bent points, for this side to look at.
+layout(std430, binding = 5) readonly buffer Bent { float bent[]; };
+layout(std430, binding = 6) readonly buffer Wanted { uint wanted[]; };
+layout(std430, binding = 2) writeonly buffer Picked { float picked[]; };
 #elif defined(BEND_POINTS)
 layout(std430, binding = 5) writeonly buffer Bent { float bent[]; };        // where each point goes and which way, 6 numbers
 #elif defined(FACE_ROWS)
@@ -41,6 +46,8 @@ layout(std430, binding = 5) readonly buffer Bent { float bent[]; };
 layout(std430, binding = 6) readonly buffer Topology { uint topology[]; };
 uniform uint starts_at, met_at, firsts_at;
 uniform bool shared_open;
+uniform bool skin;          // its place at rest goes beside each row, for its pores stay on it
+uniform bool lips;          // some points are of lips, as moving_mouth in studio/head.py tells them
 #endif
 
 uniform uint count, base;
@@ -180,6 +187,12 @@ void main() {
         if (tints) for (int k = 0; k < 3; ++k) toned[i].surface[k] = clamp(toned[i].surface[k], 0.0, 1.0);
     }
 }
+#elif defined(PICK)
+void main() {
+    if (gl_GlobalInvocationID.x >= count) return;
+    uint i = base+gl_GlobalInvocationID.x, p = wanted[i];
+    for (int k = 0; k < 3; ++k) picked[3u*i+uint(k)] = bent[6u*p+uint(k)];
+}
 #elif defined(BEND_POINTS)
 void main() {
     uint i = base+gl_GlobalInvocationID.x;
@@ -267,9 +280,18 @@ void main() {
         uint o = i*uint(wide);
         for (int k = 0; k < 3; ++k) { rows_out[o+uint(k)] = at[k]; rows_out[o+uint(3+k)] = facing[k]; }
         for (int k = 0; k < 6; ++k) rows_out[o+uint(6+k)] = look[p].surface[k];
+        // How far a lip is open, as held_open in studio/head.py: its two numbers name the points it is measured between.
+        float named = look[p].surface[3], other = look[p].surface[4], tone = look[p].surface[5];
+        if (lips && named < 0.0 && other < 0.0 && (abs(tone+9.43) < .065 || abs(tone+2.43) < .065)) {
+            vec3 a = posed(uint(-1-int(named))), b = posed(uint(-1-int(other)));
+            float gap = length(a-b), depth = length(spot-(a+b)*.5);
+            rows_out[o+9u] = -1.0;
+            rows_out[o+10u] = gap/length(vec2(gap, max(2.0*depth, .00001)));
+        }
         for (int k = 12; k < wide; ++k) rows_out[o+uint(k)] = material[k];
         if (wide % 4 == 3) for (int k = 0; k < 3; ++k) rows_out[o+uint(wide-3+k)] = look[p].still[k];
-        still_out[i] = vec4(0.0, 0.0, 0.0, shared_open ? moving[p].open : 0.0);
+        vec3 kept = skin ? vec3(look[p].still[0], look[p].still[1], look[p].still[2]) : vec3(0.0);
+        still_out[i] = vec4(kept, shared_open ? moving[p].open : 0.0);
         bounded(l, i, at);
     }
     gathered(l);

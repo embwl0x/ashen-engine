@@ -1531,7 +1531,7 @@ class Renderer:
                 self._make_current()
                 self._card.start(told, width)
         if self._lifelike:
-            scene = lidded(scene)          # only eyes get new meshes, in copies of the items
+            scene = lidded(scene, self._card)   # only eyes get new meshes, in copies of the items
         moving = scene.objects
         items = [(item, getattr(item, "count", 1)) for item in moving]
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands, fill=fill)[0]

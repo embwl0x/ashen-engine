@@ -496,7 +496,8 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             count = stop-i
         end = start + size*(stop-i)
         chunk = vertices[start:end]
-        if optics and isinstance(mesh, Figure) and not hasattr(mesh, "rule") and not hasattr(mesh, "damp"):
+        if optics and isinstance(mesh, Figure) and not hasattr(mesh, "rule") and not hasattr(mesh, "damp") and not (
+                hasattr(mesh, "card") and getattr(mesh, "alive", 0) != 11):      # a card that bends it measures its lips
             inside = once_for(mesh.surface, lips)
             if inside is not None:
                 # Both corner packers lose the indices of the lips. Keep the shared finish for later poses.

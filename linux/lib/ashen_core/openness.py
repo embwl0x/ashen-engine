@@ -131,8 +131,9 @@ def opened(scene):
             rest.open = base.open
 
 
-def lidded(scene):
-    """How far each point of an eye is from the skin around it, in metres, as the lids stand in this pose."""
+def lidded(scene, card=None):
+    """How far each point of an eye is from the skin around it, in metres, as the lids stand in this pose. Skin that
+    `card` bends stays at rest on this side, so the card hands back its posed points around the eyes."""
     scene = copy(scene)
     scene.objects = [copy(item) for item in scene.objects]
     groups = {}
@@ -144,7 +145,8 @@ def lidded(scene):
         for item in items:
             if item.mesh.alive != 10 or not skins:
                 continue
-            away = _away(item.mesh.positions, skins)
+            near = [card.around(m, item.mesh) if card and hasattr(m, "card") else None for m in skins]
+            away = _away(item.mesh.positions, [n or m for n, m in zip(near, skins)])
             if away is not None:
                 item.mesh = copy(item.mesh)
                 item.mesh.open = None, away
