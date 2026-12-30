@@ -2424,7 +2424,7 @@ class Around(Skeleton):
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
-        if fitted and self.rest.join is None: self.risen = {}
+        if self.rest.join is None: self.risen = {}
         self.report = dict(notes=[] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."], outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
     def old_height(self, made, p):

@@ -119,7 +119,9 @@ def small(stage, surface, name, unlit=False, roots=None, coat=None, rig=None):
     dots["base"] = srgb(color); q |= zip(dots, together(lambda v: sheet.filled(eight(v)), dots.values()))
     mat = stage.look(name, unlit=unlit, **{"rough": 1., "metal": 1. if "finish" in q else 0., **q})
     piece = Piece((p[src] @ TURN.T).astype("f4"), (n[src] @ TURN.T).astype("f4"), sheet.f, mat, sheet.uv, None, None if B is None else B[src], None if W is None else W[src])
-    if rig and rig.folds: rig.hand = Hand(rig, piece, src)
+    if rig:
+        joints = hinged(rig, piece, src)
+        if rig.folds or len(joints): rig.corrections = Folds(rig, piece, src, joints)
     return piece
 
 
@@ -217,9 +219,32 @@ def sparse(cloth):
     return keep, (np.stack((at(0, 0), at(1, 0), at(0, 1), at(1, 1)), 1), np.stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v), 1))
 
 
-def fingers(skin, poses):
+def hinged(rig, piece, src):
+    """A moved middle matters wherever two or more bones share the skin near a hinge."""
+    from .bones import hinge_lines, hinge_span
+    s = rig.s
+    if not getattr(s, "reading", {}).get("hinges", True): return np.empty(0, int)
+    bones = np.array(rig.order)
+    for i in getattr(s, "ulnas", ()): bones[bones == s.start[i]] = s.start[s.up[i]]+1
+    mixed = piece.weights[:, 1] > 0
+    if hasattr(s, "piece"): mixed &= np.isin(s.piece[src], [0, 2, 5])
+    ids = np.flatnonzero(mixed)
+    b, w = bones[piece.bones[ids]], piece.weights[ids]
+    take = np.zeros(len(ids), bool)
+    for i, folds in hinge_lines(s, s.mover):
+        j = s.limbs[i].joints
+        for k in range(1, len(folds)+1):
+            if not (span := hinge_span(j, k, len(folds))): continue
+            along, _, limit = span; bone = s.start[i]+k
+            near = np.flatnonzero((w*((b == bone-1) | (b == bone))).sum(1) > 65535/2)
+            across = near[np.abs((piece.p[ids[near]] @ TURN-j[k]) @ along) < limit]
+            if len(across): rig.hinges.append(bone); take[across] = True
+    return ids[take & (b < s.start[-1]).all(1)]
+
+
+def corrected(skin, poses):
     """Ashen turns the skin about a weighted middle. A file averages the places instead.
-    Find the push before that average that puts the fingers back where they belong."""
+    Find the push before that average that puts the skin back where it belongs."""
     from .bones import bent
     p, bind, b, share, moves = skin; out = []
     for R, T, actual, w in poses:
@@ -233,24 +258,24 @@ def fingers(skin, poses):
     return np.stack(out)
 
 
-class Hand:
-    """The folds of both hands. A point on a seam gets every fold on both sides of it."""
+class Folds:
+    """The folds of the hands and the corrections where limbs bend."""
 
-    def __init__(self, rig, piece, src):
-        s = rig.s; back = np.full(len(s.rest.positions), -1, "i4")
-        for a, n in rig.folds:
-            row = s.rest.looks[a:a+n]; back[row["at"]] = np.arange(n); at = np.flatnonzero(back[src] >= 0)
-            move = (row["p"][back[src[at]]] @ TURN.T).astype("f4"); back[row["at"]] = -1
-            piece.shapes.append((at, move, None))
-        at = self.at = np.unique(np.concatenate([i for i, *_ in piece.shapes]))
+    def __init__(self, rig, piece, src, joints):
+        s, flesh = rig.s, rig.flesh
+        rows = (s.rest.looks[a:a+n] for a, n in rig.folds)
+        for at, move, _ in glb.remapped(((row["at"], row["p"], None) for row in rows), src, len(flesh)):
+            piece.shapes.append((at, (move @ TURN.T).astype("f4"), None))
+        at = self.at = np.unique(np.concatenate([joints, *(i for i, *_ in piece.shapes)]))
         self.some = slice(None, None, max(1, len(at)//512))
         self.used = np.unique(np.asarray(rig.order)[piece.bones[at]])
-        self.held = np.unique(s.flesh["bone"][src[at]])
+        self.held = np.unique(flesh["bone"][src[at]])
+        # The untwisted thighs follow all cloth knots in Ashen, even when the file takes fewer.
+        n = s.start[-1]
+        self.thighs = self.held.astype(int)-(self.held >= n)*(rig.drape.many if rig.drape else 0) if self.held.max(initial=0) >= n else None
         def skin(i):
-            back = np.full(len(src), -1); back[i] = np.arange(len(i)); moves = []
-            for j, move, _ in piece.shapes:
-                k = back[j]; keep = k >= 0; moves.append((k[keep], move[keep] @ TURN))
-            bind = s.flesh[src[i]]; bind["bone"] = np.searchsorted(self.held, bind["bone"])
+            moves = [(j, move @ TURN) for j, move, _ in glb.remapped(piece.shapes, i, len(src))]
+            bind = flesh[src[i]]; bind["bone"] = np.searchsorted(self.held, bind["bone"])
             return piece.p[i] @ TURN, bind, np.searchsorted(self.used, np.asarray(rig.order)[piece.bones[i]]), piece.weights[i]/65535., moves
         self.full, self.few = skin(at), skin(at[self.some])
         self.extra, self.tracks = [], []
@@ -261,20 +286,24 @@ class Hand:
         poses = []
         for k, (p, r) in enumerate(zip(P, R)):
             r = TURN.T @ r @ TURN; t = p @ TURN-np.einsum("nij,nj->ni", r, rig.joints)
-            body = actual[k][self.held] if actual is not None else bones.told(r[self.held], t[self.held])
+            if actual is not None and actual[k] is not None: body = actual[k][self.held]
+            elif self.thighs is not None:
+                n = s.start[-1]; a, b = s.loosened(r[:n], t[:n])
+                body = bones.told(a[self.thighs], b[self.thighs])
+            else: body = bones.told(r[self.held], t[self.held])
             poses.append((r[self.used], t[self.used], body, rig.bends(r)))
         weights = [np.stack([q[-1] for q in poses])]
         if len(self.at):
             # Pick the bends that still miss by most, judging by a few points. Each new shape
             # takes its share of the whole clip, so even a long move needs only a few.
-            left = np.concatenate(each(partial(fingers, self.few), [poses[i:i+60] for i in range(0, len(poses), 60)])).reshape(len(poses), -1)
-            for j in range(16):
+            left = np.concatenate(each(partial(corrected, self.few), [poses[i:i+60] for i in range(0, len(poses), 60)])).reshape(len(poses), -1)
+            for j in range(16+4*len(rig.hinges)):
                 if j == len(self.extra):
                     far = np.abs(left).max(1); k = far.argmax()
                     if far[k] < .0001: break
-                    move = fingers(self.full, [poses[k]])[0]
+                    move = corrected(self.full, [poses[k]])[0]
                     for v, w in zip(self.extra, weights[1:]): move -= w[k, 0]*v
-                    self.extra.append(move); names.append(f"hand_{j+1}")
+                    self.extra.append(move); names.append(f"bend_{j+1}")
                     piece.shapes.append((self.at, (move @ TURN.T).astype("f4"), None))
                 v = self.extra[j][self.some].reshape(-1, 1)
                 w = np.clip((left @ v)/np.maximum(v.T @ v, 1e-16), 0, 1); left -= w*v.T; weights.append(w)
@@ -302,7 +331,8 @@ class Rig:
         self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
         self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; P, R, S = self.stands(0., (), 0., pose)
         counts, self.folds, self.at_rest = {}, {}, (P[None], R[None])
-        for j, _, _, rows in s.flexion if hasattr(s, "hand_triangles") else ():
+        self.corrections, self.hinges = None, []
+        for j, _, _, rows in getattr(s, "flexion", ()):
             limb = s.limbs[np.searchsorted(s.start, j, "right")-1]
             finger = limb.name if limb.kind == "finger" else limb.name.removesuffix("_arm")+"_wrist"
             for row in rows:
@@ -316,7 +346,7 @@ class Rig:
     def bends(self, R):
         """How much of each fold the turns of the fingers call for."""
         weights = {}
-        for first, count, w in photo_hands.flexion(self.s.flexion, R):
+        for first, count, w in photo_hands.flexion(getattr(self.s, "flexion", ()), R):
             row = first, count
             weights[row] = weights.get(row, 0.)+w
         return np.array([weights.get(row, 0.) for row in self.folds], "f4")
@@ -359,14 +389,31 @@ class Rig:
         if clip.loop:                                                    # what is still off where it ends, such as a tail with a beat of its own, is made up along the way
             u = (times/times[-1])[:, None]; M = M+u[..., None]*(M[0]-M[-1]); off = Rotation.from_matrix(L[-1].transpose(0, 2, 1) @ L[0]).as_rotvec(); L = L @ Rotation.from_rotvec((u[..., None]*off).reshape(-1, 3)).as_matrix().reshape(L.shape)
             S = S*(1+u[..., None]*(S[0]/S[-1]-1))      # keep every size positive
+        # The push before skinning grows faster than the angle as a joint closes.
+        # Give a large turn keys of its own so linear interpolation follows that curve.
+        if self.hinges and len(times) > 1:
+            q = L[:, self.hinges]; cosine = ((q[:-1]*q[1:]).sum((2, 3))-1)/2
+            steps = np.maximum(1, np.ceil(np.arccos(np.clip(cosine.min(1), -1, 1))/np.radians(10)).astype(int))
+            if steps.max() > 1:
+                at = np.r_[0, steps.cumsum()]; more = np.setdiff1d(np.arange(at[-1]+1), at, assume_unique=True)
+                i = np.searchsorted(at, more)-1; u = (more-at[i])/steps[i]
+                if actual is not None:
+                    rows = [None]*(at[-1]+1)
+                    for k, row in zip(at, actual): rows[k] = row
+                    actual = rows
+                times = np.interp(np.arange(at[-1]+1), at, times).astype("f4")
+                M, L, S = (np.repeat(v, np.r_[steps, 1], axis=0) for v in (M, L, S))
+                for v in (M, S): v[more] += u[:, None, None]*(v[at[i+1]]-v[more])
+                turn = Rotation.from_matrix((L[more].transpose(0, 1, 3, 2) @ L[at[i+1]]).reshape(-1, 3, 3)).as_rotvec()
+                L[more] = L[more] @ Rotation.from_rotvec(turn*u.repeat(len(self.order))[:, None]).as_matrix().reshape(len(i), -1, 3, 3)
         for b in self.order: node = self.nodes[b]; track(clip, node, times, self.stage.nodes[node], M[:, b], quaternions(L[:, b]), S[:, b])
-        if self.folds:
-            if clip.loop:
+        if self.corrections:
+            if clip.loop or len(M) != len(P):
                 P, R = M.copy(), L.copy()
                 for b in self.order:
                     a = self.above[b]
                     if a >= 0: P[:, b] = P[:, a]+np.einsum("nij,nj->ni", R[:, a], M[:, b]); R[:, b] = R[:, a] @ L[:, b]
-            self.hand.play(self, clip, times, P, R, actual)
+            self.corrections.play(self, clip, times, P, R, actual)
 
     def can(self): return [m for m in (self.s.mover.can() if hasattr(self.s, "mover") else []) if m in AROUND or m in ONCE or m == "idle" and hasattr(self.s, "alive")]
     def clips(self):
@@ -387,9 +434,9 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
     if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading); late = late[1]
     else: R, T = s.standing(t, do, pose, now, heading)
     if face: R, T = s.faced(R, T, performed(face, t, s.limbs))
-    if hasattr(s, "hand_triangles"):
+    if getattr(s, "ulnas", ()):
         for i in s.ulnas: photo_hands.forearm(s, i, R, T)
-        if s.risen: T, _ = s.shoulders(R, T)
+        if getattr(s, "risen", None): T, _ = s.shoulders(R, T)
     went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
@@ -536,12 +583,11 @@ class Out:
         else: rest, bind, _ = F.rested(False, False)
         self.whole += len(rest.corners)//3; rig = Rig(stage, F, root, None, [bind]); clips and self.has(rig.can()); B, W = rig.held(bind)
         surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
-        piece, played = together(lambda job: job(), [lambda: small(stage, surface, name, unlit=True, coat=coat, rig=rig), rig.clips if clips and not rig.folds else list])
+        rig.flesh = getattr(F, "flesh", bind)
+        piece = small(stage, surface, name, unlit=True, coat=coat, rig=rig)
         rig.body = stage.add(name+"_body", root, mesh=stage.put(name, [piece], rig.folds.values()), skin=rig.skin)
-        if rig.folds:
-            rig.hand.play(rig, None, None, *rig.at_rest)
-            if clips: played = rig.clips()
-        if clips: stage.clips += played; self.say("The move turn only changes the way it faces, so it is not a clip.")
+        if rig.corrections: rig.corrections.play(rig, None, None, *rig.at_rest)
+        if clips: stage.clips += rig.clips(); self.say("The move turn only changes the way it faces, so it is not a clip.")
         self.say(f"{name} keeps the light of its pictures, so lamps of the other program do not change it.")
         if getattr(F, "lean", None): self.say(f"{name} is one solid there. In Ashen its outline follows the picture of the side it is seen from.")
         if hasattr(F, "coat") and F.coat.rings[3]: self.say(f"{name} is a little softer there. Ashen brings its detail up to that of its pictures while it draws.")
@@ -716,7 +762,7 @@ class Out:
             k = np.array([i for i, some in enumerate(reel.bodies) if key in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["key"] == key); name = body["name"]
             node = self.stage.add(name, top); drawn.track(node, k, np.stack([reel.bodies[i][key][0] for i in k])); _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
             i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); poses = [reel.bodies[j][key][1] for j in k]
-            rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(b) for b in poses])), actual=[poses[j] for j in i] if rig.folds else None)
+            rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(b) for b in poses])), actual=[poses[j] for j in i] if rig.corrections else None)
             if body["other"]: self.say(f"{name} comes along in its own colors and shape, without what the shot puts over them.")
             if any(reel.bodies[i][key][2] for i in k): self.say(f"The shot sets parts of {name} apart from each other. Here they stay together.")
 
