@@ -244,7 +244,7 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         (x,y),face = q["home"]
         if seat is not None: x,y = x+seat[0],y+seat[1]-behind
         if q.get("recorded"): turn = {k:turn[k] for k in (BONES.get(n,n) for n in track) if k in turn}
-        goal.update(_led=(q.get("share",1),q),_walks=walks,to=[x,y,0],heading=face)
+        goal.update(_led=(q.get("leads",1),q),_walks=walks,to=[x,y,0],heading=face)
     if not flesh: return b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or None)
     for k,g in held.items():
@@ -649,7 +649,7 @@ def acted(style,move,pace,seed,block=0):
                     q = capture.pose(item["_take"],capture.measured(b),(t-a)/(z-a))
                     q["home"] = (np.zeros(2),0.)
                     # Ease to the standing pose where another phrase takes over.
-                    q["share"] = (steps.ease(a,min(z,a+.3),t) if a else 1.)*(steps.ease(z,max(a,z-.3),t) if z<period else 1.)
+                    q["leads"] = (steps.ease(a,min(z,a+.3),t) if a else 1.)*(steps.ease(z,max(a,z-.3),t) if z<period else 1.)
                     act,phrase = "idle",lambda seat:(q,0)
         f = performance(b,w,act,phase,(beat if actions else period,stride),phrase)
         if actions:
