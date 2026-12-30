@@ -625,18 +625,20 @@ class Crowd:
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
             p,n = mesh.positions,mesh.normals
-            if u>1e-6 or act:
+            if u>0 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                if act: awake = act(p,n,t,int(j)%len(poses),spin,u)
-            # Both keys enclose their linear blend. A gaze or breath can change the extent.
+            if hasattr(poses[0],"parts"):
+                parts,hair,turns = poses[0].parts
+                a,chest = turns(poses,p,n,int(j)%len(poses),u)
+                if act: a = act(p,n,t,a,chest,spin)
+            # A turn, gaze or breath can extend past both keys.
             radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
             reach = radius*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
             if hasattr(poses[0],"parts"):
-                parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
                     piece.mesh = Figure(p[take],n[take],ink.ravel()[:6*len(ink)].reshape(-1,6),corners)
@@ -651,9 +653,6 @@ class Crowd:
                     piece.records = group.records.copy()
                     piece.records[:,30] = -11
                     count = players.last_key(period)+1 if phase is None else len(poses)
-                    def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
-                    a = awake if act else between(heads)
-                    chest = between(hair.chest)
                     under = None
                     if hasattr(hair,"nape"):
                         ground,at,size = hair.nape

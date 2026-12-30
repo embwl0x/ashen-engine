@@ -280,10 +280,10 @@ def last_free(distance):
     return np.where(hit.any(0),np.maximum(0,hit.argmax(0)-1),len(distance)-1)
 
 
-def between_fingers(chain):
-    """Segment distances between neighbouring fingers at each curl."""
-    a,b = chain[:,:-1,:-1,None],chain[:,1:,None,:-1]
-    u,v = chain[:,:-1,1:,None]-a,chain[:,1:,None,1:]-b
+def between_fingers(first,second):
+    """Segment distances between fingers at each curl."""
+    a,b = first[...,:-1,None,:],second[...,None,:-1,:]
+    u,v = first[...,1:,None,:]-a,second[...,None,1:,:]-b
     def dot(x,y): return (x*y).sum(-1)
     d = a-b
     uu,uv,vv = dot(u,u),dot(u,v),dot(v,v)
@@ -295,6 +295,20 @@ def between_fingers(chain):
     return np.linalg.norm(d+u*x[...,None]-v*y[...,None],axis=-1)
 
 
+def oppose(chain,side,length,pad):
+    # Swing over the folded fingers, then lower the whole thumb onto them.
+    fingers = np.stack(chain,1)-chain[0][0]
+    lift = np.radians(np.arange(61))
+    turn = Rotation.from_rotvec(lift[:,None]*side).as_matrix()
+    raised = fingers[0]@turn.transpose(0,2,1)
+    gap = between_fingers(raised[:,None],fingers[1:])
+    room = (gap.min((2,3))-pad[1:]).min(1)-pad[0]
+    # Approach from above, even if the thumb could fit in a gap below.
+    slope = .16*length*lift
+    room = np.minimum.accumulate((room-slope)[::-1])[::-1]+slope
+    return Rotation.from_rotvec(side*np.interp(.001*length,room,lift)).as_matrix()
+
+
 def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
     # Sweep the pads in hand space. Stop each finger at its first contact, even on a thin handle.
     wrist = j["hand"+suffix]
@@ -304,7 +318,7 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
     names = [f+"_0" for f in ("thumb","index","middle","ring","pinky")]
     joints = np.array([[j[f+str(i)+suffix] for i in (1,2,3)] for f in names])
     angles = np.tile([65.,91.,58.],(5,1))
-    angles[0] = [72,22,34]
+    angles[0] = [72,22,34] if hold is not None else [42,8,55]
     axis = np.tile(-s*side,(5,1))
     axis[0] = along*s
     segments = np.diff(joints,axis=1)
@@ -316,8 +330,9 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
     n = norm(np.cross(across,palm))
     flat = segments[1:,0]-np.outer(segments[1:,0]@n,n)
     fan = np.arctan2(np.cross(along,flat)@n,flat@along)
+    def spread(curl):
+        return (np.radians([-4,0,3,7])*np.clip(1-1.4*curl,0,1)-fan)[...,None]*n
     abduct = np.zeros((5,3))
-    abduct[1:] = (np.radians([-4,0,3,7])*np.clip(1-1.4*curls[1:],0,1)-fan)[:,None]*n
     steps = np.linspace(0,1,max(9,int(steps_per_curl)))
     if hold is not None:
         # An open thumb can already be inside a wide grip. Swing it back towards the wrist first.
@@ -326,39 +341,31 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
         samples = point[0]+(thumb@sweep.transpose(0,2,1))
         free = gap(hold,samples@H.T+at).min(1)>pad[0]
         if free.any(): abduct[0] = -s*side*np.radians(70*steps[free.argmax()])
-    parent = Rotation.from_rotvec(abduct).as_matrix()
-    axis = np.einsum("fi,fij->fj",axis,parent)
-    if hold is None and np.max(curls)>.5:
-        # Sweep the whole chain against the palm. Closing the last joint alone can bury the other two.
-        way = parent
-        tips = []
-        for i in range(3):
-            axes = axis.copy()
-            if i: axes[0] = n
-            v = np.radians(angles[:,i]*curls)[:,None]*axes
-            way = way@Rotation.from_rotvec((steps[:,None,None]*v).reshape(-1,3)).as_matrix().reshape(-1,5,3,3)
-            tips.append((way@segments[:,i,:,None])[...,0])
-        bones = point[:,None]+np.cumsum(np.stack(tips,2),axis=2)
-        hit = (bones[:,:,2]@along<length) & (bones[:,:,2]@(-s*n)<thickness+pad)
+    else:
+        # Sweep one fixed path, so asking for more curl never moves an earlier contact.
+        fan_at = Rotation.from_rotvec(spread(steps[:,None]).reshape(-1,3)).as_matrix().reshape(-1,4,3,3)
+        bend = steps[:,None]*np.radians(np.cumsum(angles[1]))
+        fold = Rotation.from_rotvec(bend.reshape(-1,1)*(-s*side)).as_matrix().reshape(-1,3,3,3)
+        tips = (fold[:,None]@fan_at[:,:,None]@segments[1:,:,:,None])[...,0]
+        bones = point[1:,None]+np.cumsum(tips,axis=2)
+        hit = (bones[:,:,2]@along<length) & (bones[:,:,2]@(-s*n)<thickness+pad[1:])
         stop = np.where(hit.any(0),np.maximum(0,hit.argmax(0)-1),len(steps)-1)
-        roots = np.broadcast_to(point[1:,None],bones[:,1:,:1].shape)
+        roots = np.broadcast_to(point[1:,None],bones[:,:,:1].shape)
         for _ in range(3):
-            folded = bones[np.minimum(np.arange(len(steps))[:,None],stop[1:]),np.arange(1,5)]
-            gap_to = between_fingers(np.concatenate((roots,folded),2))
+            folded = bones[np.minimum(np.arange(len(steps))[:,None],stop),np.arange(4)]
+            chain = np.concatenate((roots,folded),2)
+            gap_to = between_fingers(chain[:,:-1],chain[:,1:])
             free = last_free(gap_to-(pad[1:-1]+pad[2:])[:,None,None]).min((1,2))
             if np.all(free==len(steps)-1): break
-            stop[1:-1] = np.minimum(stop[1:-1],free)
-            stop[2:] = np.minimum(stop[2:],free)
-        # The thumb closes last, across the folded fingers.
-        closed = bones[stop[1:],np.arange(1,5)]
-        thumb = bones[:,0]
-        thumb = np.concatenate((thumb,.5*(thumb[:,:-1]+thumb[:,1:])),1)
-        gap_to = np.linalg.norm(thumb[:,:,None,None]-closed,axis=-1)
-        touch = (gap_to<pad[0]+pad[1:,None]).any((1,2,3))
-        stop[0] = max(0,touch.argmax()-1) if touch.any() else len(steps)-1
-        curls = curls*steps[stop]
+            stop[:-1] = np.minimum(stop[:-1],free)
+            stop[1:] = np.minimum(stop[1:],free)
+        curls = np.minimum(curls,np.r_[1,steps[stop]])
+        chain = [point]
+        steps = np.ones(1)
+    abduct[1:] = spread(curls[1:])
+    parent = Rotation.from_rotvec(abduct).as_matrix()
+    axis = np.einsum("fi,fij->fj",axis,parent)
     out = {}
-    if hold is None: steps = np.ones(1)
     for i in range(3):
         v = np.radians(angles[:,i]*curls)[:,None]*axis
         rot = Rotation.from_rotvec((steps[:,None,None]*v).reshape(-1,3)).as_matrix().reshape(-1,5,3,3)
@@ -371,7 +378,11 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
         parent = parent@rot
         point = point+(parent@segments[:,i,:,None])[...,0]
         out.update({f+str(i+1)+suffix:m for f,m in zip(names,rot if i else parent)})
-        axis[0] = norm(np.cross(across,palm))
+        if hold is None: chain.append(point)
+        axis[0] = n
+    if hold is None:
+        lift = oppose(chain,-s*side,length,pad)
+        out["thumb_01"+suffix] = lift@out["thumb_01"+suffix]
     return out
 
 

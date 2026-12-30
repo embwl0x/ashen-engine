@@ -478,16 +478,15 @@ def stitches(b,v):
 
 def costume(key,style,color):
     """The same stitches and layers at every distance."""
-    from .cast.drape import layered, trimmed
-    v,_,panels,*_,crown = once(sewn,key,style,color)[2]
+    v,t,panels,*_,crown = once(sewn,key,style,color)[2]
     carry,limb = stitches(once(player,key),v)
-    layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
-    return v,panels,crown,carry,limb,layers
+    return v,t,panels,crown,carry,limb
 
 
 def appearance(key,style,color,fine):
     """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
     from .cast import Neck, kind_of, split
+    from .cast.drape import fitting
     from .cast.cut import beneath, finer, neckline, seen
     from .hair import EYES, Worn
     from .tress import Ground
@@ -495,7 +494,7 @@ def appearance(key,style,color,fine):
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
-    _,_,_,carry,limb,layers = once(costume,key,style,color)
+    cloth,corners,_,_,carry,limb = once(costume,key,style,color)
     drawn_panels = panels
     # Long hair hangs over the trunk and the shoulders as they are at the moment, folds and all.
     apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
@@ -541,7 +540,7 @@ def appearance(key,style,color,fine):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
     if fine: back = np.r_[back[:end],back[end+shift:]]
-    drawn = [back[own] for own,_ in layers]
+    drawn = [(own,back[own],lie) for own,lie in fitting(panels,cloth,corners,WEAVE,height,back)]
     # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
     parts = []
     if separate:
@@ -575,9 +574,12 @@ def appearance(key,style,color,fine):
         delta,dn = play(tick,0,actor)
         pos,n = carry(p,some)
         n[:len(ids)] = p.normals[ids]
-        for (own,lie),at,off in zip(layers,drawn,settled(past,tick,key,style,color) if past and panels else ()):
-            film = at[:len(off)]
-            pos[at],n[at] = (q[0] for q in lie((pos[film]+np.einsum("ijk,ik->ij",ways(p)[limb[own[:len(off)]]],off))[None],n[None,film]))
+        if past and panels:
+            spin = ways(p)
+            for (own,at,lie),off in zip(drawn,reversed(settled(past,tick,key,style,color))):
+                film = at[:len(off)]
+                folds = pos[film]+np.einsum("ijk,ik->ij",spin[limb[own[:len(off)]]],off)
+                pos[at],n[at] = (q[0] for q in lie(folds[None],n[None,film],pos[None],n[None]))
         close(pos[None],n[None])
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
@@ -668,13 +670,13 @@ def hung(past,k,key,style,color):
     from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
     -1 less that key."""
     from .cast import CODE
-    from .cast.drape import KEYS, LONG, OVER, stretch
+    from .cast.drape import KEYS, LONG, OVER, picked, stretch
     shown,who = past
     last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
     first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
     early = max(0,first-OVER)
     seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
-    b,(v,panels,crown,carry,limb,layers) = once(player,key),once(costume,key,style,color)
+    b,(v,_,panels,crown,carry,limb) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
     if not known:
@@ -701,8 +703,8 @@ def hung(past,k,key,style,color):
                    lambda at:once(hung,past,-1-at,key,style,color))
     if k<0: return [q[2:] for q in fell]
     kept,size = {},[]
-    for n,((own,_),(_,_,film,_)) in enumerate(zip(layers,fell)):
-        ids = own[:film.shape[1]]
+    for n,(parts,_,film,_) in enumerate(fell):
+        ids = picked(parts,v,WEAVE)
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
             p = stood(first+i)

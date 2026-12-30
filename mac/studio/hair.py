@@ -955,9 +955,12 @@ def closed(path,width,step,ink,head,h,o,finish,still,ropes,cut,body):
         rows = np.flatnonzero(k.take)[held]
         if not len(rows): continue
         if not tails: loose = path.copy()
-        loose[rows,start:] = path[rows,start,None]
-        q,tr,i = shell(path[rows,start:],width[rows],step*(1.35 if k.lay=="loose" else 1.75),body,o)
-        tails.append((q,tr,rows[i//(K-start)]*K+start+i%(K-start)))
+        # Each patch reaches the tie a different way along its hairs.
+        start = np.broadcast_to(start,held.shape)[held,None]
+        loose[rows] = path[rows[:,None],np.minimum(np.arange(K),start)]
+        at = np.maximum(np.arange(start.min(),K),start)
+        q,tr,i = shell(path[rows[:,None],at],width[rows],step*(1.35 if k.lay=="loose" else 1.75),body,o)
+        tails.append((q,tr,(rows[:,None]*K+at).ravel()[i]))
     p,t,i,w,depth,off,out = shell(loose,width,step*(1.5 if tails else 1.04),body,o,head)
     edge = line(p-out*off[:,None]-o,h)
     near = smooth_(2.2,.9,off)

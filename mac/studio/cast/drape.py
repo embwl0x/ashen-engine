@@ -806,25 +806,42 @@ def taken(parts,v,hung,film,under,p):
 
 def inside(x,n,tri,average,lift,p,out,cover,height):
     """Press the inner weave under the outer one, including the spans between stitches."""
-    a,b,c = p[cover].transpose(1,0,2)
+    a,b,c = p.take(cover.T,0,mode="clip")
     pitch = np.linalg.norm(a-b,axis=1).mean()
-    over,up = (a+b+c)/3,norm(out[cover].sum(1))
+    over,up = (a+b+c)/3,norm(out.take(cover.T,0,mode="clip").sum(0))
     # At the waist the nearest cloth may be the inside of a sleeve.
     reach = .016*height
-    tree = cKDTree(np.hstack((over,reach*up)),compact_nodes=False,balanced_tree=False)
-    d,i = tree.query(np.hstack((x,reach*n)),6,distance_upper_bound=reach+.6*pitch)
-    i = i.clip(max=len(over)-1)
-    face = dot(n[:,None],up[i])
-    off = x[:,None]-over[i]
-    high = dot(off,up[i])
+    limit = reach+.6*pitch
+    near = np.flatnonzero(((x>over.min(0)-limit)&(x<over.max(0)+limit)).all(1))
+    if not len(near): return
+    tree = cKDTree(np.hstack((over,reach*up)),64,compact_nodes=False,balanced_tree=False)
+    d,i = tree.query(np.hstack((x[near],reach*n[near])),6,distance_upper_bound=limit,workers=hands())
+    up = up.take(i,0,mode="clip")
+    face = dot(n[near,None],up)
+    off = x[near,None]-over.take(i,0,mode="clip")
+    high = dot(off,up)
     # The longer the chord, the more it cuts inside a curve.
-    room = .0025*height+2*pitch**2/height+lift[:,None]
+    room = .0025*height+2*pitch**2/height+lift[near,None]
     push = high+room-(dot(off,off)-high*high).clip(0)/(2*pitch+.012*height)
-    depth = np.where((face>.5)&np.isfinite(d),push/face.clip(.7),0).max(1).clip(0,.022*height+.15*pitch)
+    depth = np.zeros(len(x),push.dtype)
+    depth[near] = np.where((face>.5)&np.isfinite(d),push/face.clip(.7),0).max(1).clip(0,.022*height+.15*pitch)
     # Take the whole span along and soften creases only where it gave way.
-    np.maximum.at(depth,tri,depth[tri].max(1)[:,None])
+    np.maximum.at(depth,tri,depth.take(tri,mode="clip").max(1)[:,None])
     x -= depth[:,None]*n
     x += (average@x-x)*(2*depth/pitch).clip(0,.75)[:,None]
+
+
+def fitting(panels,v,t,weave,height,back=None):
+    """Fit from outside in. Only triangles drawn in this weave press on the next layer."""
+    tri = t.reshape(-1,3)
+    above = np.zeros(len(v),bool)
+    for parts in reversed(layered(panels)):
+        cover = tri[above[tri[:,0]]]
+        if back is not None: cover = back[cover]
+        own,_,lie = trimmed(parts,v,weave,(cover,height) if len(cover) else None)
+        yield own,lie
+        for a,end,q,*_ in parts:
+            if q.get("_lining") and not q.get("_over"): above[a:end] = True
 
 
 def trimmed(parts,v,weave,above=None):
@@ -902,7 +919,7 @@ def trimmed(parts,v,weave,above=None):
         local = np.einsum("nkij,nj->nki",F[i],off).astype("f4")
         looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6]).astype("f4")
     if above:
-        p,out,cover,height = above
+        cover,height = above
         starts = np.cumsum([0]+[g.size//3 for g,*_ in pieces])
         tri = np.concatenate([a+indices(*g.shape[:2]) for a,(g,*_) in zip(starts,pieces)]).reshape(-1,3)
         a,b = tri.ravel(),tri[:,[1,2,0]].ravel()
@@ -911,8 +928,8 @@ def trimmed(parts,v,weave,above=None):
         # Leave room for what is sewn on, such as a button under a coat.
         lift = np.zeros(len(ids),"f4")
         if len(trim): np.maximum.at(lift,i,np.linalg.norm(local,axis=-1))
-    def lie(film,n,first=0):
-        if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16],first+k) for k in range(0,len(film),16)))))
+    def lie(film,n,p=None,out=None,first=0):
+        if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16],p,out,first+k) for k in range(0,len(film),16)))))
         film = close(np.array(film))
         if above:
             # A crease can turn a stitch inside out. Use the direction it was carried.

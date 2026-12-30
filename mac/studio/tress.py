@@ -909,7 +909,11 @@ def patched(head, r, n, cut, one, young, seed, u, share, body):
         middle = np.stack([np.bincount(own, c, many)/count for c in place.T], 1)
     seat = cKDTree(r).query(middle[:, :3])[1]
     if one.at is not None:                                       # all of them led to one tie are a rope of ropes
-        line = held(head, r[seat], n[seat], replace(cut, wave=0), replace(one, patches=0, lay="loose", wide=1.6*(one.wide or 1)), np.zeros(many, bool), seed, np.linspace(0, 1, 60), share, body)[0]
+        rope = replace(one, patches=0, lay="loose", wide=1.6*(one.wide or 1))
+        line = held(head, r[seat], n[seat], replace(cut, wave=0), rope, np.zeros(many, bool), seed, np.linspace(0, 1, 60), share, body)[0]
+        start, held_by = rope.knot
+        knots = np.zeros(N, int)
+        one.knot = knots, held_by[own] & ~young
     else: line = fall(head, r[seat], n[seat], combed(head, cut), cut.length*rng.uniform(.8, 1.05, many), 60, volume=cut.volume*2., lift=.35, stiff=1.6,
                       face=cut.face, body=body, rng=chance(seed, "fall"))
     line = line+.18*np.cumsum(rng.normal(0, .35, line.shape), 1)*ramp(0, .3, np.linspace(0, 1, 60))[:, None]
@@ -918,12 +922,15 @@ def patched(head, r, n, cut, one, young, seed, u, share, body):
     order = np.argsort(own, kind="stable")
     for i, some in enumerate(np.split(order, np.cumsum(np.bincount(own, minlength=many))[:-1])):
         if not len(some): continue
-        m, end = len(some), run(line[i])[-1]
+        m, arc = len(some), run(line[i])
+        end = arc[-1]
         thick = one.wide or .42*np.sqrt(share*many/one.patches)*np.sqrt(1.*m*many/N)*np.sqrt(140/many)
         s = np.linspace(0, 1, 60)
         wide = thick*np.interp(s, [0, .06, .94, 1], [1.15, 1, .92, .45])*(1+(.1 if one.lay == "loose" else 0)*np.sin(np.arange(60)*1.7+i))
         rho, phi = rng.random(m)**(.3 if one.lay == "loose" else .4), rng.uniform(0, TAU, m)
         at = end*u[None]*np.where(young[some], .4, rng.uniform(.95, 1, m))[:, None]
+        if one.at is not None:
+            knots[some] = np.abs(at-arc[start]).argmin(1).clip(max=K-2)
         P = inside(line[i], wide, rho, phi, lay=one.lay, many=one.many, pitch=(6.4 if one.lay == "braid" else 5.5)*thick*1.1, turn=1.7 if one.lay == "loose" else .2, flat=1, at=at)
         path[some] = P+(r[some]-P[:, 0])[:, None]*ramp(1.4/end+.02, 0, u)[None, :, None]
     return path, own, body.part(line, head.o)[own] if isinstance(body, Drape) else 0
