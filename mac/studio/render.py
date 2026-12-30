@@ -294,6 +294,8 @@ def bend(opening, middle, closing, u, height):
             p, q, r = (o.mesh.positions for o in (x, y, z))
             if not p.shape == q.shape == r.shape:
                 return f"{called(y, k)} changes its mesh"
+            if not getattr(x.mesh, "drawn", None) == getattr(y.mesh, "drawn", None) == getattr(z.mesh, "drawn", None):
+                return f"{called(y, k)} shuts an eye"          # and wears what a picture drew on the lid, whole from one moment to the next
             gap = gap+reach(off(p, q, r) @ y.transform.T)
             p, q, r = (getattr(o.mesh, "surface", None) for o in (x, y, z))
             if q is not None and not p is q is r and blinks(*(np.asarray(s, float)[:, :3] for s in (p, q, r)), u):

@@ -220,7 +220,7 @@ def forward(p, before, skin, view, size):
     """How far each dot across the upper teeth can come to the front in a look: as far as the lips and cheeks before it let it, and none where nothing is before it. From the side a row that stays back leaves a dark gap beside it."""
     way = view.turn[1]; far = (p-view.mid) @ way; n = len(p)//(many := before.max()+1); q, far = view(p).reshape(n, many, 2)/np.exp(view.v[3]), far.reshape(n, many); s, deep = view(skin)/np.exp(view.v[3]), (skin-view.mid) @ way; d, i = cKDTree(s).query(q.reshape(-1, 2), 8)
     room = np.where(d[:, 0] < .12*size, far.ravel()-deep[i].max(1)-.14*size, np.inf).reshape(n, many).min(0); mid = q[n//2]; aside = np.abs(mid[:, 0]-np.median(mid[:, 0])); rim = np.array([deep[(np.abs(s-c) < [.15*size, 1.2*size]).all(1)].max(initial=-np.inf) for c in mid])
-    free = np.minimum(room, far[n//2]-rim-(.2+.12*np.clip(aside/3/size, 0, 1))*size); return gaussian_filter1d(minimum_filter1d(np.clip(np.where(np.isfinite(free), free, 0), 0, 1.4*size), 9), 7)
+    free = np.minimum(room, far[n//2]-rim-(.2+.12*np.clip(aside/3/size, 0, 1))*size); free = np.clip(np.where(np.isfinite(free), free, 0), 0, 1.4*size); return np.minimum(free, gaussian_filter1d(minimum_filter1d(free, 9), 7))
 
 
 def sill(im, e, view, deep, light_):

@@ -268,10 +268,10 @@ def following(here, d):
     if (m := kept(here, code)) is not None: return m
     try:
         with np.load(here/"mane.npz") as z: m = {k: z[k] for k in z.files}
-    except (OSError, ValueError, KeyError): return None
-    if str(m["key"]).split(" ")[1:-1] != code.split(" ")[1:-1]: return None      # other pictures, or other facets, so its places mean something else
-    if "roots" in m: on, i = np.unique(m["near"], return_inverse=True); m["p"] = m["p"]+(d["p"][on]-m["roots"])[i.ravel()].astype("f4")
-    return m
+        if str(m["key"]).split(" ")[1:-1] != code.split(" ")[1:-1] or "facets" in m and m["facets"] != crc32(np.ascontiguousarray(d["f"])): return None      # other pictures, or other facets, so its places mean something else
+        on, i = np.unique(m["near"], return_inverse=True); m["p"] = m["p"]+(d["p"][on]-m["roots"])[i.ravel()].astype("f4")
+        return m if max(int(np.max(m[k], initial=0)) for k in ("near", "on", "loose", "bloom", "fold") if k in m) < len(d["p"]) else None
+    except (OSError, EOFError, ValueError, KeyError, IndexError, BadZipFile): return None
 
 
 def moved(here, old, new, was, now):
@@ -304,7 +304,7 @@ def grow(here, wish=None, tell=lambda *a: None):
     if made is None: was = file.is_file(); file.unlink(missing_ok=True); return was
     seen = made.pop("seen"); lock = made.pop("lock", None); at = np.flatnonzero(lent(seen, made["f"]).ravel()); made["p"], made["n"] = made["p"].astype("f4"), np.round(made["n"]*127).astype("i1"); tell("hair", len(made["p"]), "points", len(made["f"]), "facets")
     if lock is not None: e = d["f"][(d["f"] >= made["loose"][0]).all(1) & (d["f"] <= made["loose"][-1]).all(1)]-made["loose"][0]; j = np.flatnonzero(lent(lock, e).ravel()); made["locks"], made["lock"] = j.astype("u4"), lock.ravel()[j]
-    with whole(file) as new: np.savez(new, key=key, roots=d["p"][np.unique(made["near"])], many=len(seen), wears=at.astype("u4"), worn=seen.ravel()[at], **made)
+    with whole(file) as new: np.savez(new, key=key, facets=crc32(np.ascontiguousarray(d["f"])), roots=d["p"][np.unique(made["near"])], many=len(seen), wears=at.astype("u4"), worn=seen.ravel()[at], **made)
     return True
 
 

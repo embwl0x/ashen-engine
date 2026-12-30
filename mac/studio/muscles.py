@@ -552,7 +552,8 @@ class Face:
         """What pictures drew on the lids, for lids `shut` so far, by name: how far, whether it is a left one."""
         much = {a: v for a, _, v in acts}; far = [min([v for v, left in shut.values() if left == s], default=0) for s in (False, True)]
         out = [(*self.lids[k][2:], 1.) for k, (v, _) in shut.items() if v > SHOWS and self.lids[k][3]]
-        return out+[(a, n, 1.) for w, (a, n, on) in self.drawn.items() if n and much.get(self.rows[w+HIGH][0], 0) > .5 and all(v > SHOWS for v, o in zip(far, on) if o)]
+        some = [(much.get(self.rows[w+HIGH][0], 0), a, n) for w, (a, n, on) in self.drawn.items() if all(v > SHOWS for v, o in zip(far, on) if o)]; most, a, n = max(some, key=lambda q: q[0], default=(0, 0, 0))      # of two looks at once a lid wears one, whole
+        return out+[(a, n, 1.)]*(n > 0 and most > .499)
 
     def __call__(self, face, t, limbs, held):
         """The rows of the table a pose takes and how much of each, and the turns of eyes and lids. `held` tells how each of them is turned already, as it looks round and blinks."""

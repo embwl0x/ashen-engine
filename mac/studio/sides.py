@@ -168,7 +168,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False, hands=False):
     empty = [n for n, q in some.items() if q.empty]
     if empty: raise Problem("set", f"Nothing stands out from the backdrop in {', '.join(empty)}. Use a plainer picture, or leave it out with set {json.dumps({empty[0]: None})}")
     if all(q.close or q.tip or q.over for q in some.values()): raise Problem("picture", "All of these are cut off below. Add pictures that show the whole figure, from top to toe")
-    out, coats, order, found, field = around.dressed(some, tell, reading.get("worn", ())); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values())); figure = Around(made, reading.get("height", 1.7))
+    out, coats, order, found, field = around.dressed(some, tell, reading.get("worn", ())); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values()), odd=[n for n, q in some.items() if not (q.tip or q.over) and n not in found["views"]]); figure = Around(made, reading.get("height", 1.7))
     if not any(q.found.get("people") or q.found.get("faces") for q in some.values()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
         raise Problem("picture", f"There is no person in these pictures, and they do not fit together as one character or thing seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
     if (here/"overlay.npz").is_file() and (here/"fit.json").is_file() and file.is_file(): swapped(here)      # the one so far stays beside it, so going back takes no time
@@ -371,7 +371,11 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         names = {side_name(p): p for p in files}
         if len(names) < len(files): raise Problem("picture", f"Two pictures in {path.name} have the same name before the ending. Give each a name of its own")
         changed = {n: p for n, p in names.items() if not reading or not (to := here/"around"/n).is_file() or to.stat().st_mtime < p.stat().st_mtime}
-        pending = dict(zip(changed, together(copied_picture, changed.values())))
+        pending = {}
+        for n, data in zip(changed, together(copied_picture, changed.values())):
+            to = here/"around"/n
+            if to.is_file() and to.read_bytes() == data: os.utime(to)      # only its date is new
+            else: pending[n] = data
         reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old[n] if n in old else sided(here, n) for n in names if n not in out} | {n: a for n, a in old.items() if n not in names and n not in (reading or {}).get("folder", ()) and (here/"around"/n).is_file()}, "without": out, "folder": sorted(names), **({"worn": worn} if (worn := (reading or {}).get("worn")) else {}), **{k: reading[k] for k in ("hair",) if k in (reading or {})}}
     if height: reading["height"] = height
     if "hair" in (change := dict(change or {})):
@@ -390,7 +394,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         if near is None: reading["looks"] = keep_looks(here, looks_in(path, sides), was)
         elif was is not None: reading["looks"] = was
         for n, data in pending.items(): put(here/"around"/n, data)
-    looks = reading.get("looks"); taught = looks is not None and (knew != set(looks) or any(k and k != (was or {}).get(w) for w, k in looks.items())); facts = lambda q: {k: v for k, v in q.items() if k not in ("looks", "folder", "from")}
+    looks = reading.get("looks"); taught = looks is not None and (knew != set(looks) or any(k and k != (was or {}).get(w) for w, k in looks.items()) or any(k is None and (p := here/"looks"/f"{w}.jpg").is_file() and p.stat().st_mtime > (here/"worn.npz").stat().st_mtime for w, k in looks.items() if (here/"worn.npz").is_file())); facts = lambda q: {k: v for k, v in q.items() if k not in ("looks", "folder", "from")}
     done = had is not None and not pending and not taught and facts(reading) == facts(had) and finished(here, reading)      # whole, and nothing new to learn from: it stays as it is, with what was made on it since
     if not done: put(here/"undone", "")
     if old and not done: touch.dated(here, old)
@@ -416,7 +420,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     if not done:
         touch.lift(here, name, load(here, reading, perform=True), key(here, reading), counted(here, reading)["around"], tell)
         for one in (sight.set_eyes, muscles.set_face): one(here, figure.saved_height, tell)
-    if not done or not (here/"mane.npz").is_file(): mane.grow(here, reading.get("hair"), tell)
+    if not done or reading.get("hair") or not (here/"mane.npz").is_file(): mane.grow(here, reading.get("hair"), tell)
     (here/"undone").unlink(missing_ok=True)
     figure = figures.load(name); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
