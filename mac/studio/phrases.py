@@ -155,6 +155,41 @@ def reach(to=(-.15, -.96, .02), hold=.12):
     return [dict(at=.35, look=dict(turn=float(np.degrees(np.arctan2(d[0], -d[1]))), up=-8)), dict(at=.95, right_hand=dict(to=d.tolist(), along=(d/np.linalg.norm(d)).tolist(), palm=[1, 0, 0], fingers=.35, time=.89), chest=dict(turn=11, lean=8), weight=.40, hold=hold), dict(at=1.15+hold, right_hand=dict(to=d.tolist(), along=(d/np.linalg.norm(d)).tolist(), palm=[1, 0, 0], fingers=.7)), dict(at=1.25+hold, right_hand=None), dict(at=1.9+hold, chest={}, look={}, weight=.5)]
 
 
+def welcome(hold=.6):
+    """Both hands come up before the body and open to somebody. The chest opens with them. Sensible, not measured."""
+    near = lambda k: dict(to=[k*.02, -.46, -.42], palm=[-.5*k, .5, .8], along=[-.2*k, -1, .2], fingers=.22); wide = lambda k, x: dict(to=[k*(.58+x), -.52, -.24+.3*x], palm=[-.15*k, -.4, 1], along=[.6*k, -.8, .1], fingers=.1)
+    both = lambda h: dict(left_hand=h(1), right_hand=h(-1)); return [dict(at=0, look={}), dict(at=.55, **both(near), chest=dict(lean=3), weight=.56), dict(at=1.25, **both(lambda k: wide(k, 0.)), chest=dict(lean=-4), weight=.36, head=dict(side=4), hips=dict(side=-2)), dict(at=1.45+hold, **both(lambda k: wide(k, .04)), head=dict(side=2, nod=4)), dict(at=1.6+hold, left_hand=None), dict(at=1.68+hold, right_hand=None), dict(at=2.3+hold, chest={}, head={}, hips={}, weight=.5)]
+
+
+def stretch(hold=.5):
+    """The arms go up past the face, the back opens, it leans to one side and the other, and the arms come down round the outside. Sensible, not measured."""
+    up = lambda x: {h: dict(to=[k*.10+x, -.06, .95], palm=[-.8*k, -.5, 0], along=[.3*x-.1*k, 0, 1], fingers=.18, elbow=20) for h, k in (("left_hand", 1), ("right_hand", -1))}; out = lambda k: dict(to=[k*.88, -.22, .12], palm=[0, -.3, -1], along=[k, -.2, .1], fingers=.2)
+    return [dict(at=.45, **{h: dict(to=[k*.06, -.52, .06], palm=[-k, .3, 0], along=[0, -.2, 1], fingers=.3) for h, k in (("left_hand", 1), ("right_hand", -1))}, chest=dict(lean=3)), dict(at=1.2, **up(0.), chest=dict(lean=-9), look=dict(up=20), shoulders=.8), dict(at=1.75, **up(.13), chest=dict(lean=-5, side=-10), weight=.72, hips=dict(x=.03), look=dict(up=10)), dict(at=2.35+hold, **up(-.13), chest=dict(lean=-5, side=10), weight=.28, hips=dict(x=-.03)),
+            dict(at=2.95+hold, left_hand=out(1), chest=dict(lean=-2), look={}, shoulders=.2, hips={}), dict(at=3.03+hold, right_hand=out(-1), weight=.5), dict(at=3.2+hold, left_hand=None, right_hand=None), dict(at=3.8+hold, chest={}, shoulders=0)]
+
+
+def curtsy(hold=.35):
+    """One foot goes behind the other, both knees give and the hands hold the skirt out. Sensible, not measured."""
+    skirt = lambda x: {h: dict(to=[k*(.34+x), -.10, -.80+.5*x], palm=[-.5*k, .8, 0], along=[.5*k, -.2, -1], fingers=.55) for h, k in (("left_hand", 1), ("right_hand", -1))}
+    return [dict(at=.45, **skirt(0.), weight=.85, look={}), dict(at=.95, right=dict(to=[.10, .30], turn=-12, by="toe"), weight=.88), dict(at=1.6, low=.11, chest=dict(lean=13), head=dict(nod=12), **skirt(.12), hold=hold), dict(at=2.35+hold, low=0, chest={}, head={}, **skirt(0.)), dict(at=2.8+hold, right={}, weight=.5), dict(at=2.75+hold, left_hand=None, right_hand=None)]
+
+
+def crouch(hold=.6):
+    """Down on both knees' strength and up again. The back tips ahead by itself to keep the weight over the feet, and the hands find the knees. Sensible, not measured."""
+    on = {h: dict(to=[s*.02, .10, .14], of=k, palm=[0, .3, -1], along=[0, -1, -.3], fingers=.3) for h, k, s in (("left_hand", "left_knee", 1), ("right_hand", "right_knee", -1))}
+    return [dict(at=.25, look=dict(up=-12)), dict(at=1.15, low=.30, chest=dict(lean=16), **on, look=dict(up=-4), hold=hold), dict(at=1.45+hold, left_hand=None, right_hand=None), dict(at=2.2+hold, low=0, chest={}, look={})]
+
+
+def hand_on_hip(hold=1.5):
+    """The weight on one leg, that hip out and a hand on it. The other knee is loose. Sensible, not measured."""
+    return [dict(at=.55, weight=.14, hips=dict(side=-5, x=-.05, turn=-5), chest=dict(side=5, turn=4), low=.002), dict(at=.75, right_hand=dict(to=[-.30, -.10, .16], of="hips", palm=[.8, .5, -.2], along=[.45, -.8, -.45], fingers=.3, elbow=55, time=.7), head=dict(side=-4)), dict(at=.9+hold, right_hand=None), dict(at=1.6+hold, weight=.5, hips={}, chest={}, head={})]
+
+
+def look_back(hold=.7):
+    """Over a shoulder: the eyes first, then the head, the chest and last the hips. Sensible, not measured."""
+    return [dict(at=.30, look=dict(turn=-58, up=2)), dict(at=.70, chest=dict(turn=-30, side=3), weight=.34), dict(at=.85, hips=dict(turn=-14), hold=hold), dict(at=1.35+hold, look={}), dict(at=1.75+hold, chest={}, hips={}, weight=.5)]
+
+
 def edge(time): return {h: dict(to=[k*.42, -.10, .02], of="seat", palm=[0, 0, -1], along=[.15*k, -1, -.1], elbow=-10, fingers=.2, time=time) for h, k in (("left_hand", 1), ("right_hand", -1))}
 
 
@@ -241,7 +276,7 @@ def groove(big=1.):
 
 
 # name: what makes it, seconds a beat has, beats it takes to come round, and how much of the measured spread between repeats it shows
-ALL = dict(stand=(stand, 1, None, 0), shift=(shift, 1, None, .5), turn=(turn, 1, None, .4), aside=(aside, 1, None, .4), walk=(walk, .53, None, .15), wave=(wave, 1, None, .5), small_wave=(small_wave, 1, None, .25), point=(point, 1, None, .4), beckon=(beckon, 1, None, .4), shrug=(shrug, 1, None, .4), clap=(clap, 1, None, .25), reach=(reach, 1, None, .3), sit=(sit, 1, None, .3), rise=(rise, 1, None, .3),
+ALL = dict(stand=(stand, 1, None, 0), shift=(shift, 1, None, .5), turn=(turn, 1, None, .4), aside=(aside, 1, None, .4), walk=(walk, .53, None, .15), wave=(wave, 1, None, .5), small_wave=(small_wave, 1, None, .25), point=(point, 1, None, .4), beckon=(beckon, 1, None, .4), shrug=(shrug, 1, None, .4), clap=(clap, 1, None, .25), reach=(reach, 1, None, .3), welcome=(welcome, 1, None, .3), stretch=(stretch, 1, None, .3), curtsy=(curtsy, 1, None, .2), crouch=(crouch, 1, None, .2), hand_on_hip=(hand_on_hip, 1, None, .2), look_back=(look_back, 1, None, .3), sit=(sit, 1, None, .3), rise=(rise, 1, None, .3),
            sway=(sway, 60/96, 8, 1), two_step=(two_step, 60/108, 8, 1), salsa=(salsa, 60/167, 8, .7), charleston=(charleston, 60/178, 8, .5), bounce=(bounce, 60/112, 8, 1), groove=(groove, 60/104, 8, 1))
 
 

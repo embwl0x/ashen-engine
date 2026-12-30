@@ -24,12 +24,13 @@ WORDS = dict(
     idle=(lambda long, seed: phrases.rest(long, seed), 1.), wave=(lambda long, seed: phrases.wave(max(.6, long-1.13)), 2.05), small_wave=(lambda long, seed: phrases.small_wave(max(.5, long-.76)), 1.45),
     cheer=(lambda long, seed: phrases.cheer(long), 2.1), point=(lambda long, seed: phrases.point(hold=max(.2, long-1.3)), 1.5), beckon=(lambda long, seed: phrases.beckon(often(.55, 1.2)(long)), 1.8),
     shrug=(lambda long, seed: [q for i in range(max(1, int(long/4))) for q in phrases.later(phrases.shrug(), 4*i)], 1.3), clap=(lambda long, seed: phrases.clap(often(.356, .95)(long)), 1.7), talk=(phrases.talk, 2.6),
-    look=(phrases.look, 1.6), nod=(lambda long, seed: phrases.nod(max(1, int(long/.9))), 1.3), bow=(lambda long, seed: phrases.bow(max(.2, long-2.)), 2.2), hop=(lambda long, seed: phrases.hop(max(1, int(long/.95+.2))), 1.), reach=(lambda long, seed: phrases.reach(hold=max(.1, long-1.7)), 1.8))
-LAST = dict(wave=2.8, small_wave=2.2, cheer=3., point=2.2, beckon=2.8, shrug=1.8, clap=3., talk=4., look=4., nod=2., bow=2.6, hop=2.)      # seconds of a word when nobody says how many
+    look=(phrases.look, 1.6), nod=(lambda long, seed: phrases.nod(max(1, int(long/.9))), 1.3), bow=(lambda long, seed: phrases.bow(max(.2, long-2.)), 2.2), hop=(lambda long, seed: phrases.hop(max(1, int(long/.95+.2))), 1.), reach=(lambda long, seed: phrases.reach(hold=max(.1, long-1.7)), 1.8),
+    **{w: (lambda long, seed, w=w, off=off: getattr(phrases, w)(hold=max(.15, long-off)), least) for w, off, least in (("welcome", 2.4, 2.6), ("stretch", 3.9, 4.1), ("curtsy", 2.9, 3.1), ("crouch", 2.3, 2.5), ("hand_on_hip", 1.7, 1.9), ("look_back", 1.85, 2.))})
+LAST = dict(wave=2.8, small_wave=2.2, cheer=3., point=2.2, beckon=2.8, shrug=1.8, clap=3., talk=4., look=4., nod=2., bow=2.6, hop=2., reach=2.6, welcome=3., stretch=4.4, curtsy=3.2, crouch=3., hand_on_hip=4., look_back=2.6)      # seconds of a word when nobody says how many
 PACE = dict(nod=.9, hop=.475)                      # seconds a beat has in those of them that count beats
 STRIKE = dict(nod=(1, .43), hop=(1, 1.41), cheer=(.42, .62), clap=(.356, .61))      # how much of their own time a beat of the music takes, and when the first one strikes: the head is down, the feet land, the fists are up, the hands meet
 # Seconds after which a crowd begins a word again, and how many times a second it is seen for what moves in it.
-ROUND = dict(idle=(3.2, 2.5), sit=(3.2, 2.5), clap=(.712, 14), wave=(2.8, 9), small_wave=(3., 10), cheer=(1.68, 9), talk=(3.2, 6), point=(4., 7), beckon=(3.7, 7), shrug=(4., 6), look=(5., 3), nod=(3.6, 3), bow=(5., 4), hop=(1.9, 10), reach=(4., 5), rise=(5., 5))
+ROUND = dict(idle=(3.2, 2.5), sit=(3.2, 2.5), clap=(.712, 14), wave=(2.8, 9), small_wave=(3., 10), cheer=(1.68, 9), talk=(3.2, 6), point=(4., 7), beckon=(3.7, 7), shrug=(4., 6), look=(5., 3), nod=(3.6, 3), bow=(5., 4), hop=(1.9, 10), reach=(4., 5), rise=(5., 5), welcome=(5., 5), stretch=(7., 5), curtsy=(5., 5), crouch=(5., 5), hand_on_hip=(6., 4), look_back=(5., 5))
 SAME = ("bounce", "charleston")                    # those whose second half is the first one again
 STAY = tuple(w for w in DANCES if w != "two_step")      # those that need no room beside them
 COUNTS = (*DANCES, *PACE, "cheer", "clap")         # what can keep time with music

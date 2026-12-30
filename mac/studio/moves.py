@@ -18,7 +18,7 @@ from .steps import AMBLE, RUN, SKATE, TROT, UP, WALK, Leg, Path, between, ease, 
 
 I = np.eye(3)
 TIMES = {"skate": (4, 1.7, 0.)}      # what keeps time by itself: how many beats one round takes, how many seconds that is and when in it the first beat falls
-LIMBS = {"wave": "arm", "small_wave": "arm", "cheer": "arm", "point": "arm", "beckon": "arm", "talk": "arm", "clap": "arms", "shrug": "arms", "look": "head", "nod": "head", "bow": "head", "sit": "two", "rise": "two", "dance": "legs", **dict.fromkeys(doing.DANCES, "two"), "sway": "", "hop": "", "idle": ""}      # what a word needs
+LIMBS = {"wave": "arm", "small_wave": "arm", "cheer": "arm", "point": "arm", "beckon": "arm", "talk": "arm", "clap": "arms", "shrug": "arms", "look": "head", "nod": "head", "bow": "head", "reach": "arm", "welcome": "arms", "stretch": "arms", "curtsy": "two", "crouch": "two", "hand_on_hip": "arms", "look_back": "head", "sit": "two", "rise": "two", "dance": "legs", **dict.fromkeys(doing.DANCES, "two"), "sway": "", "hop": "", "idle": ""}      # what a word needs
 FEET = {"sit", "rise", "hop", "dance", *doing.DANCES}
 GENTLE = .4                 # how much of what a person's trunk does one does that has other legs than two. Sensible.
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
@@ -267,7 +267,7 @@ class Mover:
             else: c = self.f.start[self.f.up[i]]+self.f.grown[i]; root = R[c] @ j[0]+T[c]
             root = root+go; joint, elbow, wrist = (at[own+k] for k in ("_arm", "_forearm", "_hand")); to = wrist-joint; bones = np.diff(j, axis=0); size = np.linalg.norm(bones, axis=1); turned = lambda R0, d, way: spin(between(R0 @ d, way)) @ R0; hung = lambda d: spin(between(-UP, d)).T
             far = root+to*size[:2].sum()/(np.linalg.norm(elbow-joint)+np.linalg.norm(wrist-elbow)); far = far+(wrist-far)*(1-walking)*(len(self.walkers) == 2)*q["soon"][int(own == "right")]      # only a hand that has something to do goes to the very spot. One that hangs keeps the bend of its elbow
-           
+
             if q.get("recorded"): far = root+to
             if n < 2: rows = [turned(W[own+"_arm"] @ hung(bones[0]), bones[0], far-root)]
             else:
@@ -643,9 +643,11 @@ class Mover:
                 for i, (more, up) in enumerate(zip(w*roll, w*rise)):         # a foot that was put somewhere stays there
                     leg, before, hip, q, yaw, foot, toes = feet[i]
                     if not isinstance(yaw, dict): back = leg.rest-leg.ball; heel = foot @ spin(-self.side*min(15., np.degrees(more/max(abs((foot @ back) @ self.ahead), .05*self.long)))) if leg.size > .03*leg.long else foot; feet[i] = leg, before, hip, q+spin(UP*yaw) @ (heel-foot) @ back+UP*up, yaw, heel, toes
-            for i, (leg, before, hip, q, yaw, foot, toes) in enumerate(feet):      # a foot in the air comes along higher. It never pulls the hips down
-                if isinstance(yaw, dict) or skates or leg.name not in rounds or (air := (rounds[leg.name][0]-rounds[leg.name][1])/(1-rounds[leg.name][1])) <= 0: continue
-                k = .004*self.long; short = hip[2]+body[2]-q[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2)); feet[i] = leg, before, hip, q+UP*float(ease(0, .12, air)*(1-ease(.85, 1, air)))*k*np.logaddexp(0, min(500., short/k+2)), yaw, foot, toes
+            for i, (leg, before, hip, q, yaw, foot, toes) in enumerate(feet):      # a foot in the air comes along higher. It never pulls the hips down, and that of a runner lets go of them while it still pushes
+                if isinstance(yaw, dict) or skates or leg.name not in rounds: continue
+                u, duty = rounds[leg.name]; air = (u-duty)/(1-duty); free = max(quick*float(ease(.6, .95, u/duty)), float(ease(0, .12, air)))*float(1-ease(.85, 1, air))
+                if free <= 0: continue
+                k = .004*self.long; short = hip[2]+body[2]-q[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2)); feet[i] = leg, before, hip, q+UP*free*k*np.logaddexp(0, min(500., short/k+2)), yaw, foot, toes
             k = (.004 if not self.straight else .0002+.0038*min(1., go))*self.long; body[2] -= k*np.logaddexp(0, min(500., (body[2]-min(room()))/k))
         for leg, before, hip, q, yaw, foot, toes in feet:
             if isinstance(yaw, dict): down = q-hip-body; tip, top = foot @ self.ahead, foot @ UP; knee = np.array(yaw["knee"], float) if "knee" in yaw else tip*np.hypot(*tip[:2])-top*tip[2]; own = facing(-UP, self.ahead, down, knee); rows = leg.bend(hip+body, q, own)+[foot, *[toes]*(leg.foot-1)][:leg.foot]

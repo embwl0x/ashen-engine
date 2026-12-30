@@ -27,6 +27,7 @@ from .once import whole
 KNOTS, RATE, BEFORE = 200, 60, 150               # knots of a coat at most, looks a second, and how many of them it gets to settle before a scene
 ROUND, DOWN = 84, 30                              # knots round a gown and from its top edge to its hem
 WINDOW = 2*RATE                                   # nearby frames, and how often to keep the solver
+AIR = .3                                         # how much of the air a gown catches. With all of it the back of a skirt stands off like a tent instead of swinging in with each step
 HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a coat that is lined and the cloth of a gown
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
 FREE, LOOSE = 1.2, .35                            # the same for a gown, which swings as far as it likes
@@ -216,7 +217,7 @@ def cloth(d, x, pull):
     n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
     # The skin between two knots can turn below them. Leave half a stitch at the floor.
     floor = .5*np.sqrt(wide/n) if "form" in d else 0.
-    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.12 if "form" in d else .3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), lift=AIR if "form" in d else 1., damping=.12 if "form" in d else .3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
     a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0
     if "full" in d: c.rest[:-n] *= d["full"]
     return c
@@ -346,7 +347,7 @@ class Drape:
             much, h = behind(skeleton, d["knots"]), skeleton.start[skeleton.order[0]]
             for j, (b, *_) in enumerate(skeleton.hips): part = hip[:, b:b+3]*much[:, j:j+1]; hip[:, b:b+3] -= part; hip[:, h] += part.sum(1)
             u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
-        self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))
+        self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle, **thighs(d, skeleton.height)) if "form" in d else {}))
         x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; self.tint = 1.; v = x[b]-x[a]; self.wide = v; self.many = n
         self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1)
         long = np.linalg.norm(v, axis=1); self.gap = float(np.median(long[long > 0])) if long.any() else 1.
@@ -432,6 +433,14 @@ def middles(skeleton, hip, x):
 def below(d, tall):
     """How far under its edge each knot lies, as a share of the height of whoever wears it."""
     z = d["knots"][:, 2]; return (z[d["held"]].mean()-z)/tall
+
+
+def thighs(d, tall):
+    """The legs of whoever wears a gown, from a little under its edge. Up there the skin under it says where it lies. The top of a thigh is round and stiff, and would push out a fin of cloth as she turns on her foot."""
+    b, bone = d["bodies"].copy(), d["bone"]; top = d["knots"][d["held"], 2].mean()-.05*tall
+    for i, j in ((0, 4), (4, 0)):
+        k = (b[:, i+2] > top) & (b[:, j+2] < top); u = (top-b[k, i+2])/(b[k, j+2]-b[k, i+2]); b[k, i:i+4] += (b[k, j:j+4]-b[k, i:i+4])*u[:, None]
+    k = np.maximum(b[:, 2], b[:, 6]) <= top+1e-4; return dict(bodies=b[k], bone=bone[k])
 
 
 def spanned(d, hip, tall):
