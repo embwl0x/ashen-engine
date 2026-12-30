@@ -81,6 +81,11 @@ DIRECTIONS = TURNS.keys() | {"forward","forwards","back","backward","backwards"}
 def amount(m): return finite(float(NUMBERS.get(m[1],m[1])),"person.do")
 
 
+def stretch(run,height):
+    """How far somebody goes who was told no distance. A run of one step is none."""
+    return height*(6 if run else 1)
+
+
 def measured(verb,words,height):
     """A distance, angle or time in place of a prop. Left is positive in the person's frame."""
     if verb=="wait":
@@ -97,7 +102,7 @@ def measured(verb,words,height):
         return dict(route=[dict(turn=angle)])
     m = re.fullmatch(AMOUNT+r"\s*(cm|m|metres?|meters?)?",words)
     if words and not m: return
-    distance = amount(m)*(.01 if m[2]=="cm" else 1) if m else height*(6 if verb=="run" else 1)          # a run of one step is none
+    distance = amount(m)*(.01 if m[2]=="cm" else 1) if m else stretch(verb=="run",height)
     route = [dict(turn=TURNS[way])] if way in TURNS else []
     return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
 
@@ -1395,7 +1400,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                     latest = -np.inf
                     continue
                 route = list(q.get("route",()))
-                if "approach" in q: route.append(dict(walk=h))
+                if "approach" in q: route.append(dict(walk=stretch(q.get("run") and "thing" not in q,h)))
                 _,_,path = journey(q,route,kg)
                 total,waits,*_ = timing(q,path,q.get("beats"))
                 latest -= duration(q,total,waits,kg)
@@ -1466,7 +1471,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         # Stand just in front of the seat, with the back behind the hips.
         sitting = row.get("sitting") or not person and i+1<len(rows) and rows[i+1].get("sitting")
         if "approach" in row or row.get("sitting") and name and np.linalg.norm((P+M@spec["seat"]-place)[:2])>.31*h:
-            distance,finish = h,0
+            distance,finish = stretch(row.get("run") and not (person or name),h),0
             if person or name and ("approach" not in row or row.get("thing")):
                 # At departure neither walker has taken a step. Only ask about earlier starts.
                 if root and person and start==t: return facing,place
