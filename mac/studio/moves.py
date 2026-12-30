@@ -9,6 +9,7 @@ import zlib
 import numpy as np
 
 from . import doing, photo_hands
+from .crew import each
 from .doing import twist
 from .schema import MOVE, MOVES, validate
 from .sculpt import rotate
@@ -88,6 +89,13 @@ def timed(item, t):
 
 
 def add(turn, name, R): turn[name] = turn[name] @ R if name in turn else R
+
+AHEAD = 32                  # moments missing at once from which the crew is asked. A pose that goes on lacks two or three
+
+
+def moved(figure, do, heading, life, t):
+    """What the moves of a figure give at t, as `Mover.at` tells it. One item for the crew."""
+    return figure.mover.at(do, t, heading, life)
 
 
 class Mover:
@@ -333,6 +341,17 @@ class Mover:
             known[t] = self.at(do, t, heading, life)
             while len(known) > 720: del known[next(iter(known))]
         return known[t]
+
+    def foresee(self, do, times, heading=None, life=0.):
+        """Have what `again` will be asked for at these times worked out by the crew, where much of it is missing: the
+        first frame of a shot, a cut, a jump in time. What is kept already stays as it is."""
+        if not (heading is None or isinstance(heading, (int, float))): return      # a way a scene tells stays in its process
+        known = self.recalled.get((json.dumps(do), heading, life), {}); missing = [t for t in times if t not in known]
+        if len(missing) < AHEAD: return
+        self.again(do, missing[0], heading, life)                   # what is laid out as far as asked is laid out here too
+        known = self.recalled[json.dumps(do), heading, life]
+        alone = self.f.bare(); alone.__dict__.pop("drape", None)     # the moves do not ask what hangs
+        known.update(zip(missing[1:], each(partial(moved, alone, do, heading, life), missing[1:])))
 
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and

@@ -1,5 +1,6 @@
 """Poses that change at every moment must not pile up, and bones stay the same to the last bit."""
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -50,6 +51,17 @@ class Lagged(unittest.TestCase):
         for k in range(12):
             body.mover.again([{"move": "walk", "to": 2+k}], 1.)
         self.assertLessEqual(len(body.mover.recalled), 8)
+
+    def test_moments_missing_at_once_come_from_the_crew_the_same(self):
+        from studio import moves
+        from test_moves import person
+        body, plain = person(), person()
+        plain.mover.foresee = lambda *a: None                   # one after another
+        do, asked, each = [{"move": "walk"}], [], moves.each
+        with mock.patch.object(moves, "each", lambda work, items: asked.append(len(items)) or each(work, items)):
+            for t in (1., 1.01, 7.):                            # the first frame, on from it, and a jump in time
+                self.assertEqual(*([np.asarray(part).tobytes() for part in figure.trailing(t, do, {"head": [0, 0, t]}, 1.)] for figure in (body, plain)))
+        self.assertEqual(asked, [90, 90])
 
 
 if __name__ == "__main__":

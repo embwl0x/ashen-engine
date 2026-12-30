@@ -214,6 +214,8 @@ class Skeleton:
                 if carry: C, c = placed(k); R, T = C @ R, T @ C.T+c
                 seen[k] = np.concatenate((R, T[:, :, None]), 2)
             return seen[k]
+        if "standing" not in vars(self) and not isinstance(pose, (list, tuple)) and not any(isinstance(v, dict) for v in (pose or {}).values()):
+            self.mover.foresee(do, [k/60 for k in (n+1-i for i in range(w.shape[1])) if k not in seen], heading, life)
         past = np.stack([matrix(n+1-k) for k in range(w.shape[1])]); [seen.pop(k) for k in [k for k in seen if k < n-240 or k > n+240]]; R, T = self.standing(t, do, pose, life, heading); now = np.concatenate((R, T[:, :, None]), 2); mid = np.c_[self.round[:, :, :3].mean(1), np.ones(len(R))]
         if carry: C, c = carry(t); C = np.linalg.inv(C); past = np.einsum("ij,kbjl->kbil", C, past); past[..., 3] -= C @ c
         speed = np.einsum("k,kbij,bj->bi", v, past, mid); return np.tensordot(w, past, 1)-now, (0. if wind is None else np.asarray(wind, float))-speed, R, T
