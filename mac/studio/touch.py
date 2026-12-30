@@ -114,7 +114,7 @@ def raised(name, figure, here, names, tell=lambda *a: None):
     from scipy.spatial import cKDTree
     from .around import smooth
     from .crew import hands
-    tags = figure.rest.join[1]; known = getattr(figure, "unseen", tags); tags = np.concatenate((known, tags[len(known):])); hid = (tags >> 2)/63.; tag = tags & 3; k = figure.height/170; p = figure.rest.positions/k; arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]; far = np.stack([np.linalg.norm(p-j, axis=1) for j in arms], 1)
+    tags = figure.rest.join[1]; hid = (tags >> 2)/63.; tag = tags & 3; k = figure.height/170; p = figure.rest.positions/k; arms = [l.joints[0]/k for l in figure.limbs if "arm" in l.name]; far = np.stack([np.linalg.norm(p-j, axis=1) for j in arms], 1)
     near = (1-smooth(14, 19, far.min(1)))*(tag > 0)*np.where(tag == 1, 1-smooth(3, 6, p[:, 2]-np.array([j[2] for j in arms])[far.argmin(1)]), 1);      # a neck and a collar other pictures show
     side = np.sign([j[0]-np.mean([a[0] for a in arms]) for j in arms])[far.argmin(1)]; S = 1024; seen = np.zeros((len(p), len(names)), figure.rest.worn.seen.dtype); W = np.zeros((len(p), len(names)), "f4"); coats, start = [], []
     for i, l in enumerate(q for q in figure.limbs if "arm" in q.name):      # the outside of an arm other pictures show, with all that is sewn on it

@@ -2373,24 +2373,6 @@ def rebound(file):
         return bind
 
 
-def continued(out, tags):
-    """The inner side of an arm that hung against the body is on no picture. Its pattern runs on there from where a picture shows it, as in a mirror that stands on the edge, so that no line breaks off. Puts the new paint into `out` and returns the tags, by which that place is no longer one that nothing is known of."""
-    tag, hid = tags & 3, (tags >> 2)/63; arms = sorted((l for l in out["limbs"] if "arm" in l.name), key=lambda l: l.joints[0][0]); own = tags
-    for a, l in enumerate(arms[:2]):
-        m = np.flatnonzero(tag == a+2); j = l.joints
-        if not (hid[m] > .5).any(): continue
-        x_ = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); y_ = np.cross(x_, [0, 1, 0]); y_ /= np.linalg.norm(y_); z_ = np.cross(x_, y_); q = out["p"][m]-j[0]; x, y, z = q @ x_, q @ y_, q @ z_; near = hid[m] > .5; j_ = np.linalg.norm(j[1]-j[0])
-        slot = np.clip(((x-x.min())/1.5).astype(int), 0, None); count = np.maximum(np.bincount(slot), 1); cy, cz = (gaussian_filter1d(np.bincount(slot, v)/count, 1.5)[slot] for v in (y, z)); r = np.hypot(y-cy, z-cz); R = np.median(r[near]); turn = np.arctan2(z-cz, y-cy)      # rolled out flat, and further along than round, for it runs on round the arm and never comes out of the shoulder
-        flat = np.c_[4*x, R*turn]; round_ = 2*np.pi*R; shy = hid[m][cKDTree(q).query(q, 60, workers=hands())[1]].mean(1); dark = np.flatnonzero((shy > .12) & (hid[m] > 0)); seen = np.flatnonzero((shy <= .12) & (np.abs(x-j_/2) < .5*j_))
-        if len(seen) < 500 or not len(dark): continue
-        wide = np.concatenate([flat[seen]+[0, e*round_] for e in (-1, 0, 1)]); tree = cKDTree(wide); h = flat[dark]; go = wide[tree.query(h, workers=hands())[1]]-h; n_, at_ = cKDTree(h).query(h, 60, workers=hands()); alike = np.exp(-(n_/.8)**2)*np.clip((go[at_]*go[:, None]).sum(2)/(np.linalg.norm(go[at_], axis=2)*np.linalg.norm(go, axis=1)[:, None]+1e-9), 0, 1)**2+1e-9; go = (go[at_]*alike[..., None]).sum(1)/alike.sum(1)[:, None]; far, i = tree.query(h+2*go, 6, workers=hands()); i = m[seen[i % len(seen)]]      # an edge that is ragged would tear the pattern
-        g = 1/(far+.03)**2; g /= g.sum(1, keepdims=True); to = m[dark]; old = out["seen"][i]; new = old[:, 0].copy()
-        shown = g[..., None]*(old["face"] > 0)+1e-9*(np.arange(6) == 0)[None, :, None]; shown /= shown.sum(1, keepdims=True); new["face"] = np.rint((old["face"]*g[..., None]).sum(1)); new["see"] = np.rint((old["see"]*shown).sum(1)); new["at"] = np.rint((old["at"]*shown[..., None]).sum(1))      # where a picture does not show a place it says nothing about it
-        if own is tags: tags = tags.copy(); out.update(seen=out["seen"].copy(), colour=out["colour"].copy())
-        out["seen"][to] = new; out["colour"][to] = (out["colour"][i]*g[..., None]).sum(1); tags[to] &= 3
-    return tags
-
-
 class Coat:
     """The pictures a figure wears, as the renderer takes them."""
 
