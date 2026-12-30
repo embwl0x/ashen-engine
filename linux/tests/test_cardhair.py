@@ -3,6 +3,7 @@ from copy import copy
 import os
 import unittest
 from unittest import mock
+import weakref
 
 import numpy as np
 
@@ -300,6 +301,29 @@ class CardHair(Sculpted):
             mesh.bones[0, 13, 2] = 1                                        # how far the arms are lifted
 
         self.stays_here(change)
+
+    def test_the_bones_an_array_names_are_looked_up_once(self):
+        """Every pose asks which bone a part names last. Reading all its points for that each time costs tens of milliseconds."""
+        class Counted(np.ndarray):
+            reads = 0
+
+            def __getitem__(self, key):
+                if isinstance(key, str):
+                    type(self).reads += 1
+                return super().__getitem__(key)
+
+        card = self.renderer(True)._card
+        bind = np.zeros(1000, [("bone", "u4"), ("rest", "f4", 8)])
+        bind["bone"][7] = 5
+        counted = bind.view(Counted)
+        self.assertEqual((card.top_bone(counted), card.top_bone(counted)), (5, 5))
+        self.assertEqual(Counted.reads, 1)
+        other = bind.copy()
+        other["bone"][3] = 9
+        self.assertEqual(card.top_bone(other), 9)      # a new array is read again
+        ref = weakref.ref(other)
+        del other
+        self.assertIsNone(ref())
 
     def test_the_picture_is_the_same(self):
         pictures = []
