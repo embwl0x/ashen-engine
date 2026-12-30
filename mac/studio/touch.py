@@ -286,7 +286,9 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
         ok = smooth(.55, .95, see(good)[on])*(1-smooth(0, 1., step-1.2-1.4*lean))      # nothing from where its outline was drawn elsewhere, and nothing beside the edge of what lies before it
         W[:, j] = ok*free[on]*(np.sign(p[:, 0]) == np.sign(J[0, 0]))*smooth(.22, .6, faces[on])*smooth(.06*long, .24*long, a)*(1-smooth(.6*low, .8*low, b)); AT[:, j] = np.clip((np.clip(at[on], -.5, 1.5)+.5)/2*65535+.5, 0, 65534)
         dark = np.where(worn < .0031308, worn*12.92, 1.055*np.maximum(worn, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S]); tell(n, "light", np.exp(gain).round(2), "places", int((W[:, j] > .3).sum()))
-    much = np.minimum(W.max(1)/.6, 1); few = slice(None, None, 4); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*(W.max(1) > 0)      # whole patches with soft ends, no crumbs
+    much = np.minimum(W.max(1)/.6, 1); few = slice(None, None, 4); tree = cKDTree(p[few]); mean = lambda q, r: np.array([q[few][i].mean() if len(i) else 0. for i in tree.query_ball_point(p, r, workers=hands())]); much = mean(smooth(.45, .9, mean(much, .6)), 1.3)*smooth(0, .15, W.max(1))      # whole patches, no crumbs
+    like = np.c_[p, 3*figure.rest.normals[on]]; off = mean((W.max(1) < .05).astype("f4"), .8) > .5      # and where they end the one turns into the other bit by bit
+    if off.any(): much *= smooth(0, .5*FADE, cKDTree(like[off]).query(like, range(1, min(12, int(off.sum()))+1), workers=hands())[0].mean(1))
     share = (W**6)/np.maximum((W**6).sum(1, keepdims=True), 1e-30); keep = much > .004
     return dict(on=on[keep], at=AT[keep], face=np.round(255*share[keep]*much[keep, None]).astype("u1"), start=np.array(start, "f4")), coats
 
