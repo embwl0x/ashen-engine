@@ -1402,7 +1402,7 @@ final class Room: NSView, NSMenuItemValidation {
             let roots = main.isEmpty ? [] : [main]+Folder.worktrees(of: main)
             let mail = Mail(roots), old = draft?.isOld ?? false
             var addressed = draft
-            addressed?.locate(mail.supports)
+            addressed?.locate(mail)
             DispatchQueue.main.async { [self] in
                 let face = self.looks
                 if mail.waiting.contains(where: { $0.away && !face.kept.contains($0.file) && !face.mail.waiting.contains($0) }) { self.chrome(true, for: 7) }
@@ -1429,7 +1429,7 @@ final class Room: NSView, NSMenuItemValidation {
                 }
                 guard sending != nil else { return }
                 let to = mail.recipient(addressed)
-                if !wait, to?.here == false {
+                if !wait, let to, !to.here, !(to.recent && addressed.pick?.contains { $0.id == to.id } == true) {          // who was picked while quiet gets it
                     Note.going.remove(addressed.id)
                     addressed.keep()
                     if face.note?.id == addressed.id { face.missing = addressed.id; self.settle() }

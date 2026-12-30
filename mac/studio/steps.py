@@ -214,10 +214,13 @@ class Path:
             total = total+(90*np.maximum(x-a0, 0) if by is None else by*ease(a0, b if b < 1e8 else a0+max(.4, abs(by)/120), x))
         return total
 
+    @property
+    def ahead(self): return max(4.,3.2*max(self.m.round,self.m.quick_round))
+
     def lay(self, t):
         """Lay the path out well past time t."""
         m = self.m
-        ahead = max(4.,3.2*max(m.round,m.quick_round))
+        ahead = self.ahead
         if t+ahead <= self.until: return
         self.until = 10*np.ceil((max(t, 0)+ahead)/10)+ahead
         first = -np.ceil(ahead) if any(a < -1e8 for a, *_ in (*self.walks, *self.slides)) else 0.
