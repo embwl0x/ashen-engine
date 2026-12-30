@@ -14,7 +14,9 @@ from .muscles import CHANGE
 from .photo_hands import DIGITS, unit
 from .steps import spin
 
-ALONE = 5., 6.                                      # centimetres past the wrist: from there each point turns about itself
+HINGE = 1.8                                         # where the sculpt itself turns, in its own centimetres: at its crease, just before the thumb
+BEND = 2.3                                          # and how far the skin shares that turn, to both sides
+ALONE = 3.2, 4.2                                    # from here on each point turns about itself
 
 
 @cache
@@ -181,13 +183,14 @@ def finish(g, colour, wrist, down, arm_skin, arm_colour, hem, warm):
         folds.append(rows)
     g.w, g.folds, g.colour = w, folds, colour
     g.joints, g.keys, g.fan = made.joints*scale @ F.T+wrist, keys, fan
-    recentred(g, wrist, height)
+    g.hinge = wrist+HINGE*scale*down      # an arm in pictures ends at its watch or its sleeve, a hand turns further on
+    recentred(g, g.hinge, down)
 
 
-def recentred(g, wrist, height):
+def recentred(g, wrist, down):
     """The archive's folds take every skin point as its own centre. Near the wrist the centre is the wrist, and the ball
     of the thumb reaches down there: its folds bring back what the other centre takes away."""
-    away = (g.p-wrist)*(1-smooth(*ALONE, height))[:, None]
+    height = (g.p-wrist) @ down; away = (g.p-wrist)*(1-smooth(*ALONE, height))[:, None]
     for d, rows in enumerate(g.folds):
         own = g.w[:, 1+3*d:4+3*d]
         at = np.flatnonzero((own.sum(1) > .002) & (height < ALONE[1]))
@@ -227,6 +230,22 @@ def warmth(colours, face, wrist):
         match = coloured & (np.linalg.norm(samples-ref, axis=1) < .14)
         if match.mean() > .8: return 1. if ref[0] > max(ref[1], ref[2]) else .25
     return 0.
+
+
+def slimmed(across, t, thumb, palm, side, reach, room):
+    """No picture looks along the edge of a hand, so an arm from pictures comes out round and too thick there. Bring it
+    down to the flat wrist the sculpt has, over the last eight centimetres. `room` is what a sleeve needs."""
+    points, _ = mesh(side > 0); points = points*reach/points[:, 2].max()
+    ring = points[abs(points[:, 2]+.3) < .5, :2]; ring = ring-(ring.min(0)+ring.max(0))/2
+    xy = across @ np.stack((thumb, palm), 1); near = (abs(t+.6) < .5) & (np.hypot(*xy.T) < 5)
+    if min(len(ring), near.sum()) < 24: return across
+    turns = np.linspace(-np.pi, np.pi, 49)
+    def outline(q):
+        weight = np.exp(40*(np.cos(np.arctan2(q[:, 1], q[:, 0])[None]-turns[:, None])-1))
+        return weight @ np.hypot(*q.T)/np.maximum(weight.sum(1), 1e-9)
+    size = np.clip((outline(ring)+room)/np.maximum(outline(xy[near]), .1), .65, 1)
+    size = np.interp(np.arctan2(xy[:, 1], xy[:, 0]), turns, size)
+    return across*(1+(size-1)*smooth(-8, -.6, t)*smooth(5.5, 4.5, np.hypot(*xy.T)))[:, None]
 
 
 def mitten(s, o, p, j, owner, face):
@@ -272,7 +291,8 @@ def mitten(s, o, p, j, owner, face):
     side = np.sign(l.joints[0][0]-s.limbs[0].joints[-1][0]) or 1
     warm = warm == 1 and not o["rings"][1] and tone[0] > tone[1] > tone[2]
     d, source = cut if cut is not None else (t+1.8, None)
-    arm_skin = p[skin].astype(float)/k
+    slim = slimmed(across, t, np.cross(v*np.sign(v @ palm), down)*side, v*np.sign(v @ palm), side, (hand @ down).max(), .15 if cut else 0.)
+    arm_skin = p[skin].astype(float)/k+slim-across; across = slim
     def fit():
         opening = cuff.opening(o["f"], arm_skin, skin, d, wrist, u, v)
         if not opening: return None, None
@@ -292,7 +312,7 @@ def mitten(s, o, p, j, owner, face):
         under, seam = fit()
         if seam: g, plan = under, seam
         else: band = None
-    g.band = band
+    g.band, g.arm = band, arm_skin
     g.grid = max(1, round(span/pitch)-1), max(24, round(around/pitch))
     g.extra = max(0, len(g.p)+int(np.prod(g.grid))+(4 if cut else 1)*n+m-len(ids))
     return g, ids, np.r_[rows, at, crossed], skin, bare, across, d, down, warm, source, plan
@@ -300,7 +320,7 @@ def mitten(s, o, p, j, owner, face):
 
 def bind(s, p, l, g, arm, first, sleeve, piece):
     """The ulna stays with the elbow. Bring in the forearm roll, then bend about the wrist."""
-    k = s.scale; elbow, wrist = l.joints[1:3]; down = unit(wrist-elbow)
+    k = s.scale; elbow, wrist = l.joints[1:3]; down = unit(wrist-elbow); hinge = g.hinge*k
     fore = s.start[s.named[l.name]]+1
     a = np.flatnonzero(((s.bind["bone"] == fore) & (s.bind["weight"] > 0)).any(1))
     t = (p[a]-wrist) @ down/k
@@ -315,15 +335,15 @@ def bind(s, p, l, g, arm, first, sleeve, piece):
         if not np.isin(s.bind["bone"][band, 0], [fore, fore+1]).all(): continue
         s.bind["bone"][band] = [fore, 0, 0, 0]
         s.bind["weight"][band] = [65535, 0, 0, 0]
-    at = np.r_[arm, g.at]; t = (p[at]-wrist) @ down/k
-    # Share the turn through the crease, including both layers of a rolled hem.
-    # Leave the skin under a rigid strip on the forearm too, and bend right past it, or the heel of the hand turns into a hose.
-    bend = smooth(*((-.4, 2.6) if g.band else (-5., 5.)), t)
-    a = np.flatnonzero(t[:len(arm)] > -5.5)
+    at = np.r_[arm, g.at]; t = (p[at]-hinge) @ down/k
+    # Share the turn to both sides of the crease, including both layers of a rolled hem. The skin under a watch stays with
+    # the forearm. A turn about one place that is shared at another leaves a ball there, and a palm that looks too long.
+    bend = smooth(-BEND, BEND, t)
+    a = np.flatnonzero(t[:len(arm)] > -5.5-HINGE*g.scale)
     s.bind["bone"][arm[a]] = [fore, fore+1, 0, 0]
     w = np.rint(65535*bend[a]).astype(int)
     s.bind["weight"][arm[a]] = np.c_[65535-w, w, 0*w, 0*w]
-    s.bind["middle"][arm[a]] = wrist
+    s.bind["middle"][arm[a]] = hinge
     w = np.column_stack((g.w[:, 0]*(1-bend[len(arm):]), g.w))
     w[:, 1] *= bend[len(arm):]
     bones = np.r_[fore, fore+1, first+1+np.arange(15)]
@@ -334,19 +354,19 @@ def bind(s, p, l, g, arm, first, sleeve, piece):
     s.bind["bone"][g.at], s.bind["weight"][g.at] = bones[top], weights
     # The archive's folds are residuals with the skin point itself as centre.
     # Only the wrist needs a common centre, through the whole turn of the cuff. recentred() makes up for it.
-    s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(*ALONE, t[len(arm):])[:, None]
+    s.bind["middle"][g.at] = hinge+(p[g.at]-hinge)*smooth(*ALONE, t[len(arm):])[:, None]
     if g.band:
         b = g.band.at
         s.bind["bone"][b, 0], s.bind["weight"][b, 0], s.bind["middle"][b] = fore, 65535, wrist
 
     if sleeve: return ()
     # Two shallow creases across the compressed side of the wrist.
-    use = abs(t-.36) < 1.6
-    ids, along = at[use], t[use]-.36; folds = []
+    use = abs(t) < 1.6
+    ids, along = at[use], t[use]; folds = []
     across = unit(np.cross(g.palm, down))
     for axis in (across, -across, np.cross(down, across), np.cross(across, down)):
         inside = np.cross(axis, down)
-        press = smooth(.1, 1.25, (p[ids]-wrist) @ inside/k)
+        press = smooth(.1, 1.25, (p[ids]-hinge) @ inside/k)
         fold = press*np.exp(-((abs(along)-.52)/.34)**2)
         ridge = press*np.exp(-(along/.36)**2)
         keep = fold+ridge > .02
@@ -402,6 +422,9 @@ def onto(s, o, p, surface, face):
         g, ids, slots, skin, bare, across, d, down, warm, source, hem = plan
         l = s.limbs[j]; wrist = l.joints[2]/k; prefix = l.name.split("_")[0]+"_"
         if b := g.band: worn.transfer(b, o, p, surface, k)
+        inside = np.zeros(len(p), bool); inside[skin] = True; f = o["f"][inside[o["f"]].all(1)]
+        was = normals(p, f)[skin]; p[skin] = g.arm*k
+        o["n"][skin] = cuff.unit(o["n"][skin]+normals(p, f)[skin]-was)
         finish(g, o["colour"][ids], wrist, down, p[skin].astype(float)/k, o["colour"][skin], source is not None, warm)
         points = np.r_[ids, next_:next_+g.extra]; next_ += g.extra
         to = g.at = points[:len(g.p)]; rest = points[len(g.p):]
@@ -433,8 +456,8 @@ def onto(s, o, p, surface, face):
             chunks.append(chunk); offset += len(chunk)
         first += 16
         s.palms[l.name] = g.palm
-        limbs[j] = Limb(l.name, {"on": l.on, "as": l.kind}, np.vstack((l.joints[:3], g.joints[2, 0]*k)), l.radii)
-        limbs.append(Limb(prefix+"ulna", {"on": l.name, "as": "ulna"}, l.joints[1:3], l.radii[1:3]))
+        limbs[j] = Limb(l.name, {"on": l.on, "as": l.kind}, np.vstack((l.joints[:2], g.hinge*k, g.joints[2, 0]*k)), l.radii)
+        limbs.append(Limb(prefix+"ulna", {"on": l.name, "as": "ulna"}, np.vstack((l.joints[1], g.hinge*k)), l.radii[1:3]))
         for i, digit in enumerate(DIGITS):
             name = prefix+digit; shapes = []
             limbs.append(Limb(name, {"on": l.name, "as": "finger"}, g.joints[i]*k, k*np.array([.95, .82, .74, .6])))
