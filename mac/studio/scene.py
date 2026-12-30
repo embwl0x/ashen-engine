@@ -704,6 +704,7 @@ class Shot:
 
     def direct(self,height,check=None):
         self.piece_detail = height
+        vars(self).pop("_paths",None)
         data = self.data
         views = {"camera": data["camera"], **data.get("views", {})}
         marks = [p for v in views.values() if "fly" in v for p in [*v["fly"].get("via",()),v["fly"]["to"]]]
@@ -785,8 +786,17 @@ class Shot:
                     return p["camera"] if view=="camera" else p["views"][view]
                 follow(self,time,view,camera,read,(t for row in tracks.values() for t,_ in row))
         if not local and "on" in camera:
-            (frames or self.sample(time)).find(camera.pop("on")).camera(camera)
+            self.mount(frames or self.sample(time),Scene(surface_time=time),camera,raw)
         return camera
+
+    def mount(self,frames,scene,camera,raw):
+        """Use the same fastenings for a camera alone and for the whole picture."""
+        if self.actions:
+            if raw: frames.anchors = scene.anchors = {}
+            else:
+                from .pieces import mounts
+                frames.fasten = mounts(self,scene,self.actions,Camera.aimed(**{k:camera[k] for k in ("eye","target","roll","fov") if k in camera}))
+        if "on" in camera: frames.mount(camera.pop("on"),None,camera["eye"]).camera(camera)
 
     def frame(self, time, frozen=None, raw=False, still=False, *, check=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
@@ -989,12 +999,7 @@ class Shot:
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = dict(p["camera"])
         frames = self.frames(p,time) if self.joined and not only else None
-        if frames and self.actions:
-            if raw: frames.anchors = scene.anchors = {}
-            else:
-                from .pieces import mounts
-                frames.fasten = mounts(self,scene,self.actions,Camera.aimed(**{k:camera[k] for k in ("eye","target","roll","fov") if k in camera}))
-        if frames and "on" in camera: frames.mount(camera.pop("on"),None,camera["eye"]).camera(camera)
+        if frames: self.mount(frames,scene,camera,raw)
         scene.pixels = getattr(self,"picture_height",None) or getattr(self,"piece_detail",None) or self.city_pixels
         fine = getattr(scene,"faces",())
         def breeze(key):
