@@ -149,6 +149,7 @@ class Touching {
     std::vector<Box> triangles, edges, skins;
     Tree triangleTree, edgeTree, skinTree;
     std::vector<V> cornerNormal, edgeNormal, faceNormal;        // of the skin, to tell inside from outside
+    std::vector<float> corner;                                  // the angle of each corner of each skin triangle
     std::vector<uint32_t> skinEdge;                             // the edge opposite each corner of a skin triangle
     struct Way { V sum; float count; bool held; };
     std::vector<Pair> pairs, tight;
@@ -188,17 +189,23 @@ class Touching {
     void normals(const std::vector<V> &s) {
         std::fill(cornerNormal.begin(), cornerNormal.end(), V{0, 0, 0});
         std::fill(edgeNormal.begin(), edgeNormal.end(), V{0, 0, 0});
-        for (size_t f = 0; f < c.skinFaces; ++f) {
-            const uint32_t *id = c.skin+3*f;
-            const V cross = simd_cross(s[id[1]]-s[id[0]], s[id[2]]-s[id[0]]);
-            const V n = cross/std::max(simd_length(cross), 1e-20f);
-            faceNormal[f] = n;
-            for (int k = 0; k < 3; ++k) {
-                const V a = s[id[(k+1)%3]]-s[id[k]], b = s[id[(k+2)%3]]-s[id[k]];
-                const float cosine = simd_dot(a, b)/std::max(simd_length(a)*simd_length(b), 1e-20f);
-                cornerNormal[id[k]] += n*std::acos(simd_clamp(cosine, -1.f, 1.f));
-                edgeNormal[skinEdge[3*f+k]] += n;
+        corner.resize(3*c.skinFaces);
+        each((c.skinFaces+PIECE-1)/PIECE, [&](size_t j) {
+            for (size_t f = j*PIECE; f < std::min(c.skinFaces, (j+1)*PIECE); ++f) {
+                const uint32_t *id = c.skin+3*f;
+                const V cross = simd_cross(s[id[1]]-s[id[0]], s[id[2]]-s[id[0]]);
+                faceNormal[f] = cross/std::max(simd_length(cross), 1e-20f);
+                for (int k = 0; k < 3; ++k) {
+                    const V a = s[id[(k+1)%3]]-s[id[k]], b = s[id[(k+2)%3]]-s[id[k]];
+                    const float cosine = simd_dot(a, b)/std::max(simd_length(a)*simd_length(b), 1e-20f);
+                    corner[3*f+k] = std::acos(simd_clamp(cosine, -1.f, 1.f));
+                }
             }
+        });
+        // Added up in one order, so the sums do not depend on who computed which face.
+        for (size_t f = 0; f < c.skinFaces; ++f) for (int k = 0; k < 3; ++k) {
+            cornerNormal[c.skin[3*f+k]] += faceNormal[f]*corner[3*f+k];
+            edgeNormal[skinEdge[3*f+k]] += faceNormal[f];
         }
     }
 
@@ -323,10 +330,12 @@ public:
         }
         if (c.skinFaces) {
             normals(skinNow);
-            for (size_t f = 0; f < c.skinFaces; ++f) {
-                skins[f] = {};
-                for (int k = 0; k < 3; ++k) skins[f].take(skinNow[c.skin[3*f+k]]);
-            }
+            each((c.skinFaces+PIECE-1)/PIECE, [&](size_t j) {
+                for (size_t f = j*PIECE; f < std::min(c.skinFaces, (j+1)*PIECE); ++f) {
+                    skins[f] = {};
+                    for (int k = 0; k < 3; ++k) skins[f].take(skinNow[c.skin[3*f+k]]);
+                }
+            });
             skinTree.fit(skins);
             // How fast the skin itself moves, corner by corner.
             const auto speed = [&](size_t i) { return V{c.skinTo[3*i]-c.skinFrom[3*i], c.skinTo[3*i+1]-c.skinFrom[3*i+1], c.skinTo[3*i+2]-c.skinFrom[3*i+2]}/seconds; };
