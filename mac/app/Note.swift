@@ -34,8 +34,9 @@ struct Note: Codable {
         else if pane.take?.media == take.media { pictures = pane.pictures }
     }
 
-    mutating func locate(_ supports: Set<String>) {
+    mutating func locate(_ mail: Mail) {
         guard makers == nil else { return }
+        let supports = mail.supports
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
         for picture in pictures ?? [] {
             let key = SHA256.hash(data: Data(picture.path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -48,6 +49,9 @@ struct Note: Codable {
                 return
             }
         }
+        // Somebody put this together outside of Ashen, so no drawing says whose it is. It is by whoever works beside it.
+        guard !isDrawn, !home.isEmpty, let one = mail.neighbour(of: Folder.real(take.media), not: Folder.main(of: home)) else { return }
+        home = one.root; makers = [one]
     }
 
     var isEmpty: Bool { says.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -109,6 +113,13 @@ struct Session: Codable, Equatable {
     var name: String, root: String
     var last = 0.0, named = 0.0, seen = 0.0
     var here = false, listening = false, outer = false
+    /// It drew nothing for a while but may well be at work. Most of what an agent does is not drawing.
+    var recent: Bool { here || Date().timeIntervalSince1970-seen < 12*3600 }
+    var state: String {
+        if listening { return " · listening" }
+        let quiet = Int(Date().timeIntervalSince1970-seen)/60
+        return here ? "" : quiet < 60 ? " · quiet for \(quiet) min" : " · quiet for \(quiet/60) h"
+    }
 
     mutating func include(_ other: Session) {
         last = max(last, other.last)
@@ -181,7 +192,21 @@ struct Delivery: Equatable {
 struct Mail {
     var pending = Set<String>()
     var sessions = [String: Session](), waiting = [Delivery](), supports = Set<String>()
-    var people: [Session] { sessions.values.filter(\.here).sorted { $0.name < $1.name } }
+    /// Those who are here, then those who were here today, the latest first.
+    var people: [Session] {
+        sessions.values.filter(\.here).sorted { $0.name < $1.name } + sessions.values.filter { !$0.here && $0.recent }.sorted { $0.seen > $1.seen }.prefix(6)
+    }
+
+    /// Who worked last in the worktree that lies closest to a file: beside it, or in a folder beside it.
+    func neighbour(of path: String, not main: String) -> Session? {
+        let file = path.split(separator: "/").dropLast()
+        func near(_ one: Session) -> Int {
+            let root = one.root.split(separator: "/"), shared = zip(file, root).prefix { $0 == $1 }.count
+            return one.root != main && root.count-shared <= 2 && !(main+"/").hasPrefix("/"+root.prefix(shared).joined(separator: "/")+"/") ? shared : 0
+        }
+        let all = sessions.values.filter(\.recent).map { ($0, near($0)) }.filter { $0.1 > 0 }
+        return all.max { ($0.1, $0.0.seen) < ($1.1, $1.0.seen) }?.0
+    }
 
     func recipient(_ note: Note) -> Session? {
         let makers = note.pick ?? note.makers ?? []

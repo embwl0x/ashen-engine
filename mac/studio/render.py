@@ -354,7 +354,7 @@ def prepare(shot, plan, action="render"):
     height = plan["internal"][1] if plan["geometry"]=="auto" else None
     if isinstance(shot, Script):
         if getattr(shot,"piece_detail",None)!=height:
-            shot.flights.clear()
+            shot.reset_views()
         shot.piece_detail = height
         if action != "preview" or "fly" in shot.calls: shot.find_cuts()
         if plan.get("lighting") == "paths" and "SURFACE" in shot.hooks:

@@ -61,6 +61,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | [Take the result elsewhere](MODELS.md#open-it-somewhere-else) | Check `left_behind` for omissions and static poses. Inspect signs, wheels, clips and clothes in the destination. A [Python shot](CONNECT.md#there-and-back) goes one way. For a scene add `--sound TAKE` for a WAV. | `export NAME --format glb`, `export NAME --format usdz` or `export SHOT.py` |
 | [A scene to Blender, Godot, Unity, Unreal or another program and back](CONNECT.md) | For a new world use `bring FILE --kind scene`. For changes read `changed` and `notes`. Compare both pictures. | `bring FILE` |
 | [Two programs at once](CONNECT.md#both-programs-at-once) | Start with a JSON scene. Keep the second command running. | `link SCENE`, then `link NAME --live` |
+| [Your own AI model, from words to movement, things or pictures](CONNECT.md#a-model-that-makes-things-from-words) | Say once how it is called, then look at what it made. | `bring "a man climbs a ladder" --with NAME` |
 | [Any other kind of file](CONNECT.md#a-kind-of-file-ashen-does-not-know) | Fill in the small file it begins, then compare pictures. | `bring FILE.xyz` or `export NAME --format xyz` |
 
 ## Direct people and animals

@@ -8,6 +8,7 @@ import ctypes as ct
 from functools import partial
 from hashlib import sha256
 import json
+from threading import Lock
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -72,8 +73,30 @@ def shared_out(turn, n):
     return got
 
 
+class Samples(dict):
+    """Motions used in the last two frames stay, however many there are."""
+
+    def __init__(self): self.lock, self.times = Lock(), ()
+
+    def read(self, key, t, ticks, span, make):
+        with self.lock:
+            if not self.times or self.times[-1] != t: self.times = (*self.times[-1:], t)
+            _, known = self.pop(key, (None, {})); self[key] = t, known
+            while len(self) > 64 and self[old := next(iter(self))][0] not in self.times: del self[old]
+            got = [known.get(k) for k in ticks]      # another pose may drop these while we work
+        if all(v is not None for v in got): return got
+        for i, k in enumerate(ticks):
+            if got[i] is None: got[i] = make(k)
+        with self.lock:
+            known.update(zip(ticks, got))
+            for k in list(known):
+                if abs(k-ticks[0]) > span: del known[k]
+        return got
+
+
 class Skeleton:
     """Limbs and how they hang together. `height` is in the units of the limbs."""
+    risen = ()
     whole_arms = False      # whether its sleeves are whole on the side to the body too, so that a raised arm may turn it to the light
 
     def string(self, limbs, height):
@@ -82,16 +105,16 @@ class Skeleton:
         self.up = [self.named[l.on] if l.on else -1 for l in limbs]
         self.order = sorted(range(len(limbs)), key=self.depth); self.start = np.cumsum([0]+[max(1, len(l.joints)-1) for l in limbs]); return self
 
-    def bare(self):
+    def bare(self, skin=True):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s._solid = self.solid; s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
+        s = Skeleton(); s._solid = self.solid if skin else None; s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
         if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
         return s
 
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
-        if "skinned" in self.__dict__: self.solid                      # the skin stays here, and what came of it goes along
-        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "skinned")}
+        if "skinned" in self.__dict__ or "_making" in self.__dict__: self.solid                      # the skin stays here, and what came of it goes along
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "_seen", "_making", "skinned")}
 
     def depth(self, i):
         d = 0
@@ -181,56 +204,60 @@ class Skeleton:
         """Its own body, as its arms have to go round it. Nothing until it has a skin."""
         if "_solid" not in self.__dict__:
             if getattr(self, "skinned", None) is None: return None
-            self._solid = bounds.solid(self, *self.skinned())
-            if self._solid and (stance := getattr(self, "stance", None)) and "turns" in stance: stance["turns"].update(bounds.hung(self, self._solid, stance["turns"]))
+            with self.__dict__.setdefault("_making", Lock()):
+                if "_solid" not in self.__dict__:
+                    q = bounds.solid(self, *self.skinned())
+                    if q and (stance := getattr(self, "stance", None)) and "turns" in stance: stance["turns"] = bounds.hung(self, q, stance["turns"])
+                    self._solid = q
         return self._solid
 
-    def standing(self, t, do=(), pose=None, life=0., heading=None):
+    def standing(self, t, do=(), pose=None, life=0., heading=None, went=None, frame=None):
         """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone. Its arms go round its body."""
-        solid = self.solid; R, T = self.placed(t, do, pose, life, heading)      # what it wears says how its arms hang, so that comes first
+        solid = self.solid; R, T = self.placed(t, do, pose, life, heading, went)      # what it wears says how its arms hang, so that comes first
         if not solid: return R, T
-        if not (do or life or isinstance(pose, (list, tuple))): return bounds.kept(self, self.solid, R, T)
-        ticks, share = bounds.evened(t); key = json.dumps([do, pose, life], default=lambda v: np.asarray(v).tolist()), heading; every = self.__dict__.setdefault("_ways", {}); known = every[key] = every.pop(key, {})
-        for k in ticks:
-            if k not in known: known[k] = bounds.ways(self, self.solid, *self.placed(k/bounds.TICK, do, pose, life, heading))
-        while len(every) > 64: every.pop(next(iter(every)))
-        out = bounds.kept(self, self.solid, R, T, ([known[k] for k in ticks], share)); [known.pop(k) for k in [k for k in known if abs(k-ticks[0]) > 100]]; return out
+        if not (do or life or isinstance(pose, (list, tuple))): return bounds.kept(self, solid, R, T)
+        ticks, share = bounds.evened(t); key = json.dumps([do, pose, life], default=lambda v: np.asarray(v).tolist()), heading
 
-    def placed(self, t, do, pose, life, heading):
+        def way(k):
+            at = k/bounds.TICK
+            return bounds.ways(self, solid, *((R, T) if at == t else self.placed(at, do, pose, life, heading)))
+        got = self.__dict__.setdefault("_ways", Samples()).read(key, t if frame is None else frame, ticks, 100, way)
+        return bounds.kept(self, solid, R, T, (got, share))
+
+    def placed(self, t, do, pose, life, heading, went=None):
         """Where its moves and poses alone would have every bone."""
         if isinstance(pose, (list, tuple)):
-            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u) if b else ends[0]
-        else: made = self.turned(t, do, pose, life, heading)
+            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading, went)]]; made = self.mover.blend(*ends, u) if b else ends[0]
+        else: made = self.turned(t, do, pose, life, heading, went)
         total, go, face = made; R, T = self.turns(total); F = rotate(0, 0, face).astype(float); return F @ R, (T+go) @ F.T
 
-    def turned(self, t, do, pose, life, heading):
+    def turned(self, t, do, pose, life, heading, went=None):
         """Every joint's turn in one pose, how far the body has gone and which way it faces."""
-        put = {k: v for k, v in (pose or {}).items() if isinstance(v, dict)}; total, go, face = self.mover.at(do, t, heading, life, put); total = dict(total)
+        put = {k: v for k, v in (pose or {}).items() if isinstance(v, dict)}; total, go, face, travel, led = self.mover.moved(do, t, heading, life, put)
+        if went is not None: went[:] = travel
         for k, v in (pose or {}).items():
             if k in put: continue
             v = v if np.ndim(v) == 2 else rotate(*v).astype(float); total[k] = total[k] @ v if k in total else v
-        return self.aimed(total, go, put), go, face
+        return self.aimed(total, go, put, travel, led), go, face
 
-    def aimed(self, total, go, put):
+    def aimed(self, total, go, put, travel, led):
         """The joints with every hand where it was put. An arm that goes up takes its shoulder along, so each hand aims as much short of its point as its own shoulder will carry it."""
-        out = self.mover.hands(dict(total), go, put) if put else total; reach = [k for k, q in put.items() if "at" in q and k in self.risen]; was = 0.
+        out = self.mover.hands(dict(total), go, put, travel, led) if put else total; reach = [k for k, q in put.items() if "at" in q and k in self.risen]; was = 0.
         for _ in range(4 if reach else 0):
             R, T = self.turns(out); up = (self.shoulders(R, T)[0]-T)[[self.start[self.named[k]] for k in reach]]
             if np.abs(up-was).max() < 5e-4: break
-            was = up; out = self.mover.hands(dict(total), go, {**put, **{k: {**put[k], "at": np.asarray(put[k]["at"], float)-100*v} for k, v in zip(reach, up)}})
+            was = up; out = self.mover.hands(dict(total), go, {**put, **{k: {**put[k], "at": np.asarray(put[k]["at"], float)-100*v} for k, v in zip(reach, up)}}, travel, led)
         return out
 
     def breath(self, t, life=1.):
         """How much every bone's surroundings swell with a breath, as a share of their thickness."""
         out = np.zeros(self.start[-1]); i = self.order[0]; a, b = self.start[i], self.start[i+1]; out[a+(b-a > 1):b] = .011*life*(.5+.5*np.sin(1.9*t)); return out
 
-    def trailing(self, t, do=(), pose=None, life=0., heading=None, wind=None, carry=None):
+    def trailing(self, t, do=(), pose=None, life=0., heading=None, wind=None, carry=None, went=None):
         """How far whatever hangs loose lags behind each bone, for short, middling and long things, and the air each bone feels.
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
-        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; every = self.__dict__.setdefault("_seen", {}); seen = every[key] = every.pop(key, {})
-        asked = self.__dict__.setdefault("_asked", {}); asked[key] = t; times = self.__dict__.get("_times", (t,)); self._times = times = times if times[-1] == t else (times[-1], t)
-        while len(every) > 64 and asked.get(old := next(iter(every))) not in times: every.pop(old, None); asked.pop(old, None)      # a pose that changes every moment never comes back. All that share these bones now or a moment ago stay, however many they are
+        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry
         n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 
@@ -239,12 +266,11 @@ class Skeleton:
             (R, a), (_, b) = carry(0.), carry(-k/60); return R, 2*np.asarray(a)-b      # it was already on its way when the scene began
 
         def matrix(k):
-            if k not in seen:
-                R, T = self.standing(k/60, do, pose, life, heading)
-                if carry: C, c = placed(k); R, T = C @ R, T @ C.T+c
-                seen[k] = np.concatenate((R, T[:, :, None]), 2)
-            return seen[k]
-        past = np.stack([matrix(n+1-k) for k in range(w.shape[1])]); [seen.pop(k) for k in [k for k in seen if k < n-240 or k > n+240]]; R, T = self.standing(t, do, pose, life, heading); now = np.concatenate((R, T[:, :, None]), 2); mid = np.c_[self.round[:, :, :3].mean(1), np.ones(len(R))]
+            R, T = self.standing(k/60, do, pose, life, heading, frame=t)
+            if carry: C, c = placed(k); R, T = C @ R, T @ C.T+c
+            return np.concatenate((R, T[:, :, None]), 2)
+        past = np.stack(self.__dict__.setdefault("_seen", Samples()).read(key, t, range(n+1, n+1-w.shape[1], -1), 240, matrix))
+        R, T = self.standing(t, do, pose, life, heading, went); now = np.concatenate((R, T[:, :, None]), 2); mid = np.c_[self.round[:, :, :3].mean(1), np.ones(len(R))]
         if carry: C, c = carry(t); C = np.linalg.inv(C); past = np.einsum("ij,kbjl->kbil", C, past); past[..., 3] -= C @ c
         speed = np.einsum("k,kbij,bj->bi", v, past, mid); return np.tensordot(w, past, 1)-now, (0. if wind is None else np.asarray(wind, float))-speed, R, T
 

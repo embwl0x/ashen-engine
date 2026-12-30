@@ -220,6 +220,7 @@ class Back:
             if self.said["looks"] and re.sub(r"\.\d{3}$", "", q.name) not in self.said["looks"] and (near := [n for n in self.said["looks"] if re.fullmatch(re.escape(n)+r"[ ._-]?\d+", q.name)]): near.sort(key=len, reverse=True); q.name = next((n for n in near if not alike(self.said["looks"][n], worn(q))), near[0])
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
         self.borders = set()
+        self.rolls = []
 
     def played(self):
         """The clips that tell one time together: the one that belongs to the scene, or all that move different things."""
@@ -258,7 +259,7 @@ class Back:
         if kind in ("objects", "groups"): return self.spot(key)
         return self.data.get(kind, {}).get(key) if key else self.data.setdefault(kind, {})
 
-    def put(self, path, field, times, now, was, near, form=rounded):
+    def put(self, path, field, times, now, was, near, form=rounded, keep=()):
         """One field of a thing: left as it is, set, or moved over time."""
         now, was = np.asarray(now, float).reshape(len(times), -1), np.asarray(was, float).reshape(len(times), -1)
         if np.abs(now-was).max() <= near: return False
@@ -268,7 +269,7 @@ class Back:
         if np.ptp(now, axis=0).max() > near:
             keys, wide = (range(len(times)) if self.data.get("ease") == "smooth" else thinned(times, now, near)), near
             if len(keys) > 128 and self.data.get("ease") == "smooth":
-                added = np.flatnonzero(~np.isin(times, self.grid))
+                added = np.flatnonzero(~np.isin(times, self.grid) | np.isin(times, keep))
                 keys = np.union1d(added, np.linspace(0, len(times)-1, max(2, 128-len(added))).round().astype(int))
                 self.notes.append(f"{name} has 128 keys, the most a track holds, so it moves a little smoother here")
             while len(keys) > 128: wide *= 1.5; keys = thinned(times, now, wide)
@@ -379,7 +380,9 @@ class Back:
             if not nodes: continue
             nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]
             for i in nodes[1:]: claim(i, path.partition(".")[2])
-        times = self.grid = self.moments()
+        # A cut resets the camera's up even when it falls between two animation samples.
+        cuts = [t for t,_ in stage.cuts if 0<t<self.data["duration"]]
+        times = self.grid = np.union1d(self.moments(),cuts)
         if not self.foreign:
             shot = Shot(self.said["scene"]); laid = shot.data; self.light = laid.get("light", {})
             @lru_cache(4800)
@@ -457,6 +460,7 @@ class Back:
         self.bring([i for i in new if not self.inside(i, new)], times, own); self.hear()
         self.cut(whose)
         if not self.data["objects"]: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
+        self.lean(None if self.foreign else shot)
         return self.data
 
     def cut(self, whose):
@@ -605,21 +609,40 @@ class Back:
         t = next(((t, v) for c in self.clips for n, w, t, v in c.tracks if n == i and w == "fov"), None)
         fov = np.degrees(np.interp(times, *t) if t else np.full(len(times), self.stage.nodes[i].eye["fov"])); return T, T-back*far[:, None], tilted(back, right), fov, back, right
 
-    def lean(self,path,times,roll):
-        # Recover the authored roll relative to the path we actually wrote.
-        from .view import follow
-        from .scene import sample
-        own = self.item(path)
-        tracks = {k:self.data.get("tracks",{}).get(path+"."+k) for k in ("eye","target")}
-        if not any(tracks.values()): return roll
-        def read(t):
-            return {k:sample(row,t,self.data.get("ease")=="smooth") if row else own[k] for k,row in tracks.items()}
-        angles = []
-        for t in times:
-            camera = read(t)
-            follow(self,t,path,camera,read,(t for row in tracks.values() if row for t,_ in row))
-            angles.append(camera.get("roll",0))
-        return np.unwrap(roll-angles,period=360)
+    def lean(self,original=None):
+        """Recover the authored roll once every camera, moving target and cut is in place."""
+        from .scene import Shot, pose
+        def cuts(data): return {c["at"] for c in data.get("cuts",())}
+        keep = ()
+        if original and (changed:=cuts(original.data)^cuts(self.data)):
+            # Keep the old local up on both sides of a new or missing cut.
+            keep = [t for at in changed for t in (at-.0001,at) if t>=0]
+            times = np.union1d(self.grid,keep)
+            moved = {path for path,*_ in self.rolls}
+            for view in ["camera",*original.data.get("views",{})]:
+                path = "camera" if view=="camera" else "views."+view
+                if path in moved or self.item(path) is None: continue
+                tracks = {k:v for k,v in original.data.get("tracks",{}).items() if k in (path+".eye",path+".target",path+".roll")}
+                if not (tracks.keys() & {path+".eye",path+".target"}): continue
+                data = dict(original.data,objects={},tracks=tracks)
+                views = [original.view_at(pose(data,t),t,view=view,local=True) for t in times]
+                roll = np.array([v.get("roll",0) for v in views])
+                self.rolls.append((path,times,roll,[v.get("_spin",r) for v,r in zip(views,roll)]))
+        shot = None
+        for path,times,roll,was in self.rolls:
+            names = (path+".eye",path+".target")
+            if any(k in self.data.get("tracks",{}) for k in names):
+                if shot is None: shot = Shot(self.data,defer=True)
+                view = path.partition(".")[2] or "camera"
+                tracks = {k:v for k,v in shot.data["tracks"].items() if k in names}
+                data = dict(shot.data,objects={},tracks=tracks)
+                angles = []
+                for t in np.minimum(times,data["duration"]):
+                    camera = shot.view_at(pose(data,t),t,view=view,local=True)
+                    angles.append(camera["roll"]-camera["_spin"] if "_spin" in camera else 0)
+                roll = np.unwrap(roll-angles,period=360)
+            if was is None and np.abs(roll).max() <= .1: continue
+            self.put(path, "roll", times, roll, roll+1e3 if was is None else was, .05, lambda v: round(float(v[0]), 3), keep)
 
     def looked(self, path, i, times, was, written, parent, loose):
         own = self.item(path)
@@ -642,8 +665,7 @@ class Back:
                 far = np.linalg.norm(T-to, axis=1)
             for field, v in (("eye", T), ("target", to)):
                 self.put(path, field, times, v, [q[field] for q in written], 2e-3*max(1., far.min()))
-            roll = self.lean(path,times,roll)
-            self.put(path, "roll", times, roll, [q.get("roll", 0) for q in written], .05, lambda v: round(float(v[0]), 3))
+            self.rolls.append((path,times,roll,[q.get("roll", 0) for q in written]))
             done.append("moved")
         if self.put(path, "fov", times, fov, get("fov", 45), .05, lambda v: round(float(v[0]), 3)): done.append("zoomed")
         if done: self.changed.append(f"{path.partition('.')[2] or path} {' and '.join(done)}")
@@ -851,8 +873,7 @@ class Back:
         else: views = self.data.setdefault("views", {}); name = self.free(getattr(n, "prim", n.name), {*views, "camera"}, "view", n.name); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
         self.eyes_of[i] = path.partition(".")[2] or "camera"
         for field, v, near, form in (("eye", T, 1e-3, rounded), ("target", to, 1e-3, rounded), ("fov", fov[:, None], .05, lambda v: round(float(np.clip(v[0], 3, 140)), 3))): self.put(path, field, times, v, v+1e3, near, form)
-        roll = self.lean(path,times,roll)
-        if np.abs(roll).max() > .1: self.put(path, "roll", times, roll, roll+1e3, .05, lambda v: round(float(v[0]), 3))
+        self.rolls.append((path,times,roll,None))
 
     def lights_up(self):
         """The light of a world that came without a sun, or with a sky of its own."""

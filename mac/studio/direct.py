@@ -23,7 +23,7 @@ from .crew import each, every
 from .once import ByteCache
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
-from .view import Camera, follow
+from .view import Camera, follow, vertical
 
 OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
@@ -397,11 +397,18 @@ class Stage:
         frames = self._frames()
         if bodies:
             # Cloth reads the actor's placement, never the camera or the props it carries.
-            moves = [(frames.parent(key),one) for key,one in frames.objects.items() if one.mesh.__dict__.get("person")]
+            actors = self.raw if self.before is not None else frames.objects
+            moves = [(frames.parent(key),one) for key,one in actors.items() if one.mesh.__dict__.get("person")]
+            if self.before is not None:
+                self.raw.spaces = {one.face_key:(f.R[0],f.T[0]) for f,one in moves
+                                   if f is not joins.WORLD and getattr(one,"face_key",None) in self.before}
             for frame,one in moves: frame.first(one)
             return
         view = vars(self.view).copy()
-        if self.view_on is not None: view["on"] = self.view_on
+        if self.view_on is not None:
+            view["on"] = self.view_on
+            if not getattr(self.scene,"follow",False):
+                self.scene.local_up = vertical(self.view.eye,self.view.target,self.view.roll)
         if getattr(self.scene,"groups",None):
             hulls = {}
             for k in self.meshes:
@@ -817,7 +824,7 @@ class Stage:
             carry = self.airs(name or self.unnamed(),wind,True)
             wind,lag = ride(self.t,wind,carry,rotate(z=heading),"do" in settings or "rig" in settings)
         if "do" in settings or "rig" in settings:
-            from .act import acted
+            from .act import Root,acted
             from .lens import hold
             key,held = ("actor",seat),getattr(self,"lenses",{})
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
@@ -845,7 +852,8 @@ class Stage:
                 self.data["objects"][actor] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
                 self.deed_seats[actor] = seat
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
-            one.actor = pos,settings.get("height",1.75)
+            if self.before is not None: props = self.raw
+            one.actor = pos if "rig" in settings else Root(self.t,self.script,seat,settings,seed,pos,heading,props),settings.get("height",1.75)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True
@@ -1271,12 +1279,15 @@ def opened(file, text, data, sites):
 def hops(shot, between, check=None, views=None):
     """The cuts between two moments. A move gets shorter when looked at for a shorter time, a cut does not."""
     kept = shot.sites.get("lenses")
+    last_time = float(np.nextafter(shot.data["duration"],-np.inf))
     if views is None: views = {}
     shot.sites["lenses"] = {**(kept or {}), "still": True}                       # nothing is cut anew for these looks
     def view(t):
         if t not in views:
             # The limits of a flight must be known before its path can be planned.
-            try: scene, v = shot.frame(t, raw=True, still=True)
+            try:
+                scene, v = shot.frame(min(t,last_time), raw=True, still=True)
+                up = vertical(v.eye,v.target,v.roll)
             except Exception:
                 if check is not None: raise
                 # A probe can lie outside the trim. Only a frame that is asked for should stop the shot.
@@ -1285,13 +1296,16 @@ def hops(shot, between, check=None, views=None):
             if check is not None:
                 check(scene)
             way = np.subtract(v.target, v.eye)
-            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(v.spin), scene.flying
+            views[t] = (np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way),
+                        v.fov, np.radians(v.spin), scene.flying, up, getattr(scene,"local_up",up))
         return views[t]
     def far(a, b):
         if view(a) is None or view(b) is None: return 0.
-        (p, d, r, f, k, x), (q, e, s, g, l, y) = views[a], views[b]
+        (p, d, r, f, k, x, u, local), (q, e, s, g, l, y, v, other) = views[a], views[b]
         if np.shape(x) != np.shape(y): return np.inf
-        return np.linalg.norm(np.subtract(x, y))+np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
+        # Count the turn added by the mount. A local change of reference up at a pole is not a cut.
+        turn = max(2*abs(np.sin((k-l)/2)),np.linalg.norm(u-v)-np.linalg.norm(local-other))
+        return np.linalg.norm(np.subtract(x, y))+np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+turn
     def seek(a, b):
         whole, lo, hi = far(a, b), a, b
         if whole < .05:
@@ -1420,6 +1434,10 @@ class Script:
                 self.data["focus"] = "auto" if want is True else want
                 self.soft = self.has_focus = bool(want)
         return self
+
+    def reset_views(self):
+        self.flights.clear()
+        vars(self).pop("_paths",None)
 
     def find_cuts(self, check=None):
         """Find where the camera hops from one view to another, unless the shot says."""
@@ -1656,7 +1674,8 @@ class Script:
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
         if before:
-            stage.raw,stage.before = self.sites["casting"][time] = {},{}
+            from .act import Cast
+            stage.raw,stage.before = self.sites["casting"][time] = Cast(),{}
         with redirect_stdout(sys.stderr): self.play(stage, time,bodies=True)
         if before: return stage.raw,stage.before
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))

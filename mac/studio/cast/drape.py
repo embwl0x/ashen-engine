@@ -788,7 +788,7 @@ def margins(parts,pieces,seams):
 
 
 def patch(x,n,bone,p,out,joint,tri):
-    """A fixed place between three stitches (or three points of skin). Prefer the same side of the same bone."""
+    """A fixed place between three points of skin. Prefer the same side of the same bone."""
     up = norm(out[tri].sum(1))
     center = p[tri].mean(1)
     _,near = nearby(np.hstack((center,.025*up)),np.hstack((x,.025*n)),8)
@@ -819,7 +819,7 @@ def patch(x,n,bone,p,out,joint,tri):
 
 
 def fitting(panels,v,weave,body,visible,back=None):
-    """Work from the outside in. Pair a sleeve with the tube around the same bones, even at the armpit."""
+    """Work from the outside in. A sleeve is covered by the sleeve around the same bones, even at the armpit."""
     layers = layered(panels)
     if len(layers)<2: return [trimmed(parts,v,weave)[::2] for parts in layers]
     above,drawn = [],[]
@@ -827,67 +827,78 @@ def fitting(panels,v,weave,body,visible,back=None):
     for parts in reversed(layers):
         ids,pieces,seams = cut = weave_of(parts,v,weave)
         x,n = v[ids,:3],v[ids,3:6]
-        bone = v[ids,9].astype(int)
-        skin = bone<0
-        bone[skin] = main[-1-bone[skin]]
         limb = np.zeros(len(ids),int)
         for a,_,q,*_ in parts:
             if "_limb" in q:
                 names,count = q["_limb"]
                 limb[(ids>=a)&(ids<a+count)] = 1+list(body.joints).index(names[-1])
-        covers = []
-        for p,out,joint,side,tri,room,at in above:
-            for arm in np.unique(limb):
-                faces = tri[side[tri[:,0]]==arm]
-                if not len(faces): continue
-                here = np.flatnonzero(limb==arm)
-                place = patch(x[here],n[here],bone[here],p,out,joint,faces)
-                away = place@p-x[here]
-                keep = (dot(away,away)<.09**2)&(dot(place@out,n[here])>0)
-                if not keep.any(): continue
-                place = place[keep]
-                covers.append((here[keep],at,place,(place@room).astype("f4")))
-        snug = None
-        if covers:
-            on = patch(x,n,bone,body.points,body.normals,main,body.triangles)
-            snug = partial(covered,on,covers,visible)
-        drawn.append(trimmed(parts,v,weave,snug,cut)[::2])
-        if parts is layers[0]: break
         edge = margins(parts,pieces,seams)
+        snug = None
+        if above:
+            bone = v[ids,9].astype(int)
+            skin = bone<0
+            bone[skin] = main[-1-bone[skin]]
+            covers = [(here,at[side==arm],room[side==arm]) for at,side,room in above for arm in np.unique(limb)
+                      if (side==arm).sum()>=NEAR and len(here := np.flatnonzero(limb==arm))]
+            on = patch(x,n,bone,body.points,body.normals,main,body.triangles)
+            snug = partial(covered,on,covers,visible,edge[0].astype("f4") if edge else None)
+        drawn.append(trimmed(parts,v,weave,snug,cut)[::2])
         if edge is None: continue
         room,lining = edge
-        starts = np.cumsum([0]+[g.size//3 for g,*_ in pieces])
-        tri = np.concatenate([a+indices(*g.shape[:2]) for a,(g,*_) in zip(starts,pieces)]).reshape(-1,3)
-        above.append((x,n,bone,limb,tri[lining[tri[:,0]]],room,ids if back is None else back[ids]))
+        above.append(((ids if back is None else back[ids])[lining],limb[lining],room[lining].astype("f4")))
     return drawn
 
 
-def covered(on,covers,visible,x,p,out,body):
-    """Estimate travel along the cloth in its tangent plane. Give the last 35 mm back smoothly."""
+NEAR = 6
+
+
+def covered(on,covers,visible,edge,x,p,out,body):
+    """What is covered at this moment lies on the skin. How far the cloth above still reaches from here to its opening says how
+    much, and the last 35 mm are given back smoothly."""
+    def tree(at,n): return cKDTree(np.hstack((at,.03*n)),compact_nodes=False,balanced_tree=False)
+    many = hands()
+    def near(tree,at,n,k=1): return tree.query(np.hstack((at,.03*n)),k,workers=many)[1]
     # At the neck and waist the skin that shows has already given way.
     points = body.points.copy()
     points[visible] = p[:len(visible)]
-    skin = on@points
-    up = norm(on@body.normals)
-    amount = np.zeros(len(x),"f4")
-    ease = np.full(len(x),.002,"f4")
-    for here,at,place,room in covers:
-        over = place@p[at]
-        normal = norm(place@out[at])
-        # The whole draw to the skin must fit. Otherwise a rising hem would pull a
-        # still covered stitch down into view. A fold may hide slip in one tangent.
+    home,up = on@points,norm(on@body.normals)
+    room = np.zeros(len(x),"f4")
+    trees,under = [],[]
+    for here,at,far in covers:
         there = up[here]
-        gap = dot(over-skin[here],there)
-        def along(off):
-            high = np.minimum(abs(dot(off,normal)),abs(dot(off,there)))
-            return np.sqrt((dot(off,off)-high*high).clip(0))
-        slip = np.maximum(along(x[here]-over),along(skin[here]-over))
-        u = ((room-slip)/.035).clip(0,1)
-        u = u*u*(3-2*u)
-        amount[here] = np.maximum(amount[here],u)
-        room = (.5*gap).clip(.0001,.002)
-        ease[here] = np.minimum(ease[here],.002+u*(room-.002))
-    x += amount[:,None]*(skin+ease[:,None]*up-x)
+        trees.append(tree(p[at],out[at]))
+        i = near(trees[-1],x[here],there,NEAR)
+        off = x[here,None]-p[at[i]]
+        out_ = dot(off,there[:,None])
+        off -= out_[...,None]*there[:,None]
+        # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
+        aside,clear = np.linalg.norm(off,axis=-1),-out_.mean(1)
+        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside.min(1)-.03)/.03)).clip(0,1)
+        own = (far[i]-aside).max(1)*lies
+        room[here] = np.maximum(room[here],own)
+        under.append(here[own>0])
+    amount = np.zeros(len(x),"f4")
+    some = np.flatnonzero(room>0)
+    if not len(some): return amount
+    u = (room[some]/.035).clip(0,1)
+    amount[some] = u*u*(3-2*u)
+    # Folds go back to where they were cut, but a stitch never slides more than half its way to an edge.
+    back = home[some]-x[some]
+    size = np.linalg.norm(back,axis=1)
+    free = room[some] if edge is None else np.minimum(room,edge)[some]
+    y = x[some]+back*np.minimum(1,.5*(free-.035).clip(0)/size.clip(1e-6))[:,None]
+    i = near(tree(points,body.normals),y,up[some])
+    up = body.normals[i]
+    y -= dot(y-points[i],up)[:,None]*up
+    ease = np.full(len(some),.002,"f4")
+    for here,(_,at,_),above in zip(under,covers,trees):
+        here = np.searchsorted(some,here)
+        if not len(here): continue
+        there = up[here]
+        gap = dot(p[at[near(above,y[here],there)]]-y[here],there)
+        # Where a sleeve has sunk into the arm, go below it.
+        ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
+    x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
     return amount
 
 

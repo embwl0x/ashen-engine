@@ -42,6 +42,16 @@ To go straight from one file to another, try `./run.sh agent export robot.fbx --
 
 Blender, Godot, Unity and Unreal have [live links](#both-programs-at-once). The other programs named here read these files too, but were not tried.
 
+## A model that makes things from words
+
+Models that turn words into movement, things or pictures can work for Ashen. None is needed and none is built in. Install the one you like and give it a short name.
+
+```sh
+./run.sh agent bring "a tired man climbs a ladder" --with mymodel --set '{"seconds": 6}'
+```
+
+The first time the answer names a small Python file in `takes/ways/`, already begun. Write in `make` how the model is called on this computer and return the file it wrote. Run the same command again. Ashen takes that file in like any other and answers with lines to use. The same words and settings give the file that is already here. Give another `seed` for another try. What was made stays in `takes/made/`. Drawing a film never asks the model, so a film stays the same.
+
 ## A kind of file Ashen does not know
 
 Give the file its own extension. The command line reserves `.json` for scenes. Run `bring` or `export` as always, with `--format` for a new kind to write. The answer names a small Python file in `takes/ways/`, already begun, and, for a new reader, shows how the file starts. Fill in `read`, `write` or both, then run the same command again. From then on Ashen knows that kind.

@@ -195,7 +195,7 @@ class Brought(Skeleton):
     # ---- the body ----------------------------------------------------------------
     def shape(self, step):
         P, N, F, who = [], [], [], []
-        for i, (p, n, f) in enumerate(each(partial(limbed, self.bare(), step), range(len(self.limbs)))):
+        for i, (p, n, f) in enumerate(each(partial(limbed, self.bare(skin=False), step), range(len(self.limbs)))):
             F.append(f+sum(map(len, P))); P.append(p); N.append(n); who.append(np.full(len(p), i))
         return np.concatenate(P), np.concatenate(N), np.concatenate(F), np.concatenate(who)
 
@@ -348,6 +348,11 @@ class Brought(Skeleton):
             if up < 0: continue
             n = max(1, len(self.limbs[up].joints)-1); hold = start[up]+self.held(i); a[own, 2] = hold; a[m & (c == i) & (self.who != i), 2] = start[i]
         w = w*(1-np.where(m, share, 0))[:, None]; w[:, 2] = np.where(m, share, 0); self.bones, self.weights = a, w
+
+    def skinned(self):
+        """The close skin serves both sizes."""
+        skin = self.skins[0]
+        return skin["p"], skin["n"], skin["bones"], skin["weights"]
 
     def rested(self, coarse, lit):
         """The figure at rest and which bones move it, made once."""
