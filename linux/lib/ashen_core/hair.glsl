@@ -226,17 +226,25 @@ vec3 resting(uint k) { return vec3(moving[k].point[0], moving[k].point[1], movin
 #ifdef FACE_ROWS
 vec3 posed(uint k) { return vec3(bent[6u*k], bent[6u*k+1u], bent[6u*k+2u]); }
 
+// Which way a triangle faces, with every step rounded as the processor rounds it. `precise` keeps the card from fusing a
+// product into a difference, so two faces back to back cancel out as they do there and leave no direction made of rounding.
+vec3 facing_of(vec3 a, vec3 b, vec3 c) {
+    precise vec3 u = b-a, v = c-a;
+    precise vec3 face = (u.yzx*v.zxy-u.zxy*v.yzx)*1e6;
+    return face;
+}
+
 // Which way the faces around a point face, before and after, added up in their order as facing() in bend.cpp does.
 void facing_sums(uint p, out vec3 before, out vec3 after) {
-    before = vec3(0.0);
-    after = vec3(0.0);
+    precise vec3 was = vec3(0.0), now = vec3(0.0);
     for (uint j = topology[starts_at+p]; j < topology[starts_at+p+1u]; ++j) {
         uint t = 3u*topology[met_at+j];
         uint a = topology[t], b = topology[t+1u], c = topology[t+2u];
-        vec3 r = resting(a), q = posed(a);
-        before += cross(resting(b)-r, resting(c)-r)*1e6;
-        after += cross(posed(b)-q, posed(c)-q)*1e6;
+        was += facing_of(resting(a), resting(b), resting(c));
+        now += facing_of(posed(a), posed(b), posed(c));
     }
+    before = was;
+    after = now;
 }
 
 // Skin that stretches over a bend faces another way than its bones alone would turn it.
@@ -270,8 +278,7 @@ void main() {
         restretch(p, before, after, n);
         if (!(dot(n, n) > 1e-12)) {                              // fewer points can leave one without a side
             uint t = corner/3u*3u;
-            vec3 a = posed(topology[t]);
-            n = cross(posed(topology[t+1u])-a, posed(topology[t+2u])-a)*1e6;
+            n = facing_of(posed(topology[t]), posed(topology[t+1u]), posed(topology[t+2u]));
             if (!(dot(n, n) > 1e-12)) n = vec3(0.0, 0.0, 1.0);
         }
         vec3 at = vec3(dot(place[0].xyz, spot)+place[0].w, dot(place[1].xyz, spot)+place[1].w, dot(place[2].xyz, spot)+place[2].w);
