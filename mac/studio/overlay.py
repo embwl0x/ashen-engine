@@ -287,7 +287,9 @@ class Laid:
         for r in range(rounds+1):
             f = self.figure; f.lean = None; k = f.scale; p, n = f.rest.positions/k, f.rest.normals; seen = self.drawn(names, 1100); high = mend.head(f, bool(self.close))
             firm = {a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None}; arm, still = mend.arms(f, p); by = {a: high(p) if a in self.close else 1-high(p) for a in names}
-            told = dict(zip(names, together(lambda a: mend.told(p, n, (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]), by[a], arm, firm.get(a)), names, 6))); tale.append(off := mend.apart(told, by))
+            told = dict(zip(names, together(lambda a: mend.told(p, n, (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]), by[a], arm, firm.get(a)), names, 6))); off = mend.apart(told, by)
+            if off is None: break
+            tale.append(off)
             if best is None or off < best[0]: better = best is None or off < .985*best[0]; best = off, now, dict(self.views), f
             else: better = False
             if r == rounds or not better: break
@@ -296,8 +298,9 @@ class Laid:
                 m = high(p) > 0 if near else high(p) < 1; some = {a: told[a] for a in names if (a in self.close) == near and len(told[a]["at"]) > 200}; field = None
                 if len(some) > 2 and m.sum() > 500: field = mend.Field(p[m].min(0), p[m].max(0), step); go = mend.solved(field, p, some, by); self.views.update({a: self.views[a].moved(q) for a, q in go.items()})
                 fields.append(field)
+            if not any(q is not None for q in fields): break
             now = mend.reshaped(now, f, mend.move(*fields, high), still); self.figure = sides.kept(self.here, now, reading)
-        _, now, self.views, self.figure = best
+        if best: _, now, self.views, self.figure = best
         if len(tale) < 2 or best[0] == tale[0]: return None
         f = sides.kept(self.here, {k: v for k, v in now.items() if k not in ("join", "tags")}, reading)      # what goes on round a shoulder is worked out anew
         if f.rest.join is not None: now.update(join=np.frombuffer(f.rest.join[0], "u1"), tags=f.rest.join[1])

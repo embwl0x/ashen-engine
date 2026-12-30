@@ -81,9 +81,11 @@ def turned(n, go, p, much, step=.1):
 
 
 def apart(told, of):
-    """How far a figure is from all of its pictures, in centimetres: its outlines and what is painted on it."""
-    line = [np.average(np.minimum(np.abs(map_coordinates(q["far"], (u[:, 1]-.5, u[:, 0]-.5), order=1, mode="nearest")), 2.5), weights=of[n][q["at"]]) for n, q in told.items() if len(q["at"]) > 200 for u in [q["view"](q["at_p"])]]
-    inner = [np.average(np.minimum(np.linalg.norm(q["off"], axis=1), 2.5), weights=q["sure"]*of[n][q["spots"]]) for n, q in told.items() if len(q["spots"]) > 40]; return float(np.mean(line)+np.mean(inner or [0]))
+    """How far a figure is from all of its pictures, in centimetres: its outlines and what is painted on it. None where no picture shows enough of its outline."""
+    some = {n: q for n, q in told.items() if len(q["at"]) > 200 and of[n][q["at"]].sum() > 1}
+    if not some: return None
+    line = [np.average(np.minimum(np.abs(map_coordinates(q["far"], (u[:, 1]-.5, u[:, 0]-.5), order=1, mode="nearest")), 2.5), weights=of[n][q["at"]]) for n, q in some.items() for u in [q["view"](q["at_p"])]]
+    inner = [np.average(np.minimum(np.linalg.norm(q["off"], axis=1), 2.5), weights=q["sure"]*of[n][q["spots"]]) for n, q in told.items() if len(q["spots"]) > 40 and (q["sure"]*of[n][q["spots"]]).sum() > 1e-6]; return float(np.mean(line)+np.mean(inner or [0]))
 
 
 def head(figure, close):

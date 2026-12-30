@@ -325,6 +325,9 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     from .shared import whole
     from .sides import known, load
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
+    if d["acts"].dtype != ACT:                                            # kept before looks had a colour of their own
+        old = d["acts"]; d["acts"] = np.zeros(len(old), ACT)
+        for k in old.dtype.names: d["acts"][k] = old[k]
     does = json.loads(str(d["does"])); limbs = json.loads(str(d["limbs"])); P = d["p"].astype("f4"); n0 = int(d["skin"]); rows, a = {}, 0
     for name, many in does["rows"]:
         q = d["acts"][a:a+many]; a += many
