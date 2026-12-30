@@ -140,7 +140,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "cyberpunk": "neon city", "futuristic": "neon glass city", "medieval": "timber gothic town", "skyscraper": "skyline city", "downtown": "city", "suburb": "town village", "lake": "land water fjord", "snowcapped": "land alps snow",
          "mirror": "reflection metallic", "color": "material color", "colour": "material color", "sun": "light", "night": "light stars zenith", "shader": "hook material surface metal"}
 PLAIN = set("a an the i to do does how can of in on for and or my me is it its with make want what which use using get have from be that this so at by as add put set "
-            "ashen shot scene there some them where you your into out up".split())
+            "ashen scene there some something them where you your into out up am".split())
 
 
 def words(text):
@@ -708,24 +708,24 @@ def field(path, q, required, backend=None, *, mapped=False):
     return entry
 
 
-Catalogue = namedtuple("Catalogue","rows exact presets")
+Catalogue = namedtuple("Catalogue","rows exact presets values")
 
 
 @with_models
 def library(backend=None):
     """One entry per declaration. Keep a direct index and word counts for questions."""
-    from .agent import ACTIONS, SECTIONS, inputs, offered, SOUND_FLAGS
+    from .agent import ACTIONS, SECTIONS, commands, inputs, offered, SOUND_FLAGS
     from .direct import HOOKS, OWN as special
     from .schema import SHAPES, SCENE, TOWN, CITY, record, LAMP_GUIDE
     from . import dynamics
-    out, exact = [], {}
+    out, exact, values = [], {}, {}
     split = lru_cache(maxsize=None)(words)
     def add(entry, title, text="", weight=1):
         for name in [entry["name"], *entry["names"]]:
             exact.setdefault(name, entry)
         exact[entry["name"]] = entry
         tokens = split(title)
-        out.append((entry,tokens,Counter(tokens*3+split(text)),weight))
+        out.append((entry,tokens,Counter(tokens*3+split(text.replace("studio.",""))),weight))
 
     absent = unavailable(backend)
     for name,q in shapes()[0].items():
@@ -766,16 +766,23 @@ def library(backend=None):
                 "build":"def build(s,t): s.box()"}.get(name,about.split(". ")[-1])
         add(hit(name,"Python",[name],line,about=about),name,about,.8)
     for name,(about,items,code) in HELPERS.items():
-        add(hit(name,"Python",[name],next(line for line in code.splitlines() if line.startswith("from studio.")),about=about),name,about+" "+" ".join(items))
+        add(hit(name,"Python",[name],next(line for line in code.splitlines() if line.startswith("from studio.")),about=about),name.split(".")[-1],about+" "+" ".join(items))
     for name,(about,_) in offered(backend).items():
         roots[name] = inputs(name,backend=backend)
         add(hit(name,"JSON",[name],"./run.sh agent describe "+name,limits=roots[name]["required"],about=about),name,about,1.2)
     for name,info in SOUND_FLAGS.items():
         add(hit("--"+name,"CLI",["--"+name],"./run.sh agent sound 3 "+info["example"],about=info["about"]),name,info["about"])
+    for name,(where,use,info) in commands(backend).items():
+        add(hit(name,where,[name],info["example"],about=use),name,use+" "+info["description"])
     shared = {}
     for path,q,required in fields(roots):
         entry = field(path,q,required,backend)
         if path.startswith("object.") and path[7:] in absent: continue
+        title = path.split(".")[-1]
+        for branch in (q,*q.get("anyOf",())):
+            for value in branch.get("enum",()):
+                for key in (title,path,path.replace("."," ")):
+                    values.setdefault(f"{key} {value}".lower(),(entry,title,value))
         if path.split(".")[0] in ACTIONS:
             identity = (path.partition(".")[2],id(q),required)
             if same := shared.get(identity):
@@ -783,7 +790,6 @@ def library(backend=None):
                 continue
             shared[identity] = entry
         depth = path.count(".")
-        title = path.split(".")[-1]
         text = path.replace("."," ")+" "+q.get("description","")
         if "enum" in q and len(q["enum"])<12: text += " "+" ".join(map(str,q["enum"]))
         add(entry,title,text,1 if depth==1 else .88/depth**.3)
@@ -803,12 +809,12 @@ def library(backend=None):
         label = labels.split()[0]
         for name,row in rows.items():
             entry = presets[(label+" "+name).lower()][0]
-            add(entry,name,labels+" "+(short(" ".join(row),100) if isinstance(row,dict) else ""),1.5 if label=="verb" else 1)
+            add(entry,name,labels+" "+(short(" ".join(row),100) if isinstance(row,dict) else ""),.65)
         if label not in exact:
             first = next(iter(rows))
             one = exact[label+" "+first]
             add(dict(one,name=label,names=labels.split(),about=f"{len(rows)} presets. Try describe {label} {first}."),label,weight=.9)
-    return Catalogue(out,exact,presets)
+    return Catalogue(out,exact,presets,values)
 
 
 @lru_cache(maxsize=1)
@@ -840,16 +846,20 @@ def deed(name, row):
     beats = row.get("beats", [row])
     if any(k.startswith("join_") for k in row):
         return f'for y in (-.45,.45): s.person((0,y,0),heading=180 if y<0 else 0,do=[dict(like={name!r},meet=[0,0,1.1])])'
+    if any(b.get("offer") for b in beats):
+        prop,who = row.get("thing","cup"),row.get("recipient","b")
+        return (f's.box(pos=(.26,-.36,0),scale=(.32,.32,.94)); s.add("mug",pos=(.26,-.36,.94),name={prop!r}); '
+                f's.person(do=[dict(like="take",thing={prop!r},by=1.25),dict(like={name!r},thing={prop!r},meet=[0,-.45,1.12],by=2.6)]); '
+                f's.person((0,-.9,0),heading=180,name={who!r},do=[dict(like="wait",by=1.25),dict(like="take",thing={prop!r},by=2.6)])')
     setup, fields = "", ""
     if row.get("rungs"):
         prop = row.get("thing","step")
         setup = f's.box(pos=(0,-.4,0),scale=(.5,.1,1),sites=dict(rungs=[[0,0,.3],[0,0,.6],[0,0,.9]]),name={prop!r}); '
         fields = f',thing={prop!r}'
-    elif "thing" in row or "transport" in row or "release" in row or any(b.keys() & {"touch","swing","offer","carry"} for b in beats):
+    elif "thing" in row or "transport" in row or "release" in row or any(b.keys() & {"touch","swing","carry"} for b in beats):
         prop = row.get("thing","cup")
         setup = f's.add("mug",pos=(.2,-.4,1),name={prop!r}); '
         fields = f',thing={prop!r}'
-        if any(b.get("offer") for b in beats): fields += ',meet=[0,-.55,1.1]'
     move = f'dict(like={name!r}{fields})' if fields else repr(name)
     return f'{setup}s.person(do=[{move}])'
 
@@ -978,25 +988,33 @@ def unknown(path):
 
 
 def search(question, most=3, backend=None):
-    rows = library(backend).rows
+    catalogue = library(backend)
+    if match:=catalogue.values.get(question.lower().strip().removeprefix("--").replace("="," ")):
+        entry,key,value = match
+        return dict(asked=question,answers=[dict(entry,example=entry["example"]|{key:value})])
+    rows = catalogue.rows
     tokens = words(question)
     alike = words(" ".join(LIKE.get(w,w) for w in re.findall(r"[a-z0-9-]+",question.lower())))
-    wanted = {}
+    counts = frequency(backend)
+    terms,possible = {},[]
     for w in re.findall(r"[a-z0-9][a-z0-9-]*",question.lower().replace("_"," ")):
         if w in PLAIN: continue
-        for term in words(w): wanted[term] = 1.
-        for other in (ALIKE.get(w,FAMILIES.get(words(w)[0],""))+" "+LIKE.get(w,"")).split():
-            for term in words(other): wanted.setdefault(term,.73)
-    counts = frequency(backend)
-    for term in list(wanted):
-        if term not in counts and term not in FAMILIES:
-            for near in get_close_matches(term,counts,1,.8): wanted.setdefault(near,.66)
+        term = words(w)[0]
+        related = words(ALIKE.get(w,FAMILIES.get(term,""))+" "+LIKE.get(w,""))
+        if term not in counts and not related:
+            possible.extend(get_close_matches(term,counts,1,.8))
+            continue
+        terms[term] = {**dict.fromkeys(related,.73),term:1.}
+    if not terms: terms = {w:{w:1.} for w in possible}
+    importance = [math.log(1+len(rows)/(1+counts[w])) for w in terms]
     ranks = []
     lead = words(FAMILIES.get(tokens[0],"")) if tokens and tokens[0] not in books()["verb"] else ()
     for entry,title,text,weight in rows:
         phrase = len(title) if len(title)>1 and any(tokens[i:i+len(title)]==title for i in range(len(tokens)-len(title)+1)) else 0
-        score = sum(k*math.log(1+len(rows)/(1+counts[w]))*n*2.2/(n+1+.025*text.total())*
-                    (1.65 if w in title else 1) for w,k in wanted.items() if (n:=text[w]))
+        # Each word of the question gets one vote, however many of its synonyms occur.
+        hits = [max((k*(1.65 if w in title else 1)*n/(n+1+.025*text.total()) for w,k in group.items() if (n:=text[w])),default=0)
+                for group in terms.values()]
+        score = sum(hit*k for hit,k in zip(hits,importance))
         if phrase or score:
             if len(title)==1 and title[0] in tokens:
                 weight *= 1.12
@@ -1008,14 +1026,16 @@ def search(question, most=3, backend=None):
                     phrase = len(full)
                 elif any(alike[i:i+len(full)]==full for i in range(len(alike)-len(full)+1)):
                     weight *= 2
-            if "." in entry["name"] and any(t in wanted for t in words(entry["name"].split(".")[-2])): weight *= 1.45
+            if "." in entry["name"] and any(t in terms for t in words(entry["name"].split(".")[-2])): weight *= 1.45
             if entry["name"].startswith("verb ") and title[0] in lead: weight *= 1.6
             if entry["name"].startswith("s.") and len(full)==2: weight *= 1.25
-            ranks.append((phrase,score*weight,entry))
-    ranks.sort(key=lambda r:r[:2],reverse=True)
+            covered = sum(k for hit,k in zip(hits,importance) if hit)
+            ranks.append((covered,phrase,score*weight,entry))
+    ranks.sort(key=lambda r:r[:3],reverse=True)
     best, seen = [], set()
-    for phrase,score,q in ranks:
-        if len(best)==most or not phrase and score<.24*ranks[0][1]: break
+    for covered,phrase,score,q in ranks:
+        if len(best)==most or covered*2<=ranks[0][0] and best: break
+        if not phrase and score<.24*ranks[0][2]: continue
         key = q["name"].removeprefix("s.")
         if key in seen or any(a["example"]==q["example"] and a.get("about")==q.get("about") for a in best): continue
         seen.add(key)
@@ -1082,10 +1102,14 @@ def ask(question, most=3, backend=None):
         verbs = books()["verb"]
         if question!="verb":
             notice = {}
-            row = read(question[5:],verbs,notice)
-            name = max((k for k in verbs if question[5:].replace("_"," ").startswith(k)),key=len,default=None)
+            phrase = question[5:].replace("_"," ")
+            row = read(phrase,verbs,notice)
+            for old,new in notice.items(): phrase = phrase.replace(old,new,1)
+            name = max((k for k in verbs if (phrase+" ").startswith(k+" ")),key=len,default=None)
             entry = preset("verb "+name) if name else {}
-            return dict(entry,row=row,example=deed(question[5:],row),**({"read_as":notice} if notice else {}))
+            example = deed(phrase,row)
+            if "recipient" in row: row = dict(like=phrase,thing=row["thing"])
+            return dict(entry,row=row,example=example,**({"read_as":notice} if notice else {}))
         return dict(schema=DEED,sites=SITES,rows=verbs,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     from .body import RIGS, PACES, PADS, UNDER, jointed
     from .schema import RIG, PACE as GAIT, PAD, UNDER as BONED
@@ -1193,6 +1217,23 @@ def nearest(name):
 @lru_cache(maxsize=256)
 def missing(name):
     """What to say when a shot calls something s does not have."""
+    from .direct import HOOKS
+    from .quality import OPTIONS
+    from .schema import SHAPES
+    if name.upper() in SHOT or name.upper() in HOOKS:
+        return f"s has no {name}. Try {library().exact[name.upper()]['example']} above build."
+    choices = []
+    if name not in SHAPES:
+        for method,params in calls().items():
+            if name not in params: continue
+            line = f"s.{method}"
+            entry = library().exact.get(line+"."+name,{})
+            example = entry.get("example")
+            if isinstance(example,dict) and name in example and all(p.default is not p.empty or k==name for k,p in params.items()):
+                choices.append(f"{line}({name}={example[name]!r})")
+            else: choices.append(f"the {name} argument of {line}")
+    if name in OPTIONS and name in switches(): choices.append(switches()[name][0]+" on the command line")
+    if choices: return f"s has no {name}. Try {' or '.join(choices[:3])}."
     near = nearest(name)
     if not near:
         answer = ask(name.replace("_", " "), 6)
@@ -1201,6 +1242,5 @@ def missing(name):
         if answer.get("use") in methods():
             return f"s has no {name}. Try s.{answer['use']}({answer['name']!r})"
         near = next((q["name"][2:] for q in answer.get("answers",()) if q["name"].startswith("s.") and q["name"][2:] in methods()), "add")
-    line = {"run": 's.person(motion="run")', "walk": 's.person(motion="walk")',
-            "wind": 's.light(wind=(2,0))', "fog": 's.light(fog=.03)'}.get(name) or recipe(near)["example"]
+    line = {"run": 's.person(motion="run")', "walk": 's.person(motion="walk")'}.get(name) or recipe(near)["example"]
     return f"s has no {name}. Try {line}"

@@ -184,7 +184,7 @@ FLY = {**record({
     "bank": {**number(0,2),"description":"How far to lean into turns. 1 is usual, 0 keeps the horizon level."}
 }, "to"), "description":'Fly from eye to this end, watching target and dodging obstacles, including arriving parts and fragments. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
 ON = {"type":"string","description":"Parent frame, e.g. car, hero.left_palm, flock.3 or flock for every copy. Position, rotation and scale are local."}
-CAMERA = {"on":ON, "fly": FLY, "eye": XYZ, "target": XYZ,
+CAMERA = {"on":dict(ON,description="Mount the camera on a moving car or another named frame. Eye and target are local to it."), "fly": FLY, "eye": XYZ, "target": XYZ,
           "fov": {**number(3,140),"units":"degrees","default":45,"description":"Vertical field of view. Lower it to zoom in."},
           "near": {**number(.000001,249.999),"units":"m","description":"Near clipping plane in metres. Leave out to follow nearby things."},
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
@@ -339,7 +339,7 @@ CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "fro
                                                   "speed":number(-10,10), "loop":{"type":"boolean"}, "blend":{**number(0,10),"description":"Seconds to ease in from the clip before it. Default 0.3."}}, "clip"),1,24)],
         "description":"What a model plays: the name of a clip in its file, or a list of clips with from in seconds. Leave out for its first clip. none holds it still."}
 LETTERING = {
-    "text": {"type":"string", "description":"What a text object says, in solid letters that stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
+    "text": {"type":"string", "description":"Solid letters for a label or callout. Use on to attach them to a moving object. They stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
     "font": {"type":"string", "description":"Any font on this computer by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font steps in for letters it does not have."},
     "size": {**number(.001,1000), "description":"Height of a capital letter in metres (1), or width of a city (default 720)."},
     "bevel": {**number(0,20), "description":"How far the front edge is rounded, as a share of size. Default 0.012."},
@@ -363,7 +363,7 @@ WAY = record({**WAY, "step": {**XYZ,"description":"Metres [x, y, z] it moves on 
               "turn": {**WAY["turn"],"description":"Degrees, counterclockwise from above. With around the default is once round, 360."},
               "along": {**WAY["along"],"description":"Points it passes at an even pace, from where it is to the last one. An object turns its front, -y, to the way ahead."},
               "around": {"anyOf":[XYZ,{"type":"string"}],"description":"Go round the upright line through a point, or round an object by name while it moves, such as hero or hero.head."},
-              "follow": {"type":"string","description":"Go wherever this object goes, at the distance there was at the key before. Also a part of somebody, such as hero.head."}})
+              "follow": {"type":"string","description":"Follow a moving object at a fixed offset. For a chase put this on camera.eye and camera.target with the car's name. The offset comes from the key before. Also a part of somebody, such as hero.head."}})
 WORD = {"type":"string"}
 METRES = number(.0001,10000)
 def series(item,least=0):
@@ -1217,7 +1217,7 @@ SCENE = record({
              "description":"Bulbs, tubes and spots. For more than 64 use daylight in Film on a ray tracing Mac. Set show to see the bulb."},
     "views":mapping(record(CAMERA,"eye","target"),24),
     "cuts":{**array(record({"at":number(0,60),"view":{"type":"string","pattern":ID}},"at","view"),1,128),
-            "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
+            "description":"For dialogue, cut from the opening shot to a reverse angle with a named view, then back to camera. Give increasing times before the end. Tracks use absolute seconds."},
     "materials": mapping({**record(MATERIAL), "anyOf":[{"required":["color"]},{"required":["made"]}]}, 64, minimum=1),
     "objects": mapping(thing, 128, minimum=1),
     "volumes": mapping(VOLUME_SPEC, 16),

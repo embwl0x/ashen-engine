@@ -409,6 +409,33 @@ def connected(what, params, way, backend=None):
     with redirect_stdout(sys.stderr): return connect.bring(what, params.get("kind"), params.get("set"), params.get("height"), way, backend)
 
 
+def checked(shot,aspect):
+    result = look(shot,aspect,check=True)
+    if changes:=shot.sites.get("read_as"): result["read_as"] = changes
+    return result
+
+
+def overridden(old,shot):
+    """A way starting at the fixed value still uses it. An explicit first key supplies it even before that key."""
+    from .hand import words
+    def fixed(scene,name):
+        head,_,shape = name.partition(".shapes.")
+        for word in words(head):
+            if not isinstance(scene,dict): return
+            if word not in scene:
+                scene = scene.get("except" if word[0].isdigit() else "objects",{})
+            scene = scene.get(word)
+        return scene.get("shapes",{}).get(shape) if shape and scene else scene
+    hidden = set()
+    for path,keys in shot.data.get("tracks",{}).items():
+        name = shot.data.get("said",{}).get(path,path)
+        if name in old.get("tracks",{}) and getattr(keys,"first",None) is None and fixed(old,name)!=fixed(shot.written,name):
+            hidden.add(name)
+    if hidden:
+        return {"overridden":[f"The track for {name} overrides the fixed value throughout the shot. Change its keys or remove the track." for name in sorted(hidden)]}
+    return {}
+
+
 def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
@@ -513,12 +540,13 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action == "schema":
         return {"schema": published(SCENE), "point": POINT, "tracks": moving()}
     args = dict(params)
+    notes = {}
     if script:
         shot = Script(script, check=action=="validate")
         rev = sha256(shot.text).hexdigest()[:20]
         if action == "validate":
             w, h = dimensions(shot.data, "draft")
-            return {"seconds": shot.data["duration"], **look(shot, w/h, check=True)}
+            return {"seconds": shot.data["duration"], **checked(shot,w/h)}
         if action == "inspect":
             at = args.get("at", 0)
             if at > shot.data["duration"]:
@@ -539,11 +567,12 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             data["objects"] = dict(sorted(data["objects"].items()))
         shot = Shot(data, defer=action in ("validate","preview","board","render"), city_pixels=180 if action=="validate" else 1080)
         shot.name = called or (source if source in BUILTINS else None)
+        if params.get("patch"): notes = overridden(old,shot)
         if action == "read":
-            return {"scene": data}
+            return {"scene": data, **notes}
         at = args.get("at", 0)
         w, h = dimensions(data, args.get("size", "draft"))
-        info = {"objects": len(shot.meshes), "triangles": shot.triangles, "seconds": data["duration"]}
+        info = {"objects": len(shot.meshes), "triangles": shot.triangles, "seconds": data["duration"], **notes}
         if data.get("cuts"):
             info["cuts"] = data["cuts"]
         if shot.routes:
@@ -551,7 +580,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                               for name,r in shot.routes.items()}
         if action == "validate":
             info["budget_triangles"] = info.pop("triangles")
-            return {**info, **look(shot, w/h, check=True)}
+            return {**info, **checked(shot,w/h)}
         if action == "inspect":
             scene,camera = shot.frame(at)
             from .sculpt import triangle_count
@@ -573,6 +602,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     draw = backend.render if backend else render
     with sound.for_picture(getattr(shot,"name",None) or rev,shot.data):
         out = draw(shot, action, args, rev)
+    out.update(notes)
     if action in ("preview", "board") and not args.get("dry_run"):
         w, h = dimensions(shot.data, args.get("size", "draft"))
         out.update(look(shot, w/h, fps=args.get("fps", 60)))
@@ -654,7 +684,7 @@ def failure(exc, *, checking=False):
         if hasattr(exc, "report"): result.update(exc.report)
         else: result.update(error="MemoryError", message=too_large(exc))
         if getattr(exc, "path", None): result["path"] = exc.path
-    if isinstance(exc, (NameError, AttributeError, ImportError)):         # with what Python thinks was meant
+    if isinstance(exc, (NameError, AttributeError, ImportError)) and not result["message"].startswith("s has no "):
         result["message"] = "".join(traceback.format_exception_only(exc)).partition(": ")[2].strip()[:3000] or result["message"]
     if hasattr(exc, "second"):
         result["at"] = exc.second
@@ -681,8 +711,8 @@ def failure(exc, *, checking=False):
     elif isinstance(exc,SyntaxError):
         result["fix"] = "Check the syntax here and on the preceding line."
     elif isinstance(exc,AttributeError) and result["message"].startswith("s has no "):
-        result["message"] = result["message"].partition(". Try ")[0]
-        result["fix"] = "Choose an available Stage call with ./run.sh agent describe s."
+        result["message"],_,hint = result["message"].partition(". Try ")
+        result["fix"] = "Try "+hint if hint else "Choose an available Stage call with ./run.sh agent describe s."
     elif "use" in result:
         result["fix"] = "Match the argument names and order in use.call."
     elif "line" in result:
@@ -801,6 +831,15 @@ def serve(*, backend=None):
         if send(json.dumps(reply, separators=(",", ":"))): return 1
 
 
+def commands(backend):
+    out = {"point":("CLI/JSON","Pick the object under a pixel or find where a viewer clicked in a movie or picture.",
+                    dict(description=point.__doc__,schema=record({**POINT,**TIME},"take","spot"),
+                         example=dict(action="inspect",take="shot-…",spot=[.5,.5])))}
+    if not backend:
+        out["listen"] = "CLI","Get comments and feedback from the viewer.",dict(description=HOW,example="./run.sh agent listen --wait 600")
+    return out
+
+
 def offered(backend):
     """The actions that work here. A backend without the Mac's renderer leaves some out."""
     if not backend: return ACTIONS
@@ -878,7 +917,7 @@ def known(text, backend=None):
     """Only a list of names makes a batch. Descriptions can have commas of their own."""
     if text.lower().startswith("hair "): return named_cut(text[5:].lower())
     if text in SECTIONS or text in ACTIONS or text in SHAPES or text in HELPERS or text in books(): return True
-    if text in ("s","s.*","python","point","listen","hooks","shader","shader hooks"): return True
+    if text in commands(backend) or text in ("s","s.*","python","hooks","shader","shader hooks"): return True
     if text.removeprefix("s.") in names(): return True
     if preset(text): return True
     head,*rest = text.replace(" ",".").split(".")
@@ -910,13 +949,9 @@ def answer(text, *, backend=None):
     if text in HOOKS or text.isupper() and text in library(backend).exact: return library(backend).exact[text]
     if text in ("shader","hooks","shader hooks"):
         return {"hooks":list(HOOKS),"more":"describe "+next(iter(HOOKS))}
-    if text == "point":
-        return {"description":point.__doc__, "schema":record({**POINT, **TIME},"take","spot"),
-                "example":{"action":"inspect","take":"shot-…","spot":[.5,.5]}}
+    if command:=commands(backend).get(text): return command[2]
     if text in ("s","s.*","python"):
         return shot(backend)
-    if text == "listen" and not backend:
-        return {"description":HOW, "example":"./run.sh agent listen --wait 600"}
     topic = text.replace(" ",".").split(".")
     if len(topic)>1 and (topic[0] in ("s","shape") or text.startswith("object ")):
         if note := unavailable(backend).get(topic[1]): return {"about":note}
