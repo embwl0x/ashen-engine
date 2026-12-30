@@ -15,10 +15,11 @@ import stat
 import sys
 import time
 
-from . import who
+from . import talk, who
 
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
+DIRECT = SAID.parent/"direct"                   # what somebody who directs says to whoever is free. An Ashen that cannot answer does not look here
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
 TOLD = SAID.parent/"told"
 AGAIN = 600                                  # seconds that answers go on repeating a note
@@ -71,22 +72,26 @@ def number(word):
 
 
 def boxes(listening=False):
+    """Where notes for this session lie. What somebody directs goes only to a session that is known, for the answer needs one."""
     people = who.current()
     if not listening and not who.reads(people):
         return [SAID]
-    return [SAID, *(SAID.parent/"for"/one["id"] for one in people)]
+    return [SAID, *(SAID.parent/"for"/one["id"] for one in people), *([DIRECT] if people else [])]
 
 
 def mailboxes(roots):
     for root in roots:
         yield root/SAID
+        if who.current():                        # there before the watch begins, or the first word wakes nobody
+            with suppress(OSError): (root/DIRECT).mkdir(exist_ok=True)
+            yield root/DIRECT
         folder = root/SAID.parent/"for"
         if not folder.is_dir():
             with suppress(OSError):
                 if root == ROOT or b"takes/.live/for/" in (root/"mac/studio/listen.py").read_bytes():
                     folder.mkdir(parents=True, exist_ok=True)
             if not folder.is_dir(): continue
-        for box in boxes(True)[1:]: yield root/box
+        for one in who.current(): yield folder/one["id"]
 
 
 def waiting(folders=None):
@@ -98,7 +103,7 @@ def waiting(folders=None):
             folders.extend(root/box for root in checkouts()[0] for box in own)
     for folder in folders:
         for file in folder.glob("*.[0-9]*"):
-            if (pid := number(file.suffix[1:])) and not alive(pid):
+            if (pid := number(file.suffix[1:])) and (file not in HELD if pid == os.getpid() else not alive(pid)):      # a number is given out again
                 back(file)
         files.extend(folder.glob("*.json"))
     return sorted(files, key=lambda f: f.name)
@@ -147,6 +152,8 @@ def understood(notes, seconds=1.8, *, local=False):
         return []
     import subprocess
     notes = [note for note, *_ in notes]
+    for note in notes:
+        if "direct" in note: talk.took(note)
     code = f"import sys; sys.path[:] = {sys.path!r}; import ready; from studio.point import explain; explain(local={local!r})"
     try:
         with subprocess.Popen([sys.executable,"-I","-B","-X","thread_inherit_context=1","-c",code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -187,7 +194,7 @@ def told():
             for file in sorted((root/TOLD/one["id"]).glob("*.json")):
                 with suppress(OSError, ValueError):
                     if not stat.S_ISREG(file.lstat().st_mode) or not isinstance(note := json.loads(file.read_text()), dict): continue
-                    yield {k: note[k] for k in ("says", "file", "at", "spot", "seen") if k in note} | {"again": True}, file, time.time()-file.stat().st_mtime
+                    yield {k: note[k] for k in ("says", "file", "at", "spot", "seen", "direct", "roll") if k in note} | {"again": True}, file, time.time()-file.stat().st_mtime
 
 
 def heard(*, local=False):
@@ -203,7 +210,7 @@ def heard(*, local=False):
 
 def said_again(mine):
     """In one move, so that it never waits in two places."""
-    live = mine.parent.parent if mine.parent.name == SAID.name else mine.parent.parent.parent
+    live = mine.parent.parent if mine.parent.name in (SAID.name, DIRECT.name) else mine.parent.parent.parent
     for _ in range(3):                                                    # a sweep can clear the empty folder away meanwhile
         with suppress(OSError):
             box = live/TOLD.name/who.current()[0]["id"]

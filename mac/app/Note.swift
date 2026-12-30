@@ -10,6 +10,18 @@ struct Picture: Codable {
         stamp = Reader.movieStamp(path).map { Array($0.prefix(3)) }
     }
 
+    /// Who drew it, or only showed it, as these checkouts know. The latest first.
+    func known(_ roots: [String]) -> [(root: String, who: [Session], shown: Bool, date: Double)] {
+        guard let stamp else { return [] }
+        let suffix = "/takes/.live/made/"+SHA256.hash(data: Data(path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
+        return roots.compactMap { root in
+            guard let record = Reader.json(root+suffix), record["stamp"] as? [Int64] == stamp else { return nil }
+            let found = Session.read(record["who"], root)
+            return found.isEmpty ? nil : (root, found, record["shown"] as? Bool == true, Reader.stamp(root+suffix) ?? 0)
+        }.sorted { $0.date > $1.date }
+    }
+    func makers(_ roots: [String]) -> [Session] { known(roots).filter { !$0.shown }.flatMap(\.who) }
+
     static func of(_ take: Take) -> [Picture] {
         [take.media, take.from == nil ? nil : take.movie].compactMap { $0.map(Picture.init) }
     }
@@ -26,6 +38,7 @@ struct Note: Codable {
     var guessed: Bool?                                  // nobody has said so yet, so it keeps looking too
     var shown: Bool?                                    // it is from who only showed it, until it turns out who drew it
     var pictures: [Picture]?
+    var talk: String?                                   // the film it belongs to while somebody directs
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
 
@@ -44,18 +57,7 @@ struct Note: Codable {
         let supports = mail.supports
         if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
         // Who drew the picture, or the one it was made from, comes before whoever only showed it. The latest of each.
-        var known = [(root: String, who: [Session], shown: Bool, date: Double)]()
-        for picture in pictures ?? [] {
-            guard let stamp = picture.stamp else { continue }
-            let key = SHA256.hash(data: Data(picture.path.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
-            let suffix = "/takes/.live/made/"+key
-            let some = supports.compactMap { root -> (root: String, who: [Session], shown: Bool, date: Double)? in
-                guard let record = Reader.json(root+suffix), record["stamp"] as? [Int64] == stamp else { return nil }
-                let found = Session.read(record["who"], root)
-                return found.isEmpty ? nil : (root, found, record["shown"] as? Bool == true, Reader.stamp(root+suffix) ?? 0)
-            }
-            known += some.sorted { $0.date > $1.date }
-        }
+        let known = (pictures ?? []).flatMap { $0.known(Array(supports)) }
         if let one = known.first(where: { !$0.shown }) ?? known.first {
             home = one.root; makers = one.who; guessed = nil; shown = one.shown ? true : nil
             return
@@ -164,6 +166,7 @@ struct Session: Codable, Equatable {
 struct Delivery: Equatable {
     let file: String, root: String, saved: String?, words: String, to: Session?
     var away: Bool { to?.here == false }
+    var directs: Bool { Reader.json(file)?["direct"] != nil }
 
     var line: String {
         if let saved { return saved }
@@ -175,12 +178,12 @@ struct Delivery: Equatable {
                           drawn: d["drawing"] != nil, old: d["changed"] != nil, thing: d["thing"] as? String)
     }
 
-    static func folder(_ root: String, _ to: Session?) -> String {
-        (to?.root ?? root)+"/takes/.live/"+(to.map { "for/"+$0.id } ?? "said")
+    static func folder(_ root: String, _ to: Session?, direct: Bool = false) -> String {
+        (to?.root ?? root)+"/takes/.live/"+(to.map { "for/"+$0.id } ?? (direct ? "direct" : "said"))
     }
 
     func hand(to other: Session?) -> Bool {
-        let folder = Delivery.folder(root, other)
+        let folder = Delivery.folder(root, other, direct: directs)
         try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let target = folder+"/"+(file as NSString).lastPathComponent
         let base = root+"/takes/.live/", stem = (file as NSString).deletingPathExtension
@@ -272,7 +275,7 @@ struct Mail {
         }
         for root in roots {
             let base = root+"/takes/.live/"
-            for box in ["said"]+Reader.list(base+"for").map({ "for/"+$0 }) {
+            for box in ["said", "direct"]+Reader.list(base+"for").map({ "for/"+$0 }) {
                 let folder = base+box+"/"
                 for name in Reader.list(folder) {
                     let ext = (name as NSString).pathExtension
@@ -286,7 +289,7 @@ struct Mail {
                     }
                     guard let d = Reader.json(file), let words = d["says"] as? String else { continue }
                     let id = String(box.dropFirst(4))
-                    let to = box == "said" ? nil : sessions[id] ?? Session(id: id, name: d["recipient"] as? String ?? "the maker", root: root)
+                    let to = !box.hasPrefix("for/") ? nil : sessions[id] ?? Session(id: id, name: d["recipient"] as? String ?? "the maker", root: root)
                     waiting.append(Delivery(file: file, root: root, saved: d["line"] as? String, words: words, to: to))
                 }
             }

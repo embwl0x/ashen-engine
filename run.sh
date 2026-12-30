@@ -34,6 +34,7 @@ Ashen for Apple Silicon
   ./run.sh app                               Watch every take while it is being drawn, in a Mac app
   ./run.sh show FILE                         Show the person at that app a picture, film, scene or folder
   ./run.sh agent listen                      Wait until the person at that app says something
+  ./run.sh agent say WORDS                   Answer them under the picture while they direct
   ./run.sh update                            Get the newest Ashen. Takes and your own files stay
 
 Optional Bridge demo (requires the full repository with artwork)

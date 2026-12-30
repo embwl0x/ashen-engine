@@ -5,7 +5,7 @@ Part is X at the brow, sweep combs back, volume lifts, lift makes it stand, blun
 Shaved shortens the sides (fade 0 ends at a line, shavedOn left or right, strip leaves a mohawk so wide). Clump gathers locks, loose lets hairs
 escape, wet flattens. Tie holds hair, see describe hair tie. Beard and moustache are lengths too, stubble runs from 0 to 1."""
 from dataclasses import replace
-from functools import cache, cached_property
+from functools import cache, cached_property, partial
 import json
 import os
 from zlib import crc32
@@ -600,6 +600,10 @@ class Worn(Figure):
 
     def finer(self, hair):
         return Worn(hair,self.pose,self.under)
+
+    def __getstate__(self):
+        """What it hangs over goes to another process as it is, not as the way to find it."""
+        return self.__dict__ | dict(under=self.under and partial(np.asarray,self.under()))
 
     @cached_property
     def ground(self):

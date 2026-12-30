@@ -13,7 +13,8 @@ Install [packages and uv](../../../LINUX.md#set-up) first. Check ARM64 build too
 Setup fetches Python and locked packages including FFmpeg. Check the device, `file` and `receipt`. Keep this folder.
 
 - [Start a film](../../../AGENTS.md#first-picture) · `./run.sh agent board metropolis` shows six moments. Film is the default. [High](../../../LINUX.md#quality) adds screen-space light.
-- [Places from pictures](../../../PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel`. Outline foreground objects in your own pictures. [A figure from one picture](../../../PICTURES.md) · `./run.sh agent bring fox`. Several sides of one figure need a Mac.
+- [Places from pictures](../../../PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel`. Outline foreground objects in your own pictures.
+- [Figures from pictures](../../../PICTURES.md) · `./run.sh agent bring fox`. [Several sides](../../../PICTURES.md#several-pictures-on-linux) need a plain backdrop.
 - [Models](../../../LINUX.md#import-a-model) · `./run.sh agent bring FILE.glb`. [Sculpting](../../../SCULPTING.md) · `./run.sh agent sculpt NAME --start traveler`.
 - [Other ideas](../../../FEATURES.md) · [Linux limits](../../../LINUX.md#what-differs-from-the-mac) · [Optional CUDA](../../../gpu/README.md)
 

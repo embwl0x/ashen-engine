@@ -59,7 +59,7 @@ def main(args):
     sys.path.insert(0, str(MAC))
     import ready
     from studio.update import use
-    engine = None if args[:1] == ["closer"] or args[:2] in (["agent", "serve"], ["agent", "listen"]) else use(args)  # Those wait most of the time and must not keep an update from going in.
+    engine = None if args[:1] == ["closer"] or args[:2] in (["agent", "serve"], ["agent", "listen"], ["agent", "say"]) else use(args)  # Those wait most of the time and must not keep an update from going in.
     if bridge_installed:
         sys.path.insert(1, str(PACK))
     if not args:
@@ -75,6 +75,9 @@ def main(args):
     elif args[:2] == ["agent", "listen"]:
         from studio.listen import main as listen
         return listen(rest[1:])
+    elif args[:2] == ["agent", "say"]:
+        from studio.talk import main as say
+        return say(rest[1:])
     elif command in ("agent", "shot"):
         from studio.agent import main as agent
         return agent(rest, script=command == "shot")

@@ -64,6 +64,8 @@ final class Room: NSView, NSMenuItemValidation {
     private var bright = false, pointer = false, resume = false, unseen = false          // unseen: it played until nobody could see it
     private var wanted: String?                        // what an agent wants to show while somebody writes
     private var checkNotes: Timer?, posted: String?
+    private var directs: Float<Director>?, blank: Float<Blank>?, talking: Timer?, spoken: String?          // spoken: what stood in the line before somebody spoke
+    private let ear = Ear()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -132,6 +134,8 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     override func layout() {
+        let wide = min(640, bounds.width-40), tall = min(260, max(90, bounds.height-170))
+        if looks.wide != wide || looks.tall != tall { DispatchQueue.main.async { self.looks.wide = wide; self.looks.tall = tall } }
         fitBench(); super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height))
     }
 
@@ -146,7 +150,8 @@ final class Room: NSView, NSMenuItemValidation {
         looks.addressed = library.taken ?? {}
         looks.chooseTo = { [weak self] who, stays, now in
             guard let self, var note = self.looks.note, !Note.going.contains(note.id) else { return }
-            if stays { note.pick = who; note.waits = nil; note.keep() } else { note.waits = who }
+            if stays { note.pick = who; note.waits = nil } else { note.waits = who }
+            note.keep()
             self.looks.note = note
             self.looks.missing = nil
             if now { self.send(wait: true) }
@@ -158,7 +163,11 @@ final class Room: NSView, NSMenuItemValidation {
             self.refresh(calm: true)
         }
         library.edited = { [weak self] name in self?.edited(name) }
-        stage.finished = { [weak self] in self?.looks.playing = false; self?.strip.set(time: 0) }
+        stage.finished = { [weak self] in
+            guard let self else { return }
+            if self.looks.talk != nil, self.pointed == nil, self.isSeen { self.stage.play(true); return }          // it goes round while somebody directs
+            self.looks.playing = false; self.strip.set(time: 0)
+        }
         strip.picked = { [weak self] take, both in
             guard let self else { return }
             if self.bench == nil, both || (self.beside != nil && take.path != self.take?.path) { self.lay(beside: take) } else { self.choose(take) }
@@ -174,6 +183,15 @@ final class Room: NSView, NSMenuItemValidation {
         looks.mute = { [weak self] in self?.mute() }
         looks.compare = { [weak self] in self?.compare() }
         looks.newest = { [weak self] in self?.newest() }
+        looks.goLive = { [weak self] in self?.goLive() }
+        looks.direct = { [weak self] in self?.direct() }
+        looks.tell = { [weak self] in self?.tell(self?.looks.talk?.words ?? "") }
+        looks.roll = { [weak self] in self?.tell("Draw it for real", roll: true) }
+        looks.fresh = { [weak self] in self?.blankSet() }
+        looks.typed = { [weak self] in self?.typed() }
+        looks.hear = { [weak self] in self?.ear.toggle() }
+        ear.turned = { [weak self] state in self?.hears(state) }
+        ear.hears = { [weak self] words, over in self?.heard(words, over) }
         looks.change = { [weak self] in self?.adjust() }
         looks.keep = { [weak self] in self?.keep() }
         looks.undo = { [weak self] in self?.undo.undo() }
@@ -220,6 +238,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Show what is made in an Ashen folder.
     private func follow(_ folder: String) {
+        undirect()
         Folder.watched = Folder.main(of: folder)
         leaveBench()
         on = .nothing; take = nil; following = true
@@ -267,6 +286,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// What was made here and what lies in the folders somebody opened.
     @objc func showDrawer() {
         guard looks.step == nil, opening == nil else { return }
+        undirect()
         fold()
         if looks.playing { playPause() }
         drawer.set(works, aside)
@@ -308,7 +328,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// Something from outside is to be opened. The person at the Mac gets it at once. An agent does not take the field away from
     /// under the hands of somebody who writes: it comes when they are done, or when they go live.
     func open(file path: String, from agent: Bool) {
-        if agent, pointed != nil || bench != nil && (looks.note != nil || bench?.typed != nil) { wanted = path; looks.waiting = true } else { open(file: path) }
+        if agent, looks.talk != nil || pointed != nil || bench != nil && (looks.note != nil || bench?.typed != nil) { wanted = path; looks.waiting = true } else { open(file: path) }
     }
 
     func open(wanted path: String) { if path == wanted { wanted = nil; looks.waiting = false; open(file: path) } }
@@ -319,6 +339,7 @@ final class Room: NSView, NSMenuItemValidation {
         let mine = ask()
         library.find(path) { [weak self] path, what in
             guard let self, mine == self.opened else { return }
+            self.undirect()
             switch what {
             case .gone: self.say("That is not there any more")
             case .engine: self.stage.clear(); self.follow(path)
@@ -470,9 +491,9 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     func lookForUpdate(opened: Bool = false) {
-        guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil, bench == nil else { return }
+        guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil, bench == nil, looks.talk == nil else { return }
         Update.look(opened: opened) { [weak self] found in
-            guard let self, self.looks.step == nil, self.pointed == nil, self.bench == nil else { return }
+            guard let self, self.looks.step == nil, self.pointed == nil, self.bench == nil, self.looks.talk == nil else { return }
             if case .same = found, let one = Folder.unanswered { self.question(one); return }
             guard case .newer(let newest) = found else { return }
             self.looks.release = newest
@@ -555,7 +576,7 @@ final class Room: NSView, NSMenuItemValidation {
             self.changing = false
             guard self.isWanted else { return self.giveUp() }
             guard folder == self.looks.folder else { return self.proceed() }
-            if busy || self.pointed != nil || self.bench != nil || Writing.isGoing {
+            if busy || self.looks.talk != nil || self.pointed != nil || self.bench != nil || Writing.isGoing {
                 if self.fresh == nil { self.looks.release = Engine.newest }
                 if !self.held { self.held = true; self.looks.offer = .wait; if !self.unasked { self.looks.step = .waiting; self.card() } }
                 return
@@ -668,7 +689,8 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// The keyboard is for what lies in front.
     private func focus() {
-        window?.makeFirstResponder(looks.step != nil ? news : opening ?? pointed ?? stage)
+        window?.makeFirstResponder(looks.step != nil ? news : opening ?? pointed ?? directs ?? stage)
+        if looks.step == nil, opening == nil, pointed == nil { looks.talk?.asks += 1 }
         drawer.typing = looks.step == nil && opening != nil
     }
 
@@ -716,6 +738,7 @@ final class Room: NSView, NSMenuItemValidation {
         if opening != nil { drawer.set(works, aside) }
         if aside.isEmpty { others = false }
         suggest()
+        if looks.talk != nil { if pointed == nil { appear() }; return }
         if pointed != nil || bench != nil {
             if bench?.keeping != true, !new.subtracting([bench?.made ?? ""]).isEmpty { looks.waiting = true }
             if looks.note != nil { taken() }
@@ -749,9 +772,11 @@ final class Room: NSView, NSMenuItemValidation {
             item.title = bench == nil ? "Change Things in the Picture" : "Done Changing Things"
             return looks.still || bench != nil
         case #selector(keep): return bench?.canKeep == true
+        case #selector(direct): item.state = looks.talk != nil ? .on : .off; return looks.folder != nil && looks.step == nil
         case #selector(finder): return take != nil
+        case #selector(showOthers) where looks.talk != nil: return false
         case #selector(showOthers): item.state = others ? .on : .off; return !aside.isEmpty
-        case #selector(compare): return bench == nil && looks.canCompare
+        case #selector(compare): return looks.talk == nil && bench == nil && looks.canCompare
         case #selector(whole): item.title = bench == nil ? "Whole Picture" : "The Film’s Own Camera"
         default: break
         }
@@ -888,6 +913,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     private func live(_ runs: [Running], _ films: [Drawing], _ far: Int) {
         self.runs = runs; self.films = films; self.far = far
+        if looks.talk != nil { say(); if pointed == nil { appear() }; if runs.isEmpty, films.isEmpty { proceed() }; return }
         let all = growing()
         if all.isEmpty && works.isEmpty == false { empty(false) }
         if following, Date() > until || { if case .live = on { return true }; return false }() {
@@ -947,6 +973,8 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     private func say() {
+        var runs = runs, films = films
+        if let talk = looks.talk { runs = runs.filter(talk.isBy); films = films.filter { f in runs.contains { $0.folder == f.folder } } }
         let words = Words.status(runs, films, piece)
         if looks.status != words { looks.status = words }
         let counts = runs.contains { $0.left != nil } || films.contains { $0.left != nil }
@@ -1131,6 +1159,15 @@ final class Room: NSView, NSMenuItemValidation {
         if !App.quiet { window?.makeKey() }
     }
 
+    /// While somebody directs, a new note belongs to that film and goes to the same agent.
+    private func joined(_ note: Note) -> Note {
+        guard let talk = looks.talk, note.isEmpty || note.talk == nil else { return note }
+        var note = note
+        note.talk = talk.id
+        if note.waits == nil, let to = looks.mail.director(talk) { note.waits = [to] }
+        return note
+    }
+
     /// Open the field for a note, at its spot and at its second.
     private func unfold(_ note: Note, on take: Take) {
         if take.media.isEmpty, !note.isEmpty { stage.pause(on: note.frame) }
@@ -1141,6 +1178,7 @@ final class Room: NSView, NSMenuItemValidation {
             strip.set(time: at)
         }
         following = false
+        let note = joined(note)
         looks.note = note
         let field = Float(rootView: Pointed(face: looks))
         addSubview(field)
@@ -1189,6 +1227,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func leave() {
         guard pointed != nil else { return }
         fold()
+        if looks.talk != nil { appear(); if looks.film, !looks.playing, isSeen { looks.playing = true; stage.play(true) }; return }
         if case .live(let path) = on { if growing().contains(where: { $0.id == "live:"+path }) { following = true; watch("live:"+path) } else { newest() } } else { changed(works, aside, []) }
         show()
     }
@@ -1219,7 +1258,7 @@ final class Room: NSView, NSMenuItemValidation {
         guard pointed != nil else { return }
         let take = now(note)                             // the next word begins another note, about what is there now
         let pane = [stage.pane, stage.other].compactMap { $0 }.first { $0.take?.media == take.media } ?? stage.pane
-        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? pane.frame : nil), on: pane)
+        looks.note = joined(Note(take, note.spot, at: note.at ?? (take.isFilm ? pane.frame : nil), on: pane))
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
     private func begun() {
@@ -1306,6 +1345,7 @@ final class Room: NSView, NSMenuItemValidation {
         var out = own
         let addressed = looks.mail.supports.contains(to?.root ?? note.home)
         if addressed { out["line"] = line; out["recipient"] = to?.name }
+        if let id = note.talk { out["direct"] = id; if looks.talk?.id == id { _ = looks.talk?.begin() } }
         if !note.isDrawn { own["file"] = (take.media as NSString).lastPathComponent }
         out["pixel"] = [Int((note.spot.x*Double(take.width)).rounded()), Int((note.spot.y*Double(take.height)).rounded())]
         notes.async { [weak self] in
@@ -1314,13 +1354,14 @@ final class Room: NSView, NSMenuItemValidation {
             if !take.path.hasPrefix(home+"/takes/"), let scene = Reader.source(take) {          // it lies somewhere else, so say where it was made
                 out["scene"] = scene; out["take"] = take.from; out["receipt"] = take.scene == nil ? nil : take.receipt
             }
-            let folder = Delivery.folder(home, to)
+            let folder = Delivery.folder(home, to, direct: note.talk != nil)
             let name = "\(Int(Date().timeIntervalSince1970*1000))."+note.id
             let pictures = addressed ? home+"/takes/.live/pictures" : folder
             let file = Folder.isEngine(home) ? Room.leave(out, folder+"/"+name, pictures+"/"+name, note) : nil
             let well = file != nil || to == nil && home.isEmpty && Reader.keep(own, take)          // without an Ashen it only lies beside the take
             DispatchQueue.main.async {
                 if let file, !addressed { self?.looks.lines[file] = line }
+                if well, let id = note.talk { if let self, let talk = self.looks.talk, talk.id == id { talk.add(["says": says, "id": note.id]) } else { Talk.add(["says": says, "id": note.id], to: id, in: Folder.main(of: home)) } }
                 self?.left(note, file, to, well)
             }
             if file != nil { _ = Reader.keep(own, take) }
@@ -1464,6 +1505,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     @objc func adjust() {
         if bench != nil { leaveBench(); return }
+        undirect(stays: true)
         guard let take, case .take = on, looks.step == nil, welcome == nil else { say("There is nothing to change yet"); return }
         fold()
         before = (take.path, following, looks.playing, beside)
@@ -1616,6 +1658,160 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
+    // Directing: one line to talk into, and the picture that answers. There may be none yet.
+
+    @objc func direct() {
+        guard looks.step == nil, let home = Folder.watched ?? looks.folder else { return }
+        if looks.talk != nil { looks.talk?.asks += 1; return }
+        closeDrawer()
+        lay(beside: nil)
+        leaveBench()
+        fold()
+        next?.invalidate(); next = nil
+        set(Talk.last(in: Folder.main(of: home)))
+    }
+
+    @objc func goLive() { undirect(); newest() }
+
+    /// Begin with nothing on the set. The agent stays.
+    private func blankSet() {
+        guard let old = looks.talk else { return }
+        ear.stop(); spoken = nil
+        fold()
+        let talk = Talk.blank(in: old.home)
+        talk.to = old.to
+        set(talk)
+    }
+
+    private func set(_ talk: Talk) {
+        following = false
+        looks.waiting = false
+        looks.talk = talk
+        welcome?.isHidden = true
+        for v in [plate!, name!, status!, actions!, bubble!, start!] { v.isHidden = true }
+        if blank == nil {
+            let b = Float(rootView: Blank())
+            b.touch = false; b.sizingOptions = []; b.frame = bounds; b.autoresizingMask = [.width, .height]
+            addSubview(b, positioned: .above, relativeTo: stage)
+            blank = b
+        }
+        blank!.isHidden = false; blank!.alphaValue = 1
+        directs?.removeFromSuperview()
+        let d = Float(rootView: Director(face: looks, talk: talk))
+        d.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(d)
+        NSLayoutConstraint.activate([d.centerXAnchor.constraint(equalTo: centerXAnchor), d.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16)])
+        directs = d
+        dusk.alphaValue = 1
+        stage.clear(); listen(nil)
+        looks.playing = false; looks.still = false; looks.film = false
+        take = nil; on = .nothing
+        talk.leave(runs)
+        appear()
+        taken()
+        focus()
+        chrome(true)
+        talking?.invalidate()
+        talking = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.listenIn() }
+    }
+
+    /// What the agent said meanwhile, and the pictures whose maker is known by now.
+    private func listenIn() {
+        guard let talk = looks.talk else { return }
+        let new = talk.read()
+        if new { taken() }
+        if pointed == nil, new || talk.isWaitingForMaker { appear() }
+    }
+
+    /// `stays`: what is on stage is what goes on with.
+    private func undirect(stays: Bool = false) {
+        guard looks.talk != nil else { return }
+        fold()
+        ear.stop()
+        talking?.invalidate(); talking = nil
+        looks.talk = nil; spoken = nil
+        directs?.removeFromSuperview(); directs = nil
+        blank?.removeFromSuperview(); blank = nil
+        welcome?.isHidden = false
+        if !works.isEmpty || !growing().isEmpty { empty(false) }
+        for v in [plate!, name!, status!, actions!, bubble!, start!] { v.isHidden = false }
+        dusk.alphaValue = bright ? 1 : 0
+        if !stays || on == .nothing { on = .nothing; take = nil; following = true; library.follow(true, now: true) }
+        say()
+        focus()
+        if held { proceed() }
+    }
+
+    /// The newest picture of this film, or the one being drawn. Nothing anybody else makes comes onto the set.
+    private func appear() {
+        guard let talk = looks.talk else { return }
+        if let root = mailRoot(talk) { library.stand(in: root) }
+        talk.seek(works+aside, on: notes) { [weak self] in if self?.pointed == nil { self?.appear() } }
+        let mine = talk.mine(works+aside).max { $0.date < $1.date }
+        if let run = runs.last(where: { r in talk.isBy(r) && r.pictured > 0 && growing().contains { $0.id == "live:"+r.folder } }) {
+            picture("live:"+run.folder)
+        } else if let mine, mine.path != take?.path || mine.date != take?.date || on == .nothing {
+            show(mine, take == nil && on == .nothing ? .arrive : .swap, muted: talk.ear == .on)
+        }
+        let there = on != .nothing
+        if talk.shows != there { talk.shows = there }
+        guard let blank, blank.isHidden != there else { return }
+        if there { NSAnimationContext.runAnimationGroup({ $0.duration = 0.6; blank.animator().alphaValue = 0 }, completionHandler: { [weak self] in if self?.on != .nothing { blank.isHidden = true } }) }
+    }
+    private func mailRoot(_ talk: Talk) -> String? { talk.to.map { looks.mail.sessions[$0.id]?.root ?? $0.root } }
+
+    /// Send off what was said, with the picture it was said about.
+    private func tell(_ words: String, roll: Bool = false, spoken over: Bool = false) {
+        guard let talk = looks.talk else { return }
+        let says = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !says.isEmpty else { return }
+        let id = UUID().uuidString, to = looks.mail.director(talk)
+        talk.why = nil
+        spoken = nil
+        guard talk.begin() else { talk.why = "Nothing can be written in \((talk.home as NSString).abbreviatingWithTildeInPath). Your words are still here."; return }
+        if !over { ear.drop() }
+        if !roll { talk.words = "" }
+        if talk.to == nil, let to { talk.to = to }
+        var note: [String: Any] = ["says": says, "id": id, "direct": talk.id, "when": ISO8601DateFormatter().string(from: Date())]
+        if roll { note["roll"] = true }
+        if let to { note["recipient"] = to.name }
+        if case .take = on, let take { note["file"] = take.media; if take.isFilm { note["at"] = (stage.pane.frame*1000).rounded()/1000 } }
+        if case .live(let path) = on { note["drawing"] = path }
+        let folder = to.map { Delivery.folder($0.root, $0) } ?? Delivery.folder(talk.home, nil, direct: true), file = folder+"/\(Int(Date().timeIntervalSince1970*1000)).\(id).json"
+        Writing.begin()
+        notes.async {
+            try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let new = file+".new"
+            let well = (try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]).write(to: URL(fileURLWithPath: new), options: .withoutOverwriting)) != nil && renamex_np(new, file, UInt32(RENAME_EXCL)) == 0
+            if !well { unlink(new) }
+            DispatchQueue.main.async {
+                if well { talk.add(["says": says, "id": id]) }
+                else {
+                    talk.why = "This could not be left for your agent."
+                    if !roll { talk.why! += " Your words are still here."; talk.words = talk.words.isEmpty ? words : words+" "+talk.words; self.typed() }
+                }
+                Writing.end()
+                self.taken()
+            }
+        }
+    }
+
+    private func hears(_ state: Ear.State) {
+        guard let talk = looks.talk else { return }
+        talk.ear = state
+        spoken = nil
+        if state == .on { stage.pane.player?.isMuted = true; looks.muted = true }          // or it would hear the film
+    }
+    private func heard(_ words: String, _ over: Bool) {
+        guard let talk = looks.talk else { return }
+        let before = spoken ?? talk.words, all = before.isEmpty ? words : before+" "+words
+        talk.words = all
+        spoken = before
+        if over { tell(all, spoken: true) }
+    }
+    /// Whoever writes by hand is not listened to. What was said up to there stays in the line.
+    private func typed() { spoken = nil; ear.stop() }
+
     // The controls come with the pointer and go with it.
 
     /// The bar at the top and the window's own buttons go only when the picture has the whole screen to itself.
@@ -1630,6 +1826,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     func chrome(_ yes: Bool, for seconds: Double = 2.4) {
         hide?.invalidate()
+        if looks.talk != nil { stay(true); return }
         stay(yes)
         if yes { hide = .scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.rest() } }
         if yes, welcome == nil, looks.step == nil, !works.isEmpty || !growing().isEmpty {
@@ -1676,6 +1873,10 @@ final class Room: NSView, NSMenuItemValidation {
     override func mouseExited(with event: NSEvent) { pointer = false; chrome(true, for: 0.5) }
 
     override func keyDown(with event: NSEvent) {
+        if looks.talk != nil {
+            if event.keyCode == 53, pointed != nil { leave() } else if event.keyCode == 49 { playPause() } else { looks.talk?.asks += 1 }
+            return
+        }
         switch event.keyCode {
         case 49: playPause()
         case 123...126 where bench != nil && event.modifierFlags.contains(.option):

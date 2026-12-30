@@ -24,6 +24,10 @@ final class Looks: ObservableObject {
     @Published var said: String?                      // a word that goes away again
     @Published var making: String?                    // the scene that gets its first picture
     @Published var mail = Mail()
+    @Published var talk: Talk?                        // somebody directs, and there may be no film yet
+    @Published var wide = 640.0
+    @Published var tall = 260.0                       // the room there is for what somebody says
+    var direct: () -> Void = {}, goLive: () -> Void = {}, tell: () -> Void = {}, roll: () -> Void = {}, fresh: () -> Void = {}, hear: () -> Void = {}, typed: () -> Void = {}
     var lines = [String: String]()                    // older mailboxes carry only the note
     @Published var kept = Set(UserDefaults.standard.stringArray(forKey: "waiting") ?? []) {
         didSet { UserDefaults.standard.set(Array(kept), forKey: "waiting") }
@@ -114,7 +118,7 @@ struct Status: View {
                         Section(String(one.words.prefix(42))+" · "+(one.to?.name ?? "Whoever is free")) {
                             if one.away { Button("Keep waiting") { face.kept.insert(one.file) } }
                             if face.mail.supports.contains(one.root) || one.to != nil {
-                                ForEach(face.mail.people.filter { $0.id != one.to?.id }, id: \.id) { person in
+                                ForEach(face.mail.people.filter { $0.id != one.to?.id && ($0.directs || !one.directs) }, id: \.id) { person in
                                     Button("Send to "+person.name+person.state) { face.pass(one, person) }
                                 }
                             }
@@ -184,7 +188,8 @@ struct Bar: View {
     }
     private func row(words: Bool) -> some View {
         HStack(spacing: 2) {
-            place("Live", "See what your agent makes as it makes it", on: face.live, words, face.newest) { Ember(alive: face.status != nil || face.waiting) }
+            place("Live", "See what your agent makes as it makes it", on: face.live && face.talk == nil, words, face.goLive) { Ember(alive: face.status != nil || face.waiting) }
+            if face.folder != nil { place("Direct", "Say what you want to see, before there is a film", on: face.talk != nil, words, face.direct) { Image(systemName: "megaphone").font(.system(size: 11.5, weight: .semibold)) } }
             place("Library", "Every film, picture and scene made here", words, face.browse) { Image(systemName: "square.grid.2x2").font(.system(size: 11.5, weight: .semibold)) }
             place("Open…", "A film, a picture, a scene or a folder on this Mac", words, face.open) { Image(systemName: "folder").font(.system(size: 11.5, weight: .semibold)) }
         }
@@ -349,7 +354,7 @@ struct Recipient: View {
                         else { Button("Whoever drew it: not known") {}.disabled(true) }
                         pick("Whoever is free", [], note, gone)
                         Divider()
-                        ForEach(face.mail.people, id: \.id) { person in
+                        ForEach(face.mail.people.filter { $0.directs || face.note?.talk == nil }, id: \.id) { person in
                             pick(person.name+drew(person.id)+person.state, [person], note, gone)
                         }
                     } label: { Text(gone ? "Send to…" : label+drew(to?.id)).lineLimit(1) }

@@ -72,6 +72,10 @@ enum Words {
         return "About \(drawn ? "\(take.path) while it was being drawn" : old ? "\(take.media) as it was before it was drawn again" : take.media)\(when), at the spot \(Int((spot.x*100).rounded()))% from the left and \(Int((spot.y*100).rounded()))% from the top (pixel \(x), \(y) of \(take.width)x\(take.height))\(thing.map { ", on \($0)" } ?? ""): \(says)"
     }
 
+    static func direct(_ folder: String) -> String {
+        "Use the Ashen engine in \((folder as NSString).abbreviatingWithTildeInPath). I want to direct a film with you in the Ashen app. Read AGENTS.md there, then run ./run.sh agent listen in the background and do what I say."
+    }
+
     static func invite(_ folder: String?) -> String {
         guard let folder else { return "Set up Ashen from github.com/embwl0x/ashen-engine. Read AGENTS.md there, then make me a picture." }
         return "Use the Ashen engine in \((folder as NSString).abbreviatingWithTildeInPath). Read AGENTS.md there, then make me a picture."

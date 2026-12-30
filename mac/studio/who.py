@@ -184,6 +184,7 @@ def forget():
     keep, known = set(), set()
     for file in [*FOLDER.glob("listening/*"), *FOLDER.glob("*.json"), *FOLDER.glob("around/*")]:
         with suppress(Exception):
+            if not file.is_file(): continue                       # reading from a pipe could take for ever
             d = json.loads(file.read_text())
             around = file.parent.name == "around"
             pid = int(file.name) if file.parent.name == "listening" else d.get("pid")

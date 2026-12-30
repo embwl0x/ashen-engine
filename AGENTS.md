@@ -12,7 +12,7 @@ Commands follow `./run.sh`. Choose the closest start.
 | --- | --- |
 | Whole place | Adapt [Metropolis](examples/metropolis.json) or [Harbour](examples/harbour.py). `agent describe s.city,s.land,s.world`. A plain JSON city is a 2 m tile. Give it `town` or `size` for streets. |
 | Someone speaking | Copy [mouth keys](examples/dialogue.json) to `takes/idea.json` and [voice mix](examples/dialogue.mix.json) to `takes/voice.json`. Match both timelines. Render with `--mix @takes/voice.json` ([speech](PERFORMANCE.md), eSpeak NG on Linux). |
-| Picture, several sides of one figure, 3D file | `agent bring PICTURE`, `agent bring FOLDER --kind person` or `agent bring FILE.glb`. [Places](PICTURES.md#a-whole-picture-as-a-place), [models](MODELS.md) and [figures from one picture](PICTURES.md) on both systems, from several sides on Mac. |
+| Picture, several sides of one figure, 3D file | `agent bring PICTURE`, `agent bring FOLDER --kind person` or `agent bring FILE.glb`. [Places](PICTURES.md#a-whole-picture-as-a-place), [models](MODELS.md) and [figures from pictures](PICTURES.md) on both systems. Several sides [on Linux](PICTURES.md#several-pictures-on-linux) need a plain backdrop. |
 | Blender, Godot, Unity, Unreal, any file or program | `agent export SCENE` or `agent export SHOT.py` (one way). For JSON use `agent bring FILE` for changes or `agent link SCENE` for both at once. Use `agent bring FILE --kind scene` for a new world. [Connect](CONNECT.md) also teaches unknown kinds. |
 | Original character or prop | `agent sculpt NAME --start traveler` or `--start blank` · [Sculpt](SCULPTING.md) · [Actions](CHARACTERS.md#deeds) |
 | Several shots | `agent film NAME`, edit [takes/films/NAME/film.json](FILMS.md), rerun for a draft. Even a ready draft needs `agent film NAME --final`. Check the final sheet, findings and audio. Deliver `movie` and sources. |
@@ -30,6 +30,6 @@ For bring, sculpt and film, open `look` if present and follow `do` until `ready`
 
 ## Other requests
 
-- [Mac viewer](MAC.md#open-a-film-and-change-it) · `app` watches work. `show PATH` opens it. While the user watches, leave `agent listen` running in the background of the session that made the picture. Act on `person_watching` first, then listen again. Read `on`, `change` and `only_this`. Retry with `agent point TAKE X Y --at S`.
+- [Mac viewer](MAC.md#open-a-film-and-change-it) · `app` watches work. `show PATH` opens it. While the user watches, leave `agent listen` running in the background of the session that made the picture. Act on `person_watching` first, then listen again. A note with `direct` comes from somebody directing you live, maybe before any film exists. Follow its `how` and answer with `agent say "one short line"`. Read `on`, `change` and `only_this`. Retry with `agent point TAKE X Y --at S`.
 - [JSON](STUDIO.md#one-json-request) · `agent call` reads stdin. [MCP](STUDIO.md#connecting-an-mcp-client) · `agent serve`, use `ashen_guide` with `ask`.
 - Engine work · Start with the relevant [open limit](QUALITY.md). Pass a plain module function and items to [crew](mac/studio/crew.py) via `each` or `every` for reuse. Never start threads or processes for speed or specify core counts. Record evidence and limits. Keep useful sources and both original kits intact. Clean up only your disposable reviews.
