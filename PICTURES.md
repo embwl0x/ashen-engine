@@ -218,6 +218,8 @@ Use the fitted camera for each picture to compare the outlines.
 | `fit` | The whole figure in numbers: `line` is how far the outlines lie apart in centimetres, `light` how far the brightness is off, `sharp` how much of the detail is there, `torn` how much of it shows edges your pictures do not have, `face` how far eyes, nose, mouth and jaw are off in centimetres |
 | `before`, `worse` | The figure as it was before your last change. `worse` appears when the change made it worse, with the way back. |
 
+`moving` lists the worst things seen in a few poses, such as a hand through a skirt, a low hem, a sliding or floating foot, or a joint that jumps. Run its `closer` command to see the move at that second. For a finished figure, `./run.sh agent bring NAME --near moving` returns just these findings and reuses them until the figure changes.
+
 Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw'`. It shows the picture, the figure from the same place, half of each, and both outlines. Below them you see:
 
 | Tile | What it answers |
