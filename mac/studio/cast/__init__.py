@@ -147,6 +147,7 @@ def dressed(value,index,base,dyes,rng,seed):
     q = person(value,index)
     # A full street is many of the same few people.
     w = json.loads(one(json.dumps(q),q.get("seed",q.get("body",{}).get("seed",seed))))
+    if q.get("male",0)>.5 and "wear" not in w and not PEOPLE[base].get("male"): base = next(k%len(PEOPLE) for k in range(base+1,base+1+len(PEOPLE)) if PEOPLE[k%len(PEOPLE)].get("male"))
     w.setdefault("wear",PEOPLE[base]["wear"])
     for i,k in enumerate(("color","trousers","accent","hair")):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
