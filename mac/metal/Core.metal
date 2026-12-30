@@ -587,12 +587,13 @@ WHOLE inline float3 coreOneSkin(const device float *arm, const device float *tru
 }
 
 // How far a place on the trunk goes along with a shoulder that goes `up`. What is worn is one piece: a sleeve that goes up takes the
-// side it is sewn to along, up and a little out, less and less down to the waist and in to the middle, so a hem comes up under a raised arm.
+// side it is sewn to along, less and less down to the waist and in to the middle, so a hem comes up under a raised arm. Hardly more
+// than the shoulder itself, or it would pile up to a corner under the arm.
 inline float3 coreDrawn(float3 q, const device CoreJoin &join, int a, float3 up) {
     const float3 J = join.joint[a].xyz, side = J-.5f*(J+join.joint[1-a].xyz); const float half_ = max(length(side.xy),1e-4f), size = join.joint[a].w;
-    const float down = (J.z-q.z)/size, out = dot(q.xy-J.xy,side.xy)/(half_*half_)+1.f;
-    const float near = coreNearJoint(q,join.joint[a]), along = smoothstep(-.6f,.5f,down)*saturate((2.6f-down)/2.1f);
-    return near*up+(1.f-near)*2.f*smoothstep(0.f,.9f,out)*along*up.z*float3(.2f*side.xy/half_,1.f);
+    const float down = (J.z-q.z)/size, out = dot(q.xy-J.xy,side.xy)/(half_*half_)+1.f, slack = .1f*size;
+    const float near = coreNearJoint(q,join.joint[a]), along = smoothstep(-.6f,.5f,down)*saturate((2.6f-down)/1.6f);
+    return near*up+(1.f-near)*smoothstep(.3f,1.f,out)*along*float3(0.f,0.f,up.z+slack*(1.f-exp(-up.z/slack)));
 }
 
 // How light the folds are that a raised arm pulls into the cloth it is sewn to. They run from the armpit to the front, the hem and

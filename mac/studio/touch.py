@@ -185,7 +185,7 @@ def renumber(here, code, to, undo=None):
     from .sides import counted
     if not (here/"raised.npz").is_file() or not (here/"reading.json").is_file(): return
     names = counted(here, said(here/"reading.json"))["around"]
-    if (r := record(here, told(here, str(code), fitting(here, names)))) is None: return
+    if (r := next((r for some in (fitting(here, names), posed(here, names)) if (r := record(here, told(here, str(code), some))) is not None), None)) is None: return
     if undo is not None:
         many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
     r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair, which grows anew
@@ -211,5 +211,5 @@ def lift(here, name, figure, code, names, tell=lambda *a: None):
 
     `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
     names = sorted(fitting(here, names))
-    if not names or figure.rest.join is None or getattr(figure.coat, "raised", None) is not None: return False
+    if not names or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
     keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
