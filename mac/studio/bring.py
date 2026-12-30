@@ -362,7 +362,7 @@ class Brought(Skeleton):
 
     def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`."""
-        if face: from .schema import Problem; raise Problem("face", "A figure from one picture has one face. Bring in a folder of pictures from several sides, and it gets a mouth, eyes and muscles")
+        if face: from .schema import Problem; from . import plainly; raise Problem("face", plainly.STILL if plainly.needed() else "A figure from one picture has one face. Bring in a folder of pictures from several sides, and it gets a mouth, eyes and muscles")
         rest, bind, some = self.rested(bool(coarse), bool(lit)); R, T = self.standing(t, do, pose, life, heading); trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         out = Bent(rest, bind, told(R, T, swell=swell), some); out.joints = self.places(R, T); return out
 

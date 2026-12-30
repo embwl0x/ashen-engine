@@ -94,6 +94,23 @@ class Lids(unittest.TestCase):
             for size, (got, expected) in zip(sizes*2, threads.map(searched, sizes*2)):
                 self.assertEqual(got, expected, size)
 
+    def test_faces_of_every_size_give_all_their_places(self):
+        """Small faces lie in the grid by their middles, larger ones by their places, and long thin ones are either.
+        A face passed over though one of its places is the nearest would show here."""
+        from ashen_core.openness import lidded
+        rng = np.random.default_rng(11)
+        item = lambda mesh: SimpleNamespace(mesh=mesh, transform=np.eye(3), position=np.zeros(3))
+        for faces, smallest, largest in ((300, .00005, .006), (3000, .0001, .001), (200, .0004, .0007)):
+            for shift in ((0, 0, 0), (1.25, -.5, 1.625)):
+                size = np.exp(rng.uniform(np.log(smallest), np.log(largest), (faces, 1, 1)))
+                places = rng.uniform(-.018, .018, (faces, 1, 3))+rng.uniform(-1, 1, (faces, 3, 3))*size
+                skin = SimpleNamespace(positions=places.reshape(-1, 3).astype("f4")+np.float32(shift),
+                                       corners=np.arange(3*faces, dtype="u4"), alive=9)
+                eye = rng.uniform(-.015, .015, (6000, 3)).astype("f4")+np.float32(shift)
+                eyes = SimpleNamespace(positions=eye, corners=np.arange(3, dtype="u4"), alive=10)
+                got = lidded(SimpleNamespace(objects=[item(eyes), item(skin)])).objects[0].mesh.open[1]
+                self.assertEqual(got.tobytes(), by_tree(eye, (skin,)).tobytes())
+
     def test_an_eye_with_no_skin_nearby_is_left_as_it_is(self):
         from ashen_core.openness import lidded
         scene, eye, (lid, cheek) = self.scene(4)

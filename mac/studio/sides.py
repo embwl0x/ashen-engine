@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from . import around, kit, lean, mane, muscles, overlay, sight, touch
+from . import plainly
 from .around import MOST, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
@@ -145,7 +146,15 @@ def counted(here, reading):
 
 def key(here, reading):
     reading = counted(here, reading); reading = {**reading, "around": {n: a for n, a in reading["around"].items() if n not in touch.posed(here, reading["around"])}}      # an arm that goes up changes nothing of how it stands
-    h = sha256(json.dumps([VERSION, reading["around"], *filter(None, [reading.get("worn")])], sort_keys=True).encode()); [h.update((here/"around"/n).read_bytes()) for n in sorted(reading["around"])]; [h.update(json.dumps(c).encode()) for n in sorted(reading["around"]) if (c := touch.camera(here, n))]; return h.hexdigest()
+    h = sha256(json.dumps([VERSION, reading["around"], *filter(None, [reading.get("worn"), plainly.needed() and "plain"])], sort_keys=True).encode()); [h.update((here/"around"/n).read_bytes()) for n in sorted(reading["around"])]; [h.update(json.dumps(c).encode()) for n in sorted(reading["around"]) if (c := touch.camera(here, n))]
+    if plainly.needed(): [h.update(cut.read_bytes()) for n in sorted(reading["around"]) if (cut := plainly.cut_of(here/"around"/n)).is_file()]      # black on nothing is no other picture, only another outline
+    return h.hexdigest()
+
+
+def built_here(here):
+    """Whether the figure kept there wears the colours of its pictures itself, which is all that OpenGL draws. One that a Mac built does not."""
+    if not (here/"worn.npz").is_file(): return False
+    with np.load(here/"worn.npz") as z: return "plain" in z.files
 
 
 def load(here, reading, tell=lambda *a: None):
@@ -157,23 +166,24 @@ def load(here, reading, tell=lambda *a: None):
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell)
-    if not hasattr(around.native(), "ashen_picture_notice"): raise Problem("picture", "A figure from several pictures needs a Mac, which finds the figure in each picture by itself. Here bring in one picture at a time")
-    names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names)))
+    names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names, 4 if plainly.needed() else None)))
     for n, q in some.items():
         if (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
+    if plainly.needed(): plainly.stand(some)
     empty = [n for n, q in some.items() if q.empty]
     if empty: raise Problem("set", f"Nothing stands out from the backdrop in {', '.join(empty)}. Use a plainer picture, or leave it out with set {json.dumps({empty[0]: None})}")
     if all(q.close or q.tip or q.over for q in some.values()): raise Problem("picture", "All of these are cut off below. Add pictures that show the whole figure, from top to toe")
     out, coats, order, found, field = around.dressed(some, tell, reading.get("worn", ())); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values())); figure = Around(made, reading.get("height", 1.7))
-    if not any(q.found.get("people") or q.found.get("faces") for q in some.values()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
-        raise Problem("picture", f"There is no person in these pictures, and they do not fit together as one character or thing seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
+    person = any(q.found.get("people") or q.found.get("faces") for q in some.values())
+    if (not person or plainly.needed()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
+        raise Problem("picture", f"{'These pictures do not fit together as one person' if person else 'There is no person in these pictures, and they do not fit together as one character or thing'} seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
     if (here/"overlay.npz").is_file() and (here/"fit.json").is_file() and file.is_file(): swapped(here)      # the one so far stays beside it, so going back takes no time
     file.unlink(missing_ok=True); [old.unlink(missing_ok=True) for old in (here/"fit.json", here/"lean.npz", here/"mane.npz", here/"still.npz", here/"raised.npz", *here.glob("raised-[0-9][0-9].png"), *here.glob("coat-[0-9][0-9].png"))]      # the file that names them goes first and comes last, so half a coat never counts
     overlay.written(here, code, some, found); together(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over else {}), **({"alone": True} if some[n].bare and n not in found["twins"] else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
     join = dict(zip(("join", "tags"), (np.frombuffer(j[0], "u1"), j[1]))) if (j := figure.rest.join) is not None else {}
-    with whole(file) as new: np.savez(new, key=code, height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
+    with whole(file) as new: np.savez(new, key=code, height=figure.height, by_hand=figure.by_hand, chin=chin, limbs=json.dumps(limbs), pictures=json.dumps(seen), wears=json.dumps(out["wears"]), bind=figure.bind, **join, **({"plain": True} if plainly.needed() else {}), **({f"cloth.{k}": v for k, v in figure.drape.d.items()} if figure.drape else {}), **{k: out[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "skin", "piece")})
     figure.wears = out["wears"]; figure.pictures = seen; figure.chin = chin if chin == chin else None
     return figure
 
@@ -203,14 +213,15 @@ def fitted(here, name, figure, say):
     if now is None:
         if (here/"mane.npz").is_file(): (here/"mane.npz").unlink(); figure = load(here, said(here/"reading.json"))      # what the pictures are held against is the figure as it came from them
         laid = overlay.Laid(here, name, figure)
-        shades, even, glow = laid.relit(), laid.lit(), laid.rimmed()
+        mac = not plainly.needed(); shades, even, glow = laid.relit(), laid.lit() if mac else None, laid.rimmed() if mac else None      # OpenGL draws the colours of the figure, not the pictures themselves, and shows nothing of the rest
         if shades is not None or even is not None or glow is not None:
             with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
             if shades is not None: all_["seen"]["see"], all_["colour"] = np.round(shades[0]), shades[1]
             if even is not None: all_["even"] = even
             if glow is not None: all_["seen"]["own"][:, 0, 3] = glow
             with whole(here/"worn.npz") as new: np.savez(new, **all_)
-        laid.leans(); crisp, swing = laid.crisped(), laid.swung()
+        if mac: laid.leans()
+        crisp, swing = (laid.crisped(), laid.swung()) if mac else (0, None)
         if crisp or swing is not None:
             with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
             if crisp: all_["crisp"] = crisp
@@ -333,7 +344,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     from .figures import HOME
     path = Path(source).expanduser(); fresh = path.is_dir(); here = local(HOME/name); file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q); reading = known(name)
     if near is not None and "hair" in (change or {}): raise Problem("near", "Change the hair first, then bring the figure again with --near")
-    if link := next((p for p in (here/"around", here/"over", here/"looks", here/"before", here/"aside", here/"before"/"looks", here/"before-eyes") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
+    if link := next((p for p in (here/"around", here/"over", here/"looks", here/"outlines", here/"before", here/"aside", here/"before"/"looks", here/"before-eyes") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
     old = dict((reading or {}).get("around", {})); out = (reading or {}).get("without", []); sides = {*old, *out}; was = (reading or {}).get("looks")
     if not fresh and reading and reading.get("from") and Path(reading["from"]).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path, sides))      # by its name, with what has come into its folder since
     pending = {}
@@ -361,7 +372,9 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         (here/"around").mkdir(parents=True, exist_ok=True)
         if near is None: reading["looks"] = keep_looks(here, looks_in(path, sides), was or {})
         elif was is not None: reading["looks"] = was
-        for n, data in pending.items(): put(here/"around"/n, data)
+        for n, data in pending.items():
+            if plainly.needed(): plainly.keep(opened(names[n]).convert("RGBA"), here/"around"/n)
+            put(here/"around"/n, data)
     if old: touch.dated(here, old)
     put(file, json.dumps(moved(reading, HERE, INSIDE), indent=1)+"\n"); sheet = here/"sheet.png"; unsaid = sorted(n for n, a in reading["around"].items() if a is None); answer = dict(figure=name, look=str(sheet), sides={n: a if a is None else round(a) for n, a in reading["around"].items()})
     if unsaid or len(reading["around"]) < 4 or sum(not n.startswith(touch.START) for n in reading["around"]) > MOST:
