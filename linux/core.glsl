@@ -54,6 +54,9 @@
 #ifndef ASHEN_SOLAR
 #define ASHEN_SOLAR 0
 #endif
+#ifndef ASHEN_PASSES
+#define ASHEN_PASSES 0 // depth and the thing at each dot instead of the picture, see studio.passes
+#endif
 #define ASHEN_GL 1
 #define ASHEN_PATHS 0
 
@@ -1520,6 +1523,9 @@ out vec3 vStill;
 out float vOpen; // how much of the light from all around finds its way here
 #endif
 #endif
+#if ASHEN_PASSES
+uniform float passHair; // the smallest width of a strand, in dots
+#endif
 #if ASHEN_LIFE == 3
 // A strand is a flat ribbon in the shadow maps and turns to face the eye when it is drawn.
 vec3 strandPoint(vec3 along) {
@@ -1527,7 +1533,11 @@ vec3 strandPoint(vec3 along) {
     // From afar a strand is drawn at least most of a pixel wide, so it stays a line and not a row of dots.
     float w = (view.localCamera * vec4(at, 1.0)).w;
     float pixel = 2.0 * w / (length(vec3(view.camera[0][1], view.camera[1][1], view.camera[2][1])) * view.viewportAndFlags.y);
+#if ASHEN_PASSES
+    float wide = still.w * max(1.0, .5 * passHair * pixel / max(abs(still.w), 1e-7));
+#else
     float wide = still.w * clamp(.30 * pixel / max(abs(still.w), 1e-7), 1.0, 2.6);
+#endif
     return still.xyz + normalize(cross(along, view.localEyeAndPlane.xyz - at)) * wide;
 }
 #endif
@@ -1606,7 +1616,13 @@ void main() {
     // Turn both edges about the same centre. Shadows still use the flat ribbon.
     if (abs(finish.z+11.35)<.5 || finish.z == -19.0) {
         at -= strandOffset;
-        at += finish.y*normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15));
+        float half_ = finish.y;
+#if ASHEN_PASSES
+        float deep = (view.localCamera * vec4(at - view.cameraOrigin.xyz, 1.0)).w;
+        float dot_ = 2.0 * deep / (length(vec3(view.camera[0][1], view.camera[1][1], view.camera[2][1])) * view.viewportAndFlags.y);
+        half_ *= max(1.0, .5 * passHair * dot_ / max(abs(half_), 1e-7));
+#endif
+        at += half_*normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15));
     }
 #endif
     vCameraPoint = at - view.cameraOrigin.xyz;
@@ -1748,6 +1764,9 @@ uniform float paintCutoff;
 uniform int coverage_; // samples a pixel
 #endif
 uniform int shining; // 1: light itself, which adds to what is behind it and hides nothing
+#if ASHEN_PASSES
+uniform vec2 passThing; // its number from 1, and 1 for water, which is never looked through
+#endif
 #if !ASHEN_SCREEN
 uniform int seen; // 1: the picture without this surface is there to look at, for mirrors and glass
 #endif
@@ -2171,6 +2190,10 @@ void main() {
         if (look.a < paintCutoff) discard;
         gl_SampleMask[0] = -1;
     } else if (mapLight.w > .5) {
+#if ASHEN_PASSES
+        if (look.a < .5) discard; // half clear or more is looked through
+        gl_SampleMask[0] = -1;
+#else
         float solid = saturate(look.a);
         // Glass is clearest looked straight through, and turns to a mirror at a slant.
         if (mapLight.w > 1.5 && mapLight.w < 2.5 && solid > .02)
@@ -2199,9 +2222,10 @@ void main() {
             if ((float((k + first) % coverage_) + die) < solid * float(coverage_)) covered |= 1 << k;
         if (covered == 0) discard;
         gl_SampleMask[0] = covered;
+#endif
     } else gl_SampleMask[0] = -1;
 #endif
-    if (abs(vFinish.z+7.35)<.01 && coreShuffle(fragIn.position.xy,view.shutter.z)<.84) discard;
+    if (abs(vFinish.z+7.35)<.01 && (ASHEN_PASSES != 0 || coreShuffle(fragIn.position.xy,view.shutter.z)<.84)) discard;
     // A figure or a place brought from a picture keeps the picture's own light. A place reads it from an sRGB
     // texture. A figure carries it in its vertex colours, which are in the finish's 2.2 power already.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) {
@@ -2290,6 +2314,12 @@ void main() {
     float fades = 1.0 - saturate(clear);
     if (shining == 1) { unlit = true; clear = 0.0; }
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
+#if ASHEN_PASSES
+    // All that shapes the picture is done. Clear glass is looked through, water is not.
+    if (passThing.y < .5 && vHolds != 3.0 && max(transmission, clear) > 0.0) discard;
+    fragColor = vec4(1.0 / gl_FragCoord.w, passThing.x, 0.0, 1.0);
+    return;
+#endif
     CoreEmitter emitter = coreEmitter(vCameraPoint);
     vec3 light = emitter.direction;
     float nl = max(dot(n, light), 0.0);

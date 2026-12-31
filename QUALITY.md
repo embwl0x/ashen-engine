@@ -72,6 +72,7 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] [Titles](examples/titles.py) · Font fallback inside cursive words can break joins. Direction is per line. Wrap explicitly. Compare substitutions and reading order on the target system.
 - [ ] Join variable-rate [Glass](examples/glass.json) clips · Match average rates. Different clocks need rounding and temporary copies. Delayed video can add a pass. Missing timestamps cannot be recovered. Reorder checks allow up to one second. Two MKV joins showed up to 125.33 ms error in framecrc despite demuxed times within 0.34 ms.
 - [ ] Long Glass loop · Indexing still scans packets. Packet checks cannot prove every frame decodes or detect substitutions. A stalled encoder has no timeout. Check decoded peaks on a full-scale drum hit. An earlier Mac encode came back 1 dB over. Listen to eSpeak NG [dialogue](examples/dialogue.json) as well as checking levels. Earlier checks did not compare voices by ear.
+- [ ] `--passes` · Each frame is posed and drawn once more. Films from a shot list, previews, boards and the Mac write none. A cutout a `SURFACE` hook makes after lighting stays solid, and so does the town a shot takes to pieces. Gaps between locks of hair stay at any strand width.
 
 ## Recorded checks
 
@@ -151,5 +152,6 @@ These are earlier comparisons, at the settings and on the machines used then. Th
 - [x] Checked spaced titles, explicit direction, mixed scripts, clusters, digits and raised letters. All 59 control masks matched. The animated digits preview changed one channel level at one pixel.
 - [x] Watch found two jumps, black frames, a standstill and a late hit. Compared 24 faulty scenes to their warnings. Checked a tint-only revision and reverse-angle inspection through MCP.
 - [x] Repeated Daybreak frames matched. Compared 47 GPU frames and 240 moving ray poses. Concurrent renders shared the device. On M5 Max a 240-frame film matched exactly with helpers and took 4.6 s versus 19.9 s alone. Checked interruption and lost helpers.
+- [x] Depth and things beside films of glass, a town with a crowd, a sculpture, a car, trees and smoke. The pixels given to the encoder matched with passes on and off, the files matched with and without helpers, and names matched `agent point`.
 
 [Linux credits](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#who-made-it) · nirzaf brought Linux and CUDA rendering, models, lettering, cloth, places and speech. qxp1X corrected movie colour and X11 support. ptyll brought sculpting to Linux and fixed stroke colour across platforms.

@@ -1013,6 +1013,7 @@ class Stage:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.sculptures[name] = made
         for one in out.values():
+            one.thing = name
             one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
             one.joint_axes = {k:one.transform@v for k,v in getattr(places,"frames",{}).items()}
         return self._parts(name,out,on,rotate(z=heading)*scale,pos)
@@ -1044,7 +1045,7 @@ class Stage:
             one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission, **look)
             one.transform, one.position = turn @ M[:3, :3], turn @ M[:3, 3]+one.position
         for one in out.values():
-            one.model,one.moving = True,moving
+            one.thing,one.model,one.moving = name,True,moving
             one.finish_mask = int("roughness" in look) + 2*("metallic" in look)
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}

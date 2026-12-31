@@ -1718,6 +1718,7 @@ def seen(scene, camera, aspect, height):
         if not hasattr(o,"records"):
             single,o = o,Swarm.of(o,np.eye(3)[None],np.zeros((1,3)))
             o.owner = getattr(single,"owner",None)
+            if hasattr(single,"called"): o.called = single.called
             if (route:=getattr(scene,"plant_eyes",None)) and not isinstance(o.mesh.rule[2],Planting):
                 o.nearest = distance(o.records[:,3:12:4]+o.records[:,2:12:4]*o.mesh.rule[2].get("height",3)*.5,route)
         if not o.count: continue

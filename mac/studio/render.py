@@ -22,7 +22,7 @@ from encode import stream
 from .audio import soundtrack
 from .crew import flow
 from .once import film as sharing, went
-from . import sound, who
+from . import passes, sound, who
 from .direct import Script
 from .flatten import holds, material_row, motion_ids, packed_optics, same_particles
 from .lens import moments, walk
@@ -409,7 +409,7 @@ class Drawing(Reader):
         self.show(shot)
         self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
-        self.renderer = None
+        self.renderer = self.guide = self.folder = None
         if not defer: self._create_renderer()
 
     def _create_renderer(self):
@@ -441,6 +441,7 @@ class Drawing(Reader):
         return self
 
     def __exit__(self, *problem):
+        if self.guide is not None: self.guide.close()
         return self.renderer.__exit__(*problem)
 
     def __reduce__(self):
@@ -474,6 +475,7 @@ class Drawing(Reader):
             self.__enter__()
         checks = []
         pixels = self(t, checks)
+        beside = [self.beside(t)] if "passes" in self.plan else []
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
         read = self.read()                                                    # whoever asked hears which files it took
@@ -481,8 +483,26 @@ class Drawing(Reader):
         def picture():
             out, count, before = pixels(), self.counts(), self.counted
             self.counted = count
-            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}, read, checks
+            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}, read, checks, *beside
         return picture
+
+    def beside(self, t):
+        """The passes of a frame: its middle moment through a pinhole, posed and cut as the frame was."""
+        wanted = self.plan["passes"]
+        if self.guide is None:
+            self.guide = self.made["renderer_type"].passes(*self.size, source=self.shot.source if isinstance(self.shot, Script) else None,
+                                                           lifelike=self.made["settings"].get("lifelike", False))
+        scene, camera = self.pose_at(t)
+        thing = partial(passes.thing, shot=self.shot, towns=getattr(scene, "towns", {}))
+        metres, things, names, clear = self.guide.look(scene, camera, thing, passes.HAIR)
+        self.renderer._make_current()                                          # the passes have a context of their own
+        out = dict(camera=dict(second=round(t, 6), view=self.shot.interval(t)[0], eye=[float(v) for v in camera.eye],
+                               target=[float(v) for v in camera.target], fov=float(camera.fov), roll=float(getattr(camera, "roll", 0))))
+        if "depth" in wanted["list"]:
+            out["depth"] = np.frombuffer(passes.png(passes.grey(metres, wanted["near"], wanted["far"])), "u1")
+        if "things" in wanted["list"]:
+            out.update(things=things, names=names, clear=clear)
+        return out
 
     def take(self, item, answer):
         return answer                                    # pictures() hears what comes with it
@@ -497,8 +517,9 @@ class Drawing(Reader):
         total, facts = dict.fromkeys(self.counts(), 0), self.facts
         gathered, titles = [{} for _ in facts], []
         with closing(flow(self, times)) as made:
-            for i, (pixels, more, counts, read, checks) in enumerate(made):
+            for i, (pixels, more, counts, read, checks, *beside) in enumerate(made):
                 if checks: titles.append((i, checks))
+                if beside and self.folder: self.folder.add(*beside)
                 heard(read)
                 for mine, some in zip(gathered, more): mine.update(some)
                 for k, v in counts.items(): total[k] = total.get(k, 0)+v
@@ -534,6 +555,8 @@ class Drawing(Reader):
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
+        if "passes" in self.plan:
+            for name, obj in zip(shot.meshes, scene.objects): obj.called = name      # as agent point knows them
         if getattr(scene, "still", False): return scene, camera
         self.heard[time] = getattr(scene, "titles", ())
         if self.action=="render":
@@ -1057,6 +1080,10 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
     times = [float(t) for t in np.linspace(0, max(0, duration - 1/fps), 6)] if action == "board" else list({round(t, 4): t for t in at}.values()) if several else [at]
     frames = count if action == "render" else len(times)
     plan, settings, reusable = planned(shot, action, args, size, (w, h), frames, fps, resolve_settings)
+    if wanted := passes.asked(args, (w, h), frames):
+        if not hasattr(renderer_type, "passes"):
+            raise Problem("passes", "Only Linux writes passes so far. On a Mac leave out passes")
+        plan["passes"] = wanted
     music = None
     custom = None
     if action=="render":
@@ -1133,11 +1160,16 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
         if action == "render":
             codec = plan["codec"]
             dest = directory/("film"+movie_suffix(codec))
+            if "passes" in plan:
+                draw.folder = passes.Folder(dest.with_suffix(".passes"), plan["passes"], (w, h), fps)
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 if timed: draw.begin()
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, **movie_options(codec))
                 if timed: draw.finish(machine)
                 for _ in ready: pass                                       # past its last picture it adds up what they told
+            if draw.folder:
+                draw.folder.close()
+                report["passes"] = str(draw.folder.path)
             weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if weather and not custom and (music or not audio_args):
@@ -1166,6 +1198,8 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
                     raise Problem("score", f"{exc}. Silent movie saved at {dest}") from exc
                 report["audio"] = sound.AUDIO
                 dest = scored
+                if draw.folder:                                            # they keep the name of the movie they lie beside
+                    report["passes"] = str(draw.folder.path.rename(dest.with_suffix(".passes")))
         elif action == "board":
             dest = directory/"board.jpg"
             sheet = Image.new("RGB", (w*3, h*2))
@@ -1206,13 +1240,13 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
         if wrong := backward(shot, 0, count/fps): report.setdefault("found", []).extend(wrong)
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times","found")
+    result = {k: report[k] for k in ("revision","take","file","passes","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times","found")
               if k in report}
     result["receipt"] = str(receipt)
     if timed: result["timings"] = report["timings"]["summary"]
     if "grasp_summary" in report:
         result["grasp_summary"] = report["grasp_summary"]
-    if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings.get("hdr")
+    if ("sound" in plan or "passes" in plan or "subframes" in plan or plan["quality"] != "standard" or settings.get("hdr")
             or plan["scale"] != "native" or plan["lighting"] != "raster"):
         result["plan"] = dict(plan,sound=sound.summary(music)) if music else plan
         if plan["lighting"] in ("gi", "reflections") and report["device"]["ray_pass_frames"] == 0:

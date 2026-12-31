@@ -169,7 +169,7 @@ class Frame:
         if len(self.R)==1 and (self.ids is None or self.born is None and getattr(one,"follows_body",False)): return self.first(one)
         many = Swarm.of(one,self.R,self.T)
         many.ids,many.born = self.ids,self.born
-        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","bulb","_float_party","_float_opts","body"):
+        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","bulb","_float_party","_float_opts","body","thing"):
             if k in vars(one): setattr(many,k,getattr(one,k))
         return many
 
