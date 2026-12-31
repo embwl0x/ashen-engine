@@ -174,6 +174,8 @@ def alone(thing, patience=600):
 
 def turn(here, patience=600):
     """One run at a time may change a thing as a whole. Whoever only reads it does not wait for that."""
+    room = Path(here).with_name(NEXT)
+    if link := next((p for p in (room, room/".turn") if p.is_symlink()), None): raise Problem(room.parent.name.rstrip("s"), f"{link} is a link, and Ashen empties that folder. Take the link away, and nothing of yours behind it is touched")
     return alone(Path(here).with_name(NEXT)/".turn"/Path(here).name, patience)
 
 
@@ -187,10 +189,23 @@ def traded(a, b):
 def found(here):
     """The folder of a thing, put back first if a run ended between the two steps some disks take to change it."""
     here = Path(here); old = here.with_name(NEXT)/(here.name+".old")
-    if old.is_dir() and not here.exists():
+    if old.is_dir() and not here.exists() and not old.parent.is_symlink():
         with alone(here), suppress(FileNotFoundError):
             if not here.exists(): old.rename(here)
     return here
+
+
+def all_found(home):
+    """Every thing of one kind, put back like that before anybody asks which there are."""
+    for old in sorted((Path(home)/NEXT).glob("*.old")): found(Path(home)/old.stem)
+
+
+def cleared(folder):
+    """Take away a copy of our own, with what was locked in the folder it is a copy of."""
+    if Path(folder).is_symlink(): return
+    for at, *_ in os.walk(folder):
+        with suppress(OSError): os.chmod(at, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def held(folder):
@@ -203,25 +218,29 @@ def anew(here, patience=600):
     """Change a thing with many files as one. Gives a copy of its folder to work on. When that is done the copy takes the
     place of the folder in one step. Until then everybody reads what was there, and whatever ends this sooner, be it a kill,
     leaves that to the last byte. A copy that was taken away or is still the same changes nothing."""
-    here = Path(here); new = here.with_name(NEXT)/here.name
+    here = Path(here); new = here.with_name(NEXT)/here.name; old = new.with_name(here.name+".old")
     with turn(here, patience):
         found(here)
-        for old in new.parent.iterdir():                         # what a run that was ended left there, unless somebody is at it
-            if old.is_dir() and not old.name.startswith("."):
-                with suppress(Problem), turn(here.with_name(old.name.removesuffix(".old")), 0):
-                    if not old.name.endswith(".old") or here.with_name(old.name[:-4]).exists(): shutil.rmtree(old, ignore_errors=True)
+        if old.exists(): raise Problem(here.parent.name.rstrip("s"), f"There are two of {here.name}. {old} is how it was before a change that was cut off, and {here} is what is there now. Move the one you do not want somewhere else and run this again")
+        for left in new.parent.iterdir():                        # what a run that was ended left there, unless somebody is at it. One called .old is never a copy
+            if left.is_dir() and not left.name.startswith(".") and left.suffix != ".old":
+                with suppress(Problem), turn(here.with_name(left.name), 0): cleared(left)
         try:
-            if here.exists(): shutil.copytree(here, new, symlinks=True, copy_function=again, ignore=shutil.ignore_patterns(NEW+"*"))
+            if here.exists(): shutil.copytree(here, new, symlinks=True, copy_function=again, ignore=shutil.ignore_patterns(NEW+"[0-9a-f]"*12+"-*"))
             else: new.mkdir()
             yield new
             if new.exists() and (not here.exists() or held(new) != held(here)):
                 with alone(here):                                # whoever is reading it now reads it to the end
                     if not here.exists(): new.rename(here)
-                    elif not traded(new, here): old = new.with_name(here.name+".old"); here.rename(old); new.rename(here); shutil.rmtree(old, ignore_errors=True)
+                    elif not traded(new, here):
+                        here.rename(old)
+                        try: new.rename(here)
+                        except BaseException: old.rename(here); raise
+                        old.rename(new)                          # by the name of a copy it may go
         except OSError as exc:
             if exc.errno not in (errno.ENOSPC, errno.EDQUOT): raise
             raise Problem("disk", f"The disk is full, so {here.name} {'stays as it was' if here.exists() else 'could not be made'}. Make room and run this again") from None
-        finally: shutil.rmtree(new, ignore_errors=True)
+        finally: cleared(new)
 
 
 def local(here):

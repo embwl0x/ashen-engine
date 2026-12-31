@@ -132,9 +132,9 @@ class FigureFromSeveralSides(unittest.TestCase):
         """What is black on nothing cannot be told from the black that a transparent picture is laid on."""
         from studio import plainly
         im, own = self.drawn["front-0"]; dark = Image.fromarray(np.dstack((np.zeros_like(im), own*255)).astype("u1"), "RGBA"); file = self.folder/"anna/around/front-0.jpg"; file.parent.mkdir(parents=True)
-        plainly.keep(dark, file); masks, found = plainly.seen(np.zeros((*own.shape, 3), "f4"), file)
+        plainly.keep(plainly.through(dark), file); masks, found = plainly.seen(np.zeros((*own.shape, 3), "f4"), file)
         self.assertEqual((masks[0] > .5).tolist(), own.tolist()); self.assertNotIn("odd", found)
-        plainly.keep(im.convert("RGBA"), file); self.assertFalse(plainly.cut_of(file).exists())
+        plainly.keep(plainly.through(im.convert("RGBA")), file); self.assertFalse(plainly.cut_of(file).exists())
 
     def test_no_outline_is_kept_through_a_link(self):
         from studio import figures

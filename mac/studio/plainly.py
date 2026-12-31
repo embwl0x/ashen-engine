@@ -45,16 +45,16 @@ def through(im):
     alpha.thumbnail((2048, 2048), Image.LANCZOS); return alpha
 
 
-def keeps(im, file):
+def keeps(alpha, file):
     """Whether just this outline is kept already, or none where the picture has none."""
-    cut, alpha = cut_of(file), through(im)
+    cut = cut_of(file)
     if alpha is None or not cut.is_file(): return alpha is None and not cut.is_file()
     was = np.asarray(Image.open(cut).convert("L"), int); return was.shape == alpha.size[::-1] and np.abs(was-np.asarray(alpha, int)).max() < 3      # another version of the same library rounds a little differently
 
 
-def keep(im, file):
+def keep(alpha, file):
     """Keep the outline of a see-through picture. One that is not has none, nor has it that of a picture which had its name before."""
-    cut, alpha = cut_of(file), through(im)
+    cut = cut_of(file)
     if alpha is None: cut.unlink(missing_ok=True)
     else: cut.parent.mkdir(exist_ok=True); put(cut, alpha)
 

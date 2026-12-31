@@ -16,6 +16,7 @@ import re
 import shlex
 from shutil import rmtree
 import sys
+from zipfile import is_zipfile
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -27,7 +28,7 @@ from .crew import each, hands
 from .once import reads
 from .pictures import kept, opened
 from .schema import Problem
-from .shared import alone, anew, font, found, local, put, read, said, slug, turn
+from .shared import all_found, alone, anew, font, found, local, put, read, said, slug, turn
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/figures", ROOT/"examples/figures"
@@ -379,6 +380,7 @@ changed = ContextVar("changed", default=(None, None))      # the figure that is 
 @contextmanager
 def changing(name):
     """Change a figure as one. Whoever asks for it by its name in here gets the copy that is worked on, and everybody else the one that was there."""
+    unlinked(home(name))
     with anew(HOME/name) as new:
         mine = changed.set((name, new))
         try: yield new
@@ -390,12 +392,18 @@ def home(name):
     one, new = changed.get(); return new if one == name else found(HOME/name)
 
 
+def unlinked(here):
+    """The folder of a figure, with nothing in it that leads out of it where Ashen writes."""
+    if link := next((p for n in ("around", "over", "looks", "outlines", "before", "aside", "before/looks", "before-eyes") if (p := here/n).is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
+    return here
+
+
 def made(name): return any((HOME/name/n).is_file() for n in ("worn.npz", "built.json"))
 
 
 def noted(name, text):
     """What somebody has said of a figure is kept when it cannot be done, so nobody has to say it again. One that is there stays as it is beside it."""
-    (HOME/name).mkdir(parents=True, exist_ok=True); put(HOME/name/(ASKED if made(name) else "reading.json"), text)
+    found(HOME/name).mkdir(parents=True, exist_ok=True); put(HOME/name/(ASKED if made(name) else "reading.json"), text)
 
 
 def waits(name, here):
@@ -411,6 +419,7 @@ def folder(name):
 
 
 def names():
+    all_found(HOME)
     return sorted({p.parent.name for home in (HOME, SHIPPED) for p in home.glob("*/reading.json")})
 
 
@@ -420,14 +429,18 @@ def load(name, hands=False):
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
         if "around" not in reading:
-            if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], hinges=hinged(reading, saved), **files(here)))
+            if "full" in (saved := read(here/"built.json")): return bring(dict(saved["full"], hinges=hinged(saved["from"], saved), **files(here)))      # what was asked of it since is made by bringing it
             return build(here, reading, *measure(reading, picture(here)))
         from .sides import built_here, complete
         if built_here(here): return worn(str(here), stamp(here, reading["around"]), hands)
     if HERE: raise Problem("figure", f"{name} was made from several pictures and was not built here. OpenGL would draw what a Mac built wrong. Build it here with ./run.sh agent bring {name}, or export it on the Mac with ./run.sh agent export {name} and bring that file in")
-    if len(reading["around"]) < 4 or not all(a is not None and (here/"around"/n).is_file() for n, a in reading["around"].items()): raise Problem("figure", f"{name} is not finished. Go on with ./run.sh agent bring {name}")
-    with changing(name) as here:
-        if not built_here(here): complete(here, name, reading)         # another run may have made it meanwhile
+    if (here/"worn.npz").exists(): raise Problem("figure", f"{name} was {'made on Linux, and a Mac makes its own' if is_zipfile(here/'worn.npz') else 'copied here in part, for its worn.npz is damaged. Copy it again, or make it anew'} with ./run.sh agent bring {name}")
+    def whole(reading):
+        if len(reading["around"]) < 4 or not all(a is not None and (here/"around"/n).is_file() for n, a in reading["around"].items()): raise Problem("figure", f"{name} is not finished. Go on with ./run.sh agent bring {name}")
+        return reading
+    whole(reading)
+    with changing(name) as here:                                       # another run may have made it meanwhile, or changed what it is made of
+        if not (here/"worn.npz").exists(): complete(here, name, whole(said(here/"reading.json")))
     return load(name, hands)
 
 
@@ -469,7 +482,7 @@ def write(file, reading):
 def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     """Take a picture or a figure one step further and say what comes next, as a line to run, a JSON request or an MCP call."""
     path = Path(source).expanduser(); fresh = path.is_file() or path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"); name = slug(path.stem, "figure"); here = HOME/name
-    local(here)
+    local(here); all_found(HOME)
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
         if way == "call": return {"action": action, **q}

@@ -162,6 +162,11 @@ def built_here(here):
     with np.load(here/"worn.npz") as z: return ("plain" in z.files) == plainly.needed()
 
 
+def torn(here, start):
+    """The sheets of its coat that a figure has lost."""
+    return ", ".join(n for i in range(len(start)) if not (here/(n := f"coat-{i:02d}.png")).is_file())
+
+
 def as_made(here, reading, hands=False):
     """The figure of a folder just as it was made, whatever has come into its folder since."""
     with np.load(here/"worn.npz") as z: return kept(here, z, counted(here, reading), hands=hands or "hands" in z)
@@ -169,11 +174,11 @@ def as_made(here, reading, hands=False):
 
 def load(here, reading, tell=lambda *a: None, *, perform=False):
     """The figure that these pictures make, made once. For a folder that nobody else reads yet."""
-    file = here/"worn.npz"; reading = counted(here, reading); code = key(here, reading)
+    file = here/"worn.npz"; reading = counted(here, reading); code = key(here, reading); whole_ = False
     if file.is_file() and not is_zipfile(file): file.unlink()              # cut off while it was copied here
     if file.is_file():
         with np.load(file) as z:
-            if str(z["key"]) == code: return kept(here, z, reading, hands=perform and "hands" in z)
+            if (whole_ := not torn(here, z["start"])) and str(z["key"]) == code: return kept(here, z, reading, hands=perform and "hands" in z)
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell, perform=perform)
@@ -193,7 +198,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
     person = any(q.found.get("people") or q.found.get("faces") for q in some.values())
     if (not person or plainly.needed()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
         raise Problem("picture", f"{'These pictures do not fit together as one person' if person else 'There is no person in these pictures, and they do not fit together as one character or thing'} seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
-    if (here/"overlay.npz").is_file() and (here/"fit.json").is_file() and file.is_file(): swapped(here)      # the one so far stays beside it, so going back takes no time
+    if whole_ and ((here/"overlay.npz").is_file() and (here/"fit.json").is_file() or not (here/"before"/"worn.npz").exists()): swapped(here)      # the one so far stays beside it, so going back takes no time, and one from an older release is not lost
     file.unlink(missing_ok=True); [old.unlink(missing_ok=True) for old in (here/"fit.json", here/"moving.json", here/"lean.npz", here/"mane.npz", here/"still.npz", here/"raised.npz", *here.glob("raised-[0-9][0-9].png"), here/"sleeves.npz", *here.glob("sleeve-[0-9][0-9].png"), *here.glob("coat-[0-9][0-9].png"))]      # the file that names them goes first and comes last, so half a coat never counts
     overlay.written(here, code, {n: q for n, q in some.items() if not q.mirrored}, found); together(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over or some[n].mirrored else {}), **({"alone": True} if some[n].bare and n not in found["twins"] else {})) for n in order]
@@ -281,6 +286,7 @@ def kept(here, z, reading, *, hands=False):
     # Each hand has 16-bit indices. Reserve its rows without opening either sculpt.
     z = mane.worn(here, of_old(z), 2*65536 if hands else 0)
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["whole_arms"] = "whole_arms" in z and bool(z["whole_arms"]); out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
+    if part := torn(here, out["start"]): raise Problem("figure", f"{here.name} has lost {part}. Put its whole folder back, or make it anew with ./run.sh agent bring {here.name}")
     coats = touch.sleeved(here, out, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), str(z["key"]), reading["around"])
     figure = Around(dict(out=out, hands=hands, coats=coats, bind=z["bind"], odd=json.loads(str(z["odd"])) if "odd" in z else [], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
@@ -367,7 +373,7 @@ def lacks(here, reading):
     """What a figure does not have yet of what its pictures and settings ask for. This alone says whether it is finished."""
     names = (reading := counted(here, reading))["around"]
     if not built_here(here): return ["body"]
-    with np.load(here/"worn.npz") as z: code, joined, tried = str(z["key"]), "join" in z.files, "does" in z.files or "acts" in z.files; does = json.loads(str(z["does"])) if "does" in z.files else {}
+    with np.load(here/"worn.npz") as z: code, joined, tried = str(z["key"]), "join" in z.files, ("does" in z.files or "acts" in z.files) and not torn(here, z["start"]); does = json.loads(str(z["does"])) if "does" in z.files else {}
     if not tried or code != key(here, reading): return ["body"]
     looks, of = muscles.asked(here); has = does.get("of", "").rpartition(" ")[2]; out = [] if has == of or not has and not looks else ["face"]
     if not touch.unable():
@@ -382,10 +388,15 @@ def lacks(here, reading):
 
 def complete(here, name, reading, tell=lambda *a: None, before=()):
     """Make all that a figure lacks, in a folder that nobody else reads yet, and nothing else. `before` are the pictures it had."""
+    from . import figures
     need = lacks(here, reading)
     if not need: return
     body, face = "body" in need, "face" in need; looks = muscles.asked(here)[0] if (body or face) and not plainly.needed() else {}; knew = learned(here); names = lambda: counted(here, reading)["around"]
     if lost := [w for w, seen in zip(looks, together(lambda w: eyes.marked(Image.open(looks[w]).convert("RGB")) is not None, looks)) if not seen]: raise Problem("picture", f"No face can be found in {unlearned(lost)}")      # said before anything takes long
+    had = figures.HOME/name/"looks"; same = lambda w: (p := had/f"{w}.jpg").is_file() and p.read_bytes() == looks[w].read_bytes(); new = [w for w in looks if not same(w)]
+    if face and (gone := [w for w in knew if w not in looks and not (had/f"{w}.jpg").is_file()]):      # it learned them once, and there is nothing left to learn them from again
+        if new: raise Problem("picture", f"This face knows {', '.join(gone)}, but not from a picture that is still here, and would lose {'it' if len(gone) == 1 else 'them'} by learning {', '.join(new)}. Put {', '.join(f'look-{w}'.replace('_', '-') for w in gone)} back in the folder too")
+        face = False
     touch.dated(here, before)
     if body or face: figure = load(here, reading, tell)
     if body: fitted(here, name, figure, lambda **q: q)
@@ -395,6 +406,7 @@ def complete(here, name, reading, tell=lambda *a: None, before=()):
     if body: sight.set_eyes(here, figure.saved_height, tell)
     if body or face: muscles.set_face(here, figure.saved_height, tell)
     if lost := [w for w in looks if w not in learned(here) and (w in knew or not body)]: raise Problem("picture", f"The face of this figure cannot learn {unlearned(lost)}")
+    if new and not body and "face" in lacks(here, reading): raise Problem("picture", f"This face was made before Ashen kept what it learned from, so it cannot learn {', '.join(new)}. Take {'that picture' if len(new) == 1 else 'those pictures'} out again, or bring a copy of the folder under another name to make the figure anew")
     if body or "hair" in lacks(here, reading): mane.grow(here, reading.get("hair"), tell)
     touch.sleeve(here, name, plain, key(here, reading), names(), tell)      # a new mouth can take away points they were laid on
 
@@ -458,7 +470,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     from . import figures, moving
     from .figures import ASKED, HOME
     path = Path(source).expanduser(); fresh = path.is_dir(); here = local(HOME/name); say = lambda **q: ask("bring", picture=name, **q); had = known(name)
-    if link := next((p for p in (here/"around", here/"over", here/"looks", here/"outlines", here/"before", here/"aside", here/"before"/"looks", here/"before-eyes") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
+    figures.unlinked(here)
     if near is not None:
         if change or height: raise Problem("near", "Bring in the change first, then look at the figure with --near")
         return closer(here, name, had, near, say, ask)
@@ -471,14 +483,14 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         if not files: raise Problem("picture", f"There are no pictures in {path.name}. Put a PNG, JPEG or WebP of each side in it, named by side, such as front-0.jpg, right-90.jpg and back-180.jpg")
         names = {side_name(p): p for p in files}
         if len(names) < len(files): raise Problem("picture", f"Two pictures in {path.name} have the same name before the ending. Give each a name of its own")
-        changed = {n: p for n, p in names.items() if not reading or not (to := here/"around"/n).is_file() or to.stat().st_mtime < p.stat().st_mtime}
+        changed = {n: p for n, p in names.items() if not reading or not (to := here/"around"/n).is_file() or to.stat().st_mtime < max((at := p.stat()).st_mtime, at.st_ctime)}      # one put back from a backup is new here, however old it is
         for n, data in zip(changed, together(copied_picture, changed.values())):
             to = here/"around"/n
             if to.is_file() and to.read_bytes() == data: os.utime(to)      # only its date is new
             else: pending[n] = data
         if plainly.needed():                                          # an outline can change while the picture, which has no room for it, stays as it is
-            def edge(n): im = opened(names[n]).convert("RGBA"); return None if plainly.keeps(im, here/"around"/n) else im
-            edges = {n: im for n, im in zip(names, [*together(edge, names)]) if im}
+            def edge(n): alpha = plainly.through(opened(names[n]).convert("RGBA")); return () if plainly.keeps(alpha, here/"around"/n) else (alpha,)
+            edges = {n: new[0] for n, new in zip(names, together(edge, names)) if new}
         reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old[n] if n in old else sided(here, n) for n in names if n not in out} | {n: a for n, a in old.items() if n not in names and n not in (reading or {}).get("folder", ()) and (here/"around"/n).is_file()}, "without": out, "folder": sorted(names), **({"worn": worn} if (worn := (reading or {}).get("worn")) else {}), **{k: reading[k] for k in ("hair",) if k in (reading or {})}}
     else: reading["around"] = {n: a for n, a in old.items() if n in had["around"] or (here/"around"/n).is_file()}
     if height: reading["height"] = height
@@ -504,7 +516,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
                 (new/"around").mkdir(exist_ok=True); reading["looks"] = keep_looks(new, looks_in(path, sides), was)
                 if pending and had: touch.settle(new, counted(new, had)["around"])
                 for n, data in pending.items(): put(new/"around"/n, data)
-                for n, im in edges.items(): plainly.keep(im, new/"around"/n)
+                for n, alpha in edges.items(): plainly.keep(alpha, new/"around"/n)
             if not (file := new/"reading.json").is_file() or file.read_text() != written(): put(file, written())
             if open_: page = asked_of(new, reading); figures.waits(name, new)
             else: complete(new, name, reading, tell, (had or {}).get("around", ()))
