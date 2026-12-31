@@ -33,6 +33,13 @@ def written(here, code, pictures, found):
     with whole(here/"overlay.npz") as new: np.savez_compressed(new, key=code, names=json.dumps(names), v=np.stack([v.v for v in views]), far=np.array([v.far for v in views]), mid=np.stack([v.mid for v in views]), marks=json.dumps(marks), **{f"own{i}": np.packbits(pictures[n].mask > .5, axis=1) for i, n in enumerate(names)}, size=np.array([[pictures[n].wide, pictures[n].tall] for n in names]))
 
 
+def gathered(V, near, share, most=1 << 15):
+    """For each row the sum of the rows of `V` it lies near, by their share. Some rows at a time, for all of them at once would take many times the room of the answer."""
+    out = np.empty((len(near), V.shape[1]))
+    for a in range(0, len(near), most): out[a:a+most] = (V[near[a:a+most]]*share[a:a+most, :, None]).sum(1)
+    return out
+
+
 class Laid:
     """Every picture with the figure drawn from the same place."""
 
@@ -224,7 +231,7 @@ class Laid:
         at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/fine_, 1.5*n, thin]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=hands()); wide = np.exp(-(d/reach)**2); d, to = tree.query(at_, 6, workers=hands()); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
         def patch(much, step, solve=lambda V, w, all_: V/np.maximum(w, 1e-6)[:, None]*np.clip(w/all_/.3, 0, 1)[:, None]):
             """Broad patches of what single spots say, and from them every spot again."""
-            W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(step.shape[1])], 1); V = solve((V[near]*wide[..., None]).sum(1), (W[near]*wide).sum(1), (many_[near]*wide).sum(1)); return (V[to]*fine[..., None]).sum(1).astype("f4")
+            W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(step.shape[1])], 1); V = solve(gathered(V, near, wide), (W[near]*wide).sum(1), (many_[near]*wide).sum(1)); return gathered(V, to, fine).astype("f4")
         def told(a, seen):      # what is three times as bright or as dark is another thing, as a shirt beside a bare shoulder, and no light
             s = np.exp(self.views[a].v[3]); g, b = seen; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; fine_ = [gaussian_filter(c.mean(2), .1*s)+.004 for c in (q, g)]; deep = deep & (np.abs(np.log(fine_[0]/fine_[1])) < 1); soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
             return i, np.where(whose[i] == wears.get(a, -1), 1, 1-alone[i])*square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
