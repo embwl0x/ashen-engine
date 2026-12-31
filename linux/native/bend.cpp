@@ -1,4 +1,4 @@
-// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreHang and
+// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreLean, coreHang and
 // coreFacing in mac/metal/Core.metal, which do the same on the GPU. Figures from pictures also join their arms to the
 // trunk there. A sculpture never does.
 #include <algorithm>
@@ -108,7 +108,46 @@ void hang(const Bind &b, const std::vector<Bone> &bodies, V p, Q q, const float 
     }
 }
 
-void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, V p, bool faces, V &place, V &n) {
+// After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
+// three numbers each, and last what the box is: lean.py.
+struct Lean {
+    const float *box, *shift = nullptr;
+    int n[3];
+
+    // `count` is then how many real bones there are.
+    Lean(const Bone *bones, int64_t &count) : box(reinterpret_cast<const float *>(bones+count-1)) {
+        if (count < 2 || box[0] != 7777.f) return;
+        for (int k = 0; k < 3; ++k) n[k] = int(box[1+k]);
+        count -= int64_t(box[8])+1;
+        shift = reinterpret_cast<const float *>(bones+count);
+    }
+
+    V operator()(V p) const {
+        int i[3];
+        float f[3];
+        for (int k = 0; k < 3; ++k) {
+            const float a = std::min(std::max((p[k]-box[4+k])*box[7], 0.f), float(n[k])-1.001f);
+            i[k] = int(a);
+            f[k] = a-float(i[k]);
+        }
+        V sum = p;
+        for (int c = 0; c < 8; ++c) {
+            const int o[3] = {c&1, c>>1&1, c>>2};
+            float w = 1;
+            for (int k = 0; k < 3; ++k) w *= o[k] ? f[k] : 1.f-f[k];
+            sum += at(shift+3*((size_t(i[0]+o[0])*size_t(n[1])+size_t(i[1]+o[1]))*size_t(n[2])+size_t(i[2]+o[2])))*w;
+        }
+        return sum;
+    }
+};
+
+void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, const Lean &lean, V p, bool faces, V &place, V &n) {
+    // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
+    int seat = 0;
+    if (lean.shift) {
+        for (int k = 0; k < 4; ++k) if (b.weight[k]) seat = std::max(seat, int(bones[b.bone[k]].shape[3]));
+        if (!seat) p = lean(p);
+    }
     const V middle = at(b.middle);
     const float own = float(b.own)/65535.f, fall = half(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
@@ -134,6 +173,11 @@ void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, V p
     q = unit(q);
     place = to+turned(q, p-middle)*(1.f+swell);
     n = turned(q, n);
+    if (seat) {
+        const Bone &o = bones[seat-1];
+        const V d = place-V{o.now[0][3], o.now[1][3], o.now[2][3]}, rest = at(o.now[0])*d.x+at(o.now[1])*d.y+at(o.now[2])*d.z;
+        place += turned(o.turn, lean(rest)-rest);
+    }
     if (hangs) hang(b, bodies, p, q, air, stir, lag, faces, place, n);
 }
 
@@ -395,20 +439,22 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
     return 1;
 }
 
-// Without corners, as for hair, only the bones turn the normals.
-extern "C" void ashen_bend(const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
+// `rest` holds the points before a look or a bend of a joint moved some of them. Triangles are compared with how they lay
+// there, so what moved turns its sides too. Without corners, as for hair, only the bones turn the normals.
+extern "C" void ashen_bend(const float *rest, const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
                            const uint32_t *corners, int64_t triangles, float *bent, float *directions) {
+    const Lean lean(bones, count);
     std::vector<Bone> bodies;
     for (int64_t k = 0; k < count; ++k) if (bones[k].shape[0] > 0.f) bodies.push_back(bones[k]);
     blocks(n, [&](int64_t i) {
         V place, way = at(normals+3*i);
-        bend(bind[i], bones, bodies, at(points+3*i), corners != nullptr, place, way);
+        bend(bind[i], bones, bodies, lean, at(points+3*i), corners != nullptr, place, way);
         put(bent+3*i, place);
         put(directions+3*i, way);
     });
     if (!corners) return;
     std::vector<float> sums[2];
-    each(2, [&](int64_t k) { sums[k] = facing(k ? bent : points, n, corners, triangles); });
+    each(2, [&](int64_t k) { sums[k] = facing(k ? bent : rest, n, corners, triangles); });
     blocks(n, [&](int64_t i) { restretch(bind[i], bones, at(&sums[0][size_t(3*i)]), at(&sums[1][size_t(3*i)]), directions+3*i); });
 }
 
