@@ -70,13 +70,14 @@ def patched(a, change):
     return out
 
 
-def unplaced(change, own):
-    """What a whole world says beyond where things are. Those come as edits, and a file is always a little older. `own` is the scene it left as."""
+def unplaced(change, own, apart=()):
+    """What a whole world says beyond where things are. Those come as edits, and a file is always a little older. `own` is the scene it left as.
+    The parts of a group in `apart` were placed inside what is gone, so only the world says where they are."""
     out = deepcopy(change); tracks = [*(change.get("tracks") or {})]
     if isinstance(out.get("light"), dict) and not {f"light.{k}" for k in SUN} & {*tracks, *(own.get("tracks") or {})}: out["light"] = {k: v for k, v in out["light"].items() if k not in SUN}
 
     def bare(q, path):
-        if not isinstance(q, dict) or any(t.startswith(path+".") for t in tracks): return q
+        if not isinstance(q, dict) or any(t.startswith(path+".") for t in tracks) or path in {f"objects.{k}" for k in apart}: return q
         kind = path.partition(".")[0]; words = PLACED[kind]
         if "on" in q and q["on"] is None: words = set(words).difference(POSE[kind])  # now in world coordinates
         return {k: v for k, w in q.items() if (k not in words or k == "scale" and "size" in q) and (v := some(w, path) if k == "objects" and isinstance(w, dict) else w) != {}}      # letters that became a model have their size in the scale
@@ -318,10 +319,10 @@ class Link:
         last = self.state["last"].get(side) or {}; b = self.back(self.stage(q["file"]), side); data = b.compare()
         if b.foreign: raise Problem("file", "This world does not say which thing is which. Keep the custom properties when you save it, called extras in glTF")
         of = digest(b.said["scene"]); known = last["scene"] if last.get("of") == of else b.said["scene"]; change = differs(known, data)
-        if q["speaks"]: change = unplaced(change, b.said["scene"])
+        if q["speaks"]: change = unplaced(change, b.said["scene"], b.apart)
         was = self.state["scene"]; out = self.accept(change, known, b); self.state["last"][side] = {"of": of, "scene": data, "had": b.had, "own": {}}
         delta = differs(was, self.state["scene"])
-        if mounted(delta, was): self.build()
+        if mounted(delta, was) or any("." in k for k in b.apart): self.build()      # inside another group, the other side has to open it again
         elif self.state["loose"] and self.state["loose"][0] == side or not self.lightly(delta, was): self.state["loose"] = [side, q["world"]]
         return out
 

@@ -338,7 +338,7 @@ class Back:
         from .dynamics import apply_drops, prepare
         from .export import placement
         from .scene import Shot, pose
-        stage = self.stage; found = {}; self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
+        stage = self.stage; found = {}; self.apart = set(); self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
         visible = {i: n for i, n in enumerate(stage.nodes) if not getattr(n, "hides", False)}
         for i, n in visible.items():
             path = (n.more or {}).get(WORD)
@@ -399,10 +399,13 @@ class Back:
                 return when, [at(t) for t in when]
 
             for path in self.said["sent"]:
-                if path not in whose and path not in ("camera", "light"): self.gone(path)
+                if path in whose or path in ("camera", "light"): continue
+                kind, _, key = path.partition("."); group = self.spot(key) if kind == "groups" else None
+                if group and "copies" not in group and any(p.startswith(f"objects.{key}.") for p in whose): self.emptied(key, group)
+                else: self.gone(path)
             # When a mount disappears, keep the world poses of what it carried.
             known = ways.names(laid)+list(laid.get("lamps", {}))
-            left = ways.names(ways.lay(self.data))+list(self.data.get("lamps", {}))
+            left = [n for n in ways.names(ways.lay(self.data))+list(self.data.get("lamps", {})) if n not in self.apart]
             loose = set()
             volumes = self.data.get("volumes",{})
             for path in sorted({*whose, "camera", *("volumes."+k for k in volumes)}-{"light"}):
@@ -422,7 +425,7 @@ class Back:
                 if kind == "light": self.sunned(i)
                 if kind not in ("objects", "groups"): continue
                 when, rows = samples(i)
-                up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None)
+                up = next((whose["groups."+link] for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str) and "groups."+link in whose), None)
                 self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose)
                 if kind == "objects" and not self.quick: self.shaped(path, i, own)
             self.colored(now); self.landed(times, now)
@@ -741,6 +744,13 @@ class Back:
             for name, by in (("time", "moved"), ("direction", "moved"), ("sun", "moved"), ("power", "brighter or darker"), ("color", "colored")): by in done and self.data.get("tracks", {}).pop("light."+name, None)
             if not self.data.get("tracks", 1): del self.data["tracks"]
             self.changed.append("the sun "+", ".join(done))
+
+    def emptied(self, key, group):
+        """A group that was taken away from around parts that stay. They stand where they are, so it no longer places anything."""
+        self.apart.add(key); tracks = self.data.get("tracks", {})
+        had = [group.pop(w) for w in (*ways.PLACED, "pivot", "on") if w in group]+[tracks.pop(n) for w in ways.PLACED if (n := f"objects.{key}.{w}") in tracks]
+        if had and not self.data.get("tracks", 1): del self.data["tracks"]
+        if had: self.changed.append(f"{key} was taken apart")
 
     def gone(self, path):
         kind, _, key = path.partition(".")

@@ -351,6 +351,7 @@ public sealed class Ashen : MonoBehaviour
         byte[] source;
         Material sky;
         Texture2D panorama;
+        Action unexpose;
         public float start, at;
         float duration;
 
@@ -360,6 +361,7 @@ public sealed class Ashen : MonoBehaviour
             bool worn = brought.Any(t => t && (!root || !t.IsChildOf(root)));
             if (root) Drop(root.gameObject);
             if (!worn) import?.Dispose();
+            unexpose?.Invoke(); unexpose = null;
             Drop(sky); Drop(panorama);
         }
 
@@ -392,7 +394,7 @@ public sealed class Ashen : MonoBehaviour
             var eyes = doc.Rows("cameras").ToArray();
             var scene = doc.Rows("scenes").First().At("extras");
             Heaven(Path.ChangeExtension(path, ".hdr"));
-            var targets = new Dictionary<string, Row>();
+            var targets = new Dictionary<string, Row>(); var cameras = new List<Camera>();
             for (int i = 0; i < nodes.Length; i++) {
                 var q = nodes[i]; var t = byName["N" + i].Single();
                 index[t] = i; t.name = q.Str("name");
@@ -402,7 +404,7 @@ public sealed class Ashen : MonoBehaviour
                     var camera = t.gameObject.AddComponent<Camera>(); camera.enabled = key == "camera";
                     camera.fieldOfView = lens.Float("yfov") * Mathf.Rad2Deg; camera.nearClipPlane = lens.Float("znear"); camera.farClipPlane = lens.Float("zfar");
                     if (sky) t.gameObject.AddComponent<Skybox>().material = sky;
-                    Expose(camera, scene.Float("exposure"));
+                    cameras.Add(camera);
                 }
                 if (q.At("extensions").ContainsKey(Lamps)) {
                     var v = lamps[q.At("extensions").At(Lamps).Int("light")]; var lamp = t.gameObject.AddComponent<Light>();
@@ -442,27 +444,47 @@ public sealed class Ashen : MonoBehaviour
                     slots.TryGetValue((nodes[i].Int("mesh"), parts[i]++), out var ids)) assigned[t] = (i, ids, r.sharedMaterials);
             }
             foreach (var row in known.Values) row.Remember(true);
+            Expose(cameras, scene.Float("exposure"));
             if (Application.isPlaying) Animate(file, targets);
             Changed();
             foreach (var t in all) original[t] = Shape(t);
         }
 
-        // Use the linked camera's own URP stack. Projects without URP can still load the link.
-        static void Expose(Camera camera, float stops)
+        // Outside Play URP throws away what a camera keeps for itself, and before its first frame there is none. So exposure is a
+        // volume of our own that counts only while one of our cameras is drawn. Projects without URP can still load the link.
+        void Expose(List<Camera> cameras, float stops)
         {
-            if (stops == 0) return;
+            if (stops == 0 || cameras.Count == 0) return;
             var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
             Type Find(string name) => pipeline?.GetType().Assembly.GetType("UnityEngine.Rendering.Universal." + name);
             var methods = Find("CameraExtensions");
             if (methods == null) { Debug.LogWarning("Ashen: camera exposure needs URP."); return; }
-            var data = methods.GetMethod("GetUniversalAdditionalCameraData").Invoke(null, new object[] { camera });
-            data.GetType().GetProperty("renderPostProcessing").SetValue(data, true);
-            var mode = Enum.Parse(Find("VolumeFrameworkUpdateMode"), "ViaScripting");
-            methods.GetMethod("SetVolumeFrameworkUpdateMode").Invoke(null, new object[] { camera, mode });
-            methods.GetMethod("UpdateVolumeStack", new[] { typeof(Camera) }).Invoke(null, new object[] { camera });
-            var stack = data.GetType().GetProperty("volumeStack").GetValue(data);
-            var color = Fast.Call(stack, "GetComponent", Find("ColorAdjustments"));
-            Fast.Call(color.GetType().GetField("postExposure").GetValue(color), "Override", stops);
+            foreach (var camera in cameras) {
+                var data = methods.GetMethod("GetUniversalAdditionalCameraData").Invoke(null, new object[] { camera });
+                data.GetType().GetProperty("renderPostProcessing").SetValue(data, true);
+                var mode = Enum.Parse(Find("VolumeFrameworkUpdateMode"), "EveryFrame");
+                methods.GetMethod("SetVolumeFrameworkUpdateMode").Invoke(null, new object[] { camera, mode });
+            }
+            var color = Find("ColorAdjustments");
+            Type Core(string name) => color.BaseType.Assembly.GetType("UnityEngine.Rendering." + name);
+            var profile = ScriptableObject.CreateInstance(Core("VolumeProfile")); profile.hideFlags = HideFlags.HideAndDontSave;
+            var part = (ScriptableObject)Fast.Call(profile, "Add", color, false); part.hideFlags = HideFlags.HideAndDontSave;
+            Fast.Call(color.GetField("postExposure").GetValue(part), "Override", stops);
+            var holder = new GameObject("Ashen exposure") { hideFlags = HideFlags.HideAndDontSave }; holder.SetActive(false);
+            var volume = holder.AddComponent(Core("Volume")); var weight = Core("Volume").GetField("weight");
+            Core("Volume").GetField("sharedProfile").SetValue(volume, profile);
+            Core("Volume").GetField("priority").SetValue(volume, 1e9f);
+            weight.SetValue(volume, 0f); holder.SetActive(true);
+            var ours = new HashSet<Camera>(cameras);
+            Action<UnityEngine.Rendering.ScriptableRenderContext, Camera> begin = (_, camera) => weight.SetValue(volume, ours.Contains(camera) ? 1f : 0f);
+            Action<UnityEngine.Rendering.ScriptableRenderContext, Camera> end = (_, _) => weight.SetValue(volume, 0f);
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += begin;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += end;
+            unexpose = () => {
+                UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= begin;
+                UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= end;
+                Drop(holder); Drop(part); Drop(profile);
+            };
         }
 
         // Ashen writes uncompressed RGBE, top row first. A sky on these cameras leaves the project's environment alone.
