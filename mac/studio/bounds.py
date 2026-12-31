@@ -202,6 +202,39 @@ def opened(b, s, q, free, R, T):
     return R, T
 
 
+def beside(b, M, T, free):
+    """The bones of a measured body with each arm that has nothing to do hung beside it, not in it. `free` says how little each has to do.
+    The field a figure's arms go round is fifty megabytes, too much for each of a crowd. A hanging hand only needs the skin, as its bones carry it."""
+    if "_flanks" not in b.__dict__:
+        names = list(b.joints); main = b.weights.argmax(1); arms = {}
+        trunk = np.flatnonzero(np.isin(main, [i for i, n in enumerate(names) if n.startswith(("pelvis", "spine", "thigh", "calf"))]))
+        for side in ("_l", "_r"):
+            top, elbow, wrist = (names.index(n+side) for n in ("upperarm", "lowerarm", "hand")); under = [top]
+            for i, up in enumerate(b.parent):
+                if up in under: under.append(i)
+            # The hand and the nearer half of the forearm. An elbow rests against a side.
+            E, W = b.joints["lowerarm"+side], b.joints["hand"+side]; along = (b.points-E) @ (W-E)/((W-E) @ (W-E))
+            pts = np.flatnonzero(np.isin(main, under[under.index(elbow):]) & ((main != elbow) | (along > .5))); arms[side] = under, wrist, pts[::max(1, len(pts)//60)]
+        b._flanks = main, trunk[::max(1, len(trunk)//1500)], arms, names.index("spine_03")
+    if not any(q > 0 for q in free.values()): return M, T
+    main, trunk, arms, chest = b._flanks; near = .014*b.who["height"]*.01; posed = lambda v, i: np.einsum("nij,nj->ni", M[main[i]], v[i])
+    skin, out_of = posed(b.points, trunk)+T[main[trunk]], posed(b.normals, trunk)
+    for side, (under, wrist, pts) in arms.items():
+        if free[side] <= 0: continue
+        top = under[0]; out = np.sign(b.joints["upperarm"+side][0])
+        for _ in range(2):
+            J = M[top] @ b.joints["upperarm"+side]+T[top]; x = posed(b.points, pts)+T[main[pts]]
+            # How far off the skin, evened over the nearest of it so that nothing jumps as the arm goes by. The last of them counts nothing.
+            d = np.sqrt(np.maximum((x*x).sum(1)[:, None]-2*x @ skin.T+(skin*skin).sum(1), 0)); i = np.argpartition(d, 11, 1)[:, :12]; d = np.take_along_axis(d, i, 1)
+            last = d.max(1, keepdims=True).clip(1e-9); much = (1-(d/last)**2)**2+1e-9; off = (much*((x[:, None]-skin[i])*out_of[i]).sum(2)).sum(1)/much.sum(1)
+            least = d.min(1); u = np.clip((least-.05)/.04, 0, 1); off += (least-off)*u*u*(3-2*u)
+            hang = M[chest].T @ (M[wrist] @ b.joints["hand"+side]+T[wrist]-J); low = np.clip(-hang[2]/np.linalg.norm(hang)/.8, 0, 1)      # less the higher it is raised
+            # The turn that the points in most need ask for. A push that starts softly and passes softly from one point to the next moves the hand without a jolt.
+            short = near-off; asked = .5*(short+np.hypot(short, .02))/np.linalg.norm(x-J, axis=1); more = free[side]*low*low*(3-2*low)*(asked**8).mean()**.125
+            Q = Rotation.from_rotvec(M[chest] @ [0, -out*more, 0]).as_matrix(); M, T = M.copy(), T.copy(); T[under] = (T[under]-J) @ Q.T+J; M[under] = Q @ M[under]
+    return M, T
+
+
 def around(b, R, T, free, key, t, at):
     """The bones of a person at second t of a recorded move, with the arms that are free taken round the body. `at` gives the
     bones at another second of it, so the arms go round as evenly as they do on a figure."""

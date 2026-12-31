@@ -1046,7 +1046,10 @@ def unfolding(pieces):
     mid,(one,two) = np.concatenate(mid),np.concatenate(edges).T
     cut,firm = (np.concatenate([q[k].reshape(q[0][...,0].size,-1) for q in pieces]) for k in (0,3))
     a,b,c = mid.T
-    rest = np.linalg.norm(cut[a]+cut[c]-2*cut[b],axis=1)*firm[b,0]/(1+firm[b,0])
+    # How sharply it was cut to turn there, whatever the lengths of its stitches: straight 0, a right angle 1.4 and right back 2.
+    after,before = (cut[c]-cut[b],cut[b]-cut[a])
+    after,before = (v/np.linalg.norm(v,axis=1,keepdims=True).clip(1e-9) for v in (after,before))
+    rest = np.linalg.norm(after-before,axis=1)*firm[b,0]/(1+firm[b,0])
     least = .25*np.linalg.norm(cut[one]-cut[two],axis=1)
     def size(v): return np.sqrt(np.einsum("ij,ij->i",v,v))
     def bends(x,i,j,k,rest):
@@ -1055,7 +1058,7 @@ def unfolding(pieces):
         d = p+r-2*q
         long = .5*(size(p-q)+size(r-q))
         # Straight is 0, a right angle 1.4 and right back 2.
-        return d,(((size(d)-rest)/long.clip(1e-6)-1.3)*2.5).clip(0,1)
+        return d,((size(d)/long.clip(1e-6)-rest.clip(1.3))*2.5).clip(0,1)
     def unfold(film):
         for x in film:
             sharp = bends(x,a,b,c,rest)[1]>0

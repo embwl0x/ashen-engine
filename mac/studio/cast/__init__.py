@@ -460,8 +460,12 @@ class Hangs:
         if self.timed:
             return curtain.hangs(max(0,t),lambda k:once(flung,self.c,self.own,k,wind))
         if self.own[2][1]>WHOLE:
-            # One round on, so that there is always something before it.
-            return curtain.hangs(t%self.own[2][1]+self.own[2][1],lambda k:once(flung,self.c,self.own,k,wind,tuple(self.go)))
+            # One round on, so that there is always something before it. The gusts do not come round with it, so its end goes over into its beginning.
+            period,over = self.own[2][1],curtain.OVER/curtain.RATE
+            at = lambda t:curtain.hangs(t,lambda k:once(flung,self.c,self.own,k,wind,tuple(self.go)))
+            t %= period
+            u = curtain.smooth(0,over,t)
+            return at(t+period) if t>=over else at(t+2*period)*(1-u)+at(t+period)*u
         x,long = once(rounded,self.c,self.own,self.go,wind)
         at = t/long%1*len(x)
         i,u = int(at),at%1
@@ -973,10 +977,10 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     if shared: return fit(j,t,p,n)
     t = fit(j,t,p,n)
     pressed = bound = ()
-    below = carries(b,v,panels)
+    below = carries(b,v,panels) if hair is not None else None
     if panels:
         some,back,pressed,bound = seen(v,t,panels)
-        below = below[some]
+        if hair is not None: below = below[some]
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         throat = back[throat[0]],throat[1]
