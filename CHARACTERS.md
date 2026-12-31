@@ -25,13 +25,15 @@ s.person(do=["wave", {"move":"clip.glb","clip":"Run","from":1,"to":4,"speed":1,"
 
 `from` and `to` are seconds in the recording. `at` starts it at a second of the shot. At `speed: 2` it takes half as long. Omit these to play the whole move once after the previous deed. It starts facing the character's way and scales travel to the length of the legs. Check the feet on level ground. A recorded climb doesn't find the rungs of a new ladder.
 
-Use the same `do` list on a human figure in `s.bring`, a jointed human in `s.sculpt` or a measured crowd such as `s.crowd(places=[[-1,0],[1,0]], do=[{"move":"dance.bvh"}])`. With a file, the list plays in order. Mix in those bodies' own moves such as `"wave"` and `"walk"`. Named targets like Bob belong to `s.person`. See [motion files](CONNECT.md#motion-files) for NumPy arrays and clips.
+Use the same `do` list on a human figure in `s.bring`, a jointed human in `s.sculpt` or a measured crowd such as `s.crowd(places=[[-1,0],[1,0]], do=[{"move":"dance.bvh"}])`. With a file, the list plays in order without overlaps. Mix in those bodies' own moves such as `"wave"` and `"walk"`. Their `from` and `to` stay seconds of the shot. Named targets like Bob belong to `s.person`. See [motion files](CONNECT.md#motion-files) for NumPy arrays and clips.
+
+MCP and `agent call` can `bring` a motion file but refuse a new one in a scene. Put it in with `./run.sh agent edit SCENE --patch @changes.json` and send them the `revision` it returns.
 
 ## Deeds
 
 Give `do` one phrase or a list in order. In JSON use `objects.hero.person.do`. Try `s.person(do="walk 2.5 m")` or `s.person(do=["walk 3 m","turn right","wave","sit"])`. A walk forward covers the person's height by default. Left and right turns are 90° from the person's point of view. Try `"run 6 m"`, `"turn left 45 degrees"` or `"wait 2 s"`.
 
-People also `wave`, `small wave`, `cheer`, `point`, `beckon`, `clap`, `shrug`, `talk`, `look`, `nod`, `bow`, `reach`, `welcome`, `stretch`, `curtsy`, `crouch`, `hand on hip`, `look back` and `hop`. For a dance say `groove`, `two step`, `salsa`, `charleston`, `bounce` or `sway`, or `dance` to let the person choose. Give it time with `"salsa for 8 s"`. Each dance has its own pace. For music write `{"like":"salsa","bpm":180,"beat":0.4,"seconds":8}`, with `beat` a second of the shot at which one of the beats falls.
+People also `wave`, `small wave`, `cheer`, `point`, `beckon`, `clap`, `shrug`, `talk`, `look`, `nod`, `bow`, `reach`, `welcome`, `stretch`, `curtsy`, `crouch`, `hand on hip`, `look back` and `hop`. Each takes 2 to 4.5 seconds. For a dance say `groove`, `two step`, `salsa`, `charleston`, `bounce` or `sway`, or `dance` to let the person choose. Give it time with `"salsa for 8 s"`. Each dance has its own pace. For music write `{"like":"salsa","bpm":180,"beat":0.4,"seconds":8}`, with `beat` a second of the shot at which one of the beats falls.
 
 Name props first, as in [Interval](examples/interval.py). After reviewing that script run `./run.sh shot examples/interval.py board`. The first line below needs its stool and cup. The second needs a cup within reach.
 
@@ -196,7 +198,7 @@ For a piece of your own, try `carry=[{"on":"head","rows":[[4,10,-12,12],[10,9,-1
 
 A person can have a `do` and a `pose` like a sculpture. Try `"pose":{"head":[0,0,30]}` or a list of `{"at":0,"pose":{...}}` keys ending at a positive second. The last key sets the loop length. Keep the first and last pose alike. `wind` on a person is an XY pair in the person's frame. Check hands against props and long hems against moving legs. In Python `s.light(wind=(3,0))` sets the breeze before the crowd enters. In JSON give `wind` in `who`.
 
-For a pair try `s.crowd(2, path=[[-5,0],[5,0]], together=2, who="coat")`. Allow .76 m across for each companion. In `who`, `step` is metres per step at the pattern height, `rhythm` multiplies cadence and `mood` runs from −1 to 1. Walkers on a path keep lane speed. For a single performance give `places` and put timed moves in the row. The last `to` ends the performance.
+For a pair try `s.crowd(2, path=[[-5,0],[5,0]], together=2, who="coat")`. Allow .76 m across for each companion. In `who`, `step` is metres per step at the pattern height, `rhythm` multiplies cadence and `mood` runs from −1 to 1. These set the pace, not `speed` or `sway` on the `walk`. Walkers on a path keep lane speed. For a single performance give `places` and put timed moves in the row. The last `to` ends the performance.
 
 ```python
 s.crowd(places=[[0,3]], who=dict(wear=["jeans","shirt",dict(like="coat",opening=10)],

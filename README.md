@@ -18,7 +18,7 @@ The last 34 seconds of a film an agent made with Ashen on a Mac. The glass, the 
 
 > Use https://github.com/embwl0x/ashen-engine and follow AGENTS.md. Use my local Ashen folder or set it up. If the Mac app is open, listen for my notes. Check the film and give me the movie and editable scene. Make a five-second flight from a lantern in a shop window to a snowy town by the sea.
 
-Watch **Live** in the Mac app. Click the picture and write “Keep the camera move, make this sign blue.” With the scene you can also [edit by hand](MAC.md#open-a-film-and-change-it). Open an earlier take from **Library**.
+Watch **Live** in the Mac app. Click the picture and write “Keep the camera move, make this sign blue.” With the scene you can also [edit by hand](MAC.md#open-a-film-and-change-it). Open an earlier take from **Library**. Choose **Direct** to say what you want to see before there is a film.
 
 **On Linux**, give the same request to the agent. [Linux setup](LINUX.md#set-up) works even without a graphics card. **On Windows**, the [original kits](WINDOWS.md) have their own films and instructions.
 
@@ -139,8 +139,8 @@ The additions by embw_l0x are under the [Apache License 2.0](LICENSE). Keep the 
 Three contributors brought Ashen to Linux.
 
 - [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters, cloth, places from pictures and spoken dialogue.
-- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8, got X11 displays working and turned one picture into a figure on Linux.
-- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate, let hair follow lines you draw and made crowds that share a body lighter to draw.
+- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8, got X11 displays working and turned one picture, or several sides of somebody, into a figure on Linux.
+- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate, let hair follow lines you draw, made crowds that share a body lighter to draw and gave cloth the weight and bending of real fabrics. On Linux they also filled in a shutter from a few poses.
 
 Their code is copyright of its authors.
 
