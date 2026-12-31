@@ -176,8 +176,16 @@ SKATE = [loop(q) for q in ([(0, 0), (.25, -.05), (.45, .04), (.60, .30), (.70, .
                            [(0, 3), (.40, 9), (.60, 30), (.74, 22), (.95, 3)], [(0, 0), (.58, 0), (.74, -24), (.95, 0)])]
 
 
+def rim(points, side):
+    """Of the points of a sole, those that can ever be the lowest as it rolls about `side`: the corners of its outline seen from there."""
+    from scipy.spatial import ConvexHull, QhullError
+    try: return points[ConvexHull(np.c_[points @ np.cross(UP, side), points @ UP]).vertices]
+    except (QhullError, ValueError): return points                       # too few of them, or all in a line
+
+
 class Leg:
     """One leg at rest: the chain from hip to ankle, and the foot beyond it."""
+    sole = None                                                          # how a shoe that does not bend rolls, once `rigid_sole` has its shape
 
     def __init__(self, limb, ahead, side):
         j = limb.joints; self.name, self.joints, self.side, n = limb.name, j, side, len(j); self.long = max(float(j[0][2]-j[-1][2]), 1e-3)
@@ -190,8 +198,36 @@ class Leg:
         self.size = max(0., float((j[-1]-q) @ ahead)) if self.foot else 0.; at = lambda p: np.array([p[0], p[1], 0.])      # heel, ball and toes on the floor
         self.heel, self.tip = at(q-ahead*.36*self.size), at(q+ahead*1.12*self.size); self.ball = j[e+1] if self.foot > 1 else self.tip
 
+    def rigid_sole(self, points):
+        """Roll on the shape of a shoe that does not bend, from points of it at rest, in the metres of the joints. At each angle the
+        ankle is as high as the lowest of them is below it. A sole that does not slip takes it ahead by that height for every radian."""
+        points = np.asarray(points, float)
+        if points.ndim != 2 or points.shape[1] != 3 or not len(points) or not np.isfinite(points).all(): raise ValueError("A sole needs points such as [[x, y, z], ...]")
+        v = rim(points, self.side)-self.rest; angle = np.linspace(-180., 180., 1441); a = np.radians(angle); mid = len(a)//2
+        height = -np.min(np.outer(np.cos(a), v @ UP)+np.outer(np.sin(a), v @ np.cross(UP, self.side)), 1); ahead = np.r_[0, np.cumsum((height[1:]+height[:-1])/2*np.diff(a))]
+        near = 81-np.abs(np.arange(-80, 81)); soft = np.convolve(np.pad(height, 80, "edge"), near/near.sum(), "valid")      # over 20 degrees either way
+        self.sole = angle, height-height[mid], ahead-ahead[mid], np.maximum(soft-height, 0)
+
+    def on_sole(self, pitch):
+        """Where the ankle is when a rigid sole has rolled so far."""
+        angle, height, ahead, _ = self.sole; return self.rest+np.cross(self.side, UP)*np.interp(pitch, angle, ahead)+UP*np.interp(pitch, angle, height)
+
+    def swung(self, pitch):
+        """How much higher the ankle of a rigid sole passes through the air. Where the toe takes over from the heel the height of
+        the ankle turns a corner, which only a foot on the floor has to follow."""
+        return np.interp(pitch, self.sole[0], self.sole[3])
+
+    def raised(self, foot, more, most=15.):
+        """A rigid sole whose ankle has to come `more` higher rolls on over its toe, by up to `most` degrees: the further turn of
+        foot and toes, and how the ankle goes with it."""
+        ahead = np.cross(UP, self.side); nose = foot @ ahead; pitch = np.degrees(np.arctan2(nose[2], nose @ ahead))
+        by = np.linspace(0, most, 61); high = self.sole[1]; rise = np.maximum.accumulate(np.interp(pitch-by, self.sole[0], high))-np.interp(pitch, self.sole[0], high)
+        much = float(np.interp(more, rise, by)) if more > 0 else 0.
+        return spin(-self.side*much), self.on_sole(pitch-much)-self.on_sole(pitch)
+
     def rolled(self, pitch):
         """Where the ankle goes, and how foot and toes turn, when a standing foot rolls over its heel or its ball."""
+        if self.sole: a = spin(self.side*pitch); return self.on_sole(pitch), a, a
         if self.size < .03*self.long: a = spin(self.side*pitch*.35); return self.rest, a, a
         a = spin(self.side*pitch)
         if pitch >= 0: return self.heel+a @ (self.rest-self.heel), a, a
@@ -302,6 +338,8 @@ class Path:
         v = gait.at_phase(u,duty); f, up = gait.swing(v)
         off = past(np.interp(k+duty, self.rounds[leg.name], self.x))
         spot = here[0]+(other[0]-here[0])*f, here[1]+(other[1]-here[1])*float(ease(.05, .95, s))
-        q, foot, toes = stood(v, spot, off+(now-off)*float(ease(0, .5, s)))
+        turn = off+(now-off)*float(ease(0, .5, s))
+        q, foot, toes = stood(v, spot, turn)
         q[2] += L*(up*max(1, .11*(leg.size < .03*L)/gait.lift)*now+.02*np.sin(np.pi*s)*(1-now)*float(ease(.004*L, .02*L, distance)))
+        if leg.sole: q[2] += leg.swung(gait.roll(v)*turn)*now*float(ease(0, .3, s)*(1-ease(.8, 1, s)))
         return q, spot[1], foot, toes

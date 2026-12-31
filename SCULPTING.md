@@ -340,7 +340,7 @@ All but `speech` can have tracks, such as `objects.hero.face.blink`. In Python u
 
 ## Use it in a scene
 
-In JSON a sculpture is one object. Its size in metres comes from its centimetres. It stands with its lowest point at zero. Set `"floats":true` in the sculpture to keep its own heights. A figure from a picture bends its elbows with a point over the end of the bone and a soft fold in the crook. `set: {"elbows": true}` gives the same to a sculpture with bones, and all it wears on its arms bends along. Without it elbows bend as before.
+In JSON a sculpture is one object. Its size in metres comes from its centimetres. It stands with its lowest point at zero. Set `"floats":true` in the sculpture to keep its own heights. A figure from a picture bends its elbows with a point over the end of the bone and a soft fold in the crook. `set: {"elbows": true}` gives the same to a sculpture with bones, and all it wears on its arms bends along. Without it elbows bend as before. `set: {"rigid_soles": true}` is only for shoes that keep their shape, such as clogs, skates and stiff boots. With soft shoes the walk looks better without it, and it does not help a boot that hangs on the shin. Each foot of a sculpture with legs then rolls on the shape of what its foot bones hold, from heel to tip, and its toes stay stiff. A long flat sole lifts the heel higher and bends the knee further than a soft shoe. Without it feet roll over heel and ball as before.
 
 ```json
 "dragon": {"shape": "sculpture", "sculpture": "dragon", "material": "floor", "position": [0, 0, 0], "rotation": [0, 0, 40],

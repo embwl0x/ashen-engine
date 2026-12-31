@@ -1,4 +1,4 @@
-"""Moves that keep time with music, and skating."""
+"""Moves that keep time with music, skating, and rigid soles."""
 import unittest
 
 import numpy as np
@@ -9,6 +9,67 @@ def person():
     from studio import human, rig
     m = human.settled(dict(human.MEASURES))
     return rig.skeleton(human.bones(m), .01, 0., human.stance(m), human.palms(m))
+
+
+class Sole(unittest.TestCase):
+    """A foot in a shoe that does not bend rolls on the shape of its sole."""
+    def setUp(self):
+        self.leg = person().mover.walkers[0]
+        self.up, self.ahead = np.array([0, 0, 1.]), np.cross([0, 0, 1.], self.leg.side)
+
+    def test_heel_and_toe_stay_on_the_floor(self):
+        leg = self.leg
+        heel = leg.rest-.06*self.ahead-.09*self.up
+        toe = leg.rest+.18*self.ahead-.09*self.up
+        leg.rigid_sole([heel, toe])
+        np.testing.assert_allclose(leg.rolled(0.)[0], leg.rest)
+        for pitch in (-52., -12., 9., 31.):
+            q, foot, toes = leg.rolled(pitch)
+            np.testing.assert_allclose(toes, foot)
+            pivot = heel if pitch > 0 else toe
+            np.testing.assert_allclose(q+foot @ (pivot-leg.rest), pivot, atol=1e-6)
+
+    def test_a_round_sole_rolls_without_slipping(self):
+        # A cylinder of radius r whose axis is d ahead of the ankle and h below it. Its height and way are known.
+        leg, r, d, h = self.leg, .08, .03, .02
+        a = np.radians(np.linspace(-90, 90, 3601))[:, None]
+        sole = leg.rest+d*self.ahead-h*self.up+r*(np.sin(a)*self.ahead-np.cos(a)*self.up)
+        leg.rigid_sole(sole)
+        for pitch in (-40., -10., 25., 50.):
+            p = np.radians(pitch)
+            q, foot, _ = leg.rolled(pitch)
+            self.assertAlmostEqual((q-leg.rest) @ self.up, h*(np.cos(p)-1)-d*np.sin(p), places=6)
+            self.assertAlmostEqual((q-leg.rest) @ self.ahead, -(r*p+h*np.sin(p)+d*(np.cos(p)-1)), places=6)
+            # The point that is on the floor now stays where it is as the foot rolls on a little.
+            world = q+(sole-leg.rest) @ foot.T
+            low = int(np.argmin(world @ self.up))
+            q2, foot2, _ = leg.rolled(pitch+.2)
+            moved = q2+foot2 @ (sole[low]-leg.rest)-world[low]
+            self.assertLess(np.linalg.norm(moved), 2e-5)
+
+    def test_it_rolls_on_instead_of_bending_the_toes(self):
+        leg = self.leg
+        leg.rigid_sole([leg.rest-.06*self.ahead-.09*self.up, leg.rest+.18*self.ahead-.09*self.up])
+        q, foot, _ = leg.rolled(-10.)
+        for more, most in ((.02, 15.), (1., 15.), (0., 15.)):
+            turn, shift = leg.raised(foot, more, most)
+            raised = q+shift
+            np.testing.assert_allclose(raised+foot @ turn @ (.18*self.ahead-.09*self.up), q+foot @ (.18*self.ahead-.09*self.up), atol=1e-6)
+            self.assertAlmostEqual((shift @ self.up), min(more, (leg.rolled(-25.)[0]-q) @ self.up), delta=2e-4)
+
+    def test_the_ankle_turns_no_corner_in_the_air(self):
+        leg = self.leg
+        leg.rigid_sole([leg.rest-.06*self.ahead-.09*self.up, leg.rest+.18*self.ahead-.09*self.up])
+        pitch = np.linspace(-15., 15., 61)                 # the toe takes over from the heel at 0
+        ground = np.array([leg.on_sole(p) @ self.up for p in pitch]); air = ground+leg.swung(pitch)
+        self.assertTrue((leg.swung(pitch) >= 0).all())
+        self.assertLess(np.abs(np.diff(air, 2)).max(), .2*np.abs(np.diff(ground, 2)).max())
+        self.assertEqual(leg.swung(40.), 0.)
+
+    def test_bad_sole(self):
+        for points in ([], [1., 2., 3.], [[1., 2.]], [[0., np.nan, 0.]]):
+            with self.assertRaises(ValueError):
+                self.leg.rigid_sole(points)
 
 
 class Time(unittest.TestCase):

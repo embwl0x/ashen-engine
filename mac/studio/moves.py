@@ -153,6 +153,9 @@ class Mover:
         if self.head and np.hypot(*long[:2]) > long[2]: line = (body[-1]-body[0])*[1, 1, 0]; line /= np.linalg.norm(line); ahead = line*(np.sign((self.limb(self.head).joints[-1]-self.middle) @ line) or 1); ahead = np.round(ahead) if np.abs(ahead).max() > .97 else ahead
         self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.recalled = {}; self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths, self.latest = {}, local()
         self.walkers = legs = [Leg(self.limb(n), ahead, self.side) for n in self.legs] if len(self.legs) > 1 else []; self.able = self.can()
+        soles = figure.soles(legs)
+        for leg in legs:
+            if leg.name in soles: leg.rigid_sole(soles[leg.name])
         if not legs: return
         L = self.long = max(l.long for l in legs); two = len(legs) == 2; k = np.sqrt(L/.88); self.gait, self.fast = (WALK.at(1.18), RUN.at(3.1)) if two else (AMBLE, TROT); self.pace, self.dash, self.round, self.quick_round = np.array((1.18, 3.1, 1.09, .70) if two else (.72, 2.0, 1.25, .62))*k
         order = sorted(legs, key=lambda l: float(l.joints[0] @ ahead)); right = lambda l: float(l.joints[0] @ self.right); order = [l for k in range(0, len(legs), 2) for l in sorted(order[k:k+2], key=right)]; lags = ((0, .5, .75, .25), (0, .5, .5, 0)) if len(legs) == 4 else ([(i % 2)*.5+(i//2)*.17 for i in range(len(legs))],)*2; self.lag, self.fast_lag = ({l.name: p for l, p in zip(order, q)} for q in lags)
@@ -752,7 +755,9 @@ class Mover:
             own = put.get(leg.name)
             if own:                                                      # a foot that was put somewhere: `at` is under its ankle, `toes` and `sole` are ways it points and faces
                 ankle, foot, toes = self.stood(leg, own, q); feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], ankle, own, foot, toes)); continue
-            if high and leg.size: foot = foot @ spin(-self.side*min(38, high/self.long*170))
+            if high and leg.size:
+                down_ = spin(-self.side*min(38, high/self.long*170)); foot = foot @ down_
+                if leg.sole: toes = toes @ down_                                  # a rigid sole points its toes with the rest
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], q, yaw, foot, toes))
         room = lambda: [self.room(leg, hip, body, q) for leg, _, hip, q, *_ in feet]
         if all(leg.stiff for leg in self.walkers): body[2] = max(room())
@@ -763,7 +768,9 @@ class Mover:
                 ride, roll, rise = gait.ride(*np.array(now).T, full*every, every, bob=float(np.interp(path.read(t, path.sway)[0], (0, 1), BOB))); body[2] += w**.4*(ride+down+high-body[2])      # the hips come down before the first long step lands
                 for i, (more, up) in enumerate(zip(w*roll, w*rise)):         # a foot that was put somewhere stays there
                     leg, before, hip, q, yaw, foot, toes = feet[i]
-                    if not isinstance(yaw, dict): back = leg.rest-leg.ball; heel = foot @ spin(-self.side*min(15., np.degrees(more/max(abs((foot @ back) @ self.ahead), .05*self.long)))) if leg.size > .03*leg.long else foot; feet[i] = leg, before, hip, q+spin(UP*yaw) @ (heel-foot) @ back+UP*up, yaw, heel, toes
+                    if isinstance(yaw, dict): continue
+                    if leg.sole: by, on = leg.raised(foot, more); feet[i] = leg, before, hip, q+spin(UP*yaw) @ on+UP*up, yaw, foot @ by, toes @ by; continue
+                    back = leg.rest-leg.ball; heel = foot @ spin(-self.side*min(15., np.degrees(more/max(abs((foot @ back) @ self.ahead), .05*self.long)))) if leg.size > .03*leg.long else foot; feet[i] = leg, before, hip, q+spin(UP*yaw) @ (heel-foot) @ back+UP*up, yaw, heel, toes
             for i, (leg, before, hip, q, yaw, foot, toes) in enumerate(feet):      # a foot in the air comes along higher. It never pulls the hips down, and that of a runner lets go of them while it still pushes
                 if isinstance(yaw, dict) or skates or leg.name not in rounds: continue
                 u, duty = rounds[leg.name]; air = (u-duty)/(1-duty); free = max(quick*float(ease(.6, .95, u/duty)), float(ease(0, .12, air)))*float(1-ease(.85, 1, air))
