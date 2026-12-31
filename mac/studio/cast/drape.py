@@ -618,7 +618,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             film = np.concatenate((film[:,:at],*(x.reshape(len(film),-1,3) for x in collar),film[:,at:]),1,dtype="f4")
         done.append([parts,film,state])
         if k==len(layers)-1: break
-        own,seams,lie,_ = trimmed(parts,v,weave)
+        own,seams,lie,_ = trimmed(parts,v,weave,drawn=False)
         own,m = v[own],film.shape[1]
         # While it is put on it goes from where it was cut to where it hangs.
         on = p[:lead]+np.linspace(0,1,lead+1)[:-1,None,None]*(film[0]-p[lead])
@@ -852,21 +852,21 @@ def fitting(panels,v,weave,body,visible,back=None):
             skin = bone<0
             bone[skin] = main[-1-bone[skin]]
             covers = [(here,at[side==arm],room[side==arm]) for at,side,room in above for arm in np.unique(limb)
-                      if (side==arm).sum()>=NEAR and len(here := np.flatnonzero(limb==arm))]
+                      if (side==arm).sum()>=NEAR+4 and len(here := np.flatnonzero(limb==arm))]
             on = patch(x,n,bone,body.points,body.normals,main,body.triangles)
             snug = partial(covered,on,covers,visible,edge[0].astype("f4") if edge else None)
-        own,_,lie,close = trimmed(parts,v,weave,cut)
-        drawn.append((own,lie,snug and partial(pressed,snug,close)))
+        own,_,lie,neat = trimmed(parts,v,weave,cut)
+        drawn.append((own,lie,snug and partial(pressed,snug,neat)))
         if edge is None: continue
         room,lining = edge
         above.append(((ids if back is None else back[ids])[lining],limb[lining],room[lining].astype("f4")))
     return drawn
 
 
-def pressed(snug,close,film,p,out,bodies):
+def pressed(snug,neat,film,p,out,bodies):
     """The film of a garment under what covers it, and how much of its room each point has lost. p and out are the figure with
     all that is worn over it, at the same moments."""
-    film = close(np.array(film))
+    film = neat(np.array(film))
     return film,np.array([snug(x,a,b,f) for x,a,b,f in zip(film,p,out,bodies)])
 
 
@@ -898,10 +898,17 @@ def covered(on,covers,visible,edge,x,p,out,body):
         off = x[here]-over
         clear = -dot(off,there)
         # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
+        # Those around can have their middle in the opening, so how far it is to the side is asked of each by itself.
         aside = np.linalg.norm(off+clear[:,None]*there,axis=1)
-        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside-.03)/.03)).clip(0,1)
-        own = (share*far[i]).sum(1)-aside
-        rims.append((p[at[i]],there,(1+own/.015).clip(0,1)*lies))
+        each = x[here,None]-p[at[i]]
+        alone = np.linalg.norm(each-dot(each,there[:,None])[:,:,None]*there[:,None],axis=2).min(1)
+        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(alone-.03)/.03)).clip(0,1)
+        reach = (share*far[i]).sum(1)
+        own = reach-aside
+        # The rim looks at a few more, and those fade out, as each of them can move it by itself.
+        away,j = trees[-1].query(np.hstack((x[here],.03*there)),NEAR+4,workers=many)
+        keep = ((away[:,-1:]-away)/(away[:,-1:]-away[:,NEAR-1:NEAR]).clip(1e-9)).clip(0,1)
+        rims.append((p[at[j]],there,(1+(reach-alone)/.015).clip(0,1)*lies,keep))
         own *= lies
         room[here] = np.maximum(room[here],own)
         under.append(here[own>0])
@@ -928,8 +935,8 @@ def covered(on,covers,visible,edge,x,p,out,body):
         # Where a sleeve has sunk into the arm, go below it.
         ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
     x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
-    for (here,*_),(over,there,much) in zip(covers,rims):
-        high = dot(x[here,None]-over,there[:,None]).max(1)+.003
+    for (here,*_),(over,there,much,keep) in zip(covers,rims):
+        high = (keep*(dot(x[here,None]-over,there[:,None])+.003)).max(1)
         x[here] -= (much*high.clip(0,.04))[:,None]*there
     return amount
 
@@ -940,11 +947,11 @@ def weave_of(parts,v,weave):
     return ids[pick],pieces,seams
 
 
-def trimmed(parts,v,weave,cut=None):
+def trimmed(parts,v,weave,cut=None,drawn=True):
     """The stitches of a garment in a weave, first those of its pieces and then its collars, hems and buttons, the seams of
-    the pieces, lie(film,n), which gives points and normals of all of them, and close(film), which draws the seams shut. film
-    is what the pieces settled to and n about where they look. amount says how far each point is pressed, which leaves the
-    trim that much less room."""
+    the pieces, lie(film,n), which gives points and normals of all of them, and neat(film), which draws the seams shut and,
+    in cloth that is drawn, opens folds that would pass through themselves. film is what the pieces settled to and n about
+    where they look. amount says how far each point is pressed, which leaves the trim that much less room."""
     ids,pieces,seams = cut or weave_of(parts,v,weave)
     trim = np.concatenate([np.arange(b,over) for _,b,*_,over in parts])
     # A seam is one line, whatever the pieces on its two sides know of it.
@@ -965,7 +972,7 @@ def trimmed(parts,v,weave,cut=None):
             grid = p[:,here].reshape(-1,*piece.shape)
             x[:,here] = (dx:=np.gradient(grid,axis=2)).reshape(len(p),-1,3)
             normal = np.cross(dx,np.gradient(grid,axis=1)).reshape(len(p),-1,3)
-            up[:,here] = normal if (normal*n[:,here]).sum()>0 else -normal
+            up[:,here] = np.where((normal*n[:,here]).sum((1,2))>0,1,-1)[:,None,None]*normal
         up = norm(close(norm(up)))
         x = norm(x-(x*up).sum(-1,keepdims=True)*up)
         return np.stack((x,np.cross(up,x),up),-2)
@@ -1013,16 +1020,57 @@ def trimmed(parts,v,weave,cut=None):
         weights = weights[None,:,:,None].astype("f4")
         local = np.einsum("nkij,nj->nki",F[i],off).astype("f4")
         looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6]).astype("f4")
+    unfold = unfolding(pieces)
+    def neat(p): return close(unfold(close(p)) if drawn else close(p))
     def lie(film,n,amount=None):
         if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16],None if amount is None else amount[k:k+16]) for k in range(0,len(film),16)))))
-        film = close(np.array(film))
+        film = neat(np.array(film))
         F = frames(film,n)
         if not len(trim): return film,F[:,:,2]
         off = np.einsum("fnkij,nki->fnkj",F[:,i],local)
         if amount is not None: off *= 1-amount[:,i,None]
         return (np.concatenate((film,((film[:,i]+off)*weights).sum(2)),1),
                 np.concatenate((F[:,:,2],np.einsum("fnij,ni->fnj",F[:,i[:,0]],looks)),1))
-    return np.concatenate((ids,trim)),seams,lie,close
+    return np.concatenate((ids,trim)),seams,lie,neat
+
+
+def unfolding(pieces):
+    """Cloth is thick. A thread that turns back on the next stitch puts one side of its fold through the other, which shows
+    as a slit or a hole. Gives a way to open such folds in a film, as far as they were not pressed in when it was cut."""
+    mid,n = [np.zeros((0,3),int)],0
+    for p,*_ in pieces:
+        at = n+np.arange(p[...,0].size).reshape(p.shape[:2])
+        n += at.size
+        mid += [np.stack([np.take(at,range(k,at.shape[axis]-2+k),axis).ravel() for k in range(3)],1) for axis in (0,1)]
+    mid = np.concatenate(mid)
+    cut,firm = (np.concatenate([q[k].reshape(q[0][...,0].size,-1) for q in pieces]) for k in (0,3))
+    a,b,c = mid.T
+    rest = np.linalg.norm(cut[a]+cut[c]-2*cut[b],axis=1)*firm[b,0]/(1+firm[b,0])
+    def size(v): return np.sqrt(np.einsum("ij,ij->i",v,v))
+    def bends(x,i,j,k,rest):
+        """Each thread's way back to straight, and how much too sharp it is bent."""
+        p,q,r = (x.take(t,0) for t in (i,j,k))
+        d = p+r-2*q
+        long = .5*(size(p-q)+size(r-q))
+        # Straight is 0, a right angle 1.4 and right back 2.
+        return d,(((size(d)-rest)/long.clip(1e-6)-1.3)*2.5).clip(0,1)
+    def unfold(film):
+        for x in film:
+            sharp = bends(x,a,b,c,rest)[1]>0
+            if not sharp.any(): continue
+            # Only what lies around them has to give.
+            near = np.zeros(n,bool)
+            near[b[sharp]] = True
+            for _ in range(3): near[mid[near[mid].any(1)]] = True
+            some = np.flatnonzero(near[b])
+            i,to,k,keeps = a[some],b[some],c[some],rest[some]
+            for _ in range(24):
+                d,much = bends(x,i,to,k,keeps)
+                if not much.any(): break
+                count = np.bincount(to[much>0],minlength=n).clip(1)
+                x += np.stack([np.bincount(to,.4*much*d[:,axis],n) for axis in range(3)],1)/count[:,None]
+        return film
+    return unfold
 
 
 def mantle(q):
