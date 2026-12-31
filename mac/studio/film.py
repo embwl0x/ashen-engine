@@ -1435,7 +1435,14 @@ def look(name, near=None, way="cli", *, beside=None, **part):
 
 
 def receipt(movie):
-    return read(movie.with_name("receipt.json")) if movie.stem in ("film", "scored") else {}
+    told = read(movie.with_name("receipt.json")) if movie.stem in ("film", "scored") else {}
+    return told if isinstance(told, dict) else {}
+
+
+def declared_cuts(plan):
+    """The seconds of the cuts a plan declares. They only help the watching, so what makes no sense is left out."""
+    cuts = plan.get("cuts") if isinstance(plan, dict) else None
+    return [c["at"] for c in cuts if isinstance(c, dict) and isinstance(c.get("at"), (int, float)) and abs(c["at"]) < 1e9] if isinstance(cuts, list) else []
 
 
 def watched_movie(movie, folder, near, beside, part):
@@ -1457,7 +1464,7 @@ def watched_movie(movie, folder, near, beside, part):
     known = of(movie, about["seconds"])
     if not known:
         drawn = receipt(movie)
-        known = dict(cues=sound.cues(movie), known=drawn.get("found", ()), declared=[c["at"] for c in drawn.get("plan", {}).get("cuts", ())])
+        known = dict(cues=sound.cues(movie), known=drawn.get("found", ()), declared=declared_cuts(drawn.get("plan")))
     told_ = watch.film(movie, folder/"look.jpg", **known)
     fine = read(movie.parent/"film.json").get("fine", []) if "shots" in known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
@@ -1504,8 +1511,7 @@ def noticed(film):
                               fix=f"To hear it, mix it into {want}." if isinstance(want, str) else f"To hear it, set {json.dumps(add)}."))
         note = notes.get(s["name"], {})
         when = lambda t: s["start"]/film.fps+(t-s["from"])/s["speed"]
-        data = receipt(Path(s["file"])).get("plan", {}) if s["kind"] == "movie" else s.get("data", {})
-        cuts = note.get("cuts", (c["at"] for c in data.get("cuts", ())))
+        cuts = note["cuts"] if "cuts" in note else declared_cuts(receipt(Path(s["file"])).get("plan") if s["kind"] == "movie" else s.get("data"))
         declared.extend(when(t) for t in cuts if s["from"] < t < s["from"]+s["seconds"])
         found += [dict(f, id=f"{s['name']} {f['id']}", at=round(when(f["at"]), 3), shot=s["name"],
                        what=f"In {s['name']}, {f['what']}") for f in note.get("found", [])]
