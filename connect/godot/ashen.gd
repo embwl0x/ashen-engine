@@ -246,7 +246,7 @@ func paint(m: BaseMaterial3D, q: Dictionary) -> void:
 
 func frame(node: Node3D) -> Transform3D:
 	var up: Variant = parents.get(node, node.get_parent_node_3d())
-	return up.global_transform if is_instance_valid(up) and up.is_inside_tree() else Transform3D.IDENTITY
+	return up.global_transform if is_instance_valid(up) and up.is_inside_tree() else world.global_transform    # what held it is gone
 
 
 ## Convert a horizontal lock to the angle from bottom to top, or back.
