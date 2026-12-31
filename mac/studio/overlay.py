@@ -56,6 +56,7 @@ class Laid:
         from .quality import resolve
         from .render import Drawing
         from .scene import Shot
+        if len(names) > 60: return {n: q for i in range(0, len(names), 60) for n, q in self.drawn(names[i:i+60], most, other, clay, feel and feel[i:i+60], poses).items()}      # a track holds 128 keys, and each picture takes two
         k = self.figure.height/170; keys = {"eye": [], "target": [], "fov": [], "roll": []}; back = {"horizon": [], "zenith": []}; K = len(names); at = [round(i/8, 4) for i in range(2*K)]
         for i, t in enumerate(at):
             n = names[i % K]; v = self.views[n]; w, h = self.size[self.names.index(n)]; far = v.far; mid, _ = v.line(np.array([w/2, h/2])); eye = v.mid+v.turn.T @ np.array([0, -far, 0]); d = mid-eye; d /= np.linalg.norm(d); right = np.cross(d, [0, 0, 1]); right /= np.linalg.norm(right); up = np.cross(right, d); own = v.turn[0]

@@ -26,6 +26,7 @@ from . import bones as bones_, clay as clay_, faces, human, match as match_, rig
 from .bones import BIND, FACE, Bent, Binding, lumps, outer, smooth, told
 from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, creased, held, keep, normals, pieces, sound, read as fetch
 from .crew import each, hands
+from .curtain import Hair
 from .figures import font
 from .moves import listed
 from .capture import revised
@@ -789,7 +790,7 @@ class Sculpture:
             def tie(own, b=got[n]):
                 b = b[own].copy(); b["middle"] = ((self.push(b["middle"]) if self.push else b["middle"])+[0, 0, self.lift])*np.float32(.01); b["fall"] *= np.float16(.01); b.setflags(write=False); return b
             f.tie = tie; f.pick = some = outer(f.raw, got[n], self.bones.start[-1]); f.some = f.placed(f.raw[some]), tie(some)
-        self.over, thick = {}, {}                                         # what hangs over another garment stays out of what most of that is thick, as well as of the body
+        self.over, thick, self.flows = {}, {}, {}                                         # what hangs over another garment stays out of what most of that is thick, as well as of the body
         for n in self.meshes:
             for k in under(self.doc["parts"].get(n, {})):
                 if k not in self.meshes or not self.doc["parts"][k].get("worn"): continue
@@ -798,27 +799,43 @@ class Sculpture:
                     for j in np.unique(most):
                         if (m := most == j).sum() > 40 and self.bones.round[j].any() and self.bones.flat[j] > 0: thick[k][j] = max(0, np.quantile(self.bones.beyond(j, p[m]), .25))
                 self.over[n] = np.maximum(self.over.get(n, 0), thick[k])
+        for n, f in self.meshes.items():                                  # long hair hangs in a curtain
+            if self.doc["parts"].get(n, {}).get("grow") and got[n]["loose"].max(initial=0) > 0:
+                some = np.arange(0, len(f.raw), max(1, len(f.raw)//400000)); hair = Hair.of(self.bones, f.placed(f.raw[some]), f.tie(some), over=self.over.get(n))
+                if hair: self.flows[n] = hair
+        self.hangs = any(b["loose"].max(initial=0) > 0 for n, b in got.items() if n not in self.flows)
+
+    @property
+    def loose(self):
+        """Whether any of it hangs and swings."""
+        if self.bones is None: return False
+        self.hung(); return bool(self.hangs or self.flows)
 
     def tied(self):
         """The bones of every point of every part, and the few points that show how far it reaches."""
         self.hung(); return {n: (f.bind, f.some) for n, f in self.meshes.items()}
 
-    def at(self, t=0., do=(), pose=None, life=None, heading=None, wind=None, carry=None, face=None, shapes=None):
-        """Every part at time t, and where its joints are. `face` says what its mouth, eyes and brows do, as in `faces.performed`, and `shapes` how much it takes of each of its own shapes. Without bones it is what it is. `wind` and `carry` move what hangs, as in `Skeleton.trailing`."""
+    def at(self, t=0., do=(), pose=None, life=None, heading=None, wind=None, carry=None, face=None, shapes=None, hangs=True):
+        """Every part at time t, and where its joints are. `face` says what its mouth, eyes and brows do, as in `faces.performed`, and `shapes` how much it takes of each of its own shapes. Without bones it is what it is. `wind` and `carry` move what hangs, as in `Skeleton.trailing`. A look that needs none of that says `hangs=False`."""
         if self.bones is None:
             if face: raise ValueError('This sculpture has no face to move. Give it a mouth, as in {"mouth": {"mouth": [x, y, z], "size": 2, "on": "head"}}')
             if do or pose: raise ValueError("This sculpture has no bones. Give it some with set: {\"bones\": {\"body\": [[x, y, z], [x, y, z]]}}")
             return ({**self.meshes, **self.shapes.formed(shapes)} if shapes else self.meshes), {}
-        life = self.living if life is None else life; do = revised(do) or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; wind = None if wind is None else [float(v) for v in wind]; moves = bool(do or life or wind or carry or isinstance(pose, list)); key = json.dumps([t if moves or heading or face else 0, do, pose, life, wind, face, shapes or None]), heading, carry
+        life = self.living if life is None else life; do = revised(do) or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; wind = None if wind is None else [float(v) for v in wind]; moves = bool(do or life or wind or carry or isinstance(pose, list)); key = json.dumps([t if moves or heading or face else 0, do, pose, life, wind, face, shapes or None, hangs]), heading, carry; moves = moves and hangs
         if self.last[0] != key:
-            self.hung(); late = air = None
+            self.hung(); late = air = None; long = {}
             if self.hangs and moves: late, air, R, T = self.bones.trailing(t, do, pose, life, heading, wind, carry)
             else: R, T = self.bones.standing(t, do, pose, life, heading)
+            if moves: long = {n: hair.rows(t, R, T, do, pose, life, heading, wind, carry) for n, hair in self.flows.items()}
             if face: R, T = self.bones.faced(R, T, faces.performed(face, t, self.bones.limbs))
             bones = self.bones.told(t, R, T, late, self.bones.breath(t, life), air, life); parts = {}
+            for n, rows in long.items(): self.flows[n].behind(rows, bones)
             for n, f in {**self.meshes, **(self.shapes.formed(shapes) if shapes else {})}.items():
-                mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0); parts[n] = Bent(f, None, mine, (f.few(f.some[0], f.pick), f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
-            places = self.bones.places(R, T)
+                mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0)
+                if n in long: mine = np.concatenate((mine, long[n]))
+                parts[n] = Bent(f, None, mine, (f.few(f.some[0], f.pick), f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
+            places = self.bones.places(R, T); headed = self.bones.headed
+            for f in parts.values(): f.headed = headed
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places["eyes"] = np.concatenate(eyes).mean(0)
             self.last = key, (parts, places)
         return self.last[1]

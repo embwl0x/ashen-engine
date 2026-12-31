@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from shutil import copyfileobj
+from itertools import count
+from shutil import copytree, ignore_patterns
 from tempfile import NamedTemporaryFile, SpooledTemporaryFile
-from zipfile import ZipFile
+from zipfile import ZipFile, is_zipfile
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
@@ -19,6 +20,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from . import shared
 from .bones import told
 from .cloth import Cloth, between
 from .crew import hands, once
@@ -298,16 +300,28 @@ def regrade(source, target):
         changed = grade(d, float(z["height"]))
     changed.update(settled(dict(d, **changed)))
     with NamedTemporaryFile(dir=Path(target).parent) as file:
-        with ZipFile(source) as old, ZipFile(file, "w") as new:
-            for name in old.namelist():
-                with new.open(name, "w") as out:
-                    if name.startswith("cloth.") and name[6:-4] in changed: np.save(out, changed[name[6:-4]])
-                    else:
-                        with old.open(name) as part: copyfileobj(part, out)
-            for k in sorted(changed.keys()-d.keys()):
-                with new.open(f"cloth.{k}.npy", "w") as out: np.save(out, changed[k])
-        file.flush()
+        shared.changed(source, file, {f"cloth.{k}": q for k, q in changed.items()}); file.flush()
         os.link(file.name, target)
+
+
+def dated(file):
+    """Whether the gown of a kept figure was woven before a gown had cloth enough to open."""
+    if not is_zipfile(file): return False
+    with ZipFile(file) as z: names = {*z.namelist()}
+    return "cloth.form.npy" in names and "cloth.full.npy" not in names
+
+
+def renewed(name):
+    """A copy of a finished figure in a gown of today, and the name it has. The figure itself stays as it is."""
+    from . import figures
+    from .schema import Problem
+    here = figures.folder(name); wrong = lambda why: Problem("set.gown", why)
+    if not is_zipfile(here/"worn.npz"): raise wrong("Finish bringing in the figure first, then ask for its gown by the name of the figure")
+    if not dated(here/"worn.npz"): raise wrong("This figure has no gown of an older kind, so there is nothing to renew")
+    to = next(n for i in count(1) if not (figures.HOME/(n := f"{name}-gown{'' if i == 1 else f'-{i}'}")).exists())
+    with shared.alone(figures.HOME/name), figures.changing(to) as new:
+        copytree(here, new, dirs_exist_ok=True, copy_function=shared.again, ignore=ignore_patterns("worn.npz", figures.ASKED, "before*", ".*")); regrade(here/"worn.npz", new/"worn.npz")
+    return to
 
 
 def soft(d, scale=1.):

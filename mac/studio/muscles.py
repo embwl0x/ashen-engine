@@ -212,7 +212,7 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
     wide_ = cKDTree(skin.p[use]).query(skin.p[use]+0., 40, workers=hands())[1][:, ::4]; wide_ = np.concatenate((wide_, wide_[wide_[:, -1]], wide_[wide_[:, -3]], wide_[wide_[:, -5]]), 1); dim = .25*np.median(c[some]); tone = lambda m: np.log(np.maximum(r_[0]+m @ r_[1:], dim)); was_ = tone(still); lights = np.stack(together(lambda i: np.clip(tone(facing(move_(use, near, at, step[i], skin.p)))-was_, -.6, .4)[wide_].mean(1)[at], list(range(len(words))))); lights = even(lights[..., None], near, skin, 40)[..., 0]; tell("light", r_.round(3).tolist(), [round(float(np.abs(l).max()), 2) for l in lights[:6]])
     shown_, seen_, parts_, lips = {}, None, None, None
     if files:                                                              # what pictures of its looks tell of this very face
-        from .looks import seen_as, taught
+        from .looks import at_once, seen_as, taught
         drawn = np.asarray(source(name), "f4")/255; seen_ = seen_as(rgb, drawn, k, float(d.get("crisp", 0)), px[ahead])
         hidden = np.zeros(rgb.shape[:2], bool); some = view(worn[~np.isin(d["bind"]["bone"][n0:, 0][these], balls)]).astype(int) if len(worn) else np.zeros((0, 2), int); some = some[((some >= 0) & (some < rgb.shape[1::-1])).all(1)]; hidden[some[:, 1], some[:, 0]] = True; hidden = binary_dilation(hidden, iterations=max(1, round(.13*k))); turns_ = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "lid"]; bind_ = skin.carried("bind")[near]; lid_ = np.where(np.isin(bind_["bone"][:, 0], turns_), bind_["weight"][:, 0]/65535, 0); give_ = smooth(0, .8, lid_); lid_ = smooth(0, .08, lid_); u = view(v); parts_ = [float(part(mark, "crest")[4, 1]), float(np.concatenate((part(mark, "left_eye")[4:], part(mark, "right_eye")[4:]))[:, 1].max())]; share = smooth(*parts_, u[:, 1])[:, None]
         from .looks import Lips, edges, parted
@@ -225,7 +225,8 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
             line_ = Seam(im, b_); line_.edges, line_.parted = edges(im, b_, k), parted(im, b_, k, line_); smoothly = lambda q: unfolded(even(q[None], near, skin, 8)[0], near, skin, view, 1-share[:, 0]); v_, off_ = lips.fitted(lips.shut(smoothly(clear(even(v_[None]*even(lies[None, :, None], near, skin), near, skin, 3))[0]), b_, line_), b_, line_, smoothly); r_ = lips.round; light_[r_] += (lit_at(view(v+v_))[r_]-light_[r_])*lips.flat[:, 0]*(1-share[r_, 0])      # round the mouth the light is that of where the lips came to lie
             tell("lips", off_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
             return word, SimpleNamespace(high=share*v_, low=(1-share)*v_, light=light_, share=share[:, 0], lids=lids, picture=im, marks=b_, line=line_, does=sum(q*moves[w] for q, w in zip(a, words)))
-        shown_ = dict(together(learnt, list(taught(files, drawn, mark, seam, view, v, still[at], up, step, words, smiled(b, moves, laid, view, seam), hidden, eye, seen_, tell).items())))
+        shown_ = dict(together(learnt, list(taught(files, drawn, mark, seam, view, v, still[at], up, step, words, smiled(b, moves, laid, view, seam), hidden, eye, seen_, tell).items()), at_once()))
+        lips.wide = lips.close = lips.solve = lips.from_ = None      # the look of each is known, and these are the largest there is
         for word, q in shown_.items(): moves[word+HIGH], moves[word+LOW] = 0*q.does, q.does
         step = np.concatenate((step, *[np.stack((q.high, q.low)) for q in shown_.values()])); lights = np.concatenate((lights, *[np.stack((q.light*q.share, q.light*(1-q.share))) for q in shown_.values()])); words = [*words, *[w+e for w in shown_ for e in (HIGH, LOW)]]
     return finished(d, limbs, SimpleNamespace(shown=shown_, seen=seen_, marks=mark, lips=lips, name=name, parts=parts_, skin=skin, rim=np.r_[tips[0], rim, tips[1]], low=np.r_[tips[0], low, tips[1]], near=near, step=step, lights=lights, words=words, view=view, seam=seam, laid=laid, coat=j, rgb=rgb, tone=tone, head=(b, t, moves), eye=eye, rest=smiled(b, moves, laid, view, seam)), tell)
@@ -473,7 +474,7 @@ def set_face(here, height, tell=lambda *a: None, files=None):
     """Give the figure kept in a folder its mouth and the muscles of its face, once for the pictures of looks it has. True when it has new ones."""
     from .overlay import View
     from .schema import Problem
-    from .shared import whole
+    from .shared import changed, whole
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
     if not (here/"overlay.npz").is_file(): return False
     files, code = asked(here, files); of = f"{VERSION} {code}"; still = here/"still.npz"; undo = None
@@ -518,8 +519,11 @@ def set_face(here, height, tell=lambda *a: None, files=None):
             else: touch.renumber(here, d["key"], to)
         if not made[2]: return True
         from .looks import settled
-        settled(here, made[2], made[3], tell)
-        with np.load(here/"worn.npz") as z: new.update(acts=z["acts"], does=z["does"])
+        shown, lips = made[2:]; made = True; d = worn = was = before = kept = coats = hair = new = q = None      # all of it is written, and a figure is large
+        settled(here, shown, lips, tell)
+        with np.load(here/"worn.npz") as z: does = {**json.loads(str(z["does"])), "of": of}
+        with whole(here/"worn.npz") as file: changed(here/"worn.npz", file, dict(does=json.dumps(does)))
+        return True
     new["does"] = json.dumps({**(json.loads(str(new["does"])) if made else {}), "of": of})
     with whole(here/"worn.npz") as file: np.savez(file, **new)
     return bool(made)

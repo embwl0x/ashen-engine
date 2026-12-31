@@ -49,8 +49,8 @@ class Leg:
 
 def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None, through=False):
     """The legs as the pictures of the whole figure have them, or None where they show no legs apart. Above the hem of what hangs round them only their front shows, or all of them `through` a cloth that is thin."""
-    legs = [Leg(l, top) for l in limbs if "leg" in l.name]; some = [k for k in pictures if not pictures[k].close and not pictures[k].tip and pictures[k].over is None]
-    if len(legs) != 2 or len(some) < 4: return None
+    legs = [Leg(l, top) for l in limbs if "leg" in l.name]; some = [k for k in pictures if not pictures[k].close and not pictures[k].tip and pictures[k].over is None and not pictures[k].guessed]
+    if len(legs) != 2 or len(some) < 3: return None
     around = np.radians(np.arange(0, 360, 30)); lines = {k: gaussian_filter(np.where(pictures[k].mask > .5, -distance_transform_edt(pictures[k].mask > .5), distance_transform_edt(pictures[k].mask <= .5)), .1*np.exp(views[k].v[3])) for k in some}; n = len(legs[0].z); N = 4*n+1; M = 2*len(some); start = np.concatenate([np.r_[l.numbers(), np.zeros(M)] for l in legs]); z = legs[0].z; run = [np.stack([np.interp(-z, -l.joints[:3, 2], l.joints[:3, i]) for i in (0, 1)], 1) for m in legs for l in limbs if l.name == m.name]; high = z > (hem or 1e3); under = smooth(0, 15, z-(hem or 1e3)); free = 1-smooth(top-25, top, z); own = [[np.interp(-z, -l.joints[:3, 2], l.radii[:3]) for l in limbs if l.name == m.name][0] for m in legs]
 
     across = np.array([views[k].turn[0][:2]/max(np.linalg.norm(views[k].turn[0][:2]), 1e-6) for k in some])
@@ -98,8 +98,8 @@ def found(limbs, pictures, views, top, hem=None, tell=lambda *a: None, through=F
                 for way in (-.6, 0, .6): e = l.rim(r*(np.sign(way) or 1)); e[:, :2] = l.c+(e[:, :2]-l.c)*abs(way); out.append(1.5*np.clip(far(e, t[j]), 0, 4))      # no backdrop shows through the middle of a leg, or it would span the gap and hide in the other
                 out.append(.4*np.clip(far(ring[:9].reshape(-1, 3), t[j]), 0, 4)/2)
                 out.append([.6*np.clip(far(l.rim(np.array([0, l.toe]))[:1], t[j])[0], -3, 3)])
-            for v, w in ((l.c[:, 0], .5), (l.c[:, 1], .35), (l.a, .6), (l.b, .35)): z = l.z; s = np.diff(v)/np.diff(z); out.append(w*np.diff(s)*np.where(z[1:-1] < 14, .7, 3+(1 if through else 4)*smooth(25, 40, z[1:-1])))
-            out += [.25*t.ravel(), 3*(t[:, :1]*across).mean(0), 2*(t.mean(0)[1:]-np.mean([x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)])), .03*(l.b-l.a)[l.z > 14], .8*(l.a[:2]-l.a[1:3]), .8*(l.b[:2]-l.b[1:3]), .8*(l.c[:2]-l.c[1:3]).ravel(),      # a sole is flat
+            for v, w in ((l.c[:, 0], .5), (l.c[:, 1], .35), (l.a, .6), (l.b, .35)): z = l.z; s = np.diff(v)/np.diff(z); out.append(w*np.diff(s)*np.where(z[1:-1] < 14, .7 if len(some) > 3 else 3, 3+(1 if through else 4)*smooth(25, 40, z[1:-1])))
+            out += [.25*t.ravel(), 3*(t[:, :1]*across).mean(0), 2*(t.mean(0)[1:]-np.mean([x[j*(N+M)+N:(j+1)*(N+M)].reshape(-1, 2)[:, 1].mean() for j in (0, 1)])), .03*(l.b-l.a)[l.z > 14], .8*(l.a[:2]-l.a[1:3]), .8*(l.b[:2]-l.b[1:3]), .8*(l.c[:2]-l.c[1:3]).ravel(),      # a sole is flat, and what one side alone tells of an ankle is held to run on evenly
                     [2*(l.turn-l.out)], *(w*under*v for w, v in ((1.2, l.c[:, 0]-run[i][:, 0]), (.15, l.c[:, 1]-run[i][:, 1]), (.3, l.a-own[i]), (.1, l.b-own[i])))]
         return np.concatenate(out)
     K = len(some); level, whose = [], []                                 # which slice and which picture every number of `off` tells of
