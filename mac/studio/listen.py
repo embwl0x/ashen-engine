@@ -194,7 +194,9 @@ def told():
             for file in sorted((root/TOLD/one["id"]).glob("*.json")):
                 with suppress(OSError, ValueError):
                     if not stat.S_ISREG(file.lstat().st_mode) or not isinstance(note := json.loads(file.read_text()), dict): continue
-                    yield {k: note[k] for k in ("says", "file", "at", "spot", "seen", "direct", "roll") if k in note} | {"again": True}, file, time.time()-file.stat().st_mtime
+                    out = {k: note[k] for k in ("says", "file", "at", "spot", "seen", "direct", "roll") if k in note} | {"again": True}
+                    if "direct" in out: out["how"] = talk.NEXT.format(id=out["direct"])
+                    yield out, file, time.time()-file.stat().st_mtime
 
 
 def heard(*, local=False):
