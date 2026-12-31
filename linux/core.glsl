@@ -3254,19 +3254,26 @@ void main() {
     for (int i = 0; i < 2 * TAPS; ++i) {
         float scale = (i & 1) == 0 ? wide : near_, u = (float(i >> 1) + .5) / float(TAPS);
         float x = -scale * log(1.0 - u), a = 2.399963 * float(i);
-        ivec2 q = g + ivec2(floor(dots * ((own + x) * vec2(cos(a), sin(a))) + .5));
-        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
-        vec4 there = texelFetch(mirrorMap, q, 0);
-        if (abs(there.a - here.a) > .5) continue; // eyes, hair, cloth, somebody else, the sky
-        vec3 to = coreLocalAt((vec2(q) + .5) / vec2(size), texelFetch(depthMap, q, 0).r) - p;
-        float r = own + x, off = abs(dot(to, n)), far = length(to);
-        // A step in depth, or skin that faces away, such as the other lip.
-        float w = (1.0 - smoothstep(.0004 + .3 * r, .0008 + .6 * r, off))
-                * smoothstep(.1, .7, dot(n, normalize(texelFetch(normalMap, q, 0).xyz)));
-        float proposal = .5 * exp(-x / wide) / wide + .5 * exp(-x / near_) / near_;
-        vec3 share = ring(max(r, far)) * (w / proposal);
-        sum += share * there.rgb;
+        float r = own + x, proposal = .5 * exp(-x / wide) / wide + .5 * exp(-x / near_) / near_;
+        vec3 share = ring(r) / proposal;
         total += share;
+        // What is not found keeps the light of the place itself, as on a Mac with rays. Dividing by the
+        // found alone would hand all their light to a narrow place, such as the corner of an eye.
+        ivec2 q = g + ivec2(floor(dots * (r * vec2(cos(a), sin(a))) + .5));
+        vec3 found = here.rgb;
+        if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, size))) {
+            vec4 there = texelFetch(mirrorMap, q, 0);
+            if (abs(there.a - here.a) <= .5) { // not eyes, hair, cloth, somebody else or the sky
+                vec3 to = coreLocalAt((vec2(q) + .5) / vec2(size), texelFetch(depthMap, q, 0).r) - p;
+                float off = abs(dot(to, n));
+                // A step in depth, or skin that faces away, such as the other lip.
+                float w = (1.0 - smoothstep(.0004 + .3 * r, .0008 + .6 * r, off))
+                        * smoothstep(.1, .7, dot(n, normalize(texelFetch(normalMap, q, 0).xyz)));
+                // Farther through the air than along the flat, less of the light gets here.
+                found = mix(here.rgb, there.rgb, w * ring(max(r, length(to))) / max(ring(r), vec3(1e-20)));
+            }
+        }
+        sum += share * found;
     }
     vec3 around = mix(here.rgb, sum / max(total, vec3(1e-20)), step(vec3(1e-20), total));
     vec3 spread = mix(around, here.rgb, stays);
