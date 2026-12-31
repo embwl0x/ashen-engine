@@ -136,7 +136,7 @@ Put views of one person in a folder without `film.json`. Name them by side. A fo
 ./run.sh agent bring FOLDER --kind person
 ```
 
-Use 4 to 40 pictures, excluding redraws. Give each a different name before the extension. Start with eight. Keep feet apart, arms out at 45 degrees and palms forward on a plain backdrop. Match the pose and clothing in every view. Add close views of the head from the front, halfway round and beside.
+Use as many pictures as you have. One from the front is enough to begin. Ashen fills in what no picture shows, turning a side over for the one opposite, and `better` names the picture that helps most next, with the words for an image tool. Eight from all round make a good figure and there is no upper limit. Give each a different name before the extension. Keep feet apart, arms out at 45 degrees and palms forward on a plain backdrop. Match the pose and clothing in every view. Add close views of the head from the front, halfway round and beside.
 
 | Change | Add to the command |
 | --- | --- |
@@ -167,7 +167,7 @@ Name each picture by its side, in degrees.
 
 A Mac finds the person, the joints and the face with Apple's Vision. Linux has no Vision, so the pictures have to show more clearly what is what.
 
-- Every backdrop has to be plain or transparent. `front-0`, `right-90`, `back-180` and `left-90` are enough to begin with. From those four a head is taken to be round between the front and the side, so one with corners loses them. What an arm hides from the side, such as a pouch at the hip, is guessed and can look torn. Pictures from 45 degrees show both.
+- Every backdrop has to be plain or transparent. One picture is enough to begin with, `front-0`, `right-90`, `back-180` and `left-90` are better. From those four a head is taken to be round between the front and the side, so one with corners loses them. What an arm hides from the side, such as a pouch at the hip, is guessed and can look torn. Pictures from 45 degrees show both.
 - The outline comes from the backdrop. The joints are read from the front and the back, and the side views say how deep they lie. So keep one pose in all pictures, with the arms away from the body and the feet apart. When a picture does not fit the others, the answer names it.
 - A video or photos from a walk round somebody do not work unless you pick stills and name their sides. A room or a street behind the person does not work, nor does another pose in each picture.
 - Nobody looks for eyes, nose and mouth. So the face is softer, from halfway round it can look stretched with a seam in it, and it neither blinks nor speaks. Pictures of looks change nothing. For a face that moves use a [sculpture](SCULPTING.md). OpenGL draws the colours kept on the figure and not the pictures themselves. A face or a print on a shirt looks softer up close than on a Mac.

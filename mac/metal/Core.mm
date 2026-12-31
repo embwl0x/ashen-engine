@@ -110,12 +110,15 @@ struct Paint {
 struct PaintRecord { MTLResourceID pictures[4]; float numbers[20]; };
 static_assert(sizeof(PaintRecord) == 112);
 
-// Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
-constexpr int wornMost = 52, wornSteps = 12;
+// Pictures taken all round a figure, any number of them. CoreWorn, CoreSpot, CoreSeen and CoreWear in Core.metal.
+constexpr int wornSteps = 12;
 struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; bool glows = false; }; // reach: how wide the light along its outline is, in metres of its own
-struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+3)*wornSteps][4]; int rings[4]; };
-struct Wear { uint64_t set, seen, bind, bones, tone; uint32_t stands, sheer; float middle[2][4]; int kind[4]; };
-static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96 && wornMost%2 == 0);
+struct WornRecord { uint64_t pictures, from, even, none; int rings[4]; };          // and what it points to right behind it
+struct Given { uint16_t at[2]; uint8_t seen, share; int8_t own[4]; };              // a vertex on one picture as Python has it, for every picture
+struct Spot { uint16_t at[2]; uint8_t seen, share; uint16_t which; };
+struct Seen { uint16_t at[2]; uint32_t first; int8_t turn[4]; uint16_t many, grade; int8_t own[4]; };
+struct Wear { uint64_t set, seen, spots, bind, bones, tone; uint32_t stands, sheer; uint32_t none[2]; float middle[2][4]; int kind[4]; };
+static_assert(sizeof(WornRecord) == 48 && sizeof(Given) == 10 && sizeof(Spot) == 8 && sizeof(Seen) == 20 && sizeof(Wear) == 112);
 
 // One stretch of what glows in a mesh: the box round it with its whole sides, and how much of that box is surface.
 struct Glow { simd_float3 middle; simd_float3 side[3]; float share; };
@@ -149,7 +152,7 @@ struct Mesh {
     const Paint *paint = nullptr;
     const Worn *worn = nullptr;
     bool sheer = false, stands = false; // stands: in the light of the scene, and not in that of its pictures
-    Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
+    Buffer dress, spots, wear;  // what every vertex wears, where it is on those pictures, and how the figure has turned since
     Buffer marks;              // what blows have left on it, see CoreMarks in Core.metal
     const Mesh &shared() const { return rest ? *rest : *this; }
     // Distant plants draw the first few faces. Give their rays the same indices,
@@ -1229,12 +1232,19 @@ struct CoreRenderer {
 
     // Pictures taken all round a figure, 8-bit RGBA with the distance to the outline in the last.
     Worn *addWorn(const uint8_t *const *pixels, const unsigned *sizes, int count, const float *from, const float *even, const int *rings) {
-        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 52 pictures");
+        if (count < 1) throw std::runtime_error("A figure needs a picture to wear");
         auto worn = std::make_unique<Worn>();
-        WornRecord record = {};
-        std::memcpy(record.from, from, count*sizeof(record.from[0]));
-        std::memcpy(record.even, even, (count+(rings[1] ? 3 : 0))*wornSteps*sizeof(record.even[0]));
+        const size_t froms = sizeof(WornRecord), evens = froms + 16*count, each = 16*wornSteps*(count + (rings[1] ? 3 : 0)), ids = evens + each;
+        worn->record = [device newBufferWithLength:ids + sizeof(MTLResourceID)*count options:MTLResourceStorageModeShared];
+        check(worn->record, "Not enough memory for the pictures of this figure");
+        char *all = static_cast<char *>(worn->record.contents);
+        const uint64_t at = worn->record.gpuAddress;
+        WornRecord record = {at + ids, at + froms, at + evens, 0, {}};
         std::memcpy(record.rings, rings, sizeof(record.rings));
+        std::memcpy(all, &record, sizeof(record));
+        std::memcpy(all + froms, from, 16*count);
+        std::memcpy(all + evens, even, each);
+        auto *pictures = reinterpret_cast<MTLResourceID *>(all + ids);
         worn->reach = 2.4f*1e-6f*std::max(1, rings[2]);
         worn->glows = rings[1];
         Filled filled;
@@ -1248,14 +1258,58 @@ struct CoreRenderer {
             check(t && bytes ? t : nil, "Not enough memory for the pictures of this figure");
             filled.emplace_back(bytes, t);
             worn->pictures.push_back(t);
-            record.pictures[k] = t.gpuResourceID;
+            pictures[k] = t.gpuResourceID;
         }
         fill(filled);
-        worn->record = [device newBufferWithBytes:&record length:sizeof(record) options:MTLResourceStorageModeShared];
-        check(worn->record, "Not enough memory for the pictures of this figure");
         Worn *key = worn.get();
         coats.emplace(key, std::move(worn));
         return key;
+    }
+
+    // A vertex keeps the few pictures that it or a corner beside it wears, however many the figure has.
+    void spotted(Mesh *mesh, const Given *given, int pictures) {
+        const size_t count = mesh->count, words = (pictures + 63)/64, rows = pictures;
+        std::vector<uint64_t> own(count*words), all;
+        const size_t part = 1 << 15;
+        uint64_t *to = own.data();
+        dispatch_apply((count + part - 1)/part, DISPATCH_APPLY_AUTO, ^(size_t j) {
+            for (size_t i = j*part, end = std::min(count, i + part); i < end; ++i)
+                for (size_t k = 0; k < rows; ++k) to[i*words + k/64] |= uint64_t(given[i*rows + k].share > 0) << k%64;
+        });
+        all = own;
+        const auto *c = mesh->corners ? reinterpret_cast<const uint32_t *>(static_cast<const char *>(mesh->memory.data.contents) + mesh->cornerOffset) : nullptr;
+        for (size_t i = 0, n = mesh->corners ?: count; i + 2 < n; i += 3) {
+            const size_t a = c ? c[i] : i, b = c ? c[i + 1] : i + 1, d = c ? c[i + 2] : i + 2;
+            for (size_t w = 0; w < words; ++w) if (const uint64_t any = own[a*words + w] | own[b*words + w] | own[d*words + w]) all[a*words + w] |= any, all[b*words + w] |= any, all[d*words + w] |= any;
+        }
+        std::vector<uint32_t> first(count + 1);
+        for (size_t i = 0, sum = 0; i < count; first[++i] = uint32_t(sum)) {
+            for (size_t w = 0; w < words; ++w) sum += __builtin_popcountll(all[i*words + w]);
+            if (sum > UINT32_MAX) throw std::runtime_error("Not enough memory for what this figure wears");
+        }
+        mesh->dress = [device newBufferWithLength:std::max<size_t>(1, count)*sizeof(Seen) options:MTLResourceStorageModeShared];
+        mesh->spots = [device newBufferWithLength:std::max<size_t>(1, first[count])*sizeof(Spot) options:MTLResourceStorageModeShared];
+        check(mesh->dress && mesh->spots ? mesh->dress : nil, "Not enough memory for what this figure wears");
+        auto *seen = static_cast<Seen *>(mesh->dress.contents);
+        auto *spots = static_cast<Spot *>(mesh->spots.contents);
+        const uint64_t *worn = all.data();
+        const uint32_t *begin = first.data();
+        dispatch_apply((count + part - 1)/part, DISPATCH_APPLY_AUTO, ^(size_t j) {
+            for (size_t i = j*part, end = std::min(count, i + part); i < end; ++i) {
+                const Given *row = given + i*rows;
+                Seen q = {{row->at[0], row->at[1]}, begin[i], {}, uint16_t(begin[i + 1] - begin[i]), 0, {}};
+                std::memcpy(q.own, row->own, 4);
+                if (rows > 1) std::memcpy(q.turn, row[1].own, 4);
+                for (size_t k = 0; k < std::min<size_t>(4, rows); ++k) q.grade |= (row[k].seen & 1) << k;
+                seen[i] = q;
+                Spot *to = spots + begin[i];
+                for (size_t w = 0; w < words; ++w) for (uint64_t left = worn[i*words + w]; left; left &= left - 1) {
+                    const size_t k = w*64 + __builtin_ctzll(left);
+                    *to++ = {{row[k].at[0], row[k].at[1]}, row[k].seen, row[k].share, uint16_t(k)};
+                }
+            }
+        });
+        for (size_t i = 0; i < count && !mesh->sheer; ++i) mesh->sheer = given[i*rows].own[2] > 0; // thin cloth that shows what is under it
     }
 
     // `seen` is given for a mesh at rest. A pose of it brings only where head and trunk are.
@@ -1263,17 +1317,13 @@ struct CoreRenderer {
         const Mesh &rest = mesh->shared();
         if (seen) {
             mesh->worn = worn;
-            const NSUInteger bytes = mesh->count*kind[2]*10;
-            mesh->spots = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
-            check(mesh->spots, "Not enough memory for what this figure wears");
-            copy(static_cast<char *>(mesh->spots.contents), seen, bytes);
-            for (NSUInteger at = 8; at < bytes && !mesh->sheer; at += 10*kind[2]) mesh->sheer = static_cast<const int8_t *>(seen)[at] > 0; // thin cloth that shows what is under it
+            spotted(mesh, static_cast<const Given *>(seen), kind[2]);
         }
         if (!rest.worn) throw std::runtime_error("This mesh wears no pictures");
         const bool bends = mesh->rest && rest.bind;
-        Wear wear = {rest.worn->record.gpuAddress, rest.spots.gpuAddress, bends ? rest.bind.gpuAddress : 0,
+        Wear wear = {rest.worn->record.gpuAddress, rest.dress.gpuAddress, rest.spots.gpuAddress, bends ? rest.bind.gpuAddress : 0,
                      bends ? mesh->memory.data.gpuAddress + mesh->boneOffset : 0,
-                     bends && (rest.join || !mesh->changes.empty()) ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, uint32_t(kind[4]), rest.sheer, {}, {}};
+                     bends && (rest.join || !mesh->changes.empty()) ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, uint32_t(kind[4]), rest.sheer, {}, {}, {}};
         std::memcpy(wear.middle, turned, sizeof(wear.middle));
         std::memcpy(wear.kind, kind, sizeof(wear.kind));
         mesh->stands = kind[4];
@@ -1884,7 +1934,7 @@ struct CoreRenderer {
                 if (m->wear) vertexMemory.push_back(m->wear), paintMemory.push_back(m->wear);
                 if (m->marks) paintMemory.push_back(m->marks);
                 if (m->worn) {
-                    paintMemory.push_back(m->spots); paintMemory.push_back(m->memory.data);
+                    paintMemory.push_back(m->dress); paintMemory.push_back(m->spots); paintMemory.push_back(m->memory.data);
                     if (m->bind) vertexMemory.push_back(m->bind);
                     paintMemory.push_back(m->worn->record);
                     for (Texture t : m->worn->pictures) paintMemory.push_back(t);

@@ -28,7 +28,6 @@ UP = {"do": "cheer", "at": 1.4}
 BENT = {"bend": .62, "at": 0.}                   # both forearms up and the palms ahead, the hands this share of an arm away from the shoulders
 HIGH = {"reach": .97, "at": 0.}                  # straight up, by this share of its length. Only so the skin shows that goes from the top of the shoulder down to the armpit
 FAR = 300.
-WEARS = 52                                       # pictures a figure can wear in all: wornMost in Core.mm
 ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms clean and crisp: whole edges, straight seams, every button, strap and badge once, no smears, no doubled lines and no stray patches. Where cloth and skin are mixed up, put them right as the other pictures have them. Leave the face and the hair exactly as they are.",
        "sleeve": "The arm is bent, and the inside of the sleeve, the cuff and the crook of the elbow are smeared, because no picture shows them. Draw what is really there: the cloth of the sleeve with its seams and all of its pattern, as whole and as bright as on the rest of it, folds that run together in the crook and fan out from it, the cuff or the hem as one whole crisp band all the way round, and clean bare skin beyond it. Where the arm is bare, clean skin. Every outline stays exactly where it is, of the arm, the elbow, the cuff, the wrist and the hand. If the tool moves one, give it this one picture alone. Leave the face, the hair, the chest and the hands exactly as they are.",
        "seam": "An arm meets the back here, and the pictures the figure is made from do not agree about it, so seams are torn or doubled, edges jump and the cloth changes its shade along a hard line. Draw what is really there. On clothes: where the other pictures show a seam round the arm, that one seam, whole from the top of the shoulder down to the armpit, the seams of the back and of the sleeve running cleanly into it, and the same cloth on both sides. Where they show none, none: the cloth and its pattern run on without a break. On bare skin: plain, clean skin. Every outline stays exactly where it is. Leave the neck, the collar and the hair exactly as they are.",
@@ -336,7 +335,7 @@ def lift(here, name, figure, code, names, tell=lambda *a: None):
     `figure` has the hands it performs with, as when those pictures were drawn, or its forearms lie elsewhere."""
     names = sorted(fitting(here, names))
     if not names or unable() or figure.rest.join is None or (getattr(figure.coat, "raised", None) is not None and figure.coat.fits): return False      # those over older arms make way
-    fits(len(figure.coat.pictures)+len(names)); keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
+    keep(here, raised(name, figure, here, names, tell), told(here, code, names), figure.rest.corners); return True
 
 
 def sleeves(name, figure, here, names, tell=lambda *a: None):
@@ -397,27 +396,13 @@ def sleeves(name, figure, here, names, tell=lambda *a: None):
     return dict(on=on[keep], at=at, face=face, start=start, called=json.dumps(names), shown=shown), coats
 
 
-def fits(many):
-    """Say it before anything is written when a figure would wear more pictures than can be drawn."""
-    if (over := many-WEARS) > 0: raise Problem("picture", f"A figure wears up to {WEARS} pictures, and with these it would be {many}. Take {over} of those that start with {START}spot- or some of its other pictures out of the folder and bring it again. Spots that do not touch share one, four at a time")
-
-
-def counts(here, code, names, more):
-    """Whether a figure can wear its own pictures, those with the arms up that it wears or is about to, and `more` over them. An old set that comes back into use counts too."""
-    with np.load(here/"worn.npz") as z: joined = "join" in z.files
-    up = 0
-    if joined and not (up := len(fitting(here, names))) and (old := lifts(here, names)) and all((here/"around"/n).is_file() for n in old) and (z := record(here, told(here, code, old))) is not None: up = len(z["start"])
-    fits(len(list(here.glob("coat-[0-9][0-9].png")))+up+more)
-
-
 def sleeve(here, name, load, code, names, tell=lambda *a: None):
     """Put the pictures of bent arms and single spots on a figure that does not wear just these yet. True when there is something new. `load` gives the figure without any of them."""
-    every, names = names, inside(here, names)
-    if unable(): return False      # OpenGL cannot tell where a bent arm lies
-    if not names: counts(here, code, every, 0); return False
+    names = inside(here, names)
+    if not names or unable(): return False      # OpenGL cannot tell where a bent arm lies
     key = told(here, code, names); z = held(here, code, names)
-    if z is not None and str(z["key"]) == key: counts(here, code, every, len(z["start"])); return False
-    found, coats = sleeves(name, load(), here, names, tell); counts(here, code, every, len(coats))
+    if z is not None and str(z["key"]) == key: return False
+    found, coats = sleeves(name, load(), here, names, tell)
     def packed(a): out = BytesIO(); Image.fromarray(a).save(out, "PNG", compress_level=1); return np.frombuffer(out.getvalue(), "u1")
     lay(here, code, dict(found, key=key, sheets=[packed(a) for a in coats])); return True
 
