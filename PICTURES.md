@@ -81,7 +81,7 @@ The last answer gives a line for each kind of shot in `use`. In JSON a figure is
 
 In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 
-`can` lists the moves a figure has. They depend on its limbs. Give `do` up to 12 moves with `from` and `to` in seconds. Overlapping moves add up.
+`can` lists the moves a figure has. They depend on its limbs. Give `do` up to 12 moves with `from` and `to` in seconds.
 
 | Move | What it does |
 | --- | --- |
@@ -94,14 +94,14 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `bow`, `curtsy`, `crouch` | Bends forward, sinks with one foot behind the other, or goes down on both knees' strength, and comes up again |
 | `reach`, `welcome`, `stretch` | Reaches for something ahead, opens both hands to somebody, or stretches with both arms up |
 | `hand_on_hip`, `look_back` | Rests a hand on a hip with the weight on one leg, or looks back over a shoulder |
-| `walk`, `run` | Steps forward and covers ground. Feet stay where they land. On two legs give `walk` a `speed` from 0.3 to 2 metres a second and `sway` from 0, an everyday walk, to 1, a runway. An animal seen from the side goes on all fours. |
+| `walk`, `run` | Steps forward and covers ground. Feet stay where they land. On two legs give `walk` a `speed` from 0.3 to 2 and `sway` from 0, an everyday walk, to 1, a runway, as in `{"move": "walk", "speed": 1.4, "sway": 0.7}`. The speed is metres a second for somebody 1.75 m tall. Shorter legs cover less. An animal seen from the side goes on all fours. |
 | `hop` | Jumps on the spot |
 | `dance` | Picks a dance for this figure. Name one with `groove`, `two_step`, `salsa`, `charleston`, `bounce` or `sway`. [`bpm` keeps it in time with music](#in-time-with-music). |
 | `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` from 0 to 12 metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. `arms: "against"` swings each arm against the leg on its side, as in a walk. |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
 | `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Without `by`, it turns 360° by `to`, or 90° a second if both are absent. On two legs the head goes first and the arms follow. |
 
-Moves add up, so a figure can walk and wave. In JSON `from` and `to` run from 0 to 60 seconds. Put `to` after `from`. Without either a move runs throughout the shot.
+Moves add up, so a figure can walk and wave. With a [recording](CHARACTERS.md#recorded-moves) in the list they play one after the other instead. In JSON `from` and `to` run from 0 to 60 seconds. Put `to` after `from`. Without either a move runs throughout the shot.
 
 ### In time with music
 
@@ -115,6 +115,7 @@ In a dance with steps a foot lands on the beat and the body sinks into it just a
 
 - `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through up to 40 poses.
 - `life` from 0 to 1 sets the breathing and idle motion. At 0 the figure still follows `do` and `pose`.
+- `"hands": true` fits hands with fingers that move on an older figure from several pictures, for this scene only.
 - Loose hair and a long coat on [a person from several pictures](#a-person-from-several-pictures) trail, swing and [feel the wind](SCULPTING.md#hair-and-clothes-that-move) by themselves.
 - `"lit":true` puts the figure in the light of the scene: sun, sky, lamps, colour and shadow fall on it as on everything else there. By default it keeps the light of its pictures. What shines by itself, such as a gem or a hologram, goes on shining.
 - `inspect SCENE --at 1` returns joint positions, which a camera can follow.
@@ -163,6 +164,8 @@ Name each picture by its side, in degrees.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
+**Safe to stop.** A figure changes all at once, when everything is done. Until then your shots use the one you had. It also stays as it was when you stop the run, the disk is full or a new picture does not work.
+
 ### Several pictures on Linux
 
 A Mac finds the person, the joints and the face with Apple's Vision. Linux has no Vision, so the pictures have to show more clearly what is what.
@@ -171,8 +174,8 @@ A Mac finds the person, the joints and the face with Apple's Vision. Linux has n
 - The outline comes from the backdrop. The joints are read from the front and the back, and the side views say how deep they lie. So keep one pose in all pictures, with the arms away from the body and the feet apart. When a picture does not fit the others, the answer names it.
 - A video or photos from a walk round somebody do not work unless you pick stills and name their sides. A room or a street behind the person does not work, nor does another pose in each picture.
 - Nobody looks for eyes, nose and mouth. So the face is softer, from halfway round it can look stretched with a seam in it, and it neither blinks nor speaks. Pictures of looks change nothing. For a face that moves use a [sculpture](SCULPTING.md). OpenGL draws the colours kept on the figure and not the pictures themselves. A face or a print on a shirt looks softer up close than on a Mac.
-- A figure that a Mac built from several pictures would be drawn wrong here. Copy its folder over and run `./run.sh agent bring NAME`, which builds it again from its pictures when their backdrops are plain. If those were see-through PNGs, bring in the folder they came from instead, since the figure keeps no outline of them on a Mac and dark hair or shoes could be lost.
-- The sections below on eyes, speech, looks and glasses are for the Mac, and so is [Look right from every side](#look-right-from-every-side), apart from correcting the light and colour of each spot.
+- A figure that a Mac built from several pictures would be drawn wrong here. Copy its folder, `takes/figures/NAME`, to the same place and run `./run.sh agent bring NAME`, which builds it again from its pictures when their backdrops are plain. If those were see-through PNGs, bring in the folder they came from instead, since the figure keeps no outline of them on a Mac and dark hair or shoes could be lost.
+- The sections below on eyes, speech, looks and glasses are for the Mac, and so is [Look right from every side](#look-right-from-every-side), apart from correcting the light and colour of each spot. Of [Clean up hair and clothes](#clean-up-hair-and-clothes) only the first two rounds work here, not raised or bent arms or a single spot.
 
 ### Eyes that move
 
@@ -231,7 +234,7 @@ Use the fitted camera for each picture to compare the outlines.
 | `fit` | The whole figure in numbers: `line` is how far the outlines lie apart in centimetres, `light` how far the brightness is off, `sharp` how much of the detail is there, `torn` how much of it shows edges your pictures do not have, `face` how far eyes, nose, mouth and jaw are off in centimetres |
 | `before`, `worse` | The figure as it was before your last change. `worse` appears when the change made it worse, with the way back. |
 
-`moving` lists the worst things seen in a few poses, such as a hand through a skirt, a low hem, a sliding or floating foot, or a joint that jumps. Run its `closer` command to see the move at that second. For a finished figure, `./run.sh agent bring NAME --near moving` returns just these findings and reuses them until the figure changes.
+`moving` lists the worst things seen in a few poses, such as a hand through a skirt, a low hem, a sliding or floating foot, or a joint that jumps. Run its `closer` command to see the move at that second. For a finished figure, `./run.sh agent bring NAME --near moving` returns just these, as `found`. After new pictures run `./run.sh agent bring NAME` first.
 
 Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw'`. It shows the picture, the figure from the same place, half of each, and both outlines. Below them you see:
 
@@ -265,13 +268,13 @@ Where many pictures meet, no two agree on every strand and seam. Once the figure
 
 First come two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face.
 
-The next round shows the figure with its arms up: once from the front, and for each arm from ahead, from behind and from the side with the arm straight up. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these seven only as an arm goes up. Their contribution fades as the arm lowers.
+On a Mac the next round shows the figure with its arms up: once from the front, and for each arm from ahead, from behind and from the side with the arm straight up. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these seven only as an arm goes up. Their contribution fades as the arm lowers.
 
-The last round shows each arm bent, as in a greeting, from ahead and from the side of the body. An arm that hangs hides the inside of its sleeve from every other picture. With these four the cuff is one whole band, folds run together in the crook, and a pattern goes on down the forearm. The figure wears them always. Outlines have to stay exactly where they are. If your image tool moves one, give it that one picture alone.
+With sleeves the next shows each arm bent, as in a greeting, from ahead and from the side of the body. An arm that hangs hides the inside of its sleeve from every other picture. With these four the cuff is one whole band, folds run together in the crook, and a pattern goes on down the forearm. The figure wears them always. Outlines have to stay exactly where they are. If your image tool moves one, give it that one picture alone.
 
-With sleeves the same round also asks for the back of both shoulders. The arm and the back come from different pictures there, so the seam between them is often broken.
+The last round asks for the back of both shoulders. The arm and the back come from different pictures there, so the seam between them is often broken.
 
-One spot still wrong? Run `./run.sh agent bring NAME --near 'left-90 512 640'` with a picture and a place on it in pixels. A third number is the width to look at. If the shape without paint is right, follow `redraw`: draw that one view again, save it in your folder under `save_as` and bring the figure again. It covers just that spot and leaves everything else as it is.
+One spot still wrong? Run `./run.sh agent bring NAME --near 'left-90 512 640'` with a picture and a place on it, across and down in pixels of the copy in `takes/figures/NAME/around`. A third number is the width to look at. If the shape without paint is right, follow `redraw`: draw `over` again, save it in your folder under `save_as` and bring the figure again. It covers just that spot and leaves everything else as it is. `redraw.no` says why paint cannot help there.
 
 Leave one out with `null` if you like the figure better without it.
 

@@ -459,18 +459,25 @@ def _line(b): q = b[_seam()]; q = q[np.argsort(q[:, 0])]; return q[:, 0], q[:, 2
 def _front(): m = np.zeros(26719, bool); m[muscles()[4]] = True; return m
 
 
-def set_face(here, height, tell=lambda *a: None, files=None):
-    """Give the figure kept in a folder its mouth and the muscles of its face, once for the pictures of looks it has. True when it has new ones."""
-    from .overlay import View
-    from .shared import changed, said, whole
-    with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
-    if not (here/"overlay.npz").is_file(): return False
+def asked(here, files=None):
+    """The pictures of looks a kept figure is to know, by their words, and what tells them from any others."""
+    from .shared import said
     if files is None:
         words = said(here/"reading.json").get("looks") if (here/"reading.json").is_file() else None
         files = {p.stem: p for p in sorted((here/"looks").glob("*.jpg")) if not p.is_symlink() and (words is None or p.stem in words)}
     h = sha256()
     for w, p in sorted(files.items()): h.update(w.encode()+Path(p).read_bytes())
-    of = f"{VERSION} {h.hexdigest()}"; still = here/"still.npz"; undo = None
+    return files, h.hexdigest()
+
+
+def set_face(here, height, tell=lambda *a: None, files=None):
+    """Give the figure kept in a folder its mouth and the muscles of its face, once for the pictures of looks it has. True when it has new ones."""
+    from .overlay import View
+    from .schema import Problem
+    from .shared import changed, whole
+    with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
+    if not (here/"overlay.npz").is_file(): return False
+    files, code = asked(here, files); of = f"{VERSION} {code}"; still = here/"still.npz"; undo = None
     tried = json.loads(str(d.pop("does", "{}"))); same = tried.get("of") == of
     if same and ("acts" not in d or tried.get("front")): return False
     with np.load(here/"overlay.npz") as z: names = json.loads(str(z["names"])); marks = {k: np.array(q) for k, q in json.loads(str(z["marks"])).items()}; views = {n: View(v, float(f), m) for n, v, f, m in zip(names, z["v"], z["far"], z["mid"])}
@@ -495,9 +502,7 @@ def set_face(here, height, tell=lambda *a: None, files=None):
         d = was
     before = dict(d)
     coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = expressive(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell, files, lambda n: Image.open(here/"around"/n).convert("RGB")); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
-    if undo and not made:                                                  # it keeps the face it has
-        with whole(here/"worn.npz") as file: np.savez(file, **worn, does=json.dumps({**tried, "of": of}))
-        return False
+    if undo and not made: raise Problem("picture", "The face of this figure cannot be learned anew from these pictures")
     hair = None
     if made:
         to = touch.through(made[1][:len(before["p"])], undo); hair = touch.combed(here, worn, new, to)

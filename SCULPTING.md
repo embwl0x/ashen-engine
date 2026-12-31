@@ -273,7 +273,7 @@ Hard things need few strokes. This wheel is five, with eight windows, six bolts 
 ./run.sh agent sculpt actor --move walk
 ```
 
-`--move` also takes a JSON list of moves. The sheet then shows the bones in yellow and four moments of the move. `next` films it. `can` lists what this one does. The [moves](PICTURES.md#use-it-in-a-scene) are the same as for a figure from a picture, and they add up.
+`--move` also takes a JSON list of moves. The sheet then shows the bones in yellow and four moments of the move. `next` films it. `can` lists what this one does. The [moves](PICTURES.md#use-it-in-a-scene) are the same as for a figure from a picture.
 
 Nobody has to place bones. A person has them, down to fingers and eyelids. For anything else Ashen reads them from the strokes: limbs that reach the floor become legs, webs on both sides become wings, and a head, neck, tail and arms are found the same way. Skin bends, cloth and hair swing after, and hard parts such as metal turn whole. `"whole": true` makes any part do so, such as a wheel or a helmet. A thing without limbs, such as a cup or a chair, has none.
 
@@ -301,7 +301,7 @@ A `pose` says where things go and the body works out the rest. Knees and elbows 
 | `body` | `move` in centimetres and `turn` in degrees. Move it down to kneel or sit. |
 | Any joint | Three turns from −180 to 180 degrees, as in `"head": [4, 0, -12]` |
 
-In the sculpture itself give just one pose. In a scene, a list goes through up to 40 poses. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. Leave `hold` out and it passes through without stopping, as one movement. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
+In the sculpture itself give just one pose. In a scene, a list goes through up to 40 poses. Each is reached `at` its second, stays for `hold` and has turned the figure to `heading` degrees. Repeat `heading` to keep a turn, for without it the figure turns back to 0. Leave `hold` out and it passes through without stopping, as one movement. For poses sampled from a motion, at most 1/23 second apart, put `ASHEN_STEADY_BLEND=1` before the command, so that it does not ease at each. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
 
 ```json
 "pose": [{"at": 0, "hold": 0.5, "pose": {}},
@@ -349,7 +349,7 @@ In JSON a sculpture is one object. Its size in metres comes from its centimetres
 
 In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. It returns the parts by name, each with `joints`. `life` defaults to 1 with a head bone, 0 otherwise. `do`, `pose` and `life` work [as they do for figures](PICTURES.md#use-it-in-a-scene). `tag` can be a dictionary with one for each part, so a shader can treat skin, hair and cloth differently. A floor far larger than the subject should have `"casts_shadow": false`, which keeps the shadows under it sharp.
 
-A sculpture uses fewer triangles at a distance. `--geometry original` turns off that simplification. Linux OpenGL can still reduce detail to fit its limit of 24 million rows.
+A sculpture uses fewer triangles at a distance. `--geometry original` turns off that simplification. If hair flickers as the camera comes nearer, put `ASHEN_HAIR_STEADY=1` before the command to keep the same strands from cut to cut. Linux OpenGL can still reduce detail to fit its limit of 24 million rows.
 
 On a ray tracing Mac try `--quality cinema --subframes 16` for skin, eyes and hair. On Linux try `--quality high --subframes 16`. For a Mac without rays use `--quality film`. Use side light to check skin detail.
 

@@ -9,7 +9,8 @@ import json
 import os
 from pathlib import Path
 from itertools import count
-from tempfile import NamedTemporaryFile, SpooledTemporaryFile, TemporaryDirectory
+from shutil import copytree, ignore_patterns
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from zipfile import ZipFile, is_zipfile
 
 import numpy as np
@@ -213,12 +214,20 @@ def of(skeleton, p, n, f, piece, bind, colour=None):
     return d, bind
 
 
+def wide(d):
+    """How much cloth there is between the knots."""
+    k = d["knots"][d["faces"]]; return .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
+
+
+def clearing(d):
+    """How far over a floor a gown rests. The skin between two knots can turn below them, so half a stitch is left."""
+    return .5*np.sqrt(wide(d)/len(d["knots"])) if "form" in d else 0.
+
+
 def cloth(d, x, pull):
-    """The knots, and beside each a place that draws it gently."""
-    n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
-    # The skin between two knots can turn below them. Leave half a stitch at the floor.
-    floor = .5*np.sqrt(wide/n) if "form" in d else 0.
-    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), lift=AIR if "form" in d else 1., damping=.12 if "form" in d else .3, grip=.12, floor=floor, rub=.25 if "form" in d else 0.)
+    """The knots, and beside each a place that draws it gently. It stands on a floor at 0."""
+    n = len(x)
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide(d)/n, 1e-12), lift=AIR if "form" in d else 1., damping=.12 if "form" in d else .3, grip=.12, floor=clearing(d), rub=.25 if "form" in d else 0.)
     a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0
     if "full" in d: c.rest[:-n] *= d["full"]
     return c
@@ -304,23 +313,15 @@ def dated(file):
 
 def renewed(name):
     """A copy of a finished figure in a gown of today, and the name it has. The figure itself stays as it is."""
-    from .figures import HOME
-    from .once import alone
+    from . import figures
     from .schema import Problem
-    from .shared import copy, local
-    here = local(HOME/name); wrong = lambda why: Problem("set.gown", why)
-    if not (here/"reading.json").is_file() or not is_zipfile(here/"worn.npz") or (here/"undone").is_file(): raise wrong("Finish bringing in the figure first, then ask for its gown by the name of the figure")
+    here = figures.folder(name); wrong = lambda why: Problem("set.gown", why)
+    if not is_zipfile(here/"worn.npz"): raise wrong("Finish bringing in the figure first, then ask for its gown by the name of the figure")
     if not dated(here/"worn.npz"): raise wrong("This figure has no gown of an older kind, so there is nothing to renew")
-    to = next(p for i in count(1) if not (p := HOME/f"{name}-gown{'' if i == 1 else f'-{i}'}").exists())
-    with alone(here, 30), TemporaryDirectory(dir=HOME, prefix=".gown-") as half:      # it has its name once it is whole
-        half = Path(half)/"it"; half.mkdir(); regrade(here/"worn.npz", half/"worn.npz")
-        for p in sorted(here.rglob("*")):
-            part = p.relative_to(here)
-            if p.is_symlink() or part.parts[0].startswith((".", "before")) or part.parts[0] in ("worn.npz", "aside"): continue
-            if p.is_dir(): (half/part).mkdir(exist_ok=True)
-            else: copy(p, half/part)
-        os.rename(half, to)
-    return to.name
+    to = next(n for i in count(1) if not (figures.HOME/(n := f"{name}-gown{'' if i == 1 else f'-{i}'}")).exists())
+    with shared.alone(figures.HOME/name), figures.changing(to) as new:
+        copytree(here, new, dirs_exist_ok=True, copy_function=shared.again, ignore=ignore_patterns("worn.npz", figures.ASKED, "before*", ".*")); regrade(here/"worn.npz", new/"worn.npz")
+    return to
 
 
 def soft(d, scale=1.):
@@ -427,6 +428,8 @@ class Drape:
 
         if goes and run.end < 0: start, origin = carried(0.)
 
+        h = s.start[s.order[0]]
+
         def stands(k):
             R, T = s.standing(k/RATE, do, pose, life(k/RATE) if callable(life) else life, heading)
             if "form" in self.d: R, T = s.loosened(R, T)
@@ -434,12 +437,14 @@ class Drape:
             if goes:
                 if k >= 0: C, c = carried(k/RATE)
                 else: C, c = start, 2*origin-np.asarray(carry(-k/RATE)[1])/size      # only the scene's travel needs extending
-                return C @ R, T @ C.T+c, C @ felt
-            return R, T, felt
+                hips = C @ (self.d["knots"][self.d["held"]].mean(0) @ R[h].T+T[h])+c      # where walking has brought it, which is not only where the scene has it
+                under = carry.floor(max(k, 0)/RATE, hips[:2]*size)      # the floor is the scene's
+                return C @ R, T @ C.T+c, C @ felt, -1e9 if under is None else under/size
+            return R, T, felt, 0.
         # Everyone extends the same run in the same pieces, whichever frame came first.
         while run.end <= last:
             end = run.end+RATE//4 if run.end >= 0 else 3
-            run.keep(end, *whole(fall, self.worn, s.start[s.order[0]], run.cloth, run.end, [stands(k) for k in range(run.end, end)], local=once))
+            run.keep(end, *whole(fall, self.worn, h, run.cloth, run.end, [stands(k) for k in range(run.end, end)], local=once))
         x = between(run.frames, at-BEFORE//2-(run.end-len(run.frames))).astype(float)
         if goes: C, c = carried(t); x = (x-c) @ C
         return x
@@ -524,14 +529,16 @@ def fall(d, h, before, first, poses):
     if before is not None:
         p, v, pins, bodies = before
         c = cloth(d, p[:n], p[n:]); c.v[:], c.pins, c.bodies, c.seat = v, pins, bodies, seat(d, pins)
-    for i, (R, T, wind) in enumerate(poses):
+    half = clearing(d)
+    for i, (R, T, wind, under) in enumerate(poses):
         pins, bodies = placed(R, T)
         if c is None:
-            A, a = placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = cloth(d, (d.get("hang", d["knots"]) @ R[h].T+T[h]).astype("f4"), A[n:]); c.pins, c.bodies, c.seat = A, a, seat(d, A)
+            A, a = placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = cloth(d, (d.get("hang", d["knots"]) @ R[h].T+T[h]).astype("f4"), A[n:]); c.pins, c.bodies, c.seat, c.floor = A, a, seat(d, A), under+half
             for j in range(BEFORE//2): u = float(smooth(0, 1, (j+1)/(.6*BEFORE//2))); at = (A+(pins-A)*u).astype("f4"); c.step(0, 1/RATE, pins=at, bodies=(a+(bodies-a)*u).astype("f4"), seat=seat(d, at), steps=20); c.v *= .92
             hip = pins[n:]
         else: hip = c.pins[n:]
         go = (pins[n:]-hip)*RATE
+        c.floor = under+half
         c.step((first+i)/RATE, 1/RATE, pins=pins, bodies=bodies, seat=seat(d, pins), wind=wind, steps=20)
         c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-float(d.get("calm", CALM))/RATE))
         if "soft" in d and n <= 255:

@@ -447,6 +447,17 @@ def standing(data, kind, key, t):
     return thing
 
 
+def floor(at, boxes):
+    """The top of the highest level box under a place (x, y and how high the feet are). Without one it is the ground at 0, or None
+    for feet below that. Each box is its turn and size, and its base."""
+    under = 0. if at[2] > -.05 else None
+    for M, T in boxes:
+        top = T[2]+M[2, 2]
+        if top > at[2]+.05 or under is not None and top <= under or M[2, 2] <= 0 or np.abs((*M[2, :2], *M[:2, 2])).max() > 1e-6 or not np.linalg.det(M[:2, :2]): continue
+        if np.abs(np.linalg.solve(M[:2, :2], at[:2]-T[:2])).max() <= .5: under = top
+    return under
+
+
 def carrier(shot, name):
     """What tells where the scene has a thing, or the first of its copies, at any time: its turn and size as a matrix, and its place."""
     data = shot.data; groups = [k for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)]

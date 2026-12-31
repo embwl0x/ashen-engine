@@ -36,7 +36,8 @@ def figure(mover, do, pose, heading, seconds):
     long = until(seconds)
     known = mover.__dict__.setdefault("trod",{})
     key = json.dumps(do,default=float),heading,long,capture.revisions(do)
-    if key not in known:
+    found = known.pop(key,None)
+    if found is None:
         if any(map(capture.recorded,do)):
             steps, rows = [], capture.timeline(do)
             for a,b,q in rows:
@@ -46,12 +47,14 @@ def figure(mover, do, pose, heading, seconds):
                     own,clock = mover.timed_from(a,b,q,steers(do),heading)
                     hits = figure(mover,own,None,clock,(min(b,long) if b<rows[-1][1] else long)-a)
                 steps.extend((a+t,s,g,mover.sole(do,a+t,heading,s)) for t,s,g,_ in hits if a+t<long)
-            known[key] = sorted(steps,key=lambda q:q[0])
+            found = sorted(steps,key=lambda q:q[0])
         else:
             walked = [(t,side,hard,mover.sole(do,t,heading,side,spot)) for t,side,hard,spot in footfalls(mover,do,heading,long)]
-            known[key] = sorted([*walked,*mover.landings(do,long,heading)],key=lambda row: row[0])
+            found = sorted([*walked,*mover.landings(do,long,heading)],key=lambda row: row[0])
+    known[key] = found
+    if len(known)>256: known.pop(next(iter(known)),None)      # moves that change from frame to frame would fill the memory
     turn = rotate(z=way or 0)
-    return [(t,side,hard,turn@spot) for t,side,hard,spot in known[key] if t<seconds]
+    return [(t,side,hard,turn@spot) for t,side,hard,spot in found if t<seconds]
 
 
 def land(ground, at, turn, scale=1):
