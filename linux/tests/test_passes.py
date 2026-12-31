@@ -178,7 +178,7 @@ class Words(unittest.TestCase):
             for wrong in ({"passes": ["things"], "depth_range": [1, 2]}, {"depth_range": [1, 2], "passes": []}, {"depth_range": [2, 2]}):
                 with self.assertRaisesRegex(Exception, "depth|passes|near and the far"):
                     backend.render(Shot(SCENE), "render", {**args, **wrong}, "test")
-            with self.assertRaisesRegex(Exception, "Only Linux"):              # a renderer without them, as on a Mac
+            with self.assertRaisesRegex(Exception, "OpenGL renderer on Linux"):  # without them, as on a Mac or with CUDA
                 render.take(Shot(SCENE), "render", args, "test", renderer_type=object, writer=None,
                             resolve_settings=OpenGLStudio.resolve)
             self.assertEqual(list(Path(folder).iterdir()), [])

@@ -1082,7 +1082,7 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
     plan, settings, reusable = planned(shot, action, args, size, (w, h), frames, fps, resolve_settings)
     if wanted := passes.asked(args, (w, h), frames):
         if not hasattr(renderer_type, "passes"):
-            raise Problem("passes", "Only Linux writes passes so far. On a Mac leave out passes")
+            raise Problem("passes", "Only the OpenGL renderer on Linux writes passes so far. Leave out passes here")
         plan["passes"] = wanted
     music = None
     custom = None
