@@ -52,7 +52,7 @@ def take(path, sky=None):
         name = q["camera"][:48]; i = 1
         while name in used: i += 1; name = f"{q['camera'][:48]} {i}"
         m = s.timeline_markers.new(name, frame=round(q["at"]*beat)); m.camera = eye
-        cuts[m.name] = [m.frame, q["at"]]; used.add(m.name)
+        cuts[m.name] = [m.frame, beat, q["at"]]; used.add(m.name)
     s["ashen_cuts"] = json.dumps(cuts)
     heard = os.path.splitext(path)[0]+".wav"
     if os.path.isfile(heard): line = s.sequence_editor_create(); (line.strips if hasattr(line, "strips") else line.sequences).new_sound("Ashen", heard, 1, 0)
@@ -87,10 +87,10 @@ def heaven(path):
 
 def give(path):
     """Everything in the scene as a .glb that Ashen takes back."""
-    s = bpy.context.scene; old = json.loads(s.get("ashen_cuts", "{}"))
+    s = bpy.context.scene; old = json.loads(s.get("ashen_cuts", "{}")); beat = s.render.fps/s.render.fps_base
     def seconds(m):
-        frame, at = old.get(m.name, (None, None))
-        return at if m.frame == frame else m.frame*s.render.fps_base/s.render.fps
+        frame, rate, at = old.get(m.name, (None, None, None))      # a marker left alone keeps its moment between two frames
+        return at if (m.frame, beat) == (frame, rate) else m.frame/beat
     s["cuts"] = [{"at": seconds(m), "camera": m.camera.name} for m in sorted(s.timeline_markers, key=seconds) if m.camera]
     air = background(s.world)
     if air: s["sky"] = air
