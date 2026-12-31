@@ -1037,15 +1037,17 @@ def trimmed(parts,v,weave,cut=None,drawn=True):
 def unfolding(pieces):
     """Cloth is thick. A thread that turns back on the next stitch puts one side of its fold through the other, which shows
     as a slit or a hole. Gives a way to open such folds in a film, as far as they were not pressed in when it was cut."""
-    mid,n = [np.zeros((0,3),int)],0
+    mid,edges,n = [np.zeros((0,3),int)],[np.zeros((0,2),int)],0
     for p,*_ in pieces:
         at = n+np.arange(p[...,0].size).reshape(p.shape[:2])
         n += at.size
         mid += [np.stack([np.take(at,range(k,at.shape[axis]-2+k),axis).ravel() for k in range(3)],1) for axis in (0,1)]
-    mid = np.concatenate(mid)
+        edges += [np.stack([np.take(at,range(k,at.shape[axis]-1+k),axis).ravel() for k in range(2)],1) for axis in (0,1)]
+    mid,(one,two) = np.concatenate(mid),np.concatenate(edges).T
     cut,firm = (np.concatenate([q[k].reshape(q[0][...,0].size,-1) for q in pieces]) for k in (0,3))
     a,b,c = mid.T
     rest = np.linalg.norm(cut[a]+cut[c]-2*cut[b],axis=1)*firm[b,0]/(1+firm[b,0])
+    least = .25*np.linalg.norm(cut[one]-cut[two],axis=1)
     def size(v): return np.sqrt(np.einsum("ij,ij->i",v,v))
     def bends(x,i,j,k,rest):
         """Each thread's way back to straight, and how much too sharp it is bent."""
@@ -1064,11 +1066,26 @@ def unfolding(pieces):
             for _ in range(3): near[mid[near[mid].any(1)]] = True
             some = np.flatnonzero(near[b])
             i,to,k,keeps = a[some],b[some],c[some],rest[some]
+            # Where the outer threads lie on one another there is nothing to open to, and pushing on only loses the cloth
+            # between them. So no stitch is drawn under a quarter of what was cut, unless it came that short.
+            moves = np.zeros(n,bool)
+            moves[to] = True
+            here = np.flatnonzero(moves[one]|moves[two])
+            u,v = one[here],two[here]
+            short = np.minimum(least[here],size(x[u]-x[v]))
             for _ in range(24):
                 d,much = bends(x,i,to,k,keeps)
                 if not much.any(): break
                 count = np.bincount(to[much>0],minlength=n).clip(1)
                 x += np.stack([np.bincount(to,.4*much*d[:,axis],n) for axis in range(3)],1)/count[:,None]
+                e = x.take(u,0)-x.take(v,0)
+                long = size(e)
+                lost = np.flatnonzero(long<short)
+                if not len(lost): continue
+                push = (.5*(short[lost]/long[lost].clip(1e-9)-1))[:,None]*e[lost]
+                first,last = u[lost],v[lost]
+                count = (np.bincount(first,minlength=n)+np.bincount(last,minlength=n)).clip(1)
+                x += np.stack([np.bincount(first,push[:,axis],n)-np.bincount(last,push[:,axis],n) for axis in range(3)],1)/count[:,None]
         return film
     return unfold
 
