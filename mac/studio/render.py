@@ -1009,11 +1009,35 @@ def edges(shot, args):
     return options, sharp
 
 
+def without_rays(shot, times):
+    """Why lighting=paths cannot be had for a shot, or None. `times` are all its moments. It is asked before anything
+    is drawn, so that no shot changes its light halfway, and it gives every process that draws a part of the shot the
+    same answer. Only a renderer that traces rays beside its usual drawing answers, as that of OpenGL does."""
+    if not hasattr(Renderer, "shot_reason"): return None
+    if "MOVE" in getattr(shot, "hooks", ()):
+        return "a MOVE hook moves points on the card"
+    if getattr(shot, "static", False): times = times[:1]
+    if found := Renderer.shot_reason((t, shot.frame(t)[0]) for t in times):
+        return f"{found[1]}, first at {round(found[0], 3):g} s"
+    return Renderer.no_rays()                               # last, as it may fetch what rays need
+
+
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan,action)
+    if plan["lighting"] == "paths" and hasattr(Renderer, "shot_reason"):
+        duration = shot.data["duration"]
+        asked = shot.__dict__.setdefault("rays_asked", {})           # a sheet of stills asks about one shot again and again
+        if (key := (duration, fps)) not in asked:
+            asked[key] = why = without_rays(shot, [i/fps for i in range(max(1, round(duration*fps)))])
+            if why: print(f"Ray tracing is not used: {why}. The whole shot is drawn without it.", file=sys.stderr, flush=True)
+        if why := asked[key]:
+            plain_args = {k: v for k, v in args.items() if k not in ("lighting", "paths")}
+            plan, settings, reusable = planned(shot, action, plain_args, size, wide, frames, fps, resolve_settings)
+            plan["rays"] = f"not used: {why}"
+            return plan, settings, reusable
     if plan["lighting"] == "paths" and (note := unlit(shot)):
         plan["note"] = (plan.get("note", "")+" "+note).strip()
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)

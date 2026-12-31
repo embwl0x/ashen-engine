@@ -1006,11 +1006,24 @@ class Renderer:
         """Why this machine or this shot cannot be ray traced at all, or None."""
         if not self._stays:
             return "a MOVE hook moves points on the card"
-        try:
-            from .paths import device
-            device()
-        except RuntimeError as exc:
-            return str(exc)
+        return self.no_rays()
+
+    @staticmethod
+    def no_rays():
+        """Why this machine cannot trace rays, or None. Fetches SlangPy if it is not here."""
+        from .paths import availability
+        usable, why = availability()
+        return None if usable else why
+
+    @staticmethod
+    def shot_reason(moments):
+        """Why a shot cannot be ray traced, as (time, reason), or None. `moments` gives (time, scene) of all of it,
+        so that a shot is lit one way from its first frame to its last."""
+        from .paths.engine import scene_reason
+        known = {}
+        for time, scene in moments:
+            if why := scene_reason(scene, known):
+                return time, why
         return None
 
     def _start_paths(self, paths, why):
@@ -1032,16 +1045,17 @@ class Renderer:
 
     def _rays_pass_by(self, scene, camera, shadows):
         """The renderer without rays, if this pose is one they cannot follow and the quality has no screen passes."""
-        if not (self._along and self._again):
+        if not self._again:
             return None
-        from .paths.engine import geometry_reason
-        self._make_current()
-        geometry = self._geometry(scene, shadows, camera, shown=mirror(scene, camera.eye))
-        # Once loaded its rows are gone, and what was found in them then stands.
-        why = geometry_reason(self, geometry) if geometry.vertices is not None else self._along.why
-        if not why:
-            return None
-        self._say_no_paths(why, "as without rays")
+        if self._along:
+            from .paths.engine import geometry_reason
+            self._make_current()
+            geometry = self._geometry(scene, shadows, camera, shown=mirror(scene, camera.eye))
+            # Once loaded its rows are gone, and what was found in them then stands.
+            why = geometry_reason(self, geometry) if geometry.vertices is not None else self._along.why
+            if not why:
+                return None
+            self._say_no_paths(why, "as without rays")
         if self._without is None:
             self._without = self._again()
         return self._without
@@ -1463,7 +1477,7 @@ class Renderer:
         A pose is (scene, camera), or (a frame of a span, camera or None). See between.py."""
         with self._lock:
             it = iter(poses)
-            if self._again and self._along:
+            if self._again:
                 first = next(it)
                 it = chain((first,), it)
                 if other := self._rays_pass_by(*first, shadows):

@@ -429,11 +429,40 @@ class Film:
             raise Problem(path+".seconds", f"Only {whole-start:g} seconds are left from second {start:g}")
         return one
 
+    @cached_property
+    def rays_off(self):
+        """By the name of a shot, why it is drawn without the rays it asks for."""
+        return {}
+
+    def without_rays(self, one):
+        """Whether all of a shot that asks for lighting=paths is drawn without rays. That is found before any of it is
+        drawn and goes into the words of its pieces, so all helpers draw it one way."""
+        if one["kind"] == "movie" or not hasattr(Renderer, "shot_reason"): return False
+        name = one["name"]
+        if not hasattr(self, "rays_asked"): self.rays_asked = set()
+        if name not in self.rays_asked:
+            from .render import prepare, without_rays
+            from .scene import Shot
+            fps = self.fps/one["speed"]
+            home = Home()
+            with home, redirect_stdout(sys.stderr):
+                shot = home.run(one["file"]).in_film(one.get("focus")) if one["kind"] == "shot" else Shot(one["data"], defer=True)
+                plan, _ = resolve(dict(one["look"], codec=self.codec), "render", self.size, self.wide, self.high, 1, fps)
+                prepare(shot, plan)
+                times = [one["from"]+k/fps for k in range(one["frames"])]
+                shot.data["duration"] = max(shot.data["duration"], one["from"]+one["seconds"])
+                if why := without_rays(shot, times): self.rays_off[name] = why
+            self.rays_asked.add(name)
+        return name in self.rays_off
+
     def draw(self, one, final):
         """What a helper needs to know to draw a shot. The same words mean the same picture."""
         look = dict(one["look"])
         if not final: plain(look)
         look.setdefault("quality", "film")
+        if self.final and look.get("lighting") == "paths" and self.without_rays(one):
+            del look["lighting"]
+            look.pop("paths", None)
         if look["quality"] == "film" and look.get("lighting") != "paths":
             look.setdefault("subframes", 24)
         free = not {"samples", "subframes"} & set(one["look"])                      # where light can be kept from frame to frame, one look each will do
@@ -859,6 +888,8 @@ def lead(folder, final, local, run):
                 write(note, dict(done, run=run, machine=machine.told(), drew=0, took=round(time.time()-state["began"], 1)))
                 return
             film.check()
+            for name, why in film.rays_off.items():
+                print(f"Ray tracing is not used in {name}: {why}. The whole shot is drawn without it.", file=sys.stderr, flush=True)
             cues = heard(film)
             plan = planned(film, cues)
             pieces, parts, came = film.timeline, {}, [0, 0.]
@@ -881,6 +912,7 @@ def lead(folder, final, local, run):
             raise Problem("film", f"{film.sources.changed} kept changing. Run the command again when editing is done")
         if film.calm: result["steady_blend"] = True
         if film.lit(): result["looks_asked"] = film.lit()
+        if film.rays_off: result["without_rays"] = dict(film.rays_off)
         write(note, dict(result, machine=machine.told(), run=run, film=state["film"], drew=len(todo), pieces=len(pieces), took=round(time.time()-state["began"], 1),
                          made=[p.key for p in pieces]))
     except Stopped:
@@ -1303,7 +1335,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
     here = {k: str(folder/Path(done[k]).name) for k in ("movie", "share", "phone", "look") if k in done}      # also when the folder was moved since
-    answer.update(here, **{k: done[k] for k in ("sound", "missing", "steady_blend", "looks_asked", *(() if fresh else ("machine",))) if k in done},
+    answer.update(here, **{k: done[k] for k in ("sound", "missing", "steady_blend", "looks_asked", "without_rays", *(() if fresh else ("machine",))) if k in done},
                   drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found[:12]

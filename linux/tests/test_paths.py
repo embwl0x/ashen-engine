@@ -2,10 +2,15 @@
 
 The classes on Traced need SlangPy, a Vulkan loader and ray queries, and are skipped without them. No test
 fetches anything: draw one shot with --lighting paths first. A software Vulkan such as lavapipe will do."""
+import io
+import json
 import os
 import subprocess
+import tempfile
 import unittest
 import warnings
+from contextlib import redirect_stderr
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -30,6 +35,27 @@ def ball_on_floor(glass=False, **light):
     if glass:
         made.add("sphere", "#ffffff", (.8, -.5, .3), .3, roughness=.05, transmission=1)
     return made
+
+
+# A shot that somebody walks into half way through, and one that rays can follow to its end.
+BALL = """DURATION = 1
+def build(s, t):
+    s.light((-.5, -.4, .75), 2.5, horizon=(.55, .6, .7), zenith=(.2, .33, .6))
+    s.camera((0, -3, 1.4), (0, 0, .5), 45)
+    s.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+    s.add("sphere", "#808080", (-.3, 0, .5), .4, roughness=.6)
+"""
+WALK = BALL + """    if t > .5:
+        s.person((.9, 0, 0))
+"""
+
+
+def scripted(folder, name, text):
+    from studio.reel import Home
+    (folder/f"{name}.py").write_text(text)
+    home = Home()
+    with home:
+        return home.run(str(folder/f"{name}.py"))
 
 
 def rendered(made, paths=0, size=SIZE, **look):
@@ -89,6 +115,52 @@ class WithoutRays(unittest.TestCase):
         with mock.patch.object(ashen_core.paths, "_slangpy", side_effect=AssertionError("loaded unasked")):
             _, device, _ = rendered(ball_on_floor())
         self.assertNotIn("paths", device)
+
+    def test_a_shot_is_asked_about_all_of_its_moments(self):
+        from ashen_core import Renderer
+        there = ball_on_floor()
+        there.person((.9, 0, 0))
+        plain = ball_on_floor().scene
+        self.assertIsNone(Renderer.shot_reason([(0, plain), (1, plain)]))
+        time, why = Renderer.shot_reason([(0, plain), (.5, there.scene), (1, there.scene)])
+        self.assertEqual(time, .5)
+        self.assertIn("people", why)
+
+    def test_a_shot_that_rays_cannot_finish_is_planned_as_without_them(self):
+        from ashen_core import Renderer
+        from studio import render
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(Renderer, "no_rays", return_value=None):
+            folder = Path(folder).resolve()
+            def planned(name, text, **args):
+                shot = scripted(folder, name, text)
+                return render.planned(shot, "preview", dict(size="draft", **args), "draft", (640, 360), 1, 60)
+            plain = planned("plain", WALK)
+            with redirect_stderr(io.StringIO()) as said:
+                walk = planned("walk", WALK, lighting="paths", paths=16, at=.1)
+            self.assertEqual(said.getvalue().count("Ray tracing is not used"), 1)
+            self.assertIn("first at 0.517 s", said.getvalue())
+            self.assertTrue(walk[0].pop("rays").startswith("not used: people"))
+            self.assertEqual(walk, plain)                       # the settings of its quality, subframes included
+            self.assertEqual(planned("ball", BALL, lighting="paths")[0]["lighting"], "paths")
+            with mock.patch.object(Renderer, "no_rays", return_value="no Vulkan here"), redirect_stderr(io.StringIO()):
+                without = planned("ball", BALL, lighting="paths")
+            self.assertEqual(without[1], planned("ball", BALL)[1])
+
+    def test_a_film_decides_for_each_shot(self):
+        from ashen_core import Renderer
+        from studio import film
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(Renderer, "no_rays", return_value=None):
+            folder = Path(folder).resolve()
+            (folder/"walk.py").write_text(WALK)
+            (folder/"ball.py").write_text(BALL)
+            doc = {"shots": [{"name": name, "scene": f"{name}.py"} for name in ("walk", "ball")], "sound": False,
+                   "look": {"lighting": "paths", "paths": 16}, "size": "draft"}
+            (folder/"film.json").write_text(json.dumps(doc))
+            made = film.Film(folder, True, True, doc)
+            looks = {one["name"]: made.draw(one, True)["look"] for one in made.shots}
+            self.assertEqual(looks["walk"], {"quality": "film", "subframes": 24})
+            self.assertEqual(looks["ball"], {"quality": "film", "lighting": "paths", "paths": 16})
+            self.assertEqual(list(made.rays_off), ["walk"])
 
     def test_a_shadow_with_holes_is_left_to_the_maps(self):
         from ashen_core.paths.engine import holes
@@ -287,6 +359,24 @@ class InTheEngine(Traced):
             with self.subTest(said), self.assertWarnsRegex(UserWarning, said):
                 _, device, _ = rendered(made, 16)
             self.assertTrue(device["paths"].startswith("not used"))
+
+    def test_what_a_shot_is_asked_says_what_its_pose_would(self):
+        from ashen_core import Renderer
+        def add(**how):
+            made = stage()
+            made.add("sphere", "#808080", (0, 0, .5), .5, **how)
+            return made
+        person = ball_on_floor()
+        person.person((.9, 0, 0))
+        for made in (ball_on_floor(glass=True), person, add(transmission=1), add(traced=False), add(traced=False, shadow=False)):
+            found = Renderer.shot_reason([(0, made.scene)])
+            with self.subTest(found), warnings.catch_warnings(record=True) as said:
+                warnings.simplefilter("always")
+                _, device, _ = rendered(made, 16)
+                if found:
+                    self.assertIn(found[1], device["paths"])
+                else:
+                    self.assertEqual(device["paths"], 16)
 
     def test_a_move_hook_leaves_the_whole_shot_without_rays(self):
         from studio.direct import shader
