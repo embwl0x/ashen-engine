@@ -52,7 +52,7 @@ def figure(mover, do, pose, heading, seconds):
             walked = [(t,side,hard,mover.sole(do,t,heading,side,spot)) for t,side,hard,spot in footfalls(mover,do,heading,long)]
             found = sorted([*walked,*mover.landings(do,long,heading)],key=lambda row: row[0])
     known[key] = found
-    if len(known)>256: del known[next(iter(known))]      # moves that change from frame to frame would fill the memory
+    if len(known)>256: known.pop(next(iter(known)),None)      # moves that change from frame to frame would fill the memory
     turn = rotate(z=way or 0)
     return [(t,side,hard,turn@spot) for t,side,hard,spot in found if t<seconds]
 
