@@ -281,7 +281,8 @@ def moment(shot, skip, known, t):
     for o in scene.objects:
         if getattr(o, "body", None):
             many = o.records[:, :12].reshape(-1, 3, 4).astype(float) if hasattr(o, "records") else np.c_[o.transform, o.position].astype(float)[None]
-            for i, M in enumerate(many): one = bodies.setdefault((o.body["key"], i), [M, np.array(o.mesh.bones, "f4"), False]); one[2] |= bool(np.abs(M-one[0]).max() > 1e-6)
+            for i, M in enumerate(many):                               # all copies bend alike, so the first one alone keeps the bones
+                one = bodies.get((o.body["key"], i)) or bodies.setdefault((o.body["key"], i), [M, None if i else np.array(o.mesh.bones, "f4"), False]); one[2] |= bool(np.abs(M-one[0]).max() > 1e-6)
     origins, counts = {}, {}
     if "objects" in shot.data:
         graph = shot.sample(float(t)); graph.outer.update(getattr(scene, "sunk", {}))

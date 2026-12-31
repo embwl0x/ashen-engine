@@ -224,6 +224,7 @@ def check_links(p):
 class Frames:
     fasten = anchors = eye = laid = None
     walks,leads,painted = (),{},()                                            # leads: which thing each part is of that a shot adds in several
+    lit = {}                                                                  # what each lamp is called, by its number
 
     def __init__(self, objects, links, roots=None, posed=None, make=None, time=0., moving=()):
         self.make,self.time = make,time
@@ -232,6 +233,7 @@ class Frames:
         self.outer,self.active,self.heads = {},[],{}
         self.posed,self.parts = posed,{}
         if posed:
+            self.lit = {i:"lamp "+key for i,key in enumerate(posed.get("lamps",{}))}
             for key,lamp in posed.get("lamps",{}).items():
                 if key not in posed["objects"]:
                     self.roots[key] = Frame(np.eye(3),lamp["position"])
@@ -492,8 +494,9 @@ class Frames:
         view = self.mount(camera.pop("on"),None,camera["eye"]) if "on" in camera else WORLD
         if view is not WORLD: view.camera(camera)
         lights = {i:self.mount(name,i,scene.lamps[i][0][:3]) for i,name in lamps.items()}
-        for key,one in self.objects.items():                           # a bulb in hair takes its light along to where it lies
-            if (i:=getattr(one,"bulb",None)) in lights and self.whole(key)==key and (hasattr(lights[i],"hair") or hasattr(lights[i],"wearers")): lights[i] = self.parent(key)
+        # A light in hair is where its bulb lies, or what else is on it.
+        for i,key in (*self.lit.items(),*((getattr(o,"bulb",None),k) for k,o in self.objects.items() if self.whole(k)==k)):
+            if i in lights and (hasattr(lights[i],"hair") or hasattr(lights[i],"wearers")): lights[i] = self.parent(key)
         glows = [(self.parent(name),rows) for name,rows in vars(scene).pop("carried_glows",())]
         sources = []
         for i,(name,row) in enumerate(getattr(scene,"sources",())):
