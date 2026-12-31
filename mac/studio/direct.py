@@ -18,14 +18,15 @@ from .hand import Door, among, laid_out, part_of, unknown
 from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
-from . import dynamics, ways, joins
+from . import dynamics, ways, joins, ornament
+from .drape import unscaled
 from .crew import each, every
 from .once import ByteCache
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera, follow, vertical
 
-OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
+OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car", **{k:k for k in ornament.KINDS}}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 HOOKS = {
     "COMMON": ("Shared Metal functions for the other shader hooks.", "inline float twice(float a){return 2.f*a;}"),
@@ -185,7 +186,7 @@ class Stage:
         self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
-        self.links,self.roots,self.parts,self.lit,self.riders = {},{},{},{},{}
+        self.links,self.roots,self.parts,self.wholes,self.lit,self.riders = {},{},{},{},{},{}
         self.inside = self.group_break = None
         self.covers = []
         self.faces = ()
@@ -375,7 +376,9 @@ class Stage:
     def _frames(self):
         objects = dict(zip(self.meshes,self.scene.objects))
         objects.update({k:objects[v] for k,v in self.parts.items()})
-        return joins.Frames(objects,self.links,self.roots)
+        frames = joins.Frames(objects,self.links,self.roots)
+        frames.leads = self.wholes
+        return frames
 
     def _lens(self,pos,on=None):
         """The eye from a place in the axes of what carries it, how those axes lie in the world, and the camera itself."""
@@ -446,6 +449,7 @@ class Stage:
         if on is None: on = self.inside
         self.roots[name] = joins.Frame(turn,pos,np.arange(len(pos)) if np.ndim(pos)==2 else None)
         self.parts[name] = name+"."+next(iter(out))
+        self.wholes.update(dict.fromkeys((f"{name}.{key}" for key in out),name))
         if on is not None:
             self.links[name] = on
             for key in out: self.links[name+"."+key] = on
@@ -615,6 +619,20 @@ class Stage:
     box = partialmethod(add, "box")
     cylinder = partialmethod(add, "cylinder")
     ring = partialmethod(add, "ring")
+
+    def _ornament(self, form, kind=None, pos=(0,0,0), *, color=None, seed=0, name=None, on=None, **look):
+        """Something small to wear or to set down. kind is a name or a row of the fields it has, with sizes in cm.
+        color changes its main colour and seed makes another one. Its foot is at pos and it faces +Z.
+        on="amy.hair" sets it into the hair of anybody called amy. Takes scale, rot, tag and shadow like s.add."""
+        return self.add(ornament.ornament(form,kind,color,seed),pos=pos,name=name,on=on,**look)
+
+    flower = partialmethod(_ornament, "flower")
+    sprig = partialmethod(_ornament, "sprig")
+    bow = partialmethod(_ornament, "bow")
+    clip = partialmethod(_ornament, "clip")
+    pin = partialmethod(_ornament, "pin")
+    feather = partialmethod(_ornament, "feather")
+    comb = partialmethod(_ornament, "comb")
 
     def land(self, kind="alps", *, name="land", **fields):
         """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.
@@ -902,10 +920,10 @@ class Stage:
         """The wind in the frame of something that is turned."""
         wind = getattr(self.scene,"wind",(0,0)); return (rotate(z=heading).T @ [*wind,0.])/np.mean(scale) if any(wind) else None
 
-    def _air(self, key, heading, scale, on=None, draped=False):
+    def _air(self, key, heading, scale, on=None, draped=False, pos=(0,0,0)):
         """The wind as a figure feels it, and what tells it for any time, as in `Shot.air`."""
         wind = self.breeze(heading, scale)
-        if self.sought == key: raise Felt(wind)
+        if self.sought == key: raise Felt(wind, rotate(z=heading)*np.asarray(scale,float), np.asarray(pos,float))
         if self.before is not None: return wind, None                 # who is here is being asked, not what blows on them
         if self.sample and (on or self.inside):
             carry = self.airs(key,wind,True)
@@ -927,7 +945,7 @@ class Stage:
             key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose, **({"face": face} if face else {}))
             self.figures[key] = figure
-        wind, carry = self._air(name or self.unnamed(), heading, scale, on, bool(getattr(figure, "drape", None))); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}), **({"hangs": False} if (self.before is not None or self.scene.still and self.check is None) and hasattr(figure, "flesh") else {}))
+        wind, carry = self._air(name or self.unnamed(), heading, scale, on, bool(getattr(figure, "drape", None) or getattr(figure, "loose", False)), pos); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}), **({"hangs": False} if (self.before is not None or self.scene.still and self.check is None) and hasattr(figure, "flesh") else {}))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag, on=on)
         instance.joint_axes = {k:instance.transform@v for k,v in getattr(mesh.joints,"frames",{}).items()}
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
@@ -963,12 +981,13 @@ class Stage:
         from .sculpture import build, load
         if self.check: self.check.moves(do)
         wind,carry = self.breeze(heading,scale),None
-        if wear is not None and self.sought and self.sought==(name or self.fresh(sculpture)): raise Felt(wind)
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
-        if self.sample and (on or self.inside):
+        hangs = made.loose and self.before is None and not (self.scene.still and self.check is None)
+        if wear is not None or made.loose or self.sample and (on or self.inside):
             name = name or self.fresh(sculpture,made.meshes)
-            wind,carry = self._air(name,heading,scale,on)
-        parts, places = made.at(self.t, do, pose, life, wind=wind, carry=carry, face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
+            air,carry = self._air(name,heading,scale,on,made.loose,pos)
+            if not self.sought: wind = air
+        parts, places = made.at(self.t, do, pose, life, wind=wind, carry=carry, face=face, shapes=shapes, hangs=hangs); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if made.bones is not None:
             from . import feet
             next(iter(out.values())).steps = partial(feet.figure,made.bones.mover,do,pose,None)
@@ -1095,7 +1114,7 @@ class Stage:
         A strap with press=0.5 sinks half a cm into the layer below. See describe wear pack.
         Fit a lens pair, brim or cord as in describe wear shades, cap and bag. Grip curls the hand around the prop.
         A step of .68 is 68 cm. Try rhythm=1.1, mood=.6 in who, or together=2 on the crowd.
-        Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Light wind stirs the hair and hems.
+        Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Long hair swings after a turn and blows in the wind, which stirs hems too.
         Omit who and cast for street clothes.
         Try cast=[0,6,17] for a bag, phone and backpack. Mix 0 to 23, person settings and sculpture or model names.
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
@@ -1559,22 +1578,37 @@ class Script:
 
             @lru_cache(maxsize=None)
             def felt(t):
+                """The wind at a time, whether the figure is there to feel it, and where the shot has it."""
                 stage = Stage(t, end)
                 stage.sought, stage.past, stage.scene.still = key, lambda name: None, True
                 stage.lenses, stage.pixels = {**self.sites.get("lenses",{}), "still": True}, getattr(self,"piece_detail",None) or 1080
                 try:
                     with redirect_stdout(sys.stderr): self.play(stage, t)
-                except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0], True
+                except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0], True, *air.args[1:]
                 return np.r_[getattr(stage.scene, "wind", (0, 0)), 0.], False
             def carry(t): return np.eye(3), np.zeros(3)
             def wind(t):
                 # Air changes slowly. Ten looks a second at the script do, on the same beats for everybody.
-                k, f = divmod(min(max(t, 0), end)*10, 1); a, here = felt(k/10)
+                k, f = divmod(min(max(t, 0), end)*10, 1); a, here = felt(k/10)[:2]
                 if not f: return a
-                b, there = felt(min((k+1)/10, end))
+                b, there = felt(min((k+1)/10, end))[:2]
                 return a+(b-a)*f if here == there else a if here else b      # while it is there, only what it feels there
-            carry.moves, carry.wind = False, wind
-            carry.calm = not any(felt(k/10)[0].any() for k in range(int(end*10)+1)) and not felt(end)[0].any()
+            beats = [felt(k/10) for k in range(int(end*10)+1)]+[felt(end)]; stood = [q[2:] for q in beats if q[1]]
+
+            def seen(k):
+                """Where the shot has it at a thirtieth of a second. While it is away it stands where it was last, or will be first."""
+                if (q := felt(min(k/30, end)))[1]: return q[2:]
+                return min((abs(i-k/3), i) for i, q in enumerate(beats) if q[1])[1]
+            def scene(t):
+                """The way of the shot with it, which its hair feels and a gown does not."""
+                k, f = divmod(round(min(max(t, 0), end)*30, 6), 1); a, b = (beats[q][2:] if isinstance(q, int) else q for q in (seen(k), seen(k+(f > 0))))
+                if not f or np.linalg.norm(b[1]-a[1]) > 1: return a
+                (A, S), (B, _) = (unscaled(q[0]) for q in (a, b)); U, _, V = np.linalg.svd(A+(B-A)*f); return U @ V @ S, a[1]+(b[1]-a[1])*f
+            # What shakes to and fro may be back at every beat, so there is a look between them, too, not always at the same third.
+            between = (q for k in range(int(end*10)) if not isinstance(q := seen(3*k+1+k%2), int))
+            scene.moves, scene.wind = any(np.abs(q[0]-stood[0][0]).max() > 1e-6 or np.abs(q[1]-stood[0][1]).max() > 1e-6 for some in (stood, between) for q in some), wind
+            carry.moves, carry.wind, carry.scene = False, wind, scene
+            carry.calm = not any(q[0].any() for q in beats) and not scene.moves
             self.airs[key] = carry
         carry = self.airs[key]
         return None if now is None and carry.calm else carry      # what hangs in still air needs no history of it

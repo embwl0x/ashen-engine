@@ -8,16 +8,16 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import capture, clay, body, doing, head as faces, face as features, hair, haircut, hairwords, human, led, sculpt, steps, tress
+from .. import capture, clay, curtain, body, doing, head as faces, face as features, hair, haircut, hairwords, human, led, sculpt, steps, tress
 from ..crew import once
 from ..once import lasting
 from ..schema import Problem
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
-from ..hair import hanging, natural
+from ..hair import Worn, hanging, natural
 from ..hairwords import styled
 from ..matter import recipe
-from .cut import cloth, neckline, seen, tailor, threads
+from .cut import beneath, cloth, neckline, seen, tailor, threads
 from .neck import Neck, Spine
 from . import drape
 
@@ -249,7 +249,10 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         if seat is not None: x,y = x+seat[0],y+seat[1]-behind
         if q.get("recorded"): turn = {k:turn[k] for k in (BONES.get(n,n) for n in track) if k in turn}
         goal.update(_led=(q.get("leads",1),q),_walks=walks,to=[x,y,0],heading=face)
-    if not flesh: return b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
+    shift = sum((np.asarray(v["move"])*.01 for v in track.values() if isinstance(v,dict) and "move" in v),np.zeros(3))
+    if not flesh:
+        R,T = b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
+        return R,T+shift
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or None)
     for k,g in held.items():
         # Bring the finger pads onto the prop in its own moving frame.
@@ -261,15 +264,13 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         center = f.joints["hand"+k]+palm@(np.asarray(g.get("offset",[0]*3))*.01)
         axes = palm@rotate(*g.get("turn",[0]*3))
         body.clear(b,f.points,[(1,{"hold"+k:lambda p:body.gap(box,(p-center)@axes),"touch":1,"grasp":1})])
-    for v in track.values():
-        if isinstance(v,dict) and "move" in v:
-            delta = np.asarray(v["move"])*.01
-            f.points += delta
-            for joint in f.joints.values(): joint += delta
+    if shift.any():
+        f.points += shift
+        for joint in f.joints.values(): joint += shift
     return f
 
 
-CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,steps,doing,led,doing.phrases,doing.weight,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,steps,doing,led,doing.phrases,doing.weight,faces,features,curtain,hair,haircut,hairwords,tress,human,clay,sculpt))))
                     +drape.KEY.encode()).hexdigest()
 
 
@@ -409,6 +410,76 @@ class Turns:
                     n[ids] += w*(poses[i].normals[ids]@change)
             frames.append(np.c_[R*self.place[3],at+R@(self.place[:3]-center)])
         return frames
+
+
+WHOLE = 20                                        # seconds. What hair does in a longer round is worked out where somebody looks, not for all of it
+
+
+def round_of(style,move,pace,seed,some=None):
+    """How the bones of somebody go through one round of a move, at even moments of it, or at `some` of them counted on through the rounds."""
+    w = json.loads(style)
+    person = w if seed is None else dict(w,seed=seed)
+    b,word = figure(person,1080),plays(w,move)
+    n = max(8,int(np.ceil(pace[1]*curtain.RATE/2)))
+    return np.array([np.dstack(performance(b,w,move,u,pace[1:],word and partial(led.many,b,word,person["seed"],u) and
+                                           (lambda seat:(led.many(b,word,person["seed"],u,seat),0)),False)) for u in (np.arange(n) if some is None else some%n)/n])
+
+
+def flung(c,own,k,wind,go=None):
+    """What the hair of somebody does in one stretch of moves that follow each other, or of a long round on the way `go`."""
+    period = own[2][1]
+    def again(looks):
+        x = looks/curtain.RATE*max(8,int(np.ceil(period*curtain.RATE/2)))/period
+        some = np.arange(int(x[0])-1,int(x[-1])+3)
+        M = curtain.between_turns(curtain.stood(c,round_of(*own,some)),x-some[0])
+        M[...,3] += (looks/curtain.RATE)[:,None,None]*np.asarray(go)
+        return M[:,[0,2]],M,np.broadcast_to(wind,(len(looks),3))
+    def sample(looks):
+        x = np.minimum(looks/(curtain.RATE*period),1)*last_key(period)
+        first,end = int(x[0]),int(x[-1])+3
+        rows = []
+        for block in range(first//drape.LONG,min(end,last_key(period))//drape.LONG+1):
+            M = once(acted,*own,block)[3]
+            early = max(0,block*drape.LONG-drape.OVER)
+            rows.append(M[max(first,block*drape.LONG)-early:(block+1)*drape.LONG-early])
+        M = curtain.between_turns(curtain.stood(c,np.concatenate(rows).astype(float)),x-first)
+        return M[:,[0,2]],M,np.broadcast_to(wind,(len(looks),3))
+    return curtain.flown(c,k,again if go else sample,True)
+
+
+class Hangs:
+    """The long hair of somebody in a crowd. All who do the same share what it does, each at his own moment of it."""
+    def __init__(self,c,own):
+        self.c,self.own = c,own
+        w,move,(beat,period,stride) = json.loads(own[0]),own[1],own[2]
+        self.timed = bool(w.get("moves"))
+        self.go = [0,-stride/period/c["scale"],0] if move in ("walk","run") and not self.timed else [0,0,0]
+
+    def off(self,t,wind):
+        """How far the strings are from where head and chest take them, t seconds into the move."""
+        if self.timed:
+            return curtain.hangs(max(0,t),lambda k:once(flung,self.c,self.own,k,wind))
+        if self.own[2][1]>WHOLE:
+            # One round on, so that there is always something before it.
+            return curtain.hangs(t%self.own[2][1]+self.own[2][1],lambda k:once(flung,self.c,self.own,k,wind,tuple(self.go)))
+        x,long = once(rounded,self.c,self.own,self.go,wind)
+        at = t/long%1*len(x)
+        i,u = int(at),at%1
+        return x[i%len(x)]*(1-u)+x[(i+1)%len(x)]*u
+
+    def __call__(self,t,pose,wind=(0,0)):
+        """The curtain for Worn.between. Wind comes in the person's own frame and is known for twelve ways it may come from."""
+        speed = round(float(np.hypot(*wind[:2]))/self.c["scale"],2)
+        ways = [((0.,0.,0.),1.)]
+        if speed>.01:
+            a = np.arctan2(wind[1],wind[0])*6/np.pi
+            i,u = int(np.floor(a)),a%1
+            ways = [((round(speed*np.cos(k%12*np.pi/6),3),round(speed*np.sin(k%12*np.pi/6),3),0.),s) for k,s in ((i,1-u),(i+1,u)) if s>1e-3]
+        now,was = (sum(s*self.off(at,way) for way,s in ways) for at in (t,t-curtain.LATE))
+        return curtain.gone(self.c,now,was,pose)
+
+
+def rounded(c,own,go,wind): return curtain.looped(c,curtain.stood(c,once(round_of,*own)),own[2][1],go,wind)
 
 
 class Awake:
@@ -709,6 +780,7 @@ def folds(style,move,pace,seed,weave,block=0):
 def worn(style,move,pace,seed):
     """What the folds of somebody's clothes hang on. Nobody's hair or face does, and whoever walks is alike with every seed."""
     w = plainly(json.loads(style),pace)
+    w.pop("faces",None)
     return json.dumps(w),move,pace,None if move in ("walk","run") and not w.get("moves") else seed
 
 
@@ -763,6 +835,26 @@ def split(kinds,t,surface,v,own,place):
     return parts
 
 
+def carries(b,v,panels):
+    """Which points long hair hangs over: the trunk and the shoulders with all that is worn there."""
+    limb = v[:,9].astype(int)
+    limb[limb<0] = b.weights.argmax(1)[-1-limb[limb<0]]
+    apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
+    return beneath(v,panels,list(b.joints))[0]&~np.isin(limb,apart)
+
+
+def ground_of(v,t,lies,box,place):
+    """The map of what hair in this box hangs over, and which points it is made of."""
+    low,high = (100*edge(0)-[0,0,human.EYES] for edge in (box.min,box.max))
+    lies = np.intersect1d(lies,t)
+    if low[2]>=-9 or not len(lies): return None,lies
+    within = np.full(len(v),-1)
+    within[lies] = np.arange(len(lies))
+    faces = within[t.reshape(-1,3)]
+    ground = tress.Ground(100*(v[lies,:3]-place[:3])/place[3]-[0,0,human.EYES],faces[(faces>=0).all(1)],low,high)
+    return ground,lies[ground.take]
+
+
 def kind_of(finish):
     """Which code draws a point: 9 skin, 10 eyes, 11 hair, 21 all that is worn."""
     return np.where((finish<-8.5)&(finish>-12),np.rint(-finish),21).astype(int)
@@ -794,13 +886,31 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     chest = transforms[:,list(b.joints).index(BONES["chest"])].copy()
     # The distant cut is already sewn into the figure.
     weight = np.empty((0,1),"f4")
+    hang = None
+    swing = hair is not None and getattr(hair,"curtain",None)
+    if swing: swing = Hangs(once(curtain.laid,swing,b,place[:4]),own)
+    at = (first+np.arange(len(p)))/last_key(pace[1])*pace[1] if actions else (np.arange(len(p)) if len(between)==len(p) else when)/len(between)*pace[1]
     if head>=2 and hair is not None:
         weight = hanging(hair.positions[:,2:],hair.fall)
         locks = slice(len(v)-len(weight),None)
         # On a shared walk the wind is in the figure's frame, as it is for the coat.
         drift = hair.fall**2*(.019*np.asarray(hair.wind,"f4"))
+        if swing:
+            # Long hair shows where the wind goes, so whoever faces another way has his own.
+            air = (rotate(z=-w.get("faces",0))@np.r_[hair.wind,0.])[:2].round(6)
+            whole = Figure(hair.positions,hair.normals,np.column_stack((hair.surface[:,:3],hair.fall,hair.surface[:,4:])),hair.corners)
+            whole.box,whole.alive,whole.each = hair.box,hair.alive,len(hair.positions)
+            top = transforms[:,list(b.joints).index("head")]
+            def hang(t,p,n):
+                """Once the clothes have their folds, so the hair lies on them."""
+                ground,lies = ground_of(v,t,np.flatnonzero(carries(b,v,panels)),whole.box,place)
+                for f in range(len(p)):
+                    H,C = (np.c_[M[:,:3]*place[3],M[:,:3]@place[:3]+M[:,3]] for M in (top[f],chest[f]))
+                    under = ground and (lambda:ground.now((p[f,lies]-C[:,3])@C[:,:3]*(100/place[3]**2)-[0,0,human.EYES]))
+                    worn_so = Worn.between(whole,H,C,under=under,flow=lambda pose:swing(at[f],pose,air))
+                    p[f,locks],n[f,locks] = worn_so.positions@H[:,:3].T+H[:,3],worn_so.normals@top[f,:,:3].T
         hair = None
-        for f,M in enumerate(chest):
+        for f,M in enumerate(chest if not swing else ()):
             p[f,locks] += weight*(v[locks,:3]@M[:,:3].T+M[:,3]-p[f,locks])
             n[f,locks] += weight*(v[locks,3:6]@M[:,:3].T-n[f,locks])
             p[f,locks,:2] += drift
@@ -825,9 +935,11 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height,bound)
         close(p,n)
         drawn = once(drape.fitting,cut,v,weave,b,bodyids) if layers else ()
-        for (own,lie),take in zip(drawn,reversed(layers)):
-            film = take(weave)
-            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],p,n,frames)
+        for (own,lie,press),take in zip(drawn,reversed(layers)):
+            film,amount = take(weave),None
+            if press: film,amount = press(film,p,n,frames)
+            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],amount)
+        if hang: hang(t,p,n)
         if panels:
             t = drape.lining(p,n,t,panels,b,bodyids,height,whole=not actions)
         if not shared: return t
@@ -861,8 +973,10 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     if shared: return fit(j,t,p,n)
     t = fit(j,t,p,n)
     pressed = bound = ()
+    below = carries(b,v,panels)
     if panels:
         some,back,pressed,bound = seen(v,t,panels)
+        below = below[some]
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         throat = back[throat[0]],throat[1]
@@ -878,6 +992,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         neck.pose(x,y,C[:,:3],C[:,3],H[:,:3],final=not awake)
         return x,y
     p,n = zip(*(fit_neck(x,y,bones) for x,y,bones in zip(p,n,between)))
+    if hair is not None: ground,lies = ground_of(v,t,np.union1d(np.flatnonzero(below),neck.band),hair.box,place)
     kinds = kind_of(v[:,12])
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)
@@ -888,11 +1003,8 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     parts = split(kinds[order],t,surface,v,order,place)
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     if hair is not None:
-        low,high = (100*edge(0)-[0,0,human.EYES] for edge in (hair.box.min,hair.box.max))
-        if low[2]<-9:
-            at = 100*(v[neck.band,:3]-place[:3])/place[3]-[0,0,human.EYES]
-            ground = tress.Ground(at,neck.tri,low,high)
-            hair.nape = ground,back[neck.band[ground.take]],place[3]
+        hair.swings = swing or None
+        if ground: hair.nape = ground,back[lies],place[3]
     poses[0].parts = parts,hair,Turns(b,v,back,place,neck,weight,between)
     if actions: poses[0].travel = np.array(travel)
     if awake: poses[0].awake = Awake(person,play,v,back,place,neck,screen,head,weight)

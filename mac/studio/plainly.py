@@ -45,22 +45,23 @@ def through(im):
     alpha.thumbnail((2048, 2048), Image.LANCZOS); return alpha
 
 
-def keeps(im, file):
+def keeps(alpha, file):
     """Whether just this outline is kept already, or none where the picture has none."""
-    cut, alpha = cut_of(file), through(im)
+    cut = cut_of(file)
     if alpha is None or not cut.is_file(): return alpha is None and not cut.is_file()
     was = np.asarray(Image.open(cut).convert("L"), int); return was.shape == alpha.size[::-1] and np.abs(was-np.asarray(alpha, int)).max() < 3      # another version of the same library rounds a little differently
 
 
-def keep(im, file):
+def keep(alpha, file):
     """Keep the outline of a see-through picture. One that is not has none, nor has it that of a picture which had its name before."""
-    cut, alpha = cut_of(file), through(im)
+    cut = cut_of(file)
     if alpha is None: cut.unlink(missing_ok=True)
     else: cut.parent.mkdir(exist_ok=True); put(cut, alpha)
 
 
-def seen(rgb, file):
+def seen(rgb, file, mirrored=False):
     """The outline of what a picture shows, as Vision answers. What is wrong with it stands in `odd`."""
+    if mirrored: masks, found = seen(rgb[:, ::-1], file); return masks[..., ::-1], found
     cut = cut_of(file); found = {"people": [], "faces": []}; none = np.zeros((0, *rgb.shape[:2]), "f4")
     mask = np.asarray(Image.open(cut).resize(rgb.shape[1::-1], Image.LANCZOS), "f4")/255 if cut.is_file() else outlined(rgb)
     if mask is None: return none, {**found, "odd": "plain"}
@@ -154,10 +155,7 @@ def stand(pictures):
     checked(pictures); some = level(pictures)
     if not some: return
     beside = lambda way: min((n for n in some if abs(around.turned(some[n].side-way)) <= 25), key=lambda n: abs(around.turned(some[n].side-way)), default=None); front, back, *sides = (beside(a) for a in (0, 180, 90, -90)); sides = [n for n in sides if n]
-    if not (front or back) or not sides:
-        from .sides import ask_for, saved
-        side = 90 if front or back else 0; raise Problem("picture", f"No picture shows the whole figure straight from the {'side' if side else 'front'}, and without one nobody can tell {'how deep' if side else 'where'} its joints are. Add {saved(side)}. To an image tool say: {ask_for(side)}")
-    if len(some) < 3: raise Problem("picture", f"Only {len(some)} of these pictures show the whole figure, and it takes 3 to find its joints. Best are the front, the back and both sides, from top to toe")
+    if not (front or back): return                                     # from beside nobody can tell its joints apart, and it moves as one piece
     if odd := strangers(some): raise Problem("set", f"These pictures do not show the same person or thing in the same light: many of the colours in {', '.join(odd)} are nowhere in the pictures from beside {'it' if len(odd) == 1 else 'them'}. Every picture has to show the same one in the same clothes and light"+(f". Have {'it' if len(odd) == 1 else 'them'} drawn or taken again, or {without(odd)}" if 2*len(odd) < len(some) else ""))
     seen = [q for n, behind in ((front, False), (back, True)) if n and (q := read(some[n], behind))]
     if not seen: return                                                # a thing, which moves as one piece
@@ -212,6 +210,11 @@ def deep(J, some, views, sides):
 
 
 # ---- the solid ---------------------------------------------------------------------------------------
+def sparse(found, pictures):
+    """Whether no picture looks from between the front and the side, or the other way round, so nothing shows how round it is there."""
+    views = found["views"]; way = np.sort([around.side_now(views[k]) % 180 for k in level({k: q for k, q in pictures.items() if k in views})]); return not len(way) or np.diff(np.r_[way, way[0]+180]).max() >= 50
+
+
 def rounded(field, found, pictures, tell=lambda *a: None):
     """A head is round. From the front and the side alone the outlines leave it with corners, and there the face from the front stands beside its own profile. So where no picture shows it from halfway it is as wide and as deep as both say at every height, and round in between."""
     views, joints = found["views"], found["joints"]; whole = level({k: q for k, q in pictures.items() if k in views}); way = np.sort([around.side_now(views[k]) % 180 for k in whole])

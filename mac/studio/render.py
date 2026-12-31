@@ -212,7 +212,8 @@ def flashes(x, y, z, u):
     """A sweep blends colour, emission and hook data. Everything else keeps its opening value."""
     if x is y is z: return False
     def fixed(o):
-        return o.casts_shadow, getattr(o, "traced", True), getattr(o, "light", False), getattr(o.mesh, "alive", 0)
+        return (o.casts_shadow, getattr(o, "traced", True), getattr(o, "light", False), getattr(o, "finish_mask", 0), getattr(o.mesh, "alive", 0),
+                id(getattr(getattr(o.mesh, "rest", o.mesh), "worn", None)))       # and the pictures it wears
     if not fixed(x) == fixed(y) == fixed(z): return True
     a, m, b = (getattr(o, "bulb", None) for o in (x, y, z))
     if not a is m is b and not (np.array_equal(a, m) and np.array_equal(a, b)): return True
@@ -496,13 +497,13 @@ class Drawing(Reader):
         total, facts = dict.fromkeys(self.counts(), 0), self.facts
         gathered, titles = [{} for _ in facts], []
         with closing(flow(self, times)) as made:
-            for pixels, more, counts, read, checks in made:
-                titles.append(checks)
+            for i, (pixels, more, counts, read, checks) in enumerate(made):
+                if checks: titles.append((i, checks))
                 heard(read)
                 for mine, some in zip(gathered, more): mine.update(some)
                 for k, v in counts.items(): total[k] = total.get(k, 0)+v
                 yield pixels
-        if self.action == "render" and any(titles):
+        if self.action == "render" and titles:
             from .titles import advice
             if found := list(advice(titles, self.plan["fps"])): self.report["found"] = found
         self.weather, self.framed, self.held, self.slow, self.few = self.facts = gathered

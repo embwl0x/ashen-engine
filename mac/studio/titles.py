@@ -148,11 +148,12 @@ def faint(before, after, mask, white):
 
 
 def advice(frames, fps):
-    """Only say it when the words stay hard to read."""
+    """Only say it when the words stay hard to read. `frames` are those that have any, each as its number and the words."""
     from .watch import finding
-    since, told = {}, set()
-    for i, words in enumerate(frames):
-        since = {text: since.get(text, i) for text in words if text not in told}
+    since, told, last = {}, set(), None
+    for i, words in frames:
+        if last != i-1: since = {}
+        last, since = i, {text: since.get(text, i) for text in words if text not in told}
         for text, first in since.items():
             if i-first+1 >= .35*fps:
                 told.add(text)

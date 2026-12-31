@@ -79,7 +79,7 @@ def _library():
     lib.ashen_mesh_join.restype = ct.c_int
     lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_pose.restype = ptr
-    lib.ashen_mesh_hair.argtypes = [ptr, ptr, ptr, ptr, size, char, size]
+    lib.ashen_mesh_hair.argtypes = [ptr, ptr, ptr, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_hair.restype = ptr
     lib.ashen_paint_create.argtypes = [ptr, ptr, ptr, ptr, char, size]
     lib.ashen_paint_create.restype = ptr
@@ -225,6 +225,7 @@ class _Upload:
         if extra is not None and self.data[2].size != self.count*detail:
             raise ValueError("Surface detail needs one plume seed, three floats of a wrap or six floats per vertex")
         error = ct.create_string_buffer(1024)
+        corners = self.data[3]
         self.triangles = (self.count if corners is None else len(corners))//3
         self.handle = renderer._lib.ashen_mesh_create(
             renderer._handle, *self._pointers(), detail, self.count,
@@ -243,6 +244,8 @@ class _Upload:
         # Keep the converted arrays. The bounds scan reads the points again.
         self.data = [None if a is None else np.ascontiguousarray(a, kind)
                      for a, kind in zip(self.arrays, ("f4", "f4", "f4", np.uint32))]
+        if self.data[3] is not None and not len(self.data[3]):
+            self.data[3] = np.zeros(3, np.uint32)       # no triangles at all. Without corners its points would be taken for some
         self.address = self.data[0].ctypes.data
 
     def _pointers(self):
@@ -300,9 +303,10 @@ class _Hair:
     """A shared cut and the pose of the chest relative to the head, at one end of the shutter."""
     def __init__(self, renderer, mesh):
         rest = self.rest = renderer._mesh(mesh.hair_rest)
-        error, pose, ground = ct.create_string_buffer(1024), mesh.pose, mesh.ground
+        error, pose, ground, flow = ct.create_string_buffer(1024), mesh.pose, mesh.ground, mesh.flow
         self.handle = renderer._lib.ashen_mesh_hair(renderer._handle, rest.handle, pose.ctypes.data,
-                                                    None if ground is None else ground.ctypes.data, 0 if ground is None else len(ground), error, len(error))
+                                                    None if ground is None else ground.ctypes.data, 0 if ground is None else len(ground),
+                                                    None if flow is None else flow.ctypes.data, 0 if flow is None else len(flow), error, len(error))
         if not self.handle: raise _failure(error)
         self.reach = mesh.bounds()
         self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles
@@ -351,10 +355,10 @@ def _detail(mesh):
 
 
 def _layout(mesh):
-    """How a mesh lies on the chip. Only between two that lie alike does each vertex have a way to go."""
+    """How a mesh lies on the chip. Only between two that lie alike and wear the same does each vertex have a way to go."""
     mesh = getattr(mesh, "hair_rest", getattr(mesh, "rest", mesh))
     more = _detail(mesh)
-    return len(mesh.positions), 0 if more is None else 1 if more.ndim == 1 else more.shape[1]
+    return len(mesh.positions), 0 if more is None else 1 if more.ndim == 1 else more.shape[1], id(getattr(mesh, "worn", None))
 
 
 def _sun_matrix(low, high, direction):
@@ -710,7 +714,7 @@ class Renderer:
         if hair and mesh.unmoved:
             rest = self._mesh(mesh.hair_rest, marks)
             if mesh.hair_rest.box[:, 2].min() < mesh.pose[3, 3]:
-                self._lib.ashen_mesh_hair(self._handle, rest.handle, None, None, 0, None, 0)
+                self._lib.ashen_mesh_hair(self._handle, rest.handle, None, None, 0, None, 0, None, 0)
             return rest
         bent = hair or hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
@@ -1128,7 +1132,7 @@ class Renderer:
             if _layout(x.mesh) != _layout(y.mesh):
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if (x.mesh is not y.mesh and hasattr(x.mesh, "hair_rest") and x.mesh.hair_rest is getattr(y.mesh, "hair_rest", None)
-                    and np.array_equal(x.mesh.pose, y.mesh.pose) and np.array_equal(x.mesh.ground, y.mesh.ground)):
+                    and np.array_equal(x.mesh.pose, y.mesh.pose) and np.array_equal(x.mesh.ground, y.mesh.ground) and np.array_equal(x.mesh.flow, y.mesh.flow)):
                 ends[i] = y = copy(y)
                 y.mesh = x.mesh
             if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):

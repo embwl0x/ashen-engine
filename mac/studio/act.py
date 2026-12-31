@@ -559,7 +559,7 @@ def appearance(key,style,color,fine):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
     if fine: back = np.r_[back[:end],back[end+shift:]]
-    drawn = [(own,back[own],lie) for own,lie in fitting(panels,cloth,WEAVE,b,ids,back)]
+    drawn = [(own,back[own],lie) for own,lie,_ in fitting(panels,cloth,WEAVE,b,ids,back)]
     # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
     parts = []
     if separate:
@@ -596,10 +596,10 @@ def appearance(key,style,color,fine):
         close(pos[None],n[None])
         if past and panels:
             spin = ways(p)
-            for (own,at,lie),off in zip(drawn,reversed(settled(past,tick,key,style,color))):
+            for (own,at,lie),(off,amount) in zip(drawn,reversed(settled(past,tick,key,style,color))):
                 film = at[:len(off)]
                 folds = pos[film]+np.einsum("ijk,ik->ij",spin[limb[own[:len(off)]]],off)
-                pos[at],n[at] = (q[0] for q in lie(folds[None],n[None,film],pos[None],n[None],[p]))
+                pos[at],n[at] = (q[0] for q in lie(folds[None],n[None,film],amount[None]))
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
@@ -619,9 +619,12 @@ def appearance(key,style,color,fine):
             turn = R*float(place[3])
             head,below = np.c_[turn,shift],np.c_[C*place[3],below]
             under = ground and (lambda: ground.now((pos[lies[ground.take]]-below[:,3])@below[:,:3]*(100/place[3]**2)-[0,0,EYES]))
-            worn = Worn.between(hair,head,below,gust,under=under)
+            worn = Worn.between(hair,head,below,gust,under=under,flow=past and partial(swung,past,tick,key,style,color))
             mesh = Dressed(mesh,worn,turn,shift.astype("f4"),full,all_t)
-            if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
+            if not separate:
+                whole,mesh = mesh,Figure(mesh.positions,mesh.normals,full,all_t)
+                mesh.strands,mesh.turn,mesh.shift = whole.strands,whole.turn,whole.shift
+            mesh.grown = key,style,color,far                 # by which hairset.py finds this hair again
         mesh.pieces = []
         for kind,take,look,corners in parts:
             at = pos[take]
@@ -684,25 +687,33 @@ def glimpse(shown,who,i):
 WEAVE = 2
 
 
-def hung(past,k,key,style,color):
-    """What clothes do in one stretch of a shot, as the way of every stitch off the place where skin alone would take it, seen
-    from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
-    -1 less that key."""
-    from .cast import CODE
-    from .cast.drape import KEYS, LONG, OVER, picked, stretch
+def watched(past,early,end,first):
+    """Somebody at each key of a stretch."""
+    from .cast.drape import KEYS
     shown,who = past
     last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
-    first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
-    early = max(0,first-OVER)
     seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
-    b,(v,_,panels,crown,carry,limb) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
     if not known:
         # He may be there at no key of this stretch, or only between two.
         found = (glimpse(shown,None if shown.together else who,i) for step in (1,1/8,1/32) for i in sorted(np.arange(0,last+step,step),key=lambda i:abs(i-first)))
         seen,known = [next(q[who] for q in found if who in q)]*len(seen),range(len(seen))
-    seen = [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
+    return [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
+
+
+def hung(past,k,key,style,color):
+    """What clothes do in one stretch of a shot, as the way of every stitch off the place where skin alone would take it, seen
+    from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
+    -1 less that key."""
+    from .cast import CODE
+    from .cast.drape import KEYS, LONG, OVER, stretch
+    shown,who = past
+    last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
+    first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
+    early = max(0,first-OVER)
+    seen = watched(past,early,end,first)
+    b,(v,_,panels,crown,carry,limb) = once(player,key),once(costume,key,style,color)
     if k>=0:
         name = hashlib.sha256(repr((CODE,HERE,WEAVE,key,style,first-early,end<last)).encode())
         for (M,T,rows,*more),*rest in seen:
@@ -722,20 +733,48 @@ def hung(past,k,key,style,color):
                    lambda at:once(hung,past,-1-at,key,style,color))
     if k<0: return [q[1:] for q in fell]
     kept,size = {},[]
-    for n,(parts,film,_) in enumerate(fell):
-        ids = picked(parts,v,WEAVE)
+    for n,(ids,film,amount) in enumerate(under(key,style,color,[film for _,film,_ in fell],lambda i:stood(first+i))):
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
             p = stood(first+i)
             off[i] = np.einsum("ikj,ik->ij",ways(p)[limb[ids]],x-carry(p,ids)[0])
         size.append(abs(off).max()/32767)
-        kept[f"layer{n}"] = np.rint(off/size[-1]).astype("i2")
+        kept[f"layer{n}"],kept[f"under{n}"] = np.rint(off/size[-1]).astype("i2"),np.rint(amount*255).astype("u1")
     clay.keep(clay.held(name),dict(kept,size=np.array(size)))
     return name
 
 
+def fitted(key,style,color):
+    """How the garments of a person lie over each other, from the outside in, and what closes the neck."""
+    from .cast.cut import neckline
+    from .cast.drape import fitting
+    b,(v,_,panels,_,carry,_) = once(player,key),once(costume,key,style,color)
+    _,height,(_,t,*_,ids,throat,_,_) = once(sewn,key,style,color)
+    return ids,neckline(b,ids,t,([],throat[1]),height,any(q.get("_strap") for _,_,q,*_ in panels)),fitting(panels,v,WEAVE,b,ids)
+
+
+def under(key,style,color,films,stood):
+    """The garments from the inside out with what is covered pressed to the skin. That is found out at the keys of the cloth, so
+    it moves between them as evenly as the cloth does. For each its stitches, where they are and how much they are pressed."""
+    ids,close,layers = once(fitted,key,style,color)
+    carry = once(costume,key,style,color)[4]
+    out = [[] for _ in films]
+    for first in range(0,len(films[0]) if films else 0,16):
+        bodies = [stood(i) for i in range(first,min(first+16,len(films[0])))]
+        p,n = map(np.stack,zip(*(carry(q) for q in bodies)))
+        n[:,:len(ids)] = [q.normals[ids] for q in bodies]
+        close(p,n)
+        for (own,lie,press),film,rows in zip(layers,reversed(films),reversed(out)):
+            film,amount = film[first:first+len(bodies)],None
+            if press: film,amount = press(film,p,n,bodies)
+            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],amount)
+            rows.append((film,np.zeros(film.shape[:2],"f4") if amount is None else amount))
+    return [(own[:film.shape[1]],np.concatenate([a for a,_ in rows]),np.concatenate([a for _,a in rows]))
+            for (own,*_),film,rows in zip(reversed(layers),films,out)]
+
+
 def settled(past,t,key,style,color):
-    """How far each layer of cloth lies off the skin at a moment."""
+    """How far each layer of cloth lies off the skin at a moment, and how much of it is pressed under another."""
     from .cast.drape import KEYS, LONG
     last = max(1,int(np.ceil(past[0].duration*KEYS-1e-6)))
     t = np.clip(t,0,past[0].duration)
@@ -747,10 +786,47 @@ def settled(past,t,key,style,color):
     for again in range(3):
         # What lay unused for long may be gone, also while it is read.
         folder = clay.held(hung(*call) if again else once(hung,*call))
-        try: return [(off[i]*(1-u)+off[i+1]*u)*size for n,size in enumerate(clay.read(folder/"size.npy")) for off in [clay.read(folder/f"layer{n}.npy")]]
+        between = lambda name: (a := clay.read(folder/name))[i]*(1-u)+a[i+1]*u
+        try: return [(between(f"layer{n}.npy")*size,between(f"under{n}.npy")/255) for n,size in enumerate(clay.read(folder/"size.npy"))]
         except (OSError,ValueError,EOFError):
             if again==2: raise
             drop(folder)
+
+
+def hanging(key,style,color):
+    """What hangs from somebody's head, and the body it may lie on, both as they are at rest and seen as the hair is. None if nothing does."""
+    from .curtain import laid
+    c = getattr(once(strands,key,style,color,1),"curtain",None)
+    if c is not None: return laid(c,once(player,key),once(sewn,key,style,color)[2][5])
+
+
+def swings(past,k,key,style,color):
+    """What long hair does in one stretch of a shot, seen from the head."""
+    from .cast.drape import KEYS
+    from .curtain import doubled, flown, stood
+    c = once(hanging,key,style,color)
+    def sample(looks):
+        # Whoever wears something was looked at for it, half as often as hair wants to know.
+        early,end = looks[0]//2,min(looks[-1]//2+1,max(looks[0]//2+1,int(np.ceil(past[0].duration*KEYS-1e-6))))
+        seen = watched(past,early,end,early)
+        M = np.stack([stood(c,np.c_[q[0][0],np.asarray(q[0][1])[:,:,None]],q[1],q[2]) for q in seen])
+        wind = np.array([(*q[3],0) for q in seen])/c["scale"]
+        M,wind = (np.concatenate((x,np.repeat(x[-1:],looks[-1]//2+2-early-len(x)+1,0))) for x in (M,wind))
+        M,wind = doubled(M),wind.repeat(2,0)
+        take = looks-2*early
+        return M[take][:,[0,2]],M[take],wind[take]
+    return flown(c,k,sample)
+
+
+def swung(past,t,key,style,color,pose):
+    """The curtain of somebody's hair at a moment, for a head and a chest as Worn.between has them."""
+    from .curtain import LATE, hangs, told
+    c = once(hanging,key,style,color)
+    if c is None: return
+    t = np.clip(t,0,past[0].duration)
+    run = lambda k: once(swings,past,k,key,style,color)
+    base = c["hang"]+c["hold"][...,1:]*(c["hang"]@pose[:3,:3].T+pose[:3,3])
+    return told(c,hangs(t,run),hangs(max(0,t-LATE),run),base)
 
 
 def head(b,bones):
