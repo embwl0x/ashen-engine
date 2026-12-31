@@ -281,6 +281,21 @@ class Ground:
         d = grey_dilation(d, structure=(-x*x/14)[None, None, :], mode="nearest")
         return gaussian_filter(d, (0, .7, .7), mode="nearest")
 
+    def gap(self, q):
+        """How far points q hang from it, to the front or to the back, which of the two, and how much that counts. Beside the neck and above it nothing does."""
+        side = np.where(q[:, 1] > 1.5, 1, -1); at = ((q[:, [0, 2]]-self.low)/self.cell).T
+        out = np.where(side > 0, *(map_coordinates(d, at, order=1, mode="nearest", prefilter=False) for d in self.rest[::-1]))
+        return side*q[:, 1]-out, side, ramp(0, 3, abs(q[:, 1]-1.5))*ramp(-4, -13, q[:, 2])
+
+    def lay(self, path, near=.2, soft=.7):
+        """Hairs that came down through it, laid on it. What was further in still lies further in, and what hangs clear of it stays.
+        A hair that ran right through a shoulder, and is torn by that, ends where it goes in. It would show up elsewhere once it swings."""
+        h, side, much = (k.reshape(path.shape[:2]) for k in self.gap(path.reshape(-1, 3))); out = path.copy()
+        out[..., 1] += side*much*(np.where(h < soft, near+(soft-near)*np.exp(np.minimum(h-soft, 0)/(soft-near)), h)-h)
+        piece = np.linalg.norm(np.diff(out, axis=1), axis=2); torn = piece > 3*np.median(piece, 1, keepdims=True); past = np.arange(path.shape[1]) > torn.argmax(1)[:, None]
+        i = np.flatnonzero(torn.any(1) & ((h*much < 0) & past).any(1)); K = path.shape[1]
+        at = np.arange(K)*np.maximum(torn[i].argmax(1), 2)[:, None]/(K-1); k = np.minimum(at.astype(int), K-2); u = (at-k)[..., None]; i = i[:, None]; out[i[:, 0]] = out[i, k]*(1-u)+out[i, k+1]*u; return out
+
     def now(self, p):
         """For Worn: where the map is, and at each place how far out it was and how much further it is now."""
         more = self.depth(p)-self.rest
@@ -288,6 +303,12 @@ class Ground:
         more = np.sign(more)*(np.minimum(abs(more), 4)+3*np.tanh(far/3))           # an arm that is raised throws no hair
         head = np.array([*self.low, 1/self.cell, 0, *self.size, 0, 0], "f4")
         return np.concatenate((head, np.stack((self.rest, more), -1).astype("f4").ravel()))
+
+
+def lain(skin, p, reach=24):
+    """The Ground that points p of clothes make, in cm from the eyes. What stands far off the skin, such as a pack or wings, long hair hangs beside."""
+    p = p[cKDTree(skin).query(p, distance_upper_bound=6, workers=hands())[0] < 6]
+    if len(p): out = Ground(p, np.zeros((0, 3), int), [-reach, 0, -100], [reach, 0, 0]); out.take = out.t = None; return out      # it lies still, and only the map goes along to other processes
 
 
 def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.2, hold=9., face=0., body=None, hanging=None, rng):
