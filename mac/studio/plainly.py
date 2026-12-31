@@ -96,6 +96,11 @@ def without(names):
     return "leave out what does not belong with set "+json.dumps({n: None for n in names})
 
 
+def drawn(pictures):
+    """The pictures that somebody gave. What stands in for a side nobody has cannot be put right by itself."""
+    return {n: q for n, q in pictures.items() if not q.mirrored}
+
+
 def shown(q, whole):
     """How much of the figure a picture shows from the top down, by how wide it is at every height beside one from across that shows all of it."""
     a, b = ((p.mask[p.rows[0]:p.rows[-1]+1] > .5).sum(1)/len(p.rows) for p in (whole, q)); z = np.linspace(0, 1, 200); some = np.arange(.1, 1.05, .01); on = lambda at, w: np.interp(at, np.linspace(0, 1, len(w)), w)
@@ -116,8 +121,8 @@ def cropped(pictures):
 
 def checked(pictures):
     """Say what is wrong with the pictures themselves, all of them at once, before anything is made of them."""
-    odd = lambda what: sorted(n for n, q in pictures.items() if q.found.get("odd") == what); some = level(pictures)
-    rest = lambda n: f", or {without(n)}" if len(pictures)-len(n) > 3 else ""
+    pictures = drawn(pictures); odd = lambda what: sorted(n for n, q in pictures.items() if q.found.get("odd") == what); some = level(pictures)
+    rest = lambda n: f", or {without(n)}" if len(pictures) > len(n) else ""
     if n := odd("plain"): raise Problem("set", f"The backdrop is not plain in {', '.join(n)}, or the edge cuts through the figure, so Ashen cannot tell one from the other. Use pictures that show all of it before one even colour, or PNGs with a transparent backdrop{rest(n)}")
     if n := odd("whole"): raise Problem("set", f"The figure falls to pieces in {', '.join(n)}: something else stands beside it, or part of it has the colour of the backdrop. Use a backdrop of another colour with nothing else before it{rest(n)}")
     if n := sorted({n for n, q in some.items() if (own := q.mask > .5)[:2].any() or own[:, :2].any() or own[:, -2:].any()}.union(cropped(pictures))): raise Problem("set", f"The figure is cut off by the edge in {', '.join(n)}. Use pictures that show all of it with a margin around{rest(n)}")
@@ -156,20 +161,20 @@ def stand(pictures):
     if not some: return
     beside = lambda way: min((n for n in some if abs(around.turned(some[n].side-way)) <= 25), key=lambda n: abs(around.turned(some[n].side-way)), default=None); front, back, *sides = (beside(a) for a in (0, 180, 90, -90)); sides = [n for n in sides if n]
     if not (front or back): return                                     # from beside nobody can tell its joints apart, and it moves as one piece
-    if odd := strangers(some): raise Problem("set", f"These pictures do not show the same person or thing in the same light: many of the colours in {', '.join(odd)} are nowhere in the pictures from beside {'it' if len(odd) == 1 else 'them'}. Every picture has to show the same one in the same clothes and light"+(f". Have {'it' if len(odd) == 1 else 'them'} drawn or taken again, or {without(odd)}" if 2*len(odd) < len(some) else ""))
-    seen = [q for n, behind in ((front, False), (back, True)) if n and (q := read(some[n], behind))]
+    if odd := strangers(drawn(some)): raise Problem("set", f"These pictures do not show the same person or thing in the same light: many of the colours in {', '.join(odd)} are nowhere in the pictures from beside {'it' if len(odd) == 1 else 'them'}. Every picture has to show the same one in the same clothes and light"+(f". Have {'it' if len(odd) == 1 else 'them'} drawn or taken again, or {without(odd)}" if 2*len(odd) < len(some) else ""))
+    seen = [q for n, behind in ((front, False), (back, True)) if n and (n == front or not some[n].mirrored) and (q := read(some[n], behind))]
     if not seen: return                                                # a thing, which moves as one piece
     if len(seen) == 2:
         far = {k: float(np.linalg.norm(seen[0][k]-seen[1][k])) for k in seen[0]}; apart = [k for k in far if far[k] > (14 if "hand" in k or "forearm" in k else 11)]
         if apart: raise Problem("set", f"Ashen is not sure where the {named(apart)} {'is' if len(apart) == 1 else 'are'}: {front} and {back} say something else, by {max(far[k] for k in apart):.0f} cm on someone 170 cm tall. Every picture has to show the same person holding the same pose, best with both arms straight out to the sides at 45 degrees and the feet apart. Have one of the two drawn again to match the other, or {without([back])}")
     views = {n: camera(q) for n, q in some.items()}
-    if away := sorted(n for n, q in some.items() if backwards(q, views[n])): raise Problem("set", f"The feet in {', '.join(away)} point to the other edge of the picture than {'its name says' if len(away) == 1 else 'their names say'}. 90 is the side that faces the right edge of the picture and -90 the left. Put {'it' if len(away) == 1 else 'them'} right with set {json.dumps({n: round(-some[n].side) for n in away})}")
+    if away := sorted(n for n, q in drawn(some).items() if backwards(q, views[n])): raise Problem("set", f"The feet in {', '.join(away)} point to the other edge of the picture than {'its name says' if len(away) == 1 else 'their names say'}. 90 is the side that faces the right edge of the picture and -90 the left. Put {'it' if len(away) == 1 else 'them'} right with set {json.dumps({n: round(-some[n].side) for n in away})}")
     J = {k: np.mean([q[k] for q in seen], 0) for k in seen[0]}; J = deep({k: np.array([v[0], 0, v[1]]) for k, v in J.items()}, some, views, sides)
     names = list(J); P = np.array([J[k] for k in names]); off = {}
     for n, q in some.items():
         v = views[n]; size = np.exp(v.v[3]); slide = np.arange(-6, 6.1, .5); u = v(P); held = [np.minimum(inside(q, u+[a*size, 0], size), 3).sum()-.02*a*a for a in slide]; u = u+[slide[int(np.argmax(held))]*size, 0]      # its middle is seen a little off where an arm hangs otherwise
         far = -inside(q, u, size)
-        if (far > 5).any(): off[n] = [names[i] for i in np.flatnonzero(far > 5)]; continue
+        if (far > 5).any() and not q.mirrored: off[n] = [names[i] for i in np.flatnonzero(far > 5)]; continue
         y, x = near_(q, u); u = np.where((far > 0)[:, None], np.stack((x, y), 1)+.5, u); q.body = {f"{k}_joint" if k != "root" else k: p for k, p in zip(names, u)}; q.found["people"] = [{k: [*map(float, p), 1.] for k, p in q.body.items()}]
     if off:
         for q in some.values(): q.body = {}; q.found["people"] = []

@@ -175,7 +175,7 @@ def spare(sides, needed=()):
 
 def torn(here, start):
     """The sheets of its coat that a figure has lost."""
-    return ", ".join(n for i in range(len(start)) if not (here/(n := f"coat-{i:02d}.png")).is_file())
+    return ", ".join(n for i in range(len(start)) if not (here/(n := f"coat-{touch.numbered(i)}.png")).is_file())
 
 
 def as_made(here, reading, hands=False):
@@ -195,15 +195,15 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
         if same: swapped(here); return load(here, reading, tell, perform=perform)
     names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names, 4 if plainly.needed() else None)))
     for n in spare({n: (q.side, q.close, q.mask.shape[0]) for n, q in some.items() if not (q.empty or q.tip or q.bare or touch.camera(here, n))}, {k for row in reading.get("worn") or () for k in row["seen"]}): del some[n]
-    turn = {}
+    turn = {}      # what stands in for a side nobody has goes by the name of its picture and a stroke, which no file can have in its name
     for close in (False, True): turn.update(around.mirrored({n: q.side for n, q in some.items() if not q.empty and q.close == close and not (q.tip or q.bare or touch.camera(here, n))}))
-    some.update({f"other-side-of-{n}": around.Picture(here/"around"/n, a, True) for n, a in turn.items()})
+    some.update({f"{n}/other side": around.Picture(here/"around"/n, a, True) for n, a in turn.items()})
     upright = {n: q for n, q in some.items() if not (q.empty or q.close or q.tip or q.bare or q.mirrored or touch.camera(here, n))}; front = min(upright, key=lambda n: abs(upright[n].side), default=None)
-    if front and abs(upright[front].side) < 30 and all(abs(q.side) < 130 for q in upright.values()): some[f"unseen-back-of-{front}"] = around.unseen_back(here/"around"/front, upright[front])
+    if front and abs(upright[front].side) < 30 and all(abs(q.side) < 130 for q in upright.values()): some[f"{front}/unseen back"] = around.unseen_back(here/"around"/front, upright[front])
     for n, q in some.items():
-        if (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
+        if not q.mirrored and (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
     if plainly.needed(): plainly.stand(some)
-    empty = [n for n, q in some.items() if q.empty]
+    empty = [n for n, q in some.items() if q.empty and not q.mirrored]
     if empty: raise Problem("set", f"Nothing stands out from the backdrop in {', '.join(empty)}. Use a plainer picture, or leave it out with set {json.dumps({empty[0]: None})}")
     if all(q.close or q.tip or q.over for q in some.values()): raise Problem("picture", "All of these are cut off below. Add pictures that show the whole figure, from top to toe")
     out, coats, order, found, field = around.dressed(some, tell, reading.get("worn", ())); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values()), odd=[n for n, q in some.items() if not (q.tip or q.over) and n not in found["views"]]); figure = Around(made, reading.get("height", 1.7))
@@ -211,8 +211,8 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
     if (not person or plainly.needed()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
         raise Problem("picture", f"{'These pictures do not fit together as one person' if person else 'There is no person in these pictures, and they do not fit together as one character or thing'} seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
     if whole_ and ((here/"overlay.npz").is_file() and (here/"fit.json").is_file() or not (here/"before"/"worn.npz").exists()): swapped(here)      # the one so far stays beside it, so going back takes no time, and one from an older release is not lost
-    file.unlink(missing_ok=True); [old.unlink(missing_ok=True) for old in (here/"fit.json", here/"moving.json", here/"lean.npz", here/"mane.npz", here/"still.npz", here/"raised.npz", *here.glob("raised-[0-9][0-9].png"), here/"sleeves.npz", *here.glob("sleeve-[0-9][0-9].png"), *here.glob("coat-[0-9][0-9].png"))]      # the file that names them goes first and comes last, so half a coat never counts
-    overlay.written(here, code, {n: q for n, q in some.items() if not q.mirrored}, found); together(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
+    file.unlink(missing_ok=True); [old.unlink(missing_ok=True) for old in (here/"fit.json", here/"moving.json", here/"lean.npz", here/"mane.npz", here/"still.npz", here/"raised.npz", *here.glob("raised-[0-9][0-9]*.png"), here/"sleeves.npz", *here.glob("sleeve-[0-9][0-9]*.png"), *here.glob("coat-[0-9][0-9]*.png"))]      # the file that names them goes first and comes last, so half a coat never counts
+    overlay.written(here, code, {n: q for n, q in some.items() if not q.mirrored}, found); together(lambda i: put(here/f"coat-{touch.numbered(i)}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over or some[n].mirrored else {}), **({"alone": True} if some[n].bare and n not in found["twins"] else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
     join = dict(zip(("join", "tags"), (np.frombuffer(j[0], "u1"), j[1]))) if (j := figure.rest.join) is not None else {}
@@ -228,7 +228,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
 
 def swapped(here):
     """The figure and the one before it change places."""
-    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"still.npz", at/"raised.npz", *sorted(at.glob("raised-[0-9][0-9].png")), at/"sleeves.npz", *sorted(at.glob("sleeve-[0-9][0-9].png")), at/"overlay.npz", at/"lean.npz", at/"mane.npz", at/"fit.json", at/"moving.json", at/"overlay.png", *sorted(at.glob("coat-[0-9][0-9].png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
+    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"still.npz", at/"raised.npz", *sorted(at.glob("raised-[0-9][0-9]*.png")), at/"sleeves.npz", *sorted(at.glob("sleeve-[0-9][0-9]*.png")), at/"overlay.npz", at/"lean.npz", at/"mane.npz", at/"fit.json", at/"moving.json", at/"overlay.png", *sorted(at.glob("coat-[0-9][0-9]*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
     for n in mine: (here/n).replace(aside/n)
     for n in reversed(theirs): (old/n).replace(here/n)
     for n in mine: (aside/n).replace(old/n)
@@ -290,7 +290,7 @@ def of_old(z):
     n, near, start = int(d["skin"]), int(d["rings"][1]), d["start"]; seen = d["seen"][:n]; x, y = np.moveaxis((seen["at"][:, :near]/65535*2-.5)*start[:near, 2:], 2, 0)
     rim = np.clip(np.minimum(np.minimum(x, start[:near, 2]-x)/70, (start[:near, 3]-y)/(9*start[:near, 1])), 0, 1)**2
     much = seen["see"]/255*(seen["face"]/255)**16; much[:, :near] *= rim/(1.025-rim); much[much < .02*much.max(1, keepdims=True)] = 0
-    new = np.zeros(seen.shape, SEEN); new["at"] = seen["at"]; new["see"] = round(255/LIT); new["face"] = np.round(255*much/np.maximum(much.sum(1, keepdims=True), 1e-9)); new["own"][(seen["slide"][:, 0, 0] == -127) | ~much.any(1), :2] = -127
+    new = np.zeros(seen.shape, SEEN); new["at"] = seen["at"]; new["see"] = round(255/LIT); new["see"][:, :4] &= 254; new["face"] = np.round(255*much/np.maximum(much.sum(1, keepdims=True), 1e-9)); new["own"][(seen["slide"][:, 0, 0] == -127) | ~much.any(1), :2] = -127
     d.update({k: d[k][:n] for k in ("p", "n", "colour", "bind")}, seen=new, f=d["f"][(d["f"] < n).all(1)], rings=np.array([len(start), 0, 0, 0])); return d
 
 
@@ -299,7 +299,7 @@ def kept(here, z, reading, *, hands=False):
     z = mane.worn(here, of_old(z), 2*65536 if hands else 0)
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["whole_arms"] = "whole_arms" in z and bool(z["whole_arms"]); out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     if part := torn(here, out["start"]): raise Problem("figure", f"{here.name} has lost {part}. Put its whole folder back, or make it anew with ./run.sh agent bring {here.name}")
-    coats = touch.sleeved(here, out, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), str(z["key"]), reading["around"])
+    coats = touch.sleeved(here, out, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9]*.png"))), str(z["key"]), reading["around"])
     figure = Around(dict(out=out, hands=hands, coats=coats, bind=z["bind"], odd=json.loads(str(z["odd"])) if "odd" in z else [], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     if figure.wears and len(coats) > len(figure.wears): more = touch.sheets(here, str(z["key"]), reading["around"]); figure.wears = [*figure.wears, *["one of its own"]*(len(coats)-len(figure.wears)-len(more)), *more]      # those of its face and its cuffs come before its sleeves
