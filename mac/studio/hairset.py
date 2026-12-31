@@ -6,6 +6,7 @@ size, and the hair under it gives way: it is pressed below the underside of the 
 wherever the hair around it goes. Nothing is told to the thing itself, so anything can be set into any hair."""
 from copy import copy
 import re
+from weakref import ref
 
 import numpy as np
 
@@ -24,6 +25,7 @@ RIM = .008                                              # metres beside a thing 
 SHADE = .5                                              # how much of the light a thing keeps from the hair right under it
 OVER = .05                                              # share of the hairs that lie over the rim of a thing
 FEW = 24
+MANY, LEAST = 400, .1                                   # the most things in a row, and how small they get there at least, beside their own size
 
 
 def fail(why):
@@ -55,7 +57,7 @@ def read(words):
     m = re.fullmatch(r"(?:(\d+|row|wreath)\s+)?(?:(all round)|(from) (.+?)(?: over (.+?))? to (.+)|(round) (.+))", said)
     if not m: return 1, "spot", [way(said)]
     count = int(m[1]) if m[1] and m[1].isdigit() else None
-    if count is not None and not 1 <= count <= 400: fail("Set 1 to 400 things in a row")
+    if count is not None and not 1 <= count <= MANY: fail(f"Set 1 to {MANY} things in a row")
     if m[2]: return count, "ring", []
     if m[3]: return count, "row", [way(q) for q in (m[4], m[5], m[6]) if q]
     return count, "round", [way(m[8])]
@@ -225,13 +227,15 @@ def spots(hair, words, size=None, seed=0):
     far = np.interp(np.arange(len(far)), [i for i, t in enumerate(far) if t is not None], [t for t in far if t is not None])
     far = np.convolve(np.pad(far, 6, "wrap" if kind != "row" else "edge"), np.hanning(15)[1:-1]/np.hanning(15).sum(), "valid")
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line*far[:, None], axis=0), axis=1))]
-    closed, size = kind != "row", size or .04
-    if count is None: count = max(3 if closed else 2, int(s[-1]/(.98*size))+(not closed))
+    closed, told, size = kind != "row", size, size or .04
+    if count is None: count = min(MANY, max(3 if closed else 2, int(s[-1]/(.98*size))+(not closed)))
     gap = s[-1]/max(1, count-(not closed))
+    if told and count > 1 and gap < LEAST*size:
+        fail(f"{count} things {100*size:.1f} cm wide have no room in a row {100*s[-1]:.1f} cm long. Set fewer of them, make them smaller or the row longer")
     at = s[-1]*(np.arange(count)+.5*closed)/max(1, count-(not closed)) if count > 1 else s[-1:]/2
     line = norm(np.stack([np.interp(at, s, line[:, j]) for j in range(3)], 1))
     dice = np.random.default_rng(seed)
-    much = min(1, gap/size) if count > 1 else 1
+    much = np.clip(gap/size, LEAST, 1) if count > 1 else 1
     sizes = much*(1-.16*dice.random(count))
     spin, tilt = np.radians(dice.uniform(-28, 28, count)), np.radians(dice.uniform(-9, 9, (count, 2)))
     out = []
@@ -383,6 +387,7 @@ class Bound:
                     for k in [k for k, v in known.items() if v is not new and v[0] == new[0]]: del known[k]
                 m = copy(m)
                 m.amounts = [*getattr(m, "amounts", ()), known[name]]
+                m.room = next(q for q in rest.rooms if q.first == known[name][0]).taken()
             else:
                 if name not in known:
                     if len(known) > 5: del known[next(iter(known))]
@@ -416,6 +421,20 @@ class Laid(Figure):
         return made[id(few)]
 
 
+class Guest:
+    """What a mesh and its copies hold as long as they need their rows."""
+
+
+class Room:
+    """Where in the table of a figure the rows of one arrangement lie."""
+    def __init__(self, first, long): self.first, self.long, self.guest = first, long, lambda: None
+    def __reduce__(self): return Room, (self.first, self.long)          # nobody goes along to another process
+
+    def taken(self):
+        if (guest := self.guest()) is None: self.guest = ref(guest := Guest())
+        return guest
+
+
 def rows(rest, sets, own):
     """The points of a figure that give way, as rows for the table its face has, and where in it they lie."""
     from .muscles import CHANGE
@@ -424,11 +443,13 @@ def rows(rest, sets, own):
     new["at"], new["p"] = i, p-rest.positions[i]
     new["n"][:, 0] = np.log(light)
     had = np.zeros(0, CHANGE) if rest.looks is None else rest.looks
-    # Something that moves in the hair needs other rows at each moment. They take the room of the first of a few before them.
+    # Something that moves in the hair needs other rows at each moment. They take the room of the first of a few before them that
+    # nobody is drawn with any more, for everybody made from the same pictures shares this table.
     kept = rest.__dict__.setdefault("rooms", [])
-    first, room = next((kept.pop(i) for i, (_, n) in enumerate(kept[:-3]) if n >= len(new)), (len(had), int(1.3*len(new))+1))
-    kept.append((first, room))
-    table = np.zeros(max(len(had), first+room), CHANGE)
+    room = next((kept.pop(i) for i, q in enumerate(kept[:-3]) if q.long >= len(new) and q.guest() is None), None) or Room(len(had), int(1.3*len(new))+1)
+    kept.append(room)
+    first = room.first
+    table = np.zeros(max(len(had), first+room.long), CHANGE)
     table[:len(had)] = had
     table[first:first+len(new)] = new
     table.setflags(write=False)
@@ -528,6 +549,7 @@ def painted(mesh, material, thing, R, T):
     np.clip(new[:, :3], 0, 1, new[:, :3])
     t = getattr(mesh, "corners", None)
     out = Figure(mesh.positions, mesh.normals, new, np.arange(len(p), dtype="u4") if t is None else t)
+    if hasattr(mesh, "variety"): out.variety = mesh.variety
     new.setflags(write=False)
     carried.put(key, (mesh.positions, out))
     return out
@@ -539,7 +561,7 @@ class Set:
         from scipy.ndimage import distance_transform_edt, gaussian_filter, grey_erosion
         self.R, self.T, self.seed, self.reach = np.round(R, 6), np.round(T, 6), seed, 1.
         self.low, self.cell = thing.low, thing.cell*scale
-        k = int(np.ceil(RIM/self.cell))
+        k = min(int(np.ceil(RIM/self.cell)), int(thing.n.max()))        # nothing of it reaches further than its grid
         x = np.hypot(*np.meshgrid(np.arange(-k, k+1), np.arange(-k, k+1)))*self.cell
         under = np.where(np.isfinite(thing.under), thing.under*scale, 9.)
         # Beside the thing the hair may lie higher the further off it is.
@@ -552,7 +574,7 @@ class Set:
         for a in (self.R, self.T, self.limit, self.cover, self.off): a.setflags(write=False)
 
     @property
-    def name(self): return self.R.tobytes(), self.T.tobytes(), self.reach, self.cell, self.limit.tobytes()
+    def name(self): return self.seed, self.reach, self.cell, self.high, self.size, *(a.tobytes() for a in (self.R, self.T, self.low, self.limit, self.cover, self.off))
 
     def within(self, k, shift):
         """The same in the measure of the hair itself."""
@@ -749,7 +771,7 @@ def asked(question):
 
 def guide(what=""):
     """How to put things into hair, with a shot in each language for the one that was asked for."""
-    from .ornament import KINDS
+    from .ornament import KINDS, example
     form = next((f for f, kinds in KINDS.items() if what in kinds or what == f), "flower")
     kind = what if what in KINDS[form] else next(iter(KINDS[form]))
     if what == "wreath": kind = "daisy"
@@ -765,7 +787,7 @@ def guide(what=""):
                "several":["amy.hair.12 all round", "amy.hair.5 from left temple over top to right temple", "amy.hair.8 round the bun", "amy.hair.wreath all round sets as many as fit"]},
         axes="z points out of the hair and y up along the head. pos moves it from the spot, rot turns it, scale sizes it. What stands on a floor stands on the hair. Text lies flat with rot=(-90,0,0), a model or a sculpture inside with s.group(on=\"amy.hair\", rot=(-90,0,0)).",
         shapes={form: list(kinds) for form, kinds in KINDS.items()},
-        own=f's.{form}({{"like":"{kind}","size":{KINDS[form][kind]["size"]},"colors":["#d04a70"]}}, on="{on}"). Describe s.{form} for its fields',
+        own=f's.{form}({example(form, kind)}, on="{on}"). Describe s.{form} for its fields',
         hat='A hat with a brim is worn: s.person(wear="hat"). A small one of your own goes on="amy.hair.high"',
         python=f'DURATION = 2\ndef build(s, t):\n    s.camera({eye}, (0, 0, 1.6), 24)\n    s.light(time=15)\n    s.person(name="amy", who="a woman", hair={{"length":35}})\n    {line}{more}',
         json=dict(version="1", duration=2, light=dict(time=15), camera=dict(eye=eye, target=(0, 0, 1.6), fov=24), materials=dict(plain=dict(color="#ffffff")),

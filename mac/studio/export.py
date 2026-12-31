@@ -477,9 +477,22 @@ def samples(long):
     return np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
 
 
-def placement(shot,p,t,carried):
+def seen(shot,t):
+    """A moment for its camera and its light. A quick look says enough, but for where things in hair lie."""
+    out = shot.frame(float(t),still=True)
+    return shot.frame(float(t)) if getattr(out[0],"unsunk",False) else out
+
+
+def sunk(shot,t):
+    """Where the picture of a moment has what is in hair. Nobody works that out a second time."""
+    return getattr(shot.frame(float(t))[0],"sunk",{})
+
+
+def placement(shot,p,t,carried,set_in=None):
     """Cameras and lights leave in world space. Models keep their own animated nodes."""
     graph = shot.frames(p,t) if shot.joined else None
+    riding = carried or any("on" in q for q in (p["camera"],*p.get("views",{}).values(),*p.get("lamps",{}).values()))
+    if graph and riding and graph.hairy(): graph.outer.update(sunk(shot,t) if set_in is None else set_in)
     p["camera"] = shot.view_at(p,t,view="camera",frames=graph)
     p["views"] = {v:shot.view_at(p,t,view=v,frames=graph) for v in p.get("views",{})}
     if not graph: return
@@ -489,7 +502,7 @@ def placement(shot,p,t,carried):
         if "on" not in lamp:
             lamps[key] = lamp
             continue
-        frame = graph.find(lamp["on"])
+        frame = graph.parent("lamp "+key)
         for i,(R,T) in enumerate(zip(frame.R,frame.T)):
             row = {k:R@v+T if k in ("position","to","aim") else v for k,v in lamp.items() if k!="on"}
             row["radius"] = lamp.get("radius",.03)*np.cbrt(abs(np.linalg.det(R)))
@@ -501,9 +514,9 @@ def carriers(stage,top,clip,f,now,host):
     """An animated parent node per copy. The child keeps its own placement and clips."""
     nodes = []; name = host+"_parent"
     frames = [p["parents"][host] for p in now]
-    for i in range(len(frames[0].T)):
+    for i in range(max(len(a.T) for a in frames)):
         row = np.empty((len(frames),3,4))
-        row[:,:,:3],row[:,:,3] = [a.R[i] for a in frames],[a.T[i] for a in frames]
+        row[:,:,:3],row[:,:,3] = zip(*((a.R[k],a.T[k]) for a in frames for k in [min(i,len(a.T)-1)]))      # as many as fit may be fewer later
         at,R,scale = apart(row); inner = None
         if not np.allclose(R*scale[:,None],row[:,:,:3],atol=1e-6):
             # Turning inside an unequal scale takes two turns. Keep equivalent axes close between keys.
@@ -695,9 +708,10 @@ class Out:
         def moments(t):
             """Times as a file holds them, each one once, and everything as it is then."""
             t = np.unique(np.minimum(np.asarray(t, "f4").astype(float), long)); now = [pose(data, float(q)) for q in t]
-            for q, p in zip(t, now):
+            there = each(partial(sunk, shot), t.tolist()) if any(".hair" in q for q in (*carried.values(), *(q.get("on", "") for q in data.get("lamps", {}).values()))) else [None]*len(t)
+            for q, p, set_in in zip(t, now, there):
                 dynamics.apply_drops(shot.drops, p, float(q))
-                placement(shot,p,q,carried)
+                placement(shot,p,q,carried,set_in)
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
         keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits if hit["at"] < long]      # where a fall turns round
@@ -768,11 +782,16 @@ class Out:
     def bodies(self, drawn, clip, top):
         """The sculptures and figures of a Python shot, on their own bones."""
         reel, f = drawn.reel, drawn.f
-        for key in dict.fromkeys(n for some in reel.bodies for n in some):
-            k = np.array([i for i, some in enumerate(reel.bodies) if key in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["key"] == key); name = body["name"]
-            node = self.stage.add(name, top); drawn.track(node, k, np.stack([reel.bodies[i][key][0] for i in k])); _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
+        copies = {}
+        for one, number in dict.fromkeys(n for some in reel.bodies for n in some): copies.setdefault(one, []).append((one, number))
+        for one, keys in copies.items():
+            key = keys[0]; k = np.array([i for i, some in enumerate(reel.bodies) if key in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["key"] == one); name = body["name"]; nodes = []
+            for q in keys: nodes.append(self.stage.add(name, top)); there = np.array([i for i, some in enumerate(reel.bodies) if q in some]); drawn.track(nodes[-1], there, np.stack([reel.bodies[i][q][0] for i in there]))
+            node, begun, skins, steps, whole = nodes[0], len(self.stage.nodes), len(self.stage.skins), len(clip.tracks), self.whole; _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
             i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); poses = [reel.bodies[j][key][1] for j in k]
             rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(b) for b in poses])), actual=[poses[j] for j in i] if rig.corrections else None)
+            new = clip.tracks[steps:]; self.whole = whole+(self.whole-whole)*len(nodes); rest = slice(begun, len(self.stage.nodes)), slice(skins, len(self.stage.skins))
+            for other in nodes[1:]: clip.tracks += self.stage.again(*rest, other, new)
             if body["other"]: self.say(f"{name} comes along in its own colors and shape, without what the shot puts over them.")
             if any(reel.bodies[i][key][2] for i in k): self.say(f"The shot sets parts of {name} apart from each other. Here they stay together.")
 
@@ -790,7 +809,7 @@ class Out:
             self.whole += drawn.lay(key, node, chain)
         views = drawn.reel.views; times = drawn.reel.times; wide = {"wide": 16/9, "square": 1., "portrait": 9/16}[shot.data.get("aspect", "wide")]; stage.cuts = []
         for k, lo in enumerate([0., *(c["at"] for c in shot.data.get("cuts", ()))]):      # a camera for every cut
-            hi = shot.interval(lo)[2]; t = np.unique(np.r_[lo, times[(times > lo) & (times < hi)], hi].astype("f4")); here = [shot.frame(lo if i == 0 else hi, still=True)[1] if i in (0, len(t)-1) else views[np.abs(times-q).argmin()] for i, q in enumerate(t)]
+            hi = shot.interval(lo)[2]; t = np.unique(np.r_[lo, times[(times > lo) & (times < hi)], hi].astype("f4")); here = [seen(shot, lo if i == 0 else hi)[1] if i in (0, len(t)-1) else views[np.abs(times-q).argmin()] for i, q in enumerate(t)]
             eye, at, roll, fov = (np.array([getattr(v, w, 0) for v in here], float) for w in ("eye", "target", "roll", "fov")); move, turn, fov = eye @ TURN.T, home.lens(eye, at, roll), np.radians(fov)
             node = stage.add(f"camera_{k+1}" if k else "camera", top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": wide}); track(clip, node, t, stage.nodes[node], move, turn); stage.cuts.append((float(lo), node))
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", t, fov.astype("f4")))
@@ -803,7 +822,7 @@ class Out:
         """The lamps and the sun, each shining as it does here, and the sky all round. A Python shot has no `now`, so what it draws says it."""
         stage, data = self.stage, shot.data; changes = now is None or any(k.startswith(("light.", "world.")) for k in data.get("tracks", {})); now = now or [{}]*len(times)
         some = np.arange(len(now)) if len(now) < 3 or not changes else np.unique(np.linspace(0, len(now)-1, min(len(now), int(4*times[-1])+2)).astype(int))
-        scenes = [shot.frame(float(times[i]), still=True)[0] for i in (some if changes else some[:1])]
+        scenes = [seen(shot, times[i])[0] for i in (some if changes else some[:1])]
         f = times.astype("f4")
 
         def shines(name, kind, at, way, ink, power, **more):

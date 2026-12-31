@@ -166,7 +166,7 @@ def laid(name, given, row, whose):
 def calls():
     """All that a shot can call."""
     from .direct import Stage
-    return frozenset(k for k, one in vars(Stage).items() if isfunction(one) and not k.startswith("_"))
+    return frozenset(k for k in vars(Stage) if not k.startswith("_") and isfunction(getattr(Stage, k)))      # a box is a call as well, though only a part of s.add
 
 
 @lru_cache(maxsize=None)

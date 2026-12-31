@@ -186,7 +186,7 @@ class Stage:
         self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
-        self.links,self.roots,self.parts,self.lit,self.riders = {},{},{},{},{}
+        self.links,self.roots,self.parts,self.wholes,self.lit,self.riders = {},{},{},{},{},{}
         self.inside = self.group_break = None
         self.covers = []
         self.faces = ()
@@ -377,7 +377,7 @@ class Stage:
         objects = dict(zip(self.meshes,self.scene.objects))
         objects.update({k:objects[v] for k,v in self.parts.items()})
         frames = joins.Frames(objects,self.links,self.roots)
-        frames.leads = self.parts
+        frames.leads = self.wholes
         return frames
 
     def _lens(self,pos,on=None):
@@ -449,6 +449,7 @@ class Stage:
         if on is None: on = self.inside
         self.roots[name] = joins.Frame(turn,pos,np.arange(len(pos)) if np.ndim(pos)==2 else None)
         self.parts[name] = name+"."+next(iter(out))
+        self.wholes.update(dict.fromkeys((f"{name}.{key}" for key in out),name))
         if on is not None:
             self.links[name] = on
             for key in out: self.links[name+"."+key] = on
@@ -620,7 +621,7 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def _ornament(self, form, kind=None, pos=(0,0,0), *, color=None, seed=0, name=None, on=None, **look):
-        """Something small to wear or to set down. kind is a name or a row with sizes in cm, such as {"like":"rose","size":6,"open":.5,"colors":["#c02040"]}.
+        """Something small to wear or to set down. kind is a name or a row of the fields it has, with sizes in cm.
         color changes its main colour and seed makes another one. Its foot is at pos and it faces +Z.
         on="amy.hair" sets it into the hair of anybody called amy. Takes scale, rot, tag and shadow like s.add."""
         return self.add(ornament.ornament(form,kind,color,seed),pos=pos,name=name,on=on,**look)
@@ -1603,7 +1604,9 @@ class Script:
                 k, f = divmod(round(min(max(t, 0), end)*30, 6), 1); a, b = (beats[q][2:] if isinstance(q, int) else q for q in (seen(k), seen(k+(f > 0))))
                 if not f or np.linalg.norm(b[1]-a[1]) > 1: return a
                 (A, S), (B, _) = (unscaled(q[0]) for q in (a, b)); U, _, V = np.linalg.svd(A+(B-A)*f); return U @ V @ S, a[1]+(b[1]-a[1])*f
-            scene.moves, scene.wind = any(np.abs(q[0]-stood[0][0]).max() > 1e-6 or np.abs(q[1]-stood[0][1]).max() > 1e-6 for q in stood), wind
+            # What shakes to and fro may be back at every beat, so there is a look between them, too, not always at the same third.
+            between = (q for k in range(int(end*10)) if not isinstance(q := seen(3*k+1+k%2), int))
+            scene.moves, scene.wind = any(np.abs(q[0]-stood[0][0]).max() > 1e-6 or np.abs(q[1]-stood[0][1]).max() > 1e-6 for some in (stood, between) for q in some), wind
             carry.moves, carry.wind, carry.scene = False, wind, scene
             carry.calm = not any(q[0].any() for q in beats) and not scene.moves
             self.airs[key] = carry

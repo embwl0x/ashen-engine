@@ -242,7 +242,7 @@ def mark(a): return blake2b(np.ascontiguousarray(a).tobytes(), digest_size=9).di
 
 def shape(mesh):
     """A mesh told from others by a few of its points, as every process makes its own."""
-    p = mesh.positions; step = max(1, len(p)//97); c = getattr(mesh, "corners", None); return len(p), getattr(mesh, "stride", 0), 0 if c is None else len(c), mark(np.asarray(p[::step], "f4")), b"" if c is None else mark(np.asarray(c[::max(1, len(c)//97)]))
+    p = mesh.positions; step = max(1, len(p)//97); c = getattr(mesh, "corners", None); return len(p), getattr(mesh, "stride", 0), 0 if c is None else len(c), mark(np.asarray(p[::step], "f4")), b"" if c is None else mark(np.asarray(c[::max(1, len(c)//97)])), getattr(mesh, "variety", "")
 
 
 def called(o, owner):
@@ -280,10 +280,11 @@ def moment(shot, skip, known, t):
     scene, view = shot.frame(float(t)); out = []; bodies = {}; water = (getattr(scene, "_nature", None) or {}).get("water"); water and floating(scene, float(scene.surface_time), water, [])
     for o in scene.objects:
         if getattr(o, "body", None):
-            M = np.c_[o.transform, o.position].astype(float); one = bodies.setdefault(o.body["key"], [M, np.array(o.mesh.bones, "f4"), False]); one[2] |= bool(np.abs(M-one[0]).max() > 1e-6)
+            many = o.records[:, :12].reshape(-1, 3, 4).astype(float) if hasattr(o, "records") else np.c_[o.transform, o.position].astype(float)[None]
+            for i, M in enumerate(many): one = bodies.setdefault((o.body["key"], i), [M, np.array(o.mesh.bones, "f4"), False]); one[2] |= bool(np.abs(M-one[0]).max() > 1e-6)
     origins, counts = {}, {}
     if "objects" in shot.data:
-        graph = shot.sample(float(t))
+        graph = shot.sample(float(t)); graph.outer.update(getattr(scene, "sunk", {}))
         for key in shot.data["objects"]:
             if key in skip: continue
             a = graph.origin(key)
@@ -342,6 +343,7 @@ class Reel:
         for key, pieces in self.track.items():
             for piece, got in pieces.items():
                 forms = [f for *_, f in got]
+                if len({f[5] for f in forms}) > 1: continue            # it is one thing now and another then, and none of them bends
                 if not forms[0][1] and len({f[3] for f in forms}) > 1: many = Counter(f[0] for f in forms); n = many.most_common(1)[0][0]; same = [f for f in forms if f[0] == n]; out[(*key, piece)] = n if len({f[3] for f in same}) > 1 and len({f[4] for f in same}) == 1 else None      # another cut has other corners
         return {k: n for k, n in out.items() if n}
 
@@ -572,7 +574,11 @@ class Drawn:
             at = int(k[best])
             for piece in pieces:
                 k_, r_ = R.stand(key, piece); i = np.flatnonzero(k_ == at); shapes = [q[3] for q in pieces[piece]]
-                if len({f[3] for f in shapes}) > max(3, len(shapes)/3) and not shapes[0][1] and (*key, piece) not in R.soft:      # other corners in nearly every picture
+                kinds = list(dict.fromkeys(f[5] for f in shapes))
+                if 1 < len(kinds) <= 24:                              # a rose at first and a lily later
+                    for q in kinds: own = np.array([f[5] == q for f in shapes]); i = int(np.flatnonzero(own)[0]); self.things.setdefault(R.own[key], []).append(Part(own=R.own[key], series=key[0], id=key[1], piece=piece, form=shapes[i], row=r_[i].astype(float), k=k_[own], W=r_[own, :12].reshape(-1, 3, 4).astype(float), at=int(k_[i]), size=float(size[best]), loops=None)); asked.setdefault(int(k_[i]), set()).add((key[0], piece, shapes[i]))
+                    continue
+                if len(kinds) > 24 or len({f[3] for f in shapes}) > max(3, len(shapes)/3) and not shapes[0][1] and (*key, piece) not in R.soft:      # other corners in nearly every picture
                     few = np.unique(np.linspace(0, len(k_)-1, int(np.clip(MADE/max(f[0] for f in shapes), 2, 24))).astype(int)); near = np.abs(np.arange(len(k_))[:, None]-few).argmin(1); self.anew[R.own[key]] = len(few)
                     for j, i in enumerate(few): own = near == j; self.things.setdefault(R.own[key], []).append(Part(own=R.own[key], series=key[0], id=key[1], piece=piece, form=shapes[i], row=r_[i].astype(float), k=k_[own], W=r_[own, :12].reshape(-1, 3, 4).astype(float), at=int(k_[i]), size=float(size[best]), loops=None)); asked.setdefault(int(k_[i]), set()).add((key[0], piece, shapes[i]))
                     continue

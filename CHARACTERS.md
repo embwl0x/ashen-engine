@@ -163,7 +163,7 @@ Hair that hangs past the ears moves by itself when a person turns, walks, jumps 
 
 #### Things in the hair
 
-Anything goes into anybody's hair with `on="NAME.hair"`: a flower, a clip, a box, `s.sculpt`, `s.model`, `s.lamp`, text or a group. NAME is a person, a sculpture or a figure from pictures. It sinks in a little, the hair makes room and shades under it, and it goes along with the head. On somebody without hair it sits on the skin.
+Anything goes into anybody's hair with `on="NAME.hair"`: a flower, a clip, a box, `s.sculpt`, `s.model`, `s.lamp`, text or a group. NAME is a person, a sculpture or a figure from pictures. It sinks in a little, the hair makes room and shades under it, and it goes along with the head. On somebody without hair it sits on the skin. In a model with a part or a joint that is itself called `hair` the name means that one.
 
 ```python
 s.flower("lily", on="amy.hair")                     # above the left ear
