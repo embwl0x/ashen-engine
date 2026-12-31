@@ -321,7 +321,9 @@ class Link:
         if q["speaks"]: change = unplaced(change, b.said["scene"])
         was = self.state["scene"]; self.state["scene"] = deepcopy(was); apart = b.apart-set(last.get("apart", ()))      # taken apart just now
         for key in apart: b.emptied(key, self.state["scene"])
-        out = self.accept(change, known, b); self.state["last"][side] = {"of": of, "scene": data, "had": b.had, "own": {}, "apart": sorted(b.apart)}
+        try: out = self.accept(change, known, b)
+        except BaseException: self.state["scene"] = was; raise       # refused whole, so nothing was taken apart either
+        self.state["last"][side] = {"of": of, "scene": data, "had": b.had, "own": {}, "apart": sorted(b.apart)}
         if apart & b.held: out = {"notes": b.notes, **(out or {})}      # nothing may have changed, and still they should hear why
         delta = differs(was, self.state["scene"])
         if mounted(delta, was) or apart & b.held or any("." in k for k in apart): self.build()      # inside another group or a copy, the other side has to open it again

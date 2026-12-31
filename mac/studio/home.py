@@ -431,8 +431,7 @@ class Back:
                 up = next((whose["groups."+link] for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str) and "groups."+link in whose), None)
                 held = next((k for k in self.held if key.startswith(k+".")), None); inside = None
                 if held:                                            # its group is gone there and still holds it here
-                    if "on" in self.spot(held): continue            # what that is on is not in the way to here, so the part stays as said
-                    up, full = None, [ways.frames(laid, key, p) for p in rows]; inside = np.stack([R[0] for R, _ in full]), np.stack([T[0] for _, T in full])
+                    up, full = None, [shot.frames(p, float(s)).parent(key) for s, p in zip(when, rows)]; inside = np.stack([f.R[0] for f in full]), np.stack([f.T[0] for f in full])
                 self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose, inside=inside)
                 if kind == "objects" and not self.quick: self.shaped(path, i, own)
             self.colored(now); self.landed(times, now)
