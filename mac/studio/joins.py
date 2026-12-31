@@ -25,11 +25,15 @@ def place(item):
     return turn, at
 
 
-def joint(one, name):
+def jointed(one, name):
+    """The names of the joints of something that this one means."""
     from .focus import part
+    return part(getattr(one,"joints",{}) or {},name)
+
+
+def joint(one, name):
     from .person import rides
-    joints = getattr(one,"joints",{}) or {}
-    keys = part(joints,name)
+    joints,keys = getattr(one,"joints",{}) or {},jointed(one,name)
     if not keys:
         point = getattr(one,"sites",{}).get(name)
         if point is None and one is not None and name in ("seat","opening","hold","hinge","handle","edge"):
@@ -99,6 +103,7 @@ class Frame:
     def sources(self,owner):
         """Owner and local row of each copy, in the order the attachment sees them."""
         if hasattr(self,"rows"): return self.rows
+        if hasattr(self,"hair"): return [q for q in self.hair[2].sources(owner) for _ in range(len(self.R)//len(self.hair[2].R))]
         return ((owner,getattr(self,"row",i)) for i in range(len(self.R)))
 
     def nearest(self, eye, offset=None):
@@ -164,7 +169,7 @@ class Frame:
         if len(self.R)==1 and (self.ids is None or self.born is None and getattr(one,"follows_body",False)): return self.first(one)
         many = Swarm.of(one,self.R,self.T)
         many.ids,many.born = self.ids,self.born
-        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","bulb","_float_party","_float_opts"):
+        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","bulb","_float_party","_float_opts","body"):
             if k in vars(one): setattr(many,k,getattr(one,k))
         return many
 
@@ -218,7 +223,7 @@ def check_links(p):
 
 class Frames:
     fasten = anchors = eye = laid = None
-    walks,leads,painted = (),{},()                                            # leads: the first part of each thing that a shot adds in several
+    walks,leads,painted = (),{},()                                            # leads: which thing each part is of that a shot adds in several
 
     def __init__(self, objects, links, roots=None, posed=None, make=None, time=0., moving=()):
         self.make,self.time = make,time
@@ -234,6 +239,7 @@ class Frames:
                 if "on" in lamp:
                     self.roots["lamp "+key] = Frame(np.eye(3),lamp["position"])
                     self.links["lamp "+key] = lamp["on"]
+                    if key not in posed["objects"]: self.leads = {**self.leads,key:"lamp "+key}
 
     def parent(self, key):
         if key not in self.outer:
@@ -244,10 +250,11 @@ class Frames:
             try:
                 frame = copies = WORLD
                 if key in self.parts: frame = self.parent(self.parts[key])
-                elif self.laid is not None and (first:=self.leads.get(key.rpartition(".")[0],key))!=key and self.links.get(key)==self.links.get(first): frame = self.parent(first)
                 elif key in self.links:
                     frame = self.mount(self.links[key],key)
-                    if self.laid is not None and hasattr(frame,"hair"): frame = self.set_in(key,frame)
+                    if hasattr(frame,"hair") or hasattr(frame,"wearers"):
+                        if (whole:=self.whole(key))!=key: frame = self.parent(whole)
+                        elif self.laid is not None: frame = self.set_in(key,frame)
                 if self.posed:
                     for link in reversed(self.posed.get("layout",{}).get(key,())):
                         if isinstance(link,str):
@@ -267,8 +274,16 @@ class Frames:
         while key and key not in self.objects and key not in self.roots and not (self.posed and (key in self.posed["objects"] or key in self.posed.get("groups",{}))):
             key = key.rpartition(".")[0]
         whole,_,part = key.rpartition(".")
-        # The hair of a sculpture is a part of it, too. What goes on hair goes to a place on the head.
-        return whole if part=="hair" and (whole in self.leads or whole==self.parts.get(key)) else key
+        return whole if part=="hair" and self.grown(whole) else key
+
+    def grown(self,key):
+        """Whether the part called hair is hair on a head, on which things go to a place. In a model it is a part like any other."""
+        return getattr(getattr(self.objects.get(key+".hair"),"mesh",None),"headed",None) is not None
+
+    def whole(self,key):
+        """What goes along with something as one: the thing for each of its parts, and a lamp that shows for all that is on it."""
+        whole = self.parts.get(key) or self.leads.get(key,key)
+        return whole if key in self.parts or self.links.get(whole)==self.links.get(key) else key
 
     def head(self,key):
         """Whose hair it is, from all that is drawn of somebody."""
@@ -292,30 +307,43 @@ class Frames:
         R,T = found
         return Frame(R,T,np.arange(len(R)) if len(R)>1 else None),sets
 
+    def worn(self,hair,thing=None,seed=0):
+        """The same in every copy of somebody. `hair` is whose, where in it, how each copy stands and which one was asked for."""
+        local,sets = self.hairs(*hair[:2],thing,seed)
+        frame = hair[2].then(local)
+        frame.hair = hair
+        return frame,sets
+
     def set_in(self,key,frame):
-        """Lower all that goes along with `key` into the hair it is put on, and note what that hair has to make room for."""
+        """Lower all that goes along with `key` into the hair it is put on, of everybody who wears it, and note what that hair has to
+        make room for. Only here is it settled where a thing in hair ends up. The scene tells whoever asks later, see `sunk` in apply."""
         from . import hairset
-        host,words,carrier,index = frame.hair
         thing = self.load(key)
         if thing is None: return frame
         *thing,borne = thing
-        thing = hairset.Thing(*thing)
-        local,sets = self.hairs(host,words,thing,crc32(key.encode()))
+        thing,rows = hairset.Thing(*thing),[]
+        for k,one in getattr(frame,"wearers",[(None,frame)]):
+            host,_,_,index = one.hair
+            one,sets = self.worn(one.hair,thing,crc32(key.encode()))
+            rows.append((k,one))
+            if index is None: self.laid.setdefault(host,[]).extend(sets)      # copies share their hair, so one alone keeps it as it is
         if getattr(self.heads[host][1],"painted",False): self.painted += [(one,thing,R,T) for one,R,T in borne]
-        if index is None: self.laid.setdefault(host,[]).extend(sets)      # copies share their hair, so one alone keeps it as it is
-        return carrier.then(local)
+        self.sunk.append(key)
+        return self.gathered(rows) if hasattr(frame,"wearers") else rows[0][1]
 
     def load(self,key):
         """The surface of everything that `key` carries, in its own frame, as points and triangles, and how each of it stands there."""
         def upon(k):
             for _ in range(64):
                 if k==key: return True
-                if k in self.parts: k = self.parts[k]
-                elif self.leads.get(k.rpartition(".")[0],k)!=k: k = self.leads[k.rpartition(".")[0]]
+                if (whole:=self.whole(k))!=k: k = whole
                 elif k in self.links: k = self.host(self.links[k])
                 else: k = next((q for q in reversed((self.posed or {}).get("layout",{}).get(k,())) if isinstance(q,str)),None)
                 if not k: return False
-        kept,self.outer,active,self.active,mine = self.outer,{},self.active,[],self.links.pop(key)
+        # It and all of its parts hang on the hair, and none of them may while it is measured.
+        own = {k:self.links[k] for k in self.links if self.whole(k)==key}
+        kept,self.outer,active,self.active,links = self.outer,{},self.active,[],self.links
+        self.links = {k:name for k,name in links.items() if k not in own}
         try:
             p,t,n,borne = [],[],0,[]
             for one,k in {id(o):(o,k) for k,o in self.objects.items() if upon(k)}.values():
@@ -326,7 +354,7 @@ class Frames:
                 for R,T in zip(inner.R,inner.T):
                     p.append(q@R.T+T); t.append(f+n); n += len(q)
             return (np.concatenate(p),np.concatenate(t),borne) if n else None
-        finally: self.outer,self.active,self.links[key] = kept,active,mine
+        finally: self.outer,self.active,self.links = kept,active,links
 
     def mount(self,name,key,point=None):
         if self.fasten or self.anchors is not None:
@@ -352,23 +380,27 @@ class Frames:
             if detail.partition(".")[0].isdigit() and root in many:
                 return self.single(root,detail)
             if len(many)>1 or many and root not in many:
-                rows,ids,sources = [],[],[]
-                for k in many:
-                    f = self.single(k,detail)
-                    rows.append(f)
-                    sources.extend(f.sources(k))
-                    # A split outer copy no longer has a row number in its frame.
-                    order = self.posed["origins"][k][1]
-                    numbers = np.asarray(order[0])
-                    for inner in order[1:]: numbers = nested(numbers,inner)
-                    ids.extend(numbers if len(numbers)==len(f.R) else f.ids)
-                rank = np.argsort(ids)
-                frame = Frame(np.concatenate([f.R for f in rows])[rank],np.concatenate([f.T for f in rows])[rank],np.asarray(ids)[rank])
-                frame.rows = [sources[i] for i in rank]
-                return frame
+                return self.gathered([(k,self.single(k,detail)) for k in many])
         key = self.host(name)
         if not key: fail(self.active[-1][1] if self.active else "object",f"No object called {name}")
         return self.single(key,name[len(key)+1:])
+
+    def gathered(self,frames):
+        """One frame from those on copies that were split, in the order of their numbers."""
+        ids,sources = [],[]
+        for k,f in frames:
+            sources.extend(f.sources(k))
+            # A split outer copy no longer has a row number in its frame.
+            order = self.posed["origins"][k][1]
+            numbers = np.asarray(order[0])
+            for inner in order[1:]: numbers = nested(numbers,inner)
+            if hasattr(f,"hair") and len(f.R)>len(numbers): numbers = nested(numbers,np.arange(len(f.R)//len(numbers)))      # a row on each head
+            ids.extend(numbers if len(numbers)==len(f.R) else f.ids)
+        rank = np.argsort(ids)
+        frame = Frame(np.concatenate([f.R for _,f in frames])[rank],np.concatenate([f.T for _,f in frames])[rank],np.asarray(ids)[rank])
+        frame.rows = [sources[i] for i in rank]
+        if all(hasattr(f,"hair") for _,f in frames): frame.wearers = frames
+        return frame
 
     def object(self,key):
         if key not in self.objects:
@@ -405,17 +437,15 @@ class Frames:
                 result = self.origin(key).then(Frame(*travel(opts,self.time)))
                 return result if index is None else result.select(key,index)
             if detail or item["shape"]=="person" or key in self.moving: one = self.object(key)
-        if detail and key+"."+detail in self.objects and detail!="hair":
+        if detail and key+"."+detail in self.objects and not (detail=="hair" and self.grown(key)):
             result = self.single(key+"."+detail,"")
             return result if index is None else result.select(key,index)
         outer = self.parent(key)
-        if detail=="hair" or detail.startswith("hair."):
+        if (detail=="hair" or detail.startswith("hair.")) and not jointed(one,detail):
             one,_ = self.head(key)
             carrier = outer.swarm(drawn(one)) if hasattr(one,"records") and key not in self.roots else outer.then(drawn(one))
             if index is not None: carrier = carrier.select(key,index)
-            result = carrier.then(self.hairs(key,detail[5:])[0])
-            result.hair = key,detail[5:],carrier,index
-            return result
+            return self.worn((key,detail[5:],carrier,index))[0]
         if detail:
             try: local = Frame(*joint(one,detail))
             except ValueError as e: fail(key,f"{key}.{detail}: {e}")
@@ -444,11 +474,17 @@ class Frames:
         one.mesh = hairset.painted(one.mesh,look,thing,R,T)
         one.in_pieces = True                                           # it stays as it is, and no finer box or ball takes its place
 
+    def hairy(self):
+        """Whether anything is said to be in hair."""
+        return any(".hair" in name for name in self.links.values())
+
     def apply(self, scene, keys, camera, lamps):
-        if any(".hair" in name for name in self.links.values()) and not getattr(scene,"still",False):
-            # Now all of it is there: things sink into hair by what they are, and hair makes room for them.
-            self.outer,self.heads,self.laid,self.painted = {},{},{},[]
-            if "on" not in camera: self.eye = camera["eye"]
+        if self.hairy():
+            if getattr(scene,"still",False): scene.unsunk = True
+            else:
+                # Now all of it is there: things sink into hair by what they are, and hair makes room for them.
+                self.outer,self.heads,self.laid,self.painted,self.sunk = {},{},{},[],[]
+                if "on" not in camera: self.eye = camera["eye"]
         # A camera and a lamp may have been written before the things they go with.
         for key in list(self.links): self.parent(key)
         if getattr(scene,"still",False) and (self.links or "on" in camera or self.posed is not None):
@@ -456,6 +492,8 @@ class Frames:
         view = self.mount(camera.pop("on"),None,camera["eye"]) if "on" in camera else WORLD
         if view is not WORLD: view.camera(camera)
         lights = {i:self.mount(name,i,scene.lamps[i][0][:3]) for i,name in lamps.items()}
+        for key,one in self.objects.items():                           # a bulb in hair takes its light along to where it lies
+            if (i:=getattr(one,"bulb",None)) in lights and self.whole(key)==key and (hasattr(lights[i],"hair") or hasattr(lights[i],"wearers")): lights[i] = self.parent(key)
         glows = [(self.parent(name),rows) for name,rows in vars(scene).pop("carried_glows",())]
         sources = []
         for i,(name,row) in enumerate(getattr(scene,"sources",())):
@@ -463,6 +501,7 @@ class Frames:
             sources.append((self.mount(name,("volume",i),item.get("pos",item.get("position",(0,0,0)))),row))
         frames = [self.parent(key) for key in keys]
         scene.riding = {key for key,frame in zip(keys,frames) if frame is not WORLD}
+        if self.laid is not None: scene.sunk = {key:self.outer[key] for key in self.sunk}
         for host,sets in (self.laid or {}).items(): self.pressed(host,sets)
         for one,thing,R,T in self.painted: self.lit_with(one,thing,R,T)
         for i,frame in enumerate(frames):

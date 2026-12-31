@@ -3,6 +3,7 @@
 A row is one of a few forms. Sizes are in centimetres. Each looks along +z with its foot at 0 and what goes in between the hairs,
 a stem, a needle or teeth, below that. +y is up, so tails of a ribbon fall along -y. A new kind is a new row, and a row may be given
 where the name goes: {"like":"rose","petals":40,"open":.5}. The first row of a form is what it is when nobody says."""
+from hashlib import blake2b
 import json
 
 import numpy as np
@@ -46,7 +47,7 @@ KINDS = dict(
     comb=dict(
         tortoise=dict(size=8, long=3.6, beads=9, colors=["#5b2f17","#f3ece0"])))
 FIELDS = dict(flower={"petals","wide","rise","fall","cup","ruffle","tip","wrap","notch","turn","heart","ring","open","stem"},
-             sprig={"petals","wide","open"}, bow={"wide","tails"}, clip={"wide","beads"}, pin={"long"}, feather={"wide","open"}, comb={"long","beads"})
+             sprig={"petals","wide","open"}, bow={"wide","tails"}, clip={"wide","beads"}, pin={"long"}, feather={"wide"}, comb={"long","beads"})
 SHARED = {"like","size","colors"}
 HEARTS = "stamens","disc","bud","column","none"
 MATTE, SILK, METAL, PEARL, WAXY = (.62,0,0), (.34,0,0), (.24,1,0), (.16,0,0), (.42,0,0)
@@ -64,6 +65,7 @@ def row(form, kind=None):
     like = said.setdefault("like", next(iter(KINDS[form])))
     if like not in KINDS[form]: raise ValueError(f"No {form} called {like}. Choose "+", ".join(KINDS[form]))
     if wrong := sorted(said.keys()-SHARED-FIELDS[form]): raise ValueError(f"A {form} has no {wrong[0]}. It has "+", ".join(sorted(FIELDS[form]|SHARED)))
+    if len(said.get("colors", ())) > paints(form): raise ValueError(f"A {form} has {paints(form)} colour{'s'*(paints(form) > 1)}")
     return {**KINDS[form][like], **said, "form":form}
 
 
@@ -118,6 +120,17 @@ class Work:
         out = Figure(p*.01, n, look, t.astype("u4").ravel())
         for a in (out.positions, out.normals, out.surface, out.corners): a.setflags(write=False)
         return out
+
+
+def paints(form):
+    """How many colours a form has."""
+    return len(next(iter(KINDS[form].values()))["colors"])
+
+
+def example(form, kind=None):
+    """A row of one's own, as it is written in a shot."""
+    kind = kind or next(iter(KINDS[form]))
+    return json.dumps({"like":kind, "size":KINDS[form][kind]["size"], "colors":["#d04a70"]}, separators=(",", ":"))
 
 
 def colors(q):
@@ -399,5 +412,7 @@ def ornament(form, kind=None, color=None, seed=0):
     if (mesh := made.get(key)) is None:
         w = Work(key[-1])
         MAKE[form](w, {**row(form, kind), "color":color})
-        mesh = made.put(key, w.figure())
+        mesh = w.figure()
+        mesh.variety = blake2b(repr(key).encode(), digest_size=9).hexdigest()       # for whoever takes it elsewhere: another colour is another thing
+        mesh = made.put(key, mesh)
     return mesh

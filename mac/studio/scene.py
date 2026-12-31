@@ -1309,6 +1309,7 @@ class Shot:
                 query.objects.update(objects)
                 query.parts.update(parts)
                 return objects[only]
+            objects.update((o.owner,o) for o in scene.objects if hasattr(o,"bulb"))
             lamps = {i:v["on"] for i,v in enumerate(p.get("lamps",{}).values()) if "on" in v}
             if frames:
                 frames.objects,frames.make,frames.walks = objects,None,()

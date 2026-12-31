@@ -6,7 +6,7 @@ from . import dynamics, ways, face
 from .grow import KINDS, GROUNDS, SEASONS, Planting
 from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
-from .ornament import FIELDS, HEARTS, KINDS as ORNAMENTS
+from .ornament import FIELDS, HEARTS, KINDS as ORNAMENTS, paints
 
 
 class Unwritten(ValueError):
@@ -164,6 +164,7 @@ def validate(value, spec, path="$"):
                 raise Problem(path + "." + k, "Missing required field")
         for k, item in value.items():
             sub = props.get(k, spec.get("additionalProperties", {}))
+            if k == "kind" and props is OBJECT: sub = MEANS.get(value.get("shape"), sub) if isinstance(value.get("shape"), str) else sub      # an oak is no rose
             if sub is False:
                 near = sorted((p for p in props if p.startswith(k)), key=len)[-1:] or difflib.get_close_matches(k, props, n=1)      # a short name is more often cut off than mistyped
                 raise Problem(path + "." + k, "Unknown field. " + ("Try " + ", ".join(near or props) if props else "Leave it out"))
@@ -1144,11 +1145,11 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 PAIR = array({"type":"number"},2,2)
 # One row for every small thing to wear. Lengths in it are centimetres, for a flower is not measured in metres.
-ORNAMENT = {**dict.fromkeys(("size","long","tails","stem"),number(0,1000)),"size":number(.05,1000),"wide":number(.001,1000),"colors":array(HEX,1,3),
+ORNAMENT = {**dict.fromkeys(("size","long","tails","stem"),number(0,1000)),"size":number(.05,1000),"wide":number(.001,1000),
     "petals":number(1,400,"integer"),"beads":number(0,100,"integer"),"open":{**UNIT,"description":"0 is a bud and 1 is wide open."},
     "rise":PAIR,"fall":PAIR,"turn":number(-90,90),**dict.fromkeys(("cup","ruffle","tip","wrap","notch"),UNIT),"heart":choice(*HEARTS),"ring":{"type":"boolean"}}
-ORNATE = {form:either(f"Try {next(iter(kinds))} or a row such as "+'{"like":"'+next(iter(kinds))+'","size":6}. Lengths in cm.',choice(*kinds),
-    record({"like":choice(*kinds),**{k:ORNAMENT[k] for k in ("size","colors",*sorted(FIELDS[form]))}})) for form,kinds in ORNAMENTS.items()}
+ORNATE = {form:either(f"Try {', '.join(kinds)} or a row such as "+'{"like":"'+next(iter(kinds))+'","size":6}. Lengths in cm.',choice(*kinds),
+    record({"like":choice(*kinds),**{k:ORNAMENT[k] for k in ("size",*sorted(FIELDS[form]))},"colors":array(HEX,1,paints(form))})) for form,kinds in ORNAMENTS.items()}
 FORM = record(dict(water={"type":"number","description":"Where the water stands, in metres. With level it is a height and lies flat, as in a lake with level=-4 and water=-.6. With height it is measured from the old slope, as in a brook with height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile={**series(PAIR,2),"description":"Pairs of distance in radii and how much of the form is there, 1 all of it and 0 none."},
     level={"type":"number","description":"Height in metres that the ground is brought to, instead of a height added to it."},
     mix={"type":"boolean","description":"Older than level. Its profile counts the other way, 0 for height and 1 for the old ground."},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
@@ -1178,7 +1179,7 @@ OBJECT = {"on":ON, "pivot":XYZ, "land":LAND,**TRANSFORM, **PLANT, "ground":GROUN
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 stops that, and do and pose still count."},
           "face": {**EXPRESSION, "properties":{**EXPRESSION["properties"], "feel":FOLK["feel"]}, "description":"What the face of a sculpture with a mouth part does, or that of a figure from several pictures on a Mac, by the names it has for a person: speech, mouth, smile, smirk, gaze, brow, brow_left, brow_right and blink. All but speech can be animated, as in objects.ID.face.smile. A figure also takes feel: a feeling such as joy, a row of muscles such as {jawOpen: 0.5}, or [seconds, feeling] keys. See describe feel."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant, car or flower name or a row. Try describe plant oak, describe car sports or describe flower.",choice(*KINDS,*MOTORS,*(k for kinds in ORNAMENTS.values() for k in kinds)),GROW,VEHICLE["anyOf"][1]),
+          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant, car or flower name or a row. Try describe plant oak, describe car sports or describe flower.",choice(*KINDS,*MOTORS,*(k for kinds in ORNAMENTS.values() for k in kinds)),GROW,VEHICLE["anyOf"][1],record({"like":choice(*(k for kinds in ORNAMENTS.values() for k in kinds)),**ORNAMENT,"colors":array(HEX,1,3)})),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],

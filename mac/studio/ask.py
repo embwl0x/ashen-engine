@@ -10,7 +10,7 @@ import json
 import math
 import re
 
-from .ornament import KINDS as ORNAMENTS
+from .ornament import FIELDS, KINDS as ORNAMENTS, SHARED, example as row_of
 
 
 # Scene fragments used by both the JSON shot and its Python example.
@@ -228,6 +228,8 @@ def method(name, skip=()):
         from .direct import Stage
         out["about"] = " ".join(inspect.getdoc(Stage._ornament).split())
         out["kinds"] = {k:dict(row) for k,row in ORNAMENTS[name].items()}
+        out["own"] = f"s.{name}({row_of(name)})"
+        out["kind_takes"] = sorted(SHARED|FIELDS[name])
     if name == "person":
         from .schema import PERSON
         out["settings"] = {k: v.get("default", "auto") for k, v in PERSON["properties"].items()}
