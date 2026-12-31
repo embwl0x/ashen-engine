@@ -12,7 +12,7 @@ from weakref import WeakKeyDictionary
 
 import numpy as np
 
-from . import ways
+from . import thrown, ways
 from .crew import each
 from .focus import spot
 from .lens import Looks
@@ -856,6 +856,7 @@ def preflight(shot, aspect):
     parts = [(a,b,sum(s["part"] == i for s in looks)) for i,(a,b) in enumerate(spans)]
     found = said(shot, parts, looks, None, called, True)
     found.extend(warnings(looks))
+    found.extend(through_the_body(shot, looks, 0, end, called))
     if any(s["blows"] for s in looks):
         found.extend(backward(shot, 0, end, called, check=True))
     out = dict(checked=[round(s["at"], 8) for s in looks], estimate=estimate(shot, looks))
@@ -904,6 +905,8 @@ class Moments(Reader):
             out = dict(at=time, facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
                         shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()},
                         called={k: one.called for k, one in now.things.items()})
+            if hasattr(self.shot, "build"):           # a Python shot shows only here whose pose is keyed
+                with suppress(Exception): out["thrown"] = thrown.arms(self.shot, scene[0].objects)
             if check:
                 from .render import counts
                 from .grow import automatic
@@ -976,7 +979,7 @@ def through(shot, aspect, start, end, out, last=None):
     looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*test, *((t,) for _, t in times)])[len(test):])]
     called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
     found = said(shot, parts, looks, moments.see, called, every)
-    if found := sorted(found+backward(shot, start, end, called), key=lambda f: f["at"]):
+    if found := sorted(found+backward(shot, start, end, called)+through_the_body(shot, looks, start, end, called), key=lambda f: f["at"]):
         out["found"] = found+out.get("found", [])
     if not every:
         out["looked"] = f"Looked at {len(looks)} moments in {len(parts)} of {len(shots)} shots between cuts, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
@@ -1006,6 +1009,20 @@ def backward(shot, start, end, called={}, check=False):
         name, side = called.get(name, name), [round(float(v), 2)+0. for v in face]
         found.append(finding("backward", at, f"{name} strikes {them} from behind, out of the very thing it hits.",
                              f"Bring {name} in from the side that is hit, {side}. "+("Its turn has the wrong sign: change it in the whole track, also in where it starts." if turns else "Start its track on that side.")))
+    return found
+
+
+def through_the_body(shot, looks, start, end, called):
+    """The sentences for arms that jump where a keyed pose sends them through the body, one for each arm on each such way."""
+    got = [q for s in looks for q in s.get("thrown", ())]
+    with suppress(Exception): got += thrown.arms(shot)          # a hint must never stop a look
+    found = []
+    for name, arm, at in sorted(dict.fromkeys(got), key=lambda q: q[2]):
+        if not start <= at <= end: continue
+        who = called.get(name, name)
+        what = f"{who}'s {arm[:-4]+' hand' if arm.endswith('_arm') else arm.replace('_', ' ')}"
+        found.append(finding("through", at, f"{what[:1].upper()+what[1:] if who.startswith(('the ', 'a ')) else what} jumps at {at:.2f} s. Its keys lead it through the body or too close to it.",
+                             "Add a key between the two with the hand beside the hip, or key the hand farther from the body."))
     return found
 
 
