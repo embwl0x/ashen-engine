@@ -56,6 +56,8 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_PEACH_FUZZ=0.1` | With [`--lifelike`](#quality) the fine down of a face catches the light, up to 0.2 |
 | `ASHEN_SOFT_FILTER=0.5` | With `--lifelike` edges and thin strands come out softer, from 0.35 to 1 pixel |
 
+`ASHEN_CARD_HAIR=1` and `ASHEN_CARD_FACES=1` bend the hair and the large parts of sculptures on the card (OpenGL 4.3). They and the other `ASHEN_CARD_` settings count only with `--lifelike`. Without it nothing changes.
+
 ### Draw on another device
 
 When a card is too full or fails, close other programs that use it, or draw somewhere else:
@@ -153,7 +155,7 @@ In JSON this is `"passes": ["depth", "things"]`. Beside `NAME.mp4` the render wr
 
 Both are taken at the middle of the shutter through a pinhole, so they have no motion blur or lens blur. A colour comes from the name alone. If two names in a film land on one colour, the later one moves to a free one and `moved` says so. Clear glass is looked through and its names are listed in `clear`. Smoke, fog, glow and light are nothing. Water is solid. Strands of hair are drawn at least 1.5 pixels wide.
 
-A dry run says how much room the files can take before PNG packs them. The passes are drawn by the render and its helpers in a context of their own, so each frame is posed and drawn once more. Only film renders write them, not films from a shot list, previews or boards, and only on Linux for now. A shot with its own `core.glsl` needs the `ASHEN_PASSES` lines of this one. Holes that a `MATERIAL` hook cuts show in the passes. What a `SURFACE` hook hides after lighting does not.
+A dry run says how much room the files can take before PNG packs them. The passes are drawn by the render and its helpers in a context of their own, so each frame is posed and drawn once more. Only film renders write them, not films from a shot list, previews or boards, and only the OpenGL renderer on Linux does so for now. A shot with its own `core.glsl` needs the `ASHEN_PASSES` lines of this one. Holes that a `MATERIAL` hook cuts show in the passes. What a `SURFACE` hook hides after lighting does not.
 
 ## Quality
 
