@@ -2,6 +2,7 @@
 
 The classes on Traced need SlangPy, a Vulkan loader and ray queries, and are skipped without them. No test
 fetches anything: draw one shot with --lighting paths first. A software Vulkan such as lavapipe will do."""
+import copy
 import io
 import json
 import os
@@ -17,6 +18,16 @@ from unittest import mock
 import numpy as np
 
 SIZE = 192, 128
+
+
+def setUpModule():
+    """Sculptures made for these tests stay out of what the user keeps."""
+    from studio import clay
+    kept = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(kept.cleanup)
+    change = mock.patch.object(clay, "KEPT", Path(kept.name))
+    change.start()
+    unittest.addModuleCleanup(change.stop)
 
 
 def stage(camera=((0, -3, 1.4), (0, 0, .3), 40), **light):
@@ -37,12 +48,27 @@ def ball_on_floor(glass=False, **light):
     return made
 
 
-def person_on_floor(person=True, glass=False):
-    """Somebody close to the camera, with the sun from the front."""
-    made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35))
+def limb(a, b, r):
+    return {"add": "limb", "path": [[*a, r], [*b, r]]}
+
+
+# A small sculpture that has what paths light: skin, cloth and eyes. Its places are in centimetres.
+SCULPTED = {"parts": {
+    "skin": {"look": "skin", "color": "#c98f72", "neck": limb((0, 0, 128), (0, 0, 146), 5), "head": limb((0, 0, 150), (0, 0, 160), 9)},
+    "shirt": {"look": "cloth", "color": "#a34a3c", "body": limb((0, 0, 70), (0, 0, 124), 17)},
+    "eyes": {"eye": [3.2, -8.4, 156], "size": 1.4, "mirror": True}}}
+SKIN, EYE, CLOTH, MOUTH = 2, 3, 4, 5        # kinds of a surface as paths.slang is given them
+
+
+def person_on_floor(person=True, glass=False, sculpted=True, camera=((0, -1.9, 1.5), (0, 0, 1.3), 35), **pose):
+    """Somebody close to the camera, with the sun from the front: a sculpture, or one that Stage.person dresses."""
+    made = stage(camera)
     made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
     if person:
-        made.person((0, 0, 0))
+        if sculpted:
+            made.sculpt(SCULPTED, (0, 0, 0))
+        else:
+            made.person((0, 0, 0), **pose)
     if glass:
         made.add("sphere", "#ffffff", (.6, -.3, 1.2), .2, roughness=.05, transmission=1)
     return made
@@ -82,6 +108,17 @@ def rendered(made, paths=0, size=SIZE, **look):
         if renderer._along and renderer._along.picture:
             seen = np.frombuffer(renderer._along.picture.read(), "f4").reshape(size[::-1])[::-1].copy()
         return image, dict(renderer.device), seen
+
+
+def surfaces(made):
+    """Which kind of surface every dot of the last subframe was given to paths.slang as, and the light it found."""
+    from ashen_core import Renderer
+    with Renderer(*CLOSE["size"], 1024, 1, lighting="raster", subframes=4, bloom=0, paths=16) as renderer:
+        renderer.render(made.scene, made.view)
+        figures = renderer._along.figures
+        kinds = np.rint(np.frombuffer(figures.textures[1].read(), "f4").reshape(-1, 4)[:, 3])
+        light = np.frombuffer(figures.image.read(), "f4").reshape(-1, 4)[:, :3].copy()
+    return kinds, light
 
 
 class WithoutRays(unittest.TestCase):
@@ -357,7 +394,48 @@ class InTheEngine(Traced):
         np.testing.assert_array_equal(first, second)
         print(f"\n  handed over by {device['paths_handover']}", flush=True)
 
-    def test_paths_light_a_person_and_rays_the_rest(self):
+    def test_paths_light_a_sculpted_person(self):
+        """What a red wall sends on colours the white shirt beside it. Only paths carry light to a sculpted person."""
+        white = copy.deepcopy(SCULPTED)
+        white["parts"]["shirt"]["color"] = "#d8d8d8"
+        redness = []
+        for wall in ("#e01010", "#d8d8d8"):
+            made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35), way=(.6, -.5, .6), power=2)
+            made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            made.add("box", wall, (-.45, 0, .5), (.06, 1.2, 1.2), roughness=.9)
+            made.sculpt(white, (0, 0, 0))
+            kinds, light = surfaces(made)
+            for name, kind, least in (("skin", SKIN, 200), ("cloth", CLOTH, 500), ("eyes", EYE, 4)):
+                self.assertGreater(int((kinds == kind).sum()), least, name)
+            red, _, blue = light[kinds == CLOTH].mean(0)
+            redness.append(float(red / blue))
+        print(f"\n  red over blue on a white shirt beside a red and a white wall {redness[0]:.2f} and {redness[1]:.2f}",
+              flush=True)
+        self.assertGreater(redness[0], 1.1 * redness[1])
+
+    def test_a_dressed_person_is_lit_by_rays_as_other_things(self):
+        made = person_on_floor(sculpted=False)
+        kinds, _ = surfaces(made)
+        self.assertFalse(np.isin(kinds, (SKIN, EYE, CLOTH)).any())
+        before, _, _ = rendered(made, **CLOSE)
+        after, device, _ = rendered(made, 16, **CLOSE)
+        self.assertEqual(device["paths"], 16)
+        self.assertGreater(float(np.abs(after - before)[60:150, 140:180].mean()), 1)
+        # An open mouth too: it is open behind, so a path from it would find the sky.
+        kinds, _ = surfaces(person_on_floor(sculpted=False, camera=((0, -.7, 1.6), (0, 0, 1.58), 24), mouth=[1, 0, 1, .3]))
+        self.assertFalse(np.isin(kinds, (SKIN, EYE, CLOTH, MOUTH)).any())
+
+    def test_the_face_of_a_person_keeps_the_shadows_of_the_maps(self):
+        """Rays from flat triangles would cut jagged shadows into the lids and the nose."""
+        from ashen_core.paths import engine
+        made = person_on_floor(sculpted=False, camera=((0, -.7, 1.6), (0, 0, 1.58), 24))
+        lit, _, _ = rendered(made, 16, **CLOSE)
+        with mock.patch.object(engine, "holes", return_value=True):     # the whole pose keeps the maps
+            maps, _, _ = rendered(made, 16, **CLOSE)
+        face = slice(40, 160), slice(100, 220)
+        self.assertLess(float(np.abs(lit - maps)[face].mean()), 1)
+
+    def test_a_sculpted_person_is_neither_left_out_nor_added_twice(self):
         made = person_on_floor()
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
@@ -365,15 +443,12 @@ class InTheEngine(Traced):
             after, device, _ = rendered(made, 64, **CLOSE)
         self.assertEqual((device["paths"], device["lighting_method"]), (64, "paths"))
         self.assertIn("paths_figures_handover", device)
-        chest, sky = (slice(60, 150), slice(140, 180)), (slice(0, 20), slice(0, 60))
-        off = np.abs(after - before).mean(2)
-        print(f"\n  a person with paths, difference on the chest {off[chest].mean():.2f}, in the sky {off[sky].mean():.2f}",
-              flush=True)
-        self.assertGreater(float(off[chest].mean()), 2)
-        self.assertLess(float(off[sky].mean()), 1)
-        # The figure is neither left out nor added twice.
+        chest, sky = (slice(75, 140), slice(145, 175)), (slice(0, 20), slice(0, 60))
         lit = [float(picture[chest].mean()) for picture in (before, after)]
-        self.assertLess(abs(lit[1] - lit[0]), .25 * lit[0], f"without and with rays {lit}")
+        off = np.abs(after - before).mean(2)
+        print(f"\n  the chest of a sculpture, without and with paths {lit[0]:.1f} and {lit[1]:.1f}", flush=True)
+        self.assertLess(abs(lit[1] - lit[0]), .35 * lit[0])
+        self.assertLess(float(off[sky].mean()), 1)
 
     def test_a_still_and_an_exposure_of_one_pose_light_a_person_alike(self):
         from ashen_core import Renderer
@@ -435,8 +510,9 @@ class InTheEngine(Traced):
             made = stage()
             made.add("sphere", "#808080", (0, 0, .5), .5, **how)
             return made
-        for made in (ball_on_floor(glass=True), person_on_floor(), person_on_floor(glass=True), add(transmission=1),
-                     add(traced=False), add(traced=False, shadow=False)):
+        for made in (ball_on_floor(glass=True), person_on_floor(), person_on_floor(glass=True), person_on_floor(sculpted=False),
+                     person_on_floor(sculpted=False, glass=True), add(transmission=1), add(traced=False),
+                     add(traced=False, shadow=False)):
             found = Renderer.shot_reason([(0, made.scene)])
             with self.subTest(found), warnings.catch_warnings(record=True) as said:
                 warnings.simplefilter("always")

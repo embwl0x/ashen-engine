@@ -2430,7 +2430,9 @@ void main() {
               lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     } else if (!unlit && lit > 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
 #ifdef ASHEN_RAYS
-    if (rayShaded == 1 && !unlit) {
+    // A person keeps the shadows of the maps, which are smoothed over the face. A ray meets the flat triangles and
+    // cuts hard jagged shadows into lids and nose. Paths on a figure follow their own light, over its round surface.
+    if (rayShaded == 1 && !unlit && !figure) {
         // Glass colours the sun where rays say it arrives, also where the maps said it did not.
         if (spread <= 0.0 && lit <= 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
         lit = texelFetch(rayShade, ivec2(gl_FragCoord.xy), 0).r;
@@ -2822,8 +2824,9 @@ void main() {
 #endif
     if (smoke) fragColor.a = puff; // the blend reads it and leaves the alpha behind it alone
 #ifdef ASHEN_TRACED
-    // Paths light skin, eyes, cloth and mouths. Hair and all else keep the light they are drawn with.
-    float kind_ = mouth ? 5.0 : ASHEN_LIFE == 1 ? 2.0 : ASHEN_LIFE == 2 ? 3.0 : ASHEN_LIFE == 4 ? 4.0 : 1.0;
+    // Paths light skin, eyes, cloth and mouths of sculpted people. Hair and all else keep the light they are drawn
+    // with. So do dressed people: the mouth of one is open behind, and a path would bring the sky into it.
+    float kind_ = mouth && ASHEN_LIFE == 1 ? 5.0 : ASHEN_LIFE == 1 ? 2.0 : ASHEN_LIFE == 2 ? 3.0 : ASHEN_LIFE == 4 ? 4.0 : 1.0;
     if (kind_ == 1.0 || unlit || smoke) {
         fragColor = gPlace = gPaint = gWays = gRound = gShares = vec4(0.0);
     } else {

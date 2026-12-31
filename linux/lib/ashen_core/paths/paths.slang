@@ -1,4 +1,4 @@
-// Ashen on Linux: light on people along real paths, with inline ray queries on Vulkan.
+// Ashen on Linux: light on sculpted people along real paths, with inline ray queries on Vulkan.
 //
 // Ported from mac/metal/Paths.metal (coreWalk, sends, KEEPS, Dice, grain, rounded, lamp sampling,
 // coreSettle), Apache License 2.0, see LICENSE and NOTICE at the root of the project. Changes: Slang

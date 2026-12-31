@@ -1,4 +1,4 @@
-"""The Vulkan side of light along paths on people: structures of the scene and the kernels of paths.slang."""
+"""The Vulkan side of light along paths on sculpted people: structures of the scene and the kernels of paths.slang."""
 import math
 from pathlib import Path
 

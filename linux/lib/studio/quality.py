@@ -38,7 +38,7 @@ OPTIONS["subframes"] = {**number(1, 128, "integer"), "description":
 OPTIONS["lighting"] = {**choice("raster", "reflections", "gi", "paths"), "description":
                        "On Linux, reflections and gi are screen-space passes: occlusion and on-screen reflections, and for gi one "
                        "diffuse bounce. paths traces rays with Vulkan: soft shadows of the sun and the area light, reflections "
-                       "and bounce from the whole scene, and whole paths on the skin, eyes and cloth of people. A shot with "
+                       "and bounce from the whole scene, and whole paths on the skin, eyes and cloth of sculpted people. A shot with "
                        "towns, leaves, natural water, crowds or a MOVE hook is not traced yet and is drawn, all of it, as "
                        "the quality would. Its first use fetches SlangPy."}
 OPTIONS["paths"] = {**number(2, 16384, "integer"), "description":

@@ -1,8 +1,8 @@
-"""Light on people along real paths.
+"""Light on sculpted people along real paths.
 
 rays.slang takes the place of what a picture alone cannot know. Skin, eyes and cloth need more: light that goes under
 and through them and finds the lids, the lips and the folds. In a pose with a figure, OpenGL says what every surface
-of the figures is (the "surface ... paths" programs, ASHEN_TRACED in core.glsl), Vulkan follows the light from those
+of those is (the "surface ... paths" programs, ASHEN_TRACED in core.glsl), Vulkan follows the light from those
 surfaces (paths.slang), and the finished linear picture of the figures is added to the mean of the subframes, which
 leaves them out. The structures made here hold the whole scene, so rays.slang walks them too.
 """

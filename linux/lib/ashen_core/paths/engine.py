@@ -6,8 +6,9 @@ Vulkan follows rays through the whole scene (rays.slang) and writes the same tex
 it stay as they are. The picture of one subframe goes over through interop.py. The geometry is the same rows that
 OpenGL draws, gathered before they leave the processor.
 
-In a pose with a figure, light on skin, eyes and cloth is followed along whole paths as well (figures.py), and the
-structures made for that are the ones rays.slang walks.
+A pose with a person goes through figures.py. On the skin, eyes, cloth and mouths of sculpted people it follows light
+along whole paths. The rest of a person, and all of a dressed one, is lit by rays.slang as other things are, and the
+structures made for the paths are the ones rays.slang walks.
 
 Poses that rays cannot follow keep the screen-space passes, and that is said.
 """
