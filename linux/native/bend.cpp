@@ -226,13 +226,70 @@ inline float armFar(const float *arm, const int32_t *n, V from, float step, V pl
 // The nearer of two, without a kink where they are as near.
 inline float nearer(float a, float b, float soft) { const float h = std::max(soft-std::fabs(a-b), 0.f)/soft; return std::min(a, b)-.25f*soft*h*h; }
 
+// Four places at a time. Each is worked out with the same steps in the same order as `armFar`, `outside` and `nearer` take
+// for one, so the sums come out to the same bits and only sooner. std::max and std::min are written out, as they keep
+// their first where the two do not compare.
+typedef float Four __attribute__((vector_size(16)));
+typedef int32_t Whole __attribute__((vector_size(16)));
+struct Fours { Four x, y, z; };
+
+inline Four four(float a) { return Four{a, a, a, a}; }
+
+inline Four outside(const float *grid, const int32_t *n, Fours place) {
+    Four f[3];
+    Whole i[3];
+    const Four *p[3] = {&place.x, &place.y, &place.z};
+    for (int k = 0; k < 3; ++k) {
+        const Four high = four(float(n[k])-1.001f), low = *p[k] > four(0.f) ? *p[k] : four(0.f), a = high < low ? high : low;
+        i[k] = __builtin_convertvector(a, Whole);
+        f[k] = a-__builtin_convertvector(i[k], Four);
+    }
+    const int y = n[2], x = n[1]*n[2];
+    const Whole from = i[0]*x+i[1]*y+i[2];
+    Four g[8];                                                  // the corners of each cell, two that lie side by side at a time
+    for (int side = 0; side < 2; ++side) {
+        Four row[4];
+        for (int j = 0; j < 4; ++j) {
+            const float *at_ = grid+from[j]+side*x;
+            std::memcpy(&row[j], at_, 8);
+            std::memcpy(reinterpret_cast<char *>(&row[j])+8, at_+y, 8);
+        }
+        for (int k = 0; k < 4; ++k) g[4*side+k] = Four{row[0][k], row[1][k], row[2][k], row[3][k]};
+    }
+    const Four a = g[0]+(g[4]-g[0])*f[0], b = g[1]+(g[5]-g[1])*f[0], c = g[2]+(g[6]-g[2])*f[0], d = g[3]+(g[7]-g[3])*f[0];
+    const Four ac = a+(c-a)*f[1], bd = b+(d-b)*f[1];
+    return ac+(bd-ac)*f[2];
+}
+
+inline Four armFar(const float *arm, const int32_t *n, V from, float step, Fours place, V way, float high, float left, Q back) {
+    const Four down = -(place.x*way.x+place.y*way.y+place.z*way.z), none = four(0.f), one = four(1.f);
+    const Four squared = place.x*place.x+place.y*place.y+place.z*place.z, soft = four(left*high);
+    Four length = {std::sqrt(squared[0]), std::sqrt(squared[1]), std::sqrt(squared[2]), std::sqrt(squared[3])};
+    length = length < four(1e-6f) ? four(1e-6f) : length;
+    const Four ratio = down/length, over = (down-left*high)/(high-left*high), raw = none < over ? over : none, t = raw < one ? raw : one;
+    const Four behind = (none < ratio ? ratio : none)*(1.f-t*t*(3.f-2.f*t));
+    // as `unfolded`
+    const Four past = none < down ? down : none, back_by = (1.f/left-1.f)*(soft < past ? soft : past);
+    const Fours v = {place.x-way.x*back_by, place.y-way.y*back_by, place.z-way.z*back_by};
+    const Fours u = {(back.y*v.z-back.z*v.y)*2.f, (back.z*v.x-back.x*v.z)*2.f, (back.x*v.y-back.y*v.x)*2.f};
+    const Fours there = {v.x+u.x*back.w+(back.y*u.z-back.z*u.y), v.y+u.y*back.w+(back.z*u.x-back.x*u.z), v.z+u.z*back.w+(back.x*u.y-back.y*u.x)};
+    return outside(arm, n, {from.x+there.x*step, from.y+there.y*step, from.z+there.z*step})*(1.f+(left-1.f)*(behind*behind));
+}
+
+inline Four nearer(Four a, Four b, float soft) {
+    const Four apart = a-b, left = soft-(apart < four(0.f) ? -apart : apart), h = (left < four(0.f) ? four(0.f) : left)/soft;
+    return (b < a ? b : a)-.25f*soft*h*h;
+}
+
 // Three shells of even directions.
 struct Shells {
     V way[96];
+    Fours fours[24];
     Shells() {
         for (int k = 0; k < 96; ++k) {
             const float z = 1.f-(2.f*float(k%32)+1.f)/32.f, turn = 2.39996f*float(k), flat = std::sqrt(1.f-z*z);
             way[k] = {flat*std::cos(turn), flat*std::sin(turn), z};
+            fours[k/4].x[k%4] = way[k].x; fours[k/4].y[k%4] = way[k].y; fours[k/4].z[k%4] = way[k].z;
         }
     }
 };
@@ -250,11 +307,13 @@ V oneSkin(const float *arm, const float *trunk, const int32_t *n, V from, V here
     const float wide = .17f*reach*std::sqrt(much), first = onTrunk ? armFar(arm, n, from, step, here, along, .45f*reach, left, back) : outside(trunk, n, gt);
     much = smooth(0.f, .35f, much)*smooth(-.3f*reach, -.16f*reach, first);
     if (!(much > 0.f)) return {0, 0, 0};
-    V moved = {0, 0, 0}, arm_to[96], trunk_to[96];      // the same from every step, so turned by the bones once
+    V moved = {0, 0, 0};
+    Fours arm_to[24], trunk_to[24];                    // the same from every step, so turned by the bones once
     for (int k = 0; k < 96; ++k) {
         const V o = shells.way[k]*(.7f*float(k/32+1)*wide);
-        arm_to[k] = unposed(A, o);
-        trunk_to[k] = unposed(R, o)*step;
+        const V a = unposed(A, o), t = unposed(R, o)*step;
+        arm_to[k/4].x[k%4] = a.x; arm_to[k/4].y[k%4] = a.y; arm_to[k/4].z[k%4] = a.z;
+        trunk_to[k/4].x[k%4] = t.x; trunk_to[k/4].y[k%4] = t.y; trunk_to[k/4].z[k%4] = t.z;
     }
     for (int go = 0; go < 3; ++go) {
         const V oa = here+unposed(A, moved), ot = gt+unposed(R, moved)*step;
@@ -262,14 +321,18 @@ V oneSkin(const float *arm, const float *trunk, const int32_t *n, V from, V here
         const float soft = .8f*wide;
         float both = nearer(fa, ft, soft), a_ = fa, t_ = ft, sum = 1.f;
         V slope = {0, 0, 0};
-        for (int k = 0; k < 96; ++k) {
-            const int shell = k/32;
+        for (int g = 0; g < 24; ++g) {
+            const int shell = g/8;
             const float far = .7f*float(shell+1), w = shell == 0 ? .6f : shell == 1 ? 1.f : .5f;
-            const V way = shells.way[k];
-            const float xa = armFar(arm, n, from, step, oa+arm_to[k], along, .45f*reach, left, back), xt = outside(trunk, n, ot+trunk_to[k]);
-            const float x = nearer(xa, xt, soft);
-            both += w*x; a_ += w*xa; t_ += w*xt; sum += w;
-            slope += way*(w*x)/far;
+            const Four xa = armFar(arm, n, from, step, {oa.x+arm_to[g].x, oa.y+arm_to[g].y, oa.z+arm_to[g].z}, along, .45f*reach, left, back);
+            const Four xt = outside(trunk, n, {ot.x+trunk_to[g].x, ot.y+trunk_to[g].y, ot.z+trunk_to[g].z});
+            const Four x = nearer(xa, xt, soft), weighed = w*x;
+            const Fours &way = shells.fours[g];
+            const Fours lean = {way.x*weighed/far, way.y*weighed/far, way.z*weighed/far};
+            for (int j = 0; j < 4; ++j) {                  // summed one after another, as sums of float depend on their order
+                both += weighed[j]; a_ += w*xa[j]; t_ += w*xt[j]; sum += w;
+                slope += {lean.x[j], lean.y[j], lean.z[j]};
+            }
         }
         const float most = .025f*reach, own = mixf(std::min(std::max(a_/sum-fa, -most), most), std::min(std::max(t_/sum-ft, -most), most), smooth(-wide, wide, fa-ft));
         const float below = .6f*std::min(std::max(0.f, -first), .3f*reach), length = simd_length(slope);
