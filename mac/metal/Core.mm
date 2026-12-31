@@ -1949,11 +1949,11 @@ struct CoreRenderer {
                 m->seen = serial;
                 live.push_back(m);
                 vertexMemory.push_back(m->memory.data);
-                if (m->wear) vertexMemory.push_back(m->wear), paintMemory.push_back(m->wear);
+                if (m->wear) paintMemory.push_back(m->wear), paintMemory.push_back(m->memory.data); // its bones and tones colour it too
                 if (m->marks) paintMemory.push_back(m->marks);
                 if (m->worn) {
                     paintMemory.push_back(m->dress); paintMemory.push_back(m->spots); paintMemory.push_back(m->memory.data);
-                    if (m->bind) vertexMemory.push_back(m->bind);
+                    if (m->bind) paintMemory.push_back(m->bind);
                     paintMemory.push_back(m->worn->record);
                     for (Texture t : m->worn->pictures) paintMemory.push_back(t);
                 }
