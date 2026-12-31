@@ -210,6 +210,9 @@ class FigureFromSeveralSides(unittest.TestCase):
         posed = figure.mesh(pose={"left_arm.1": [0, -90, 0]})      # its elbow is its own: it is never taken in fewer points, as a sculpture with `elbows` may be
         self.assertTrue(posed.amounts)
         self.assertIs(posed.seen(.02), posed)
+        self.assertTrue(around.whole_armed(self.folder/"figures/anna"))      # what follows the laying over its pictures: its sleeves are made whole
+        figure = figures.load("anna"); self.assertTrue(figure.whole_arms); self.assertIsNotNone(figure.rest.join)
+        self.assertTrue(np.isfinite(bent(figure.rest.positions, figure.bind, figure.mesh(do="cheer").bones)).all())
 
     def test_pictures_that_cannot_be_read_leave_what_was_there(self):
         from studio import sides
@@ -257,12 +260,13 @@ class FigureFromSeveralSides(unittest.TestCase):
 
     def test_only_what_shows_here_is_put_right(self):
         """OpenGL draws the colours of a figure and not the pictures, so nothing else is worth hundreds of drawings."""
-        from studio import overlay, sides
+        from studio import around, overlay, sides
         here = self.folder; (here/"overlay.npz").touch(); (here/"reading.json").write_text('{"around": {}}')
-        with patch.object(overlay, "Laid") as Laid:
+        with patch.object(overlay, "Laid") as Laid, patch.object(around, "whole_armed") as armed:
             laid = Laid.return_value; laid.relit.return_value = None; laid.judged.return_value = [], {"line": .1}; laid.each = {}; laid.page.return_value = Image.new("RGB", (4, 4))
             self.assertEqual(sides.fitted(here, "anna", None, lambda **q: q)["fit"], {"line": .1})
         for name in ("relit", "judged"): getattr(laid, name).assert_called_once()
+        armed.assert_called_once_with(here)      # its arms may go up here as on a Mac
         for name in ("shaped", "lit", "rimmed", "leans", "crisped", "swung"): getattr(laid, name).assert_not_called()
 
 

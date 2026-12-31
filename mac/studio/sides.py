@@ -281,7 +281,7 @@ def fitted(here, name, figure, say):
             if crisp: all_["crisp"] = crisp
             if swing is not None: all_["seen"]["own"][:, 1], all_["swing"] = swing
             with whole(here/"worn.npz") as new: np.savez(new, **all_)
-        if mac: around.whole_armed(here)                               # OpenGL knows nothing of the skin that goes on round a raised shoulder
+        around.whole_armed(here)                                       # its arms may go up. Where one goes over into the trunk, OpenGL leaves the cloth its own colours
         found, fit = laid.judged(); put(page, laid.page(found)); now = dict(fit=fit, each=laid.each, found=found, around={n: a for n, a in said(here/"reading.json")["around"].items()}); put(file, json.dumps(now)+"\n")
     out = dict(fit=now["fit"], found=[{k: v for k, v in q.items() if k != "at"} | {"closer": say(near=q["near"])} for q in now["found"]], overlay=str(page)); [q.pop("near") for q in out["found"]]; old = here/"before"/"fit.json"
     if old.is_file():
