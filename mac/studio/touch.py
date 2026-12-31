@@ -266,7 +266,7 @@ def keep(here, more, code, corners):
 def record(here, code):
     if (here/"raised.npz").is_file():
         with np.load(here/"raised.npz") as z:
-            if str(z["key"]) == code: return {k: z[k] for k in z.files}
+            if str(z["key"]) == code and len(z["start"]) == len(list(here.glob("raised-[0-9][0-9]*.png"))): return {k: z[k] for k in z.files}
 
 
 def again(name, here, reading, laid):
