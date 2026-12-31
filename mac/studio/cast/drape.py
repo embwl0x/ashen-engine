@@ -349,17 +349,28 @@ def plain(rest,up):
     return np.where(rest_>.002,np.maximum(lift,rest_.clip(0,.03)),lift)[:,None],even
 
 
-def free(P,N,deep=.01):
+def free(P,N,arms,lead,deep=.01):
     """How far each point of the skin may push, at every key. Deep in a crease, as under an arm that hangs, flesh presses
-    from all sides and is folded into itself. It holds cloth there and moves it nowhere."""
-    some = np.unique(np.r_[np.arange(0,len(P),4),len(P)-1])
+    from all sides and is folded into itself. It holds cloth there and moves it nowhere. So does an arm that touches the
+    side or sinks into it: pushed from both sides, a sleeve would climb to the shoulder. While clothes are put on, an arm
+    goes a hand's width from key to key, so each of those is looked at."""
+    some = np.unique(np.r_[np.arange(lead+1),np.arange(0,len(P),4),len(P)-1])
+    every,rest = np.ones(P.shape[1],bool),~np.logical_or.reduce(arms)
+    # Arms and the rest look for each other too, as the points nearest to one may all be its own. Between the two there is
+    # no room already when they are closer than cloth keeps from skin.
+    pairs = [(every,every,0)]+[pair for arm in arms for pair in ((arm,rest,.004),(rest,arm,.004))]
     held = []
     for p,n in zip(P[some],N[some]):
-        d,i = cKDTree(p).query(p,24,distance_upper_bound=.045,workers=hands())
-        near,i = d<.045,np.where(d<.045,i,0)
-        out = ((p[:,None]-p[i])*n[i]).sum(2)
-        aside = np.sqrt((d*d-out*out).clip(0),where=near,out=np.ones_like(d))
-        held.append(((-out/deep).clip(0,1)*(1-aside/.03).clip(0)*near*((n[i]*n[:,None]).sum(2)<-.3)).max(1))
+        under = np.zeros(len(p))
+        for ours,theirs,room in pairs:
+            q,m = p[theirs],n[theirs]
+            d,i = cKDTree(q).query(p[ours],24,distance_upper_bound=.045,workers=hands())
+            near,i = d<.045,np.where(d<.045,i,0)
+            out = ((p[ours,None]-q[i])*m[i]).sum(2)
+            aside = np.sqrt((d*d-out*out).clip(0),where=near,out=np.ones_like(d))
+            deepest = (((room-out)/deep).clip(0,1)*(1-aside/.03).clip(0)*near*((m[i]*n[ours,None]).sum(2)<-.3)).max(1)
+            under[ours] = np.maximum(under[ours],deepest)
+        held.append(under)
     u = np.interp(np.arange(len(P)),some,np.arange(len(some)))
     a = np.minimum(u.astype(int),max(0,len(some)-2))
     held,u = 1-np.minimum(1,2*np.array(held,"f4")),(u-a)[:,None].astype("f4")
@@ -431,7 +442,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     rest,up = felt(b.points,b.normals)
     skin_ = pages(len(bodies),(np.stack(felt(f.points-to,f.normals)) for f,to in zip(bodies,going)))
     P,N = skin_[:,0],skin_[:,1]
-    N *= free(P,N)
+    N *= free(P,N,[b.arms[s][0] for s in (1,-1)],lead)
     split = finer(rest,b.triangles)
     skin_ = pages(len(P),(np.stack(split(*q)) for q in skin_))
     (rest,up),P,N = split(rest,up),skin_[:,0],skin_[:,1]
