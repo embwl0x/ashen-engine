@@ -197,7 +197,7 @@ def obj(data, path, scene=False):
     # One group for everything says nothing about its edges. Anything else a file says about them holds.
     smooth = np.repeat(np.array([q["s"] or 0 for q in said]), long) if len(stated-{None}) > 1 or stated == {0} else None
     keys = [(q["g"] if q["g"] not in ("", "default", "off") else q["o"], q["usemtl"]) for q, n in zip(said, long)]
-    if scene: keys = [((q["o"]+"_"+name if q["o"] and name != q["o"] else name) or path.stem, m) for q, (name, m) in zip(said, keys)]
+    if scene: keys = [((q["o"], name), m) for q, (name, m) in zip(said, keys)]      # object, group and material stay apart, however their names read together
     used = list(dict.fromkeys(k for k, n in zip(keys, long) if n))
     split = scene or 1 < len({name for name, _ in used}) and len(used) <= MOST
     if not split:
@@ -206,7 +206,14 @@ def obj(data, path, scene=False):
     table = {k: i for i, k in enumerate(used)}
     slots = np.repeat(np.repeat(np.array([table.get(k, 0) for k in keys]), long), sizes).astype("i4") if len(used) > 1 else None
     alike = [name for name, _ in used]
-    names = alike if scene else [(name or path.stem)+(f".{m}" if m and alike.count(name) > 1 else "") for name, m in used] if split else None
+    if scene:
+        called, taken = {}, set()
+        for o, name in alike:
+            if (o, name) in called: continue
+            first = new = (o+"_"+name if o and name != o else name) or path.stem; k = 2
+            while new in taken: new, k = f"{first}_{k}", k+1
+            called[o, name] = new; taken.add(new)
+    names = [called[q] for q in alike] if scene else [(name or path.stem)+(f".{m}" if m and alike.count(name) > 1 else "") for name, m in used] if split else None
 
     maker = next((r[7] for r in read), "")
     notes, book = [], {}

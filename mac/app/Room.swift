@@ -189,6 +189,7 @@ final class Room: NSView, NSMenuItemValidation {
         looks.roll = { [weak self] in self?.tell("Draw it for real", roll: true) }
         looks.fresh = { [weak self] in self?.blankSet() }
         looks.typed = { [weak self] in self?.typed() }
+        looks.renew = { [weak self] in self?.renewHere() }
         looks.hear = { [weak self] in self?.ear.toggle() }
         ear.turned = { [weak self] state in self?.hears(state) }
         ear.hears = { [weak self] words, over in self?.heard(words, over) }
@@ -203,7 +204,10 @@ final class Room: NSView, NSMenuItemValidation {
         looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
         looks.drop = { [weak self] in self?.drop() }
-        looks.write = { [weak self] in self?.write($0) }
+        looks.write = { [weak self] words in
+            if words != self?.looks.note?.says { self?.typed() }          // by hand
+            self?.write(words)
+        }
         looks.typing = { [weak self] in (self?.window?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil) }          // words that were there already are not all marked
         looks.open = { [weak self] in self?.chooseFile() }
         looks.browse = { [weak self] in self?.showDrawer() }
@@ -1159,17 +1163,17 @@ final class Room: NSView, NSMenuItemValidation {
         if !App.quiet { window?.makeKey() }
     }
 
-    /// While somebody directs, a new note belongs to that film and goes to the same agent.
+    /// While somebody directs, a new note belongs to that film. One that has words already stays what it was.
     private func joined(_ note: Note) -> Note {
-        guard let talk = looks.talk, note.isEmpty || note.talk == nil else { return note }
+        guard let talk = looks.talk, note.isEmpty else { return note }
         var note = note
         note.talk = talk.id
-        if note.waits == nil, let to = looks.mail.director(talk) { note.waits = [to] }
         return note
     }
 
     /// Open the field for a note, at its spot and at its second.
     private func unfold(_ note: Note, on take: Take) {
+        if looks.talk != nil { ear.finish() }          // what was said before the spot was there goes off without it
         if take.media.isEmpty, !note.isEmpty { stage.pause(on: note.frame) }
         if take.isFilm {
             let at = note.at ?? stage.pane.frame
@@ -1204,6 +1208,7 @@ final class Room: NSView, NSMenuItemValidation {
         spot.isHidden = true
         guard let pointed else { return }
         pointed.removeFromSuperview(); self.pointed = nil
+        if spoken != nil { spoken = nil; ear.drop() }          // half said into the spot: it stays with that note
         if bench == nil || looks.note?.isEmpty == true { looks.note = nil; looks.why = nil }
         focus()
         if held { proceed() } else { lookForUpdate() }
@@ -1322,6 +1327,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// Send what was written. On the bench it may still have to be settled what that is about.
     private func send(wait: Bool = false) {
         guard let note = looks.note, !note.isEmpty, Note.going.insert(note.id).inserted else { return }
+        if spoken != nil { spoken = nil; ear.drop() }          // sent by hand in the middle of a sentence, which the note has
         Writing.begin()
         guard let bench else { taken(sending: note, wait: wait); return }
         bench.ready(seen: true, always: true) {
@@ -1406,7 +1412,7 @@ final class Room: NSView, NSMenuItemValidation {
             return
         }
         guard let file else { say("Copied. Paste it to your agent"); return }
-        posted = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        posted = file
         if to?.here == false { looks.kept.insert(file) }
         say((to?.here == false ? "Waiting for " : "Sent to ")+(to?.name ?? "whoever is free"))
         taken()
@@ -1438,8 +1444,10 @@ final class Room: NSView, NSMenuItemValidation {
     private func taken(sending: Note? = nil, wait: Bool = false) {
         checkNotes?.invalidate()
         let draft = sending ?? looks.note, home = sending?.home ?? Folder.watched ?? draft?.home ?? ""
-        let sent = posted
+        let sent = posted, name = sent.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
         notes.async {
+            // Taken means gone from its mailbox, and the mailbox has to answer: a disk that is away says nothing.
+            let gone = sent.flatMap { Reader.names(($0 as NSString).deletingLastPathComponent) }.map { there in !there.contains { $0.hasPrefix(name!+".") } } == true
             let main = home.isEmpty ? "" : Folder.main(of: home)
             let roots = main.isEmpty ? [] : [main]+Folder.worktrees(of: main)
             let mail = Mail(roots), old = draft?.isOld ?? false
@@ -1448,7 +1456,7 @@ final class Room: NSView, NSMenuItemValidation {
             DispatchQueue.main.async { [self] in
                 let face = self.looks
                 if mail.waiting.contains(where: { $0.away && !face.kept.contains($0.file) && !face.mail.waiting.contains($0) }) { self.chrome(true, for: 7) }
-                if let sent, sent == self.posted, !mail.pending.contains(sent) {
+                if gone, sent == self.posted, !mail.pending.contains(name!) {
                     self.posted = nil
                     self.say("Your agent has it")
                 }
@@ -1472,7 +1480,7 @@ final class Room: NSView, NSMenuItemValidation {
                     self.age(old)
                 }
                 guard sending != nil else { return }
-                let to = mail.recipient(addressed)
+                let to = mail.recipient(addressed, in: face.talk)
                 if !wait, let to, !to.here, !(to.recent && addressed.pick?.contains { $0.id == to.id } == true) {          // who was picked while quiet gets it
                     Note.going.remove(addressed.id)
                     addressed.keep()
@@ -1679,7 +1687,8 @@ final class Room: NSView, NSMenuItemValidation {
         ear.stop(); spoken = nil
         fold()
         let talk = Talk.blank(in: old.home)
-        talk.to = old.to
+        talk.picked = old.picked; talk.holder = old.holder
+        talk.words = old.words; old.words = ""          // what is not sent yet goes along
         set(talk)
     }
 
@@ -1722,6 +1731,16 @@ final class Room: NSView, NSMenuItemValidation {
         if new { taken() }
         if pointed == nil, new || talk.isWaitingForMaker { appear() }
     }
+
+    /// From Direct to the card that brings the engine up to date. What stands in the line waits there.
+    private func renewHere() {
+        guard let home = looks.talk?.home, looks.step == nil else { return }
+        undirect()
+        question(home)
+    }
+
+    /// The app is asked to end. Nothing more is heard, also while it still writes.
+    func deafen() { ear.close() }
 
     /// `stays`: what is on stage is what goes on with.
     private func undirect(stays: Bool = false) {
@@ -1768,32 +1787,28 @@ final class Room: NSView, NSMenuItemValidation {
         let id = UUID().uuidString, to = looks.mail.director(talk)
         talk.why = nil
         spoken = nil
+        guard talk.reaches(to) else { return }          // the foot says why, and the words stay in the line
         guard talk.begin() else { talk.why = "Nothing can be written in \((talk.home as NSString).abbreviatingWithTildeInPath). Your words are still here."; return }
         if !over { ear.drop() }
-        if !roll { talk.words = "" }
-        if talk.to == nil, let to { talk.to = to }
         var note: [String: Any] = ["says": says, "id": id, "direct": talk.id, "when": ISO8601DateFormatter().string(from: Date())]
         if roll { note["roll"] = true }
         if let to { note["recipient"] = to.name }
         if case .take = on, let take { note["file"] = take.media; if take.isFilm { note["at"] = (stage.pane.frame*1000).rounded()/1000 } }
         if case .live(let path) = on { note["drawing"] = path }
         let folder = to.map { Delivery.folder($0.root, $0) } ?? Delivery.folder(talk.home, nil, direct: true), file = folder+"/\(Int(Date().timeIntervalSince1970*1000)).\(id).json"
-        Writing.begin()
-        notes.async {
-            try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
-            let new = file+".new"
-            let well = (try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]).write(to: URL(fileURLWithPath: new), options: .withoutOverwriting)) != nil && renamex_np(new, file, UInt32(RENAME_EXCL)) == 0
-            if !well { unlink(new) }
-            DispatchQueue.main.async {
-                if well { talk.add(["says": says, "id": id]) }
-                else {
-                    talk.why = "This could not be left for your agent."
-                    if !roll { talk.why! += " Your words are still here."; talk.words = talk.words.isEmpty ? words : words+" "+talk.words; self.typed() }
-                }
-                Writing.end()
-                self.taken()
-            }
+        // It is small, so it is written here and now: the words leave the line only when they lie there.
+        try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let new = file+".new"
+        guard (try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]).write(to: URL(fileURLWithPath: new), options: .withoutOverwriting)) != nil,
+              renamex_np(new, file, UInt32(RENAME_EXCL)) == 0 else {
+            unlink(new)
+            talk.why = roll ? "This could not be left for your agent." : "This could not be left for your agent. Your words are still here."
+            return
         }
+        if !roll { talk.words = "" }
+        if talk.holder == nil { talk.holder = to }
+        talk.add(["says": says, "id": id])
+        taken()
     }
 
     private func hears(_ state: Ear.State) {
@@ -1804,10 +1819,13 @@ final class Room: NSView, NSMenuItemValidation {
     }
     private func heard(_ words: String, _ over: Bool) {
         guard let talk = looks.talk else { return }
-        let before = spoken ?? talk.words, all = before.isEmpty ? words : before+" "+words
-        talk.words = all
-        spoken = before
-        if over { tell(all, spoken: true) }
+        // While a spot is open, what is said is about it.
+        let spot = pointed == nil ? nil : looks.note.flatMap { Note.going.contains($0.id) ? nil : $0 }
+        let before = spoken ?? spot?.says ?? talk.words, all = before.isEmpty ? words : before+" "+words
+        spoken = over ? nil : before
+        if spot == nil { talk.words = all } else { write(all) }
+        guard over else { return }
+        if spot == nil { tell(all, spoken: true) } else { send() }
     }
     /// Whoever writes by hand is not listened to. What was said up to there stays in the line.
     private func typed() { spoken = nil; ear.stop() }

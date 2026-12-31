@@ -212,7 +212,8 @@ class Link:
         from .export import Out, radiance
         out = Out(None); out.scene(self.state["scene"], self.name); k = self.state["world"]+1; self.own.mkdir(parents=True, exist_ok=True); file = self.own/f"world-{k}.glb"; new = file.with_suffix(".new"); glb.write(out.stage, new)
         if out.stage.sky is not None: radiance(out.stage.sky, self.own/f"world-{k}.hdr")
-        new.replace(file); self.state.update(world=k, loose=None, base=deepcopy(self.state["scene"])); self.left = out.left
+        moving = sorted({out.things[n] for c in out.stage.clips for n, what, *_ in c.tracks if what in ("move", "turn", "size", "fov") and n in out.things})      # other programs play these, so a new place alone would not show
+        new.replace(file); self.state.update(world=k, loose=None, base=deepcopy(self.state["scene"]), moving=moving); self.left = out.left
         for old in self.own.glob("world-*.*"):               # somebody may still be opening the one before
             if (m := re.fullmatch(r"world-(\d+)\.(glb|hdr)", old.name)) and int(m[1]) < k-1: old.unlink(missing_ok=True)
 
@@ -250,7 +251,7 @@ class Link:
     def lightly(self, change, data):
         """Whether a change only moves, turns, resizes or tints what is there."""
         def placed(kind, q): return isinstance(q, dict) and all(k in PLACED[kind] or k == "objects" and isinstance(v, dict) and all(name in ((data.get("objects") or {}).keys() | names) and placed("objects", w) for name, w in v.items()) for k, v in q.items())
-        names = set(re.findall(r'"([\w-]+)":', json.dumps(data.get("objects", {})))); tracked = {k.rsplit(".", 1)[0] for k in data.get("tracks", {})}
+        names = set(re.findall(r'"([\w-]+)":', json.dumps(data.get("objects", {})))); tracked = {k.rsplit(".", 1)[0] for k in data.get("tracks", {})} | {*self.state.get("moving", ())}
         for k, v in change.items():
             if k == "camera":
                 if "camera" in tracked or not isinstance(v, dict) or v.keys()-{*PLACED["camera"]}: return False

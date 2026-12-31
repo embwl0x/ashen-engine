@@ -132,19 +132,18 @@ def matrices(move, turn, size):
     M = np.tile(np.eye(4), (len(move), 1, 1)); M[:, :3, :3] = Rotation.from_quat(turn).as_matrix()*np.asarray(size, float)[:, None]; M[:, :3, 3] = move; return M
 
 
-def shape_meshes(stage):
-    """One animation per skin. All pieces of a skinned mesh share its shape channels."""
-    return {n.mesh for n in stage.nodes if n.skin is not None and n.mesh is not None and stage.meshes[n.mesh][2]}
+def folded(stage, i):
+    """Whether the shapes of a node play. Only a skeleton carries them, and another node may show the same mesh without one."""
+    n = stage.nodes[i]; return n.skin is not None and n.mesh is not None and bool(stage.meshes[n.mesh][2])
 
 
-def played(stage, clip, folded=None):
-    """The part of a clip that a .usdz can play: what has a surface, sees or shines, the bones, and all they hang on, and the shapes of the meshes that are `folded`."""
-    if folded is None: folded = shape_meshes(stage)
+def played(stage, clip):
+    """The part of a clip that a .usdz can play: what has a surface, sees or shines, the bones, and all they hang on, and the shapes on skeletons."""
     seen, todo = set(), [i for i, n in enumerate(stage.nodes) if n.mesh is not None and n.skin is None or n.eye or n.lamp]+[j for joints, _ in stage.skins for j in joints]
     for i in todo:
         while i >= 0 and i not in seen: seen.add(i); i = stage.nodes[i].up
     bare = lambda q, what: {"color": q.base, "glow": q.shine}.get(what, q.finish) is None and not q.unlit; used = {q.look for _, some, _ in stage.meshes for q in some}
-    return [t for t in clip.tracks if t[1] in ("move", "turn", "size", "fov", "power", "hue") and t[0] in seen or t[1] in OF_LOOKS and t[0] in used and bare(stage.looks[t[0]], t[1])]+[t for t in clip.tracks if t[1] == "shapes" and stage.nodes[t[0]].mesh in folded]
+    return [t for t in clip.tracks if t[1] in ("move", "turn", "size", "fov", "power", "hue") and t[0] in seen or t[1] in OF_LOOKS and t[0] in used and bare(stage.looks[t[0]], t[1])]+[t for t in clip.tracks if t[1] == "shapes" and folded(stage, t[0])]
 
 
 def fitted(stage):
@@ -163,9 +162,8 @@ def fitted(stage):
         q.name = name; taken.add(name.lower())
 
 
-def write(stage, path, clip=None, say=lambda text: None, folded=None):
-    """The stage in one file, playing one clip, with the shapes of the meshes that are `folded`. Says how many bytes it took."""
-    if folded is None: folded = shape_meshes(stage)
+def write(stage, path, clip=None, say=lambda text: None):
+    """The stage in one file, playing one clip. Says how many bytes it took."""
     taken = set()
 
     def free(base):
@@ -178,7 +176,7 @@ def write(stage, path, clip=None, say=lambda text: None, folded=None):
     ends = [i for i in range(N) if above[i] < 0]; many = len(ends) > 1 or bool(stage.skins); line = list(ends)  # the skeleton already includes the root transform
     for i in line: line += under[i]
     skinned = bool(stage.skins); top = Prim(free("World") if many else names[ends[0]], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
-    for node, what, t, v in played(stage, clip, folded) if clip else ():
+    for node, what, t, v in played(stage, clip) if clip else ():
         tracks[node, what] = t, v; times = np.union1d(times, np.asarray(t, float))
     if clip and any(what in OF_LOOKS and (k, what) not in tracks for k, what, *_ in clip.tracks): say("Materials that also have pictures keep the color and shine they start with in a .usdz. A .glb changes them.")
     beats = np.asarray(times, float)*BEAT
@@ -328,7 +326,7 @@ def write(stage, path, clip=None, say=lambda text: None, folded=None):
                 if n.skin == k and n.mesh is not None:
                     for c, q in enumerate(stage.meshes[n.mesh][1]):
                         m = mesh(bodies, free(f"{names[i]}_mesh{c or ''}"), q, (s.path, spot), next((stage.nodes[u].more["ashen"] for u in line_up(i) if "ashen" in (stage.nodes[u].more or {})), None))
-                        if n.mesh in folded: folds(m, a, i, q, stage.meshes[n.mesh][2])
+                        if folded(stage, i): folds(m, a, i, q, stage.meshes[n.mesh][2])
     about = {"defaultPrim": ("token", top.name), "metersPerUnit": ("double", 1.), "upAxis": ("token", "Y")}
     if len(beats) > 1: about.update(timeCodesPerSecond=("double", float(BEAT)), framesPerSecond=("double", float(BEAT)), startTimeCode=("double", 0.), endTimeCode=("double", float(beats[-1])))
     layer = Layer().bytes([top], about)
