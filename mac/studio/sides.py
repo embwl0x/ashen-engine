@@ -209,7 +209,9 @@ def swapped(here):
 
 def laid_looks(here, name, figure):
     """Every picture of a look over the figure with that look, from where its face was taken."""
-    words_ = list(figure.face.looks); front = figure.face.front; laid = overlay.Laid(here, name, figure); drawn = laid.drawn([front]*len(words_), feel=words_); x, y = laid.marks[front].T; cx, cy, m = x.min()/2+x.max()/2, y.min()/2+y.max()/2, .72*max(np.ptp(x), np.ptp(y)); box = [int(v) for v in (cx-m, cy-1.15*m, cx+m, cy+m)]
+    words_ = [w for w in figure.face.looks if (here/"looks"/f"{w}.jpg").is_file()]      # a face keeps one it knew when its picture is taken away and it cannot learn anew
+    if not words_: return None
+    front = figure.face.front; laid = overlay.Laid(here, name, figure); drawn = laid.drawn([front]*len(words_), feel=words_); x, y = laid.marks[front].T; cx, cy, m = x.min()/2+x.max()/2, y.min()/2+y.max()/2, .72*max(np.ptp(x), np.ptp(y)); box = [int(v) for v in (cx-m, cy-1.15*m, cx+m, cy+m)]
     a = min(320, 1900//len(words_)); b = int(a*2.15/2); page = Image.new("RGB", (a*len(words_), 2*b+26)); d = ImageDraw.Draw(page)
     for i, w in enumerate(words_): page.paste(Image.open(here/"looks"/f"{w}.jpg").convert("RGB").resize(laid.picture(front).shape[1::-1], Image.LANCZOS).crop(box).resize((a, b), Image.LANCZOS), (i*a, 0)); page.paste(Image.fromarray(drawn[w][0]).crop(box).resize((a, b), Image.LANCZOS), (i*a, b)); d.text(((i+.5)*a, 2*b+20), w, font=font(15, w), fill="white", anchor="ms")
     return page
@@ -463,7 +465,8 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     elif near and not odd and (views := touch.wanted(name, figure, reading, here)): better.insert(0, dict(why="This makes the biggest difference. Where many pictures meet, hair and clothes come out smeared. Ashen has drawn the figure as it is now from its own cameras, one picture for each `over`. Look at them. Have an image tool draw each one again as `draw` says, in this order, giving it the picture in `over` to draw on. Save it in the folder under `save_as` and run `next` with bring again. The face stays as it is.", pictures=views))
     if plainly.needed() and (idle := touch.posed(here, reading["around"])): better.append(dict(why="Pictures of raised or bent arms and of single spots are put on by a Mac. Here the figure goes without them. Bring it in once on a Mac, or leave them out with null.", touch_ups=idle))
     if figure.face:
-        if figure.face.looks: answer["looks"] = sorted(figure.face.looks); put(here/"looks.png", laid_looks(here, name, figure)); answer["looks_seen"] = str(here/"looks.png")
+        if figure.face.looks: answer["looks"] = sorted(figure.face.looks); page = laid_looks(here, name, figure)
+        if figure.face.looks and page: put(here/"looks.png", page); answer["looks_seen"] = str(here/"looks.png")
         if figure.face.front and (asked := looks_to_draw(here/"around"/figure.face.front, figure.face.looks)) and not odd: better.append(dict(why="It can speak and show feelings already, with the muscles of a measured face. Pictures of its own looks make them its very own. Any other word works too: look-smug.jpg teaches it `smug`.", pictures=asked))
     from .agent import save
     from .figures import stage

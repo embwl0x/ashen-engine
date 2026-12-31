@@ -307,13 +307,14 @@ def renumber(here, code, to):
     if not (here/"raised.npz").is_file() and not (here/"sleeves.npz").is_file() or not (here/"reading.json").is_file(): return
     names = counted(here, said(here/"reading.json"))["around"]
     r = next((r for some in (fitting(here, names), lifts(here, names)) if (r := record(here, told(here, str(code), some))) is not None), None); z = held(here, str(code), names)
-    if z is not None:
+    def sheets_():
+        if z is None: return
         on = np.where(z["on"] < len(to), to[np.minimum(z["on"], len(to)-1)], -1); ok = on >= 0
         lay(here, str(code), {**z, **({} if ok.all() else {"key": ""}), "on": on[ok], **{q: z[q][ok] for q in ("at", "face", "shown") if q in z}})      # what lost some of its points is worn until it is laid again
-    if r is None: return
+    if r is None: return sheets_()
     r["seen"] = r["seen"][r["on"] < len(to)]; r["on"] = r["on"][r["on"] < len(to)]      # what comes after is hair that grows anew
     on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
-    with whole(here/"raised.npz") as file: np.savez(file, **dict(r, on=on[i], seen=r["seen"][i]))
+    with whole(here/"raised.npz") as file: np.savez(file, **dict(r, on=on[i], seen=r["seen"][i])); sheets_()      # both or neither
 
 
 def kept(here, many, code):

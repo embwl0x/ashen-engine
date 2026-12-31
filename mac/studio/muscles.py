@@ -479,11 +479,12 @@ def set_face(here, height, tell=lambda *a: None, files=None):
             if len(np.shape(q)) and len(q) == many and len(new[k]) == len(new["p"]): i = np.flatnonzero((np.ascontiguousarray(new[k][went]).view("u1").reshape(many, -1) != np.ascontiguousarray(q).view("u1").reshape(many, -1)).any(1)); kept[k+"@on"], q = i, q[i]
             kept[k] = q
         with whole(here/"worn.npz") as file, whole(still) as other:        # all of it is written before any of it counts
+            if not made[2]: new["does"] = json.dumps({**json.loads(str(new["does"])), "of": of})
             np.savez(file, **new); np.savez(other, **kept, went=went)
             if hair is not None:                                           # with it, or it would be grown anew
                 with whole(here/"mane.npz") as third: np.savez(third, **hair); touch.renumber(here, d["key"], to)
             else: touch.renumber(here, d["key"], to)
-    if made and made[2]:
+        if not made[2]: return True
         from .looks import settled
         settled(here, made[2], made[3], tell)
         with np.load(here/"worn.npz") as z: new.update(acts=z["acts"], does=z["does"])
