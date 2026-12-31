@@ -4,7 +4,9 @@
 // past the edges of the picture and behind the camera, and writes what ao.frag, gi.frag and ssr.frag write,
 // with the same sums. compose.frag, the planar water mirror, hooks, fog and the finish stay as they are.
 // Where a ray meets something that the picture shows, it takes the colour of the picture. Elsewhere it takes
-// the plain colour of the part, lit by the sun, the lamps and the sky.
+// the plain colour of the part, lit by the sun, the lamps and the sky. The first surface a ray meets keeps the sky
+// light it is drawn with, as with the Mac's traced picture. From there the path goes on to further surfaces and adds
+// what the sun, the lamps and glowing parts give them, so that a room is lit by all that bounces in it.
 
 static const float PI = 3.14159265358979;
 
@@ -41,6 +43,10 @@ RWStructuredBuffer<uint2> around;     // half floats: bounced light, and how muc
 RWStructuredBuffer<uint2> seen;       // half floats: what a mirror meets, and for what share of rays
 RWStructuredBuffer<float> shade;      // the share of the sun, or of the round lamp, that a dot sees
 
+// How many surfaces light from all around is followed over. From the third on, a ray that carries little goes on
+// by chance, and carries the more for it.
+static const uint BOUNCES = 8u;
+
 // Masks of the two halves of the scene. Every ray meets both, a shadow ray only what casts.
 static const uint CASTS = 1u;
 
@@ -50,10 +56,13 @@ uint hashed(uint v) {
     return (v >> 22u) ^ v;
 }
 
-// A pattern of its own for every dot, moved on by each ray of the exposure.
+// A pattern of its own for every dot, moved on by each ray of the exposure. The further surfaces of a path move on
+// by steps of their own; with those of the first one they would cover only part of all paths, and leave grain.
 float2 scattered(uint dot_, uint index, uint use) {
     const uint a = hashed(dot_ ^ hashed(use)), b = hashed(a);
-    return frac(float2(a, b) / 4294967296.0 + float(index) * float2(0.7548777, 0.5698403));
+    const float2 step_ = use < 8u ? float2(0.7548777, 0.5698403)
+        : frac(sqrt(float2(float(use) - 5.0, float(use) + 7.0)) * 1.6180339);
+    return frac(float2(a, b) / 4294967296.0 + float(index) * step_);
 }
 
 float4 layer(uint at, uint k) { return drawn[k * u.width * u.height + at]; }
@@ -124,14 +133,26 @@ float3 lit(float3 p, float3 n, float pick) {
     return sum;
 }
 
-// The colour a ray brings from where it arrived, and the share of metal there. A share below zero says it came to
-// water or a wet floor that the picture does not show. Their mirrored view is drawn by OpenGL alone, so there is
-// no colour of theirs to give.
-float4 brought(float3 from, float3 dir, Met met, float pick) {
+// What a ray finds where it arrived: the colour it brings, and how a path goes on from there.
+struct Found {
+    float3 colour;      // lit by the sun, the lamps, the sky light of the place and light of its own
+    float3 around;      // of that, the sky light of the place, which the further surfaces of a path leave out
+    float3 base;        // the share of light from all around that the place sends on
+    float3 at, normal;
+    float metal;        // below zero: water or a wet floor that the picture does not show
+};
+
+// Their mirrored view is drawn by OpenGL alone, so water off screen has no colour to give.
+Found brought(float3 from, float3 dir, Met met, float pick) {
     const uint3 i = uint3(corners[3 * met.triangle], corners[3 * met.triangle + 1], corners[3 * met.triangle + 2]);
     const float3 w = float3(1.0 - met.uv.x - met.uv.y, met.uv);
     const float metal = w.x * positions[i.x].w + w.y * positions[i.y].w + w.z * positions[i.z].w;
     const float3 q = from + dir * met.distance;
+    const float3 a = positions[i.x].xyz, b = positions[i.y].xyz, c = positions[i.z].xyz;
+    float3 n = normalize(cross(b - a, c - a));
+    if (!(dot(n, n) > 0.5)) n = -dir;
+    if (dot(n, dir) > 0.0) n = -n;
+    Found f = { float3(0.0), float3(0.0), float3(0.0), q, n, max(metal, 0.0) };
     // What the picture shows there has its patterns, its own light and its shadows.
     const float4 h = float4(q, 1.0);
     const float4 clip = float4(dot(u.local[0], h), dot(u.local[1], h), dot(u.local[2], h), dot(u.local[3], h));
@@ -141,24 +162,35 @@ float4 brought(float3 from, float3 dir, Met met, float pick) {
             const int2 k = int2(uv * float2(u.width, u.height));
             const uint at = uint(k.y) * u.width + uint(k.x);
             const float depth = layer(at, 0).w;
-            if (depth < 1.0 && length(placeAt(float2(k) + 0.5, depth) - q) < 0.004 + 0.008 * length(q - u.eye))
-                return float4(layer(at, 0).rgb, max(metal, 0.0));
+            if (depth < 1.0 && length(placeAt(float2(k) + 0.5, depth) - q) < 0.004 + 0.008 * length(q - u.eye)) {
+                const float4 drawnColour = layer(at, 2);
+                f.colour = layer(at, 0).rgb;
+                f.around = min(layer(at, 3).rgb, f.colour);
+                f.base = saturate(drawnColour.rgb * (1.0 - drawnColour.a));
+                return f;
+            }
         }
     }
-    if (metal < 0.0) return float4(0.0, 0.0, 0.0, -1.0);
-    const float3 a = positions[i.x].xyz, b = positions[i.y].xyz, c = positions[i.z].xyz;
-    float3 n = normalize(cross(b - a, c - a));
-    if (!(dot(n, n) > 0.5)) n = -dir;
-    if (dot(n, dir) > 0.0) n = -n;
+    if (metal < 0.0) { f.metal = -1.0; return f; }
     const float4 colour = w.x * colours[i.x] + w.y * colours[i.y] + w.z * colours[i.z];
     const float3 sky = lerp(float3(0.50, 0.43, 0.39), float3(0.81, 0.94, 1.13), 0.5 + 0.5 * n.z);
-    const float3 light = u.ambient * sky + lit(q + n * (0.001 + 0.001 * met.distance), n, pick);
-    return float4(colour.rgb * light + colour.rgb * colour.w, metal);
+    f.around = colour.rgb * u.ambient * sky;
+    f.colour = f.around + colour.rgb * (lit(q + n * (0.001 + 0.001 * met.distance), n, pick) + colour.w);
+    f.base = saturate(colour.rgb * (1.0 - metal));
+    return f;
 }
 
 void brush(float3 n, out float3 x, out float3 y) {
     x = normalize(cross(abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), n));
     y = cross(n, x);
+}
+
+// A way over a surface, the more often the nearer to straight out of it.
+float3 over(float3 n, float2 two) {
+    float3 x, y;
+    brush(n, x, y);
+    const float r = sqrt(two.x), a = 2.0 * PI * two.y;
+    return x * (r * cos(a)) + y * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - two.x));
 }
 
 uint2 halves(float4 v) {
@@ -184,32 +216,43 @@ void walk(uint3 spot : SV_DispatchThreadID) {
     const float off = 0.0002 + 0.001 * distance;
     float3 x, y;
     brush(n, x, y);
-    // Light from all around. What stands near also closes the sky, as ambient occlusion does.
-    const float radius = min(0.035 * distance, 1.6);
+    // Light from all around. The rays themselves find what closes the sky, so nothing is darkened for it a second
+    // time, as ambient occlusion beside them would.
     float3 sum = float3(0.0);
-    float hidden = 0.0, sky = 0.0;
+    float sky = 0.0;
     for (uint i = 0u; i < u.rays; ++i) {
         const float2 two = scattered(at, u.first + i, 1u), other = scattered(at, u.first + i, 2u);
-        const float r = sqrt(two.x), a = 2.0 * PI * two.y;
-        const float3 d = x * (r * cos(a)) + y * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - two.x));
-        const Met met = meet(p + n * off, d, 1e4);
-        if (met.found && met.distance < radius * lerp(0.15, 1.0, other.x)) hidden += 1.0;
-        const float4 found = met.found ? brought(p + n * off, d, met, other.y) : float4(0.0, 0.0, 0.0, -1.0);
-        if (found.a >= 0.0) {
-            // Metal sends light one way, so little of it comes from there. A single bright dot would stay as grain.
-            const float peak = max(found.r, max(found.g, found.b));
-            sum += found.rgb * (min(1.0, 6.0 / max(peak, 1e-4)) * (1.0 - 0.82 * found.a));
-        } else {
-            sky += 1.0;
+        const float3 d = over(n, two);
+        Met met = meet(p + n * off, d, 1e4);
+        if (!met.found) { sky += 1.0; continue; }
+        Found found = brought(p + n * off, d, met, other.y);
+        if (found.metal < 0.0) { sky += 1.0; continue; }
+        // Metal sends light one way, so little of it comes from there.
+        float3 got = float3(0.0), part = float3(1.0 - 0.82 * found.metal);
+        for (uint deep = 1u;; ++deep) {
+            got += part * (deep == 1u ? found.colour : found.colour - found.around);
+            if (deep >= BOUNCES || max(found.base.r, max(found.base.g, found.base.b)) <= 0.0) break;
+            part *= found.base;
+            const float2 next = scattered(at, u.first + i, 8u + 2u * deep), chance = scattered(at, u.first + i, 9u + 2u * deep);
+            if (deep >= 2u) {
+                const float go = min(1.0, max(part.r, max(part.g, part.b)));
+                if (chance.x >= go) break;
+                part /= go;
+            }
+            const float3 from = found.at + found.normal * (0.001 + 0.001 * met.distance), way = over(found.normal, next);
+            met = meet(from, way, 1e4);
+            if (met.found) found = brought(from, way, met, chance.y);
+            if (!met.found || found.metal < 0.0) break;
         }
+        // A single bright dot would stay as grain.
+        sum += got * min(1.0, 6.0 / max(max(got.r, max(got.g, got.b)), 1e-4));
     }
-    const float open = pow(saturate(1.0 - hidden / float(max(u.rays, 1u))), 1.8);
     // Where a ray finds no surface the dot keeps the sky light it was drawn with, so that in the open the picture is
     // that of the raster. compose.frag takes 0.82 of that light away and puts the colour times this in its place.
     const float4 colour = layer(at, 2);
     const float3 takes = max(colour.rgb * (1.0 - colour.a), float3(0.004));
     const float3 kept = 0.82 * layer(at, 3).rgb * (sky / float(max(u.rays, 1u))) / takes;
-    around[at] = halves(float4(sum / float(max(u.rays, 1u)) + kept, open));
+    around[at] = halves(float4(sum / float(max(u.rays, 1u)) + kept, 1.0));
 
     // What a mirror meets, for the surfaces that compose.frag asks it for.
     const float rough = normal.w;
@@ -228,9 +271,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         if (dot(d, n) <= 0.0) d = reflect(-v, n);
         const Met met = meet(p + n * off, d, 1e4);
         if (!met.found) continue;
-        const float4 found = brought(p + n * off, d, met, scattered(at, u.first + i, 4u).x);
-        if (found.a < 0.0) continue;    // compose.frag puts the sky or the ground there, as for gi
-        got += found.rgb;
+        const Found found = brought(p + n * off, d, met, scattered(at, u.first + i, 4u).x);
+        if (found.metal < 0.0) continue;    // compose.frag puts the sky or the ground there, as for gi
+        got += found.colour;
         hits += 1.0;
     }
     seen[at] = halves(float4(got, hits) / float(count));

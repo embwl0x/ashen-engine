@@ -378,6 +378,19 @@ class InTheEngine(Traced):
                 else:
                     self.assertEqual(device["paths"], 16)
 
+    def test_light_goes_on_from_surface_to_surface(self):
+        """In a closed white room a lamp's light bounces many times; one bounce gives less than half of it."""
+        made = stage(power=0, ambient=0, horizon=(0, 0, 0), zenith=(0, 0, 0), camera=((1.5, -1.8, 1.5), (-.6, .9, .8), 55))
+        for at, size in (((0, 0, -.1), (4.4, 4.4, .1)), ((0, 0, 2.6), (4.4, 4.4, .1)), ((0, 2.1, 0), (4.4, .2, 2.6)),
+                         ((0, -2.1, 0), (4.4, .2, 2.6)), ((2.1, 0, 0), (.2, 4.4, 2.6)), ((-2.1, 0, 0), (.2, 4.4, 2.6))):
+            made.add("box", "#dcdcdc", at, size, roughness=.95)
+        made.lamp((.6, -.6, 2.1), "#ffffff", 2, .06)
+        plain, _, _ = rendered(made)
+        traced, _, _ = rendered(made, 256)
+        linear = lambda picture: float((picture.astype(float)/255).__pow__(2.2).mean())
+        print(f"\n  closed room {linear(plain):.3f} without rays, {linear(traced):.3f} with", flush=True)
+        self.assertGreater(linear(traced), 2.5*linear(plain))
+
     def test_a_move_hook_leaves_the_whole_shot_without_rays(self):
         from studio.direct import shader
         source = shader({"MOVE": "at += float3(0, 0, .1f);"})

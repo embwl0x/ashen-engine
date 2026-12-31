@@ -124,7 +124,7 @@ def rows(geometry):
     positions[:, 3] = np.clip(np.where(metal > 1.5, metal - 2, metal), 0, 1)
     positions[vertices[:, 12] > 0, 3] = -1                          # water and wet floors, which show a mirrored view
     colours = np.empty((len(vertices), 4), "f4")
-    colours[:, :3] = _linear(vertices[:, 6:9])
+    colours[:, :3] = vertices[:, 6:9]                              # linear already, as OpenGL draws them
     colours[:, 3] = np.clip(vertices[:, 13], 0, None)
     triangles, casting = [], 0
     met = np.flatnonzero(_met(geometry))
