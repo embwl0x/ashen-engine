@@ -15,7 +15,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from .clay import normals, smooth_line
-from .curtain import gripped, moved, strayed
+from .curtain import MANY, gripped, moved, strayed
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
 from .haircut import plan, swept, ties
@@ -691,29 +691,32 @@ class Worn(Figure):
         move = np.zeros_like(at)
         some = np.flatnonzero(height<EAR)
         back,g = self.ground[:12].reshape(3,4),self.ground[16:]
-        q = 100*(at[some]@back[:,:3].T+back[:,3])-np.float32([0,0,EYES])
-        size,y = g[4:6].astype(int),q[:,1]
-        place = (q[:,::2]-g[:2])*g[2]
-        near = np.rint(place).astype(int)
-        f = place-near
-        share = .5*(.5-f)**2,.75-f*f,.5*(.5+f)**2
+        places = 100*(at[some]@back[:,:3].T+back[:,3])-np.float32([0,0,EYES])
+        size = g[4:6].astype(int)
         cells = g[8:].view("c8")                                          # both numbers of a cell in one
-        rows,columns = ([np.clip(near[:,k]+i,0,size[k]-1) for i in (-1,0,1)] for k in (0,1))
-        over = 0
-        for r,u in zip(rows,share):
-            r = (r+(y>1.5)*size[0])*size[1]
-            over = over+u[:,0]*sum(w[:,1]*cells.take(r+c) for c,w in zip(columns,share))
-        out,more = over.real,over.imag
-        side = np.where(y>1.5,1,-1).astype("f4")
-        h = side*y-out
-        known = 1
-        if self.flow is not None and len(at)==len(self.loft):
-            u = np.clip(self.loft[some]/.3,0,1)
-            known = 1-u+u*smooth_(-5,-1.5,h)              # hair flung over a shoulder lies on top of it, which the map does not know
-        h = np.where(h<.3,.3*np.exp((np.minimum(h,.3)-.3)/.3),h)
-        if self.flow is not None and len(at)==len(self.loft): h = h+self.loft[some]*np.exp(-h/.8)
-        to = out+h+more*np.exp(-h/np.maximum(3,1.5*abs(more)))
-        move[some] = (.01*known*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[some]))[:,None]*self.ground[12:15]
+        for first in range(0, len(some), MANY):      # in blocks that stay in the cache
+            those,q = some[first:first+MANY],places[first:first+MANY]
+            y = q[:,1]
+            place = (q[:,::2]-g[:2])*g[2]
+            near = np.rint(place).astype(int)
+            f = place-near
+            share = .5*(.5-f)**2,.75-f*f,.5*(.5+f)**2
+            rows,columns = ([np.clip(near[:,k]+i,0,size[k]-1) for i in (-1,0,1)] for k in (0,1))
+            over = 0
+            for r,u in zip(rows,share):
+                r = (r+(y>1.5)*size[0])*size[1]
+                over = over+u[:,0]*sum(w[:,1]*cells.take(r+c) for c,w in zip(columns,share))
+            out,more = over.real,over.imag
+            side = np.where(y>1.5,1,-1).astype("f4")
+            h = side*y-out
+            known = 1
+            if self.flow is not None and len(at)==len(self.loft):
+                u = np.clip(self.loft[those]/.3,0,1)
+                known = 1-u+u*smooth_(-5,-1.5,h)              # hair flung over a shoulder lies on top of it, which the map does not know
+            h = np.where(h<.3,.3*np.exp((np.minimum(h,.3)-.3)/.3),h)
+            if self.flow is not None and len(at)==len(self.loft): h = h+self.loft[those]*np.exp(-h/.8)
+            to = out+h+more*np.exp(-h/np.maximum(3,1.5*abs(more)))
+            move[those] = (.01*known*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[those]))[:,None]*self.ground[12:15]
         return move
 
     def direction(self, n):
