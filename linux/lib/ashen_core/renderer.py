@@ -1561,6 +1561,11 @@ class Renderer:
                             coords[:, :, :uv.shape[1]] = uv
                             if uv.shape[1] == 3:
                                 coords[:, :, 3] = rows[:, :2]
+                    # A shot may say how rough and how metallic a model is, whatever its pictures say. Two more marks that.
+                    chosen = getattr(item, "finish_mask", 0)
+                    for k in (0, 1):
+                        if chosen >> k & 1:
+                            vertices[start:end, 9+k] += 2
                     if id(paint) in palette:
                         # Only custom hooks use tag. In built-in draws it can
                         # carry the flat row index without disturbing UVs.
@@ -1586,8 +1591,9 @@ class Renderer:
                 caster_paint = np.where(veil, keys, -1)[owner]
             glass &= ~painted
             shiny &= ~painted
-            metallic = np.array([p is not None and p.numbers[5] > 0 for p in paints], bool)
-            shiny |= metallic[owner]
+            metallic = np.array([p is not None and p.numbers[5] > 0 for p in paints], bool)[owner]
+            told = np.array([p is not None and getattr(item, "finish_mask", 0) > 1 for (item, _), p in zip(items, paints)])[owner]
+            shiny |= np.where(told, first[:, 10] > 0, metallic)
         casts = (first[:, 15] >= 0) & shadows
         # Plain objects and swarm copies have one finish per part. Hooks
         # and per-corner finishes can vary across a draw, so keep all levels.

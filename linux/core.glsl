@@ -2138,8 +2138,9 @@ void main() {
                * pigment * interpolateAtCentroid(vInk);
     } else look = texture(paintMap, vWrap, bias) * pigment * vInk;
     vec3 finish = dataAt(0, vFinishUV, bias).rgb;
-    roughness = clamp(finish.r * matter.x, .03, 1.0);
-    metalness = finish.g * matter.y;
+    // Two more in either means that the shot chose it, as coreFinish has it on the Mac.
+    roughness = vFinish.x > 1.5 ? vFinish.x - 2.0 : clamp(finish.r * matter.x, .03, 1.0);
+    metalness = vFinish.y > 1.5 ? vFinish.y - 2.0 : finish.g * matter.y;
     if (hasAOMap) finish.b = dataAt(2, separateAO ? vAO : vFinishUV, bias).b;
     else if (separateAO) finish.b = dataAt(0, vAO, bias).b;
     crease = mix(1.0, finish.b, matter.z);
