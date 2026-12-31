@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+from threading import Lock
 from types import SimpleNamespace
 import unicodedata
 from zipfile import is_zipfile
@@ -173,6 +174,19 @@ def spare(sides, needed=()):
     return out
 
 
+def looked_at(here, reading):
+    """The pictures its shape is made from, by name. Each is judged as it comes, and one that a better one stands in for is let go at once: a hundred of them held together would fill the memory."""
+    names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); needed = {k for row in reading.get("worn") or () for k in row["seen"]}; some, told, one = {}, {}, Lock()
+    def look(n):
+        q = around.Picture(here/"around"/n, reading["around"][n])
+        if q.empty: q.image = q.rgb = q.mask = None                        # it is only named
+        with one:
+            some[n] = q
+            if not (q.empty or q.tip or q.bare or touch.camera(here, n)): told[n] = q.side, q.close, q.mask.shape[0]
+            for k in spare(told, needed): some.pop(k, None)                # who is not the best now never will be
+    together(look, names, 4 if plainly.needed() else None); return {n: some[n] for n in names if n in some}
+
+
 def torn(here, start):
     """The sheets of its coat that a figure has lost."""
     return ", ".join(n for i in range(len(start)) if not (here/(n := f"coat-{touch.numbered(i)}.png")).is_file())
@@ -193,9 +207,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell, perform=perform)
-    names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names, 4 if plainly.needed() else None)))
-    for n in spare({n: (q.side, q.close, q.mask.shape[0]) for n, q in some.items() if not (q.empty or q.tip or q.bare or touch.camera(here, n))}, {k for row in reading.get("worn") or () for k in row["seen"]}): del some[n]
-    turn = {}      # what stands in for a side nobody has goes by the name of its picture and a stroke, which no file can have in its name
+    some = looked_at(here, reading); turn = {}      # what stands in for a side nobody has goes by the name of its picture and a stroke, which no file can have in its name
     for close in (False, True): turn.update(around.mirrored({n: q.side for n, q in some.items() if not q.empty and q.close == close and not (q.tip or q.bare or touch.camera(here, n))}))
     some.update({f"{n}/other side": around.Picture(here/"around"/n, a, True) for n, a in turn.items()})
     upright = {n: q for n, q in some.items() if not (q.empty or q.close or q.tip or q.bare or q.mirrored or touch.camera(here, n))}; front = min(upright, key=lambda n: abs(upright[n].side), default=None)
