@@ -303,6 +303,7 @@ Mark it in every picture that shows its face, from the front half and from besid
 Check the shoulders with arms raised. Ashen straightens the arms before painting them. Arms tight against the body in every view can look thick when lifted.
 
 - Check the coat or skirt from both sides as the figure turns. The cloth hangs from the belt and moves with the legs and wind. The pictures determine openings and transparency. [Exported clips](MODELS.md#open-it-somewhere-else) keep the cloth motion with solid fabric.
+- A gown made by an older Ashen keeps its stiffer hang. Bring the figure in by name and the answer has `gown`. Its `next`, `agent bring NAME --set '{"gown": "new"}'`, makes a copy called `NAME-gown` that swings and opens. The figure itself stays as it is.
 - Check the collar, ears and glasses in the close views. For a folded shirt collar inside a jacket use at least three close views from the front half. For separate buns use at least six close views. A free ponytail and locks that stand off swing. Pigtails and hair resting on the shoulders or back are one piece with the body and stay on it.
 - Check seams at the chin, shoulder and back. Missing areas take nearby colour. Uneven lighting can leave patches. Fingers move together and the face keeps its expression.
 
