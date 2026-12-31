@@ -23,6 +23,11 @@ ROPE = .06                                        # metres. Strings with nothing
 THICK = .012                                      # metres from the middle of a lock to its side
 LATE = .08                                        # seconds. Some locks are where the others were that long ago
 STEPS = 16
+BEND = .015                                       # how hard a lock is to bend, m^4/s^2. It leaves the head in a bow, as many metres long as the root of this over what pulls at it
+RUB = .2                                          # seconds. Hairs rub on each other as a lock bends, so it does not swing for long
+TIE, COMB, CALM = 100, 8, 1.5                     # how much strings beside each other go along and how much each goes back to where it was combed, 1/s^2, and how fast its swinging dies away, 1/s
+FULL, SOFT = .85, .5                              # how much of the room between two strings is hair, and how much of what is missing it takes back in a look
+AIRY = .8                                         # how much thicker a lock gets that flies far from where it was combed, for air comes in
 FEW = 15                                          # a figure is asked for half as many looks, that many at a time
 FAST = 5                                          # metres a second
 WIDTH = 18                                        # rows of four numbers, as wide as a bone: they lie behind the bones of a figure
@@ -108,17 +113,49 @@ def ropes(c):
 
 
 def cloth(c, x):
-    """The strings as threads: those beside each other pull a little, and each is stiff at its root."""
+    """The strings as threads: those beside each other pull a little."""
     n = WAYS*DOWN; at = np.arange(n).reshape(WAYS, DOWN); free = np.zeros((WAYS, DOWN), bool)
     for w in np.flatnonzero(c["alive"]): free[w, c["first"][w]+1:c["last"][w]+1] = True
-    depth = np.clip((np.arange(DOWN)-c["first"][:, None])*c["step"], 0, None); links, give = [], []
+    links, give = [], []
     for w in np.flatnonzero(c["alive"]):
         i = np.arange(c["first"][w], c["last"][w]); links.append(np.c_[at[w, i], at[w, i+1]]); give.append(np.zeros(len(i)))
-        i = i[:-1]; links.append(np.c_[at[w, i], at[w, i+2]]); give.append(1/(20+900*np.exp(-depth[w, i+1]/.035)))
     for w in range(WAYS):
         i = np.flatnonzero(free[w] & free[(w+1) % WAYS]); links.append(np.c_[at[w, i], at[(w+1) % WAYS, i]]); give.append(np.full(len(i), 1/200.))
     s = Cloth(c["rest"].reshape(-1, 3), np.concatenate(links), freedom=free.ravel(), give=np.concatenate(give), hold=.5*free.ravel(), damping=.05, grip=.02)
-    s.p[:] = x; return s
+    s.p[:] = x; s.rod, s.pairs = rods(c), pairs(c); return s
+
+
+def rods(c):
+    """What bending does to each string in one look: a matrix for how it moves and one for how far it is from where it was combed,
+    which give how it moves then. It leaves the head the way it grows, so it never hangs there as from a nail."""
+    move, back = np.tile(np.eye(DOWN), (WAYS, 1, 1)), np.zeros((WAYS, DOWN, DOWN))
+    for w in np.flatnonzero(c["alive"]):
+        n = c["last"][w]-c["first"][w]; D = np.eye(n)-2*np.eye(n, k=-1)+np.eye(n, k=-2)      # the knot it hangs from and the hair above that stay
+        K = BEND/c["step"]**4*D.T @ D; M = np.linalg.inv(np.eye(n)+K*(1/RATE**2+RUB/RATE)); own = slice(c["first"][w]+1, c["last"][w]+1); move[w, own, own], back[w, own, own] = M, -M @ K/RATE
+    return move.astype("f4"), back.astype("f4")
+
+
+def beside(x, w, y, v):
+    """The nearest place to knots y of strings w on the strings v beside them: from there to them, how far, and between which knots."""
+    i, j = np.arange(len(w)), np.clip(y[:, None]+np.arange(-4, 4), 0, DOWN-2); a = x[v[:, None], j]; e = x[v[:, None], j+1]-a; q = x[w, y][:, None]-a
+    u = np.clip((q*e).sum(2)/np.maximum((e*e).sum(2), 1e-9), 0, 1); q = q-u[..., None]*e; far = (q*q).sum(2); k = far.argmin(1); return q[i, k], np.sqrt(far[i, k]), j[i, k], u[i, k]
+
+
+def pairs(c):
+    """The knots with a string beside them, which one, and how near that may come."""
+    alive, first, last = c["alive"], c["first"], c["last"]
+    out = [(w, y, v) for w in np.flatnonzero(alive) for v in [(w+1) % WAYS] if alive[v] for y in range(max(first[w], first[v])+1, min(last[w], last[v])+1)]
+    if out: w, y, v = np.array(out).T; return w, y, v, FULL*np.minimum(beside(c["rest"], w, y, v)[1], .03)
+
+
+def parted(s):
+    """Hair fills room. Locks beside each other slide along, and none goes into the next, so all of them never swing into one rope."""
+    if s.pairs is None: return
+    w, y, v, room = s.pairs; way, far, j, u = beside(s.p.reshape(WAYS, DOWN, 3), w, y, v); on = np.flatnonzero(far < room)
+    if not len(on): return
+    w, y, v, j, u = w[on], y[on], v[on], j[on], u[on]; d = way[on]*(SOFT/2*(room[on]/np.maximum(far[on], 1e-4)-1))[:, None]      # both give way
+    at, much = np.r_[w*DOWN+y, v*DOWN+j, v*DOWN+j+1], np.r_[np.ones(len(on)), u-1, -u]; d = np.concatenate((d, d, d))*much[:, None]
+    go = np.stack([np.bincount(at, d[:, k], WAYS*DOWN) for k in range(3)], 1)*(s.freedom > 0)[:, None]; s.p += go; s.v += go*RATE/2
 
 
 def stirred(x, t, wind):
@@ -134,8 +171,11 @@ def ticked(s, x, bodies, wind, push, t, go):
     """One look further. The air carries hair along, more the faster it blows, and hair rubs against hair."""
     # Nobody runs faster than FAST. Who does sits in or on something that keeps the rest of the air off him.
     free = s.freedom > 0; v = s.v[free]; way = go[free].mean(0); off = stirred(s.p[free], t, wind)+way*max(0, 1-FAST/max(np.linalg.norm(way), 1e-9))-v; speed = np.linalg.norm(off, axis=1, keepdims=True)
-    v = v+off*(1-np.exp(-(.35+.2*speed)/RATE)); v += (go[free]-v)*(1-np.exp(-.9/RATE)); s.v[free] = v+push[free]/RATE
-    s.step(t, 1/RATE, pins=x, bodies=bodies, steps=STEPS)
+    v = v+off*(1-np.exp(-(.35+.2*speed)/RATE)); v += (go[free]-v)*(1-np.exp(-CALM/RATE)); s.v[free] = v+push[free]/RATE
+    grid = lambda a: a.reshape(WAYS, DOWN, 3)
+    move, back = s.rod; u, near = grid(s.p-s.pins), s.freedom.reshape(WAYS, DOWN, 1); tie = sum(np.roll(near, k, 0)*(np.roll(u, k, 0)-u) for k in (1, -1))
+    s.v[free] = (go+(move @ (grid(s.v-go)+(TIE/2*tie-COMB*u)/RATE)+back @ u).reshape(-1, 3))[free]
+    s.step(t, 1/RATE, pins=x, bodies=bodies, steps=STEPS); parted(s)
 
 
 def settled(rest, first, last, alive, step, bodies):
@@ -315,6 +355,7 @@ def table(c, x, base):
     u, v = (d/np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-9) for d in (p[w, hi]-p[w, np.minimum(lo, DOWN-1)] for p in (base, x)))
     # The least turn that takes one way to the other.
     m, cos = np.cross(u, v), (u*v).sum(2); K = np.zeros((WAYS, DOWN, 3, 3)); K[..., 0, 1], K[..., 0, 2], K[..., 1, 2] = -m[..., 2], m[..., 1], -m[..., 0]; K -= K.swapaxes(2, 3); A = K+K @ K/np.maximum(1+cos, .05)[..., None, None]
+    air = AIRY*smooth(.04, .3, np.linalg.norm(x-base, axis=2)); air[c["ropes"]] = 0; A = A+air[..., None, None]*((A+np.eye(3)) @ (np.eye(3)-u[..., None]*u[..., None, :]))
     return (c["spread"] @ np.concatenate((A, (x-base-np.einsum("wdij,wdj->wdi", A, base))[..., None]), 3).reshape(WAYS*DOWN, 12)).reshape(WAYS, DOWN, 3, 4)
 
 
@@ -382,14 +423,15 @@ class Hair:
     def __init__(self, c, skeleton): self.c, self.s, self.runs = c, skeleton, {}
 
     @classmethod
-    def of(cls, s, p, bind, only=None, over=None):
-        """Its curtain, from its points at rest and what they hang on. None if none of it is long. `over` is how thick what lies between it and each bone is."""
+    def of(cls, s, p, bind, only=None, over=None, bound=False):
+        """Its curtain, from its points at rest and what they hang on. None if none of it is long. `over` is how thick what lies between it and each bone is. All of it is `bound` where it hangs in locs or small plaits."""
         some = np.flatnonzero((bind["loose"] > .02) & (bind["fall"] > 0) & (True if only is None else ((bind["bone"] == only)*bind["weight"].astype(int)).sum(1) > 32767)); some = some[::max(1, len(some)//200000)]
         if len(some) < 40: return
         p, bind = p[some].astype(float), bind[some]; w = bind["weight"]/65535; much = np.zeros(s.start[-1]); np.add.at(much, bind["bone"], w); high = p[:, 2] >= np.quantile(p[:, 2], .9); top = np.zeros(len(much)); np.add.at(top, bind["bone"][high], w[high])
         head = int(top.argmax()); own = np.flatnonzero(much > .003*len(p)); own = np.r_[head, own[own != head]]; hold = np.zeros((len(p), len(much))); np.add.at(hold, (np.arange(len(p))[:, None], bind["bone"]), w)
         a, r = s.round[head], s.round; c = strung(p, p[:, 2]+bind["fall"], (a[0, :2]+a[1, :2])/2, smooth(0, .2, bind["loose"]), hold[:, own])
         if c is None: return
+        c["bound"] = bound
         # All of the body that is not far below its ends may hold it up.
         low = c["rest"][c["alive"], c["last"][c["alive"]], 2].min()-.1; body = np.flatnonzero((s.flat > 0) & (r[:, :, 2].max(1) > low)); thick = r[..., 3]+(0 if over is None else np.asarray(over)[:, None])
         parts = [rounds(*r[b, :, :3].astype(float), thick[b], thick[b]/s.flat[b], len(own)+i) for i, b in enumerate(body)]; c = ready(c, *map(np.concatenate, zip(*parts)))

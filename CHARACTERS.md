@@ -159,7 +159,7 @@ Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"
 
 Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Use `tie="high ponytail"` or `tie=dict(like="braid",at="low")`, and `fringe="blunt"`, `"curtain"` or `"wispy"`. Or tie at a spot of your own with `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm. For a close shave use `"hair":{"like":"cropped","stubble":0.7}`. Up close the shadow breaks into short hairs.
 
-Hair that hangs past the ears moves by itself when a person turns, walks, jumps or shakes the head, and [in the wind](SCULPTING.md#hair-and-clothes-that-move). It lags, swings past and settles. There is nothing to set. Check a fast turn from behind and from the side, for locks fly out as far as the turn throws them.
+Hair that hangs past the ears moves by itself when a person turns, walks, jumps or shakes the head, and [in the wind](SCULPTING.md#hair-and-clothes-that-move). It lags, swings past and settles. There is nothing to set. Check a fast turn from behind and from the side. A front lock crosses the throat for a moment, and after one and a half turns or more very long hair stays in front of the shoulder it was thrown over.
 
 #### Things in the hair
 
