@@ -338,7 +338,7 @@ class Back:
         from .dynamics import apply_drops, prepare
         from .export import placement
         from .scene import Shot, pose
-        stage = self.stage; found = {}; self.apart = set(); self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
+        stage = self.stage; found = {}; self.apart, self.held = set(), set(); self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
         visible = {i: n for i, n in enumerate(stage.nodes) if not getattr(n, "hides", False)}
         for i, n in visible.items():
             path = (n.more or {}).get(WORD)
@@ -401,11 +401,14 @@ class Back:
             for path in self.said["sent"]:
                 if path in whose or path in ("camera", "light"): continue
                 kind, _, key = path.partition("."); group = self.spot(key) if kind == "groups" else None
-                if group and "copies" not in group and any(p.startswith(f"objects.{key}.") for p in whose): self.emptied(key, group)
+                if group and any(p.startswith(f"objects.{key}.") for p in whose): self.emptied(key)
                 else: self.gone(path)
+            # A group that was on something hung under a node of its own up there. That node says nothing about its parts any more.
+            freed = self.apart-self.held; mounts = {key+word for key in freed for word in ("_parent", "_parent_axes")}
+            self.borders = {i for i in self.borders if (stage.nodes[i].more or {}).get("ashen_border", stage.nodes[i].name) not in mounts}
             # When a mount disappears, keep the world poses of what it carried.
             known = ways.names(laid)+list(laid.get("lamps", {}))
-            left = [n for n in ways.names(ways.lay(self.data))+list(self.data.get("lamps", {})) if n not in self.apart]
+            left = [n for n in ways.names(ways.lay(self.data))+list(self.data.get("lamps", {})) if n not in freed]
             loose = set()
             volumes = self.data.get("volumes",{})
             for path in sorted({*whose, "camera", *("volumes."+k for k in volumes)}-{"light"}):
@@ -426,7 +429,7 @@ class Back:
                 if kind not in ("objects", "groups"): continue
                 when, rows = samples(i)
                 up = next((whose["groups."+link] for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str) and "groups."+link in whose), None)
-                self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose)
+                if not any(key.startswith(k+".") for k in self.held): self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose)
                 if kind == "objects" and not self.quick: self.shaped(path, i, own)
             self.colored(now); self.landed(times, now)
 
@@ -745,12 +748,25 @@ class Back:
             if not self.data.get("tracks", 1): del self.data["tracks"]
             self.changed.append("the sun "+", ".join(done))
 
-    def emptied(self, key, group):
-        """A group that was taken away from around parts that stay. They stand where they are, so it no longer places anything."""
-        self.apart.add(key); tracks = self.data.get("tracks", {})
+    def emptied(self, key, data=None):
+        """A group that was taken away from around parts that stay. They stand where they are, so it no longer places anything.
+        In another scene `data`, the parts stand where they were read here, whatever had been said of them there."""
+        if data is None: data = self.data; self.apart.add(key)
+        group = self.spot(key, data); tracks = data.get("tracks", {})
+        if not group: return
+
+        def stand(here, there):
+            for name, part in (there.get("objects") or {}).items():
+                if not (read := (here.get("objects") or {}).get(name)): continue
+                for w in ways.PLACED: part.pop(w, None)
+                part.update({w: read[w] for w in ways.PLACED if w in read}); stand(read, part)
+        if data is not self.data: stand(self.spot(key), group)
+        if "copies" in group:           # one of them cannot lose what holds its parts without moving the others, so they stay in it
+            if data is self.data: self.held.add(key); self.notes.append(f"{key} has copies, so its parts stay in it")
+            return
         had = [group.pop(w) for w in (*ways.PLACED, "pivot", "on") if w in group]+[tracks.pop(n) for w in ways.PLACED if (n := f"objects.{key}.{w}") in tracks]
-        if had and not self.data.get("tracks", 1): del self.data["tracks"]
-        if had: self.changed.append(f"{key} was taken apart")
+        if had and not data.get("tracks", 1): del data["tracks"]
+        if had and (said := f"{key} was taken apart") not in self.changed: self.changed.append(said)
 
     def gone(self, path):
         kind, _, key = path.partition(".")
