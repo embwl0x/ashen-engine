@@ -433,8 +433,9 @@ def load(name, hands=False):
             return build(here, reading, *measure(reading, picture(here)))
         from .sides import built_here, complete
         if built_here(here): return worn(str(here), stamp(here, reading["around"]), hands)
+        other = (here/"worn.npz").exists() and ("made on Linux, and a Mac makes its own" if is_zipfile(here/"worn.npz") else "copied here in part, for its worn.npz is damaged. Copy it again, or make it anew")      # told while nobody can put a finished one there
     if HERE: raise Problem("figure", f"{name} was made from several pictures and was not built here. OpenGL would draw what a Mac built wrong. Build it here with ./run.sh agent bring {name}, or export it on the Mac with ./run.sh agent export {name} and bring that file in")
-    if (here/"worn.npz").exists(): raise Problem("figure", f"{name} was {'made on Linux, and a Mac makes its own' if is_zipfile(here/'worn.npz') else 'copied here in part, for its worn.npz is damaged. Copy it again, or make it anew'} with ./run.sh agent bring {name}")
+    if other: raise Problem("figure", f"{name} was {other} with ./run.sh agent bring {name}")
     def whole(reading):
         if not reading["around"] or not all(a is not None and (here/"around"/n).is_file() for n, a in reading["around"].items()): raise Problem("figure", f"{name} is not finished. Go on with ./run.sh agent bring {name}")
         return reading

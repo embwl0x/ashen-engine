@@ -343,7 +343,7 @@ def set_eyes(here, height, tell=lambda *a: None):
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
     if "sight" in d or not (here/"overlay.npz").is_file(): return False
     with np.load(here/"overlay.npz") as z: names = json.loads(str(z["names"])); marks = {k: np.array(q) for k, q in json.loads(str(z["marks"])).items()}; views = {n: View(v, float(f), m) for n, v, f, m in zip(names, z["v"], z["far"], z["mid"])}
-    coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = sighted(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
+    coats = [np.asarray(Image.open(q)) for q in touch.sheets_of(here, "coat")]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = sighted(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
     if made:
         coat = here/f"coat-{touch.numbered(made[2])}.png"; old = here/"before-eyes"
         old.mkdir(exist_ok=True)

@@ -430,7 +430,9 @@ def unseen_back(file, q):
     if new.empty: return new
     own = new.mask > .5; rgb, out = new.rgb, new.rgb.copy(); H = len(new.rows); top = new.rows[0]; neck = new.body.get("neck_1_joint"); told = plainly.read(q) if neck is None and plainly.needed() else None; neck = neck if told is None else np.array([q.wide/2, top+(TALL-told["neck_1"][1])*H/TALL]); at = None if plainly.needed() else eyes.head_of(q.image); brow = None
     if neck is not None: face = None if at is None else eyes.face(q.image, *at); chin = neck[1] if face is None else face[:, 1].max(); brow = top+.45*(neck[1]-top) if face is None else face[MARKS][:, 1].min(); high = brow-top; a, b = top+.3*high, top+.65*high; chin = max(chin, brow+1)
-    def row(y, f): i = np.flatnonzero(own[y]); x = i[0]+.04*(i[-1]-i[0])+f*.92*(i[-1]-i[0]); return np.stack([np.interp(x, np.arange(q.wide), rgb[y, :, c]) for c in range(3)], 1)
+    def row(y, f):
+        y = new.rows[np.abs(new.rows-y).argmin()]; i = np.flatnonzero(own[y])      # a tuft can stand off above a head, with nothing in between
+        x = i[0]+.04*(i[-1]-i[0])+f*.92*(i[-1]-i[0]); return np.stack([np.interp(x, np.arange(q.wide), rgb[y, :, c]) for c in range(3)], 1)
     for y in new.rows:
         edge = np.flatnonzero(np.diff(np.r_[0, own[y].astype(int), 0])); runs = edge.reshape(-1, 2)
         for l, r in runs:
