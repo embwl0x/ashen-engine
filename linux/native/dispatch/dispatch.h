@@ -9,6 +9,7 @@
 #include <exception>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #define DISPATCH_APPLY_AUTO nullptr
@@ -20,10 +21,20 @@ struct Loop {
     void (*fn)(void *, size_t);
     std::atomic<size_t> next{0};
     size_t inside = 0;                       // threads that help
+    std::atomic<bool> stopped{false};
+    std::exception_ptr wrong{};
 
+    // An exception would end the process where a helper meets it. The first one ends the loop and waits for who asked.
     void run() {
-        for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < count;) fn(ctx, i);
+        try {
+            for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < count;) fn(ctx, i);
+        } catch (...) {
+            if (!stopped.exchange(true)) wrong = std::current_exception();
+            next = count;
+        }
     }
+
+    void done() { if (wrong) std::rethrow_exception(wrong); }
 };
 
 inline bool &in_loop() {
@@ -52,7 +63,7 @@ public:
 
     void apply(size_t n, void *ctx, void (*fn)(void *, size_t)) {
         Loop loop{n, ctx, fn};
-        if (n <= 1 || in_loop()) return loop.run();
+        if (n <= 1 || in_loop()) { loop.run(); return loop.done(); }
         std::unique_lock<std::mutex> lock(mutex_);
         const size_t want = std::min(size_t(std::max(most_, 0)), n - 1);
         // The system may refuse a thread. The others do its share.
@@ -68,6 +79,7 @@ public:
         lock.lock();
         loops_.erase(std::find(loops_.begin(), loops_.end(), &loop));
         done_.wait(lock, [&] { return loop.inside == 0; });
+        loop.done();
     }
 
 private:
@@ -107,11 +119,23 @@ inline Pool &pool() {
     static Pool instance;
     return instance;
 }
+
+// Python cannot catch what C++ throws. A function it calls catches that itself, where all that can go wrong is that memory
+// runs out, and leaves word here for the thread that called.
+inline bool &failed() {
+    thread_local bool flag = false;
+    return flag;
+}
 } // namespace ashen_dispatch
 
 // So many more threads may help from now on, or fewer.
 extern "C" __attribute__((used, visibility("default"))) inline void ashen_crew(int more) {
     ashen_dispatch::pool().crew(more);
+}
+
+// Whether the last call on this thread ran out of memory. Library asks after each one and raises MemoryError.
+extern "C" __attribute__((used, visibility("default"))) inline int ashen_failed() {
+    return std::exchange(ashen_dispatch::failed(), false);
 }
 
 inline void dispatch_apply_f(size_t n, void *, void *ctx, void (*fn)(void *, size_t)) {

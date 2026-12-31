@@ -29,11 +29,11 @@ def together(work, items, most=None):
 
 class Library(ct.CDLL):
     """A library compiled with linux/native/dispatch, whose loops run in threads of its own. While any call into it goes on,
-    it holds the cores that nobody has, and all its loops share them."""
+    it holds the cores that nobody has, and all its loops share them. Where memory runs out in one, Python hears of it."""
 
     def __init__(self, path):
         super().__init__(str(path))
-        door, taken, calls, crew = Lock(), ExitStack(), 0, self.ashen_crew
+        door, taken, calls, crew, failed = Lock(), ExitStack(), 0, self.ashen_crew, self.ashen_failed
 
         class Call(self._FuncPtr):
             _flags_, _restype_ = self._FuncPtr._flags_, self._FuncPtr._restype_
@@ -49,11 +49,13 @@ class Library(ct.CDLL):
                     except BaseException:
                         if not calls: taken.close()
                         raise
-                try: return super().__call__(*args)
+                try: out = super().__call__(*args)
                 finally:
                     with door:
                         calls -= 1
                         if not calls: taken.close()
+                if failed(): raise MemoryError
+                return out
         self._FuncPtr = Call
 
 

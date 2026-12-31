@@ -262,7 +262,7 @@ extern "C" int64_t ashen_kept() {
 // its points only where one of them can be nearer than what was found. `most` is how many bytes may wait for the next call.
 extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, const float *const *points, const int64_t *count,
                           const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
-                          double reach, float *away, int64_t most) {
+                          double reach, float *away, int64_t most) try {
     const Bench bench(most);
     std::vector<std::vector<Near>> &some = bench.at.some;
     std::vector<Near> &sorted = bench.at.sorted;
@@ -437,12 +437,12 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
         }
     });
     return 1;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // `rest` holds the points before a look or a bend of a joint moved some of them. Triangles are compared with how they lay
 // there, so what moved turns its sides too. Without corners, as for hair, only the bones turn the normals.
 extern "C" void ashen_bend(const float *rest, const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
-                           const uint32_t *corners, int64_t triangles, float *bent, float *directions) {
+                           const uint32_t *corners, int64_t triangles, float *bent, float *directions) try {
     const Lean lean(bones, count);
     std::vector<Bone> bodies;
     for (int64_t k = 0; k < count; ++k) if (bones[k].shape[0] > 0.f) bodies.push_back(bones[k]);
@@ -456,7 +456,7 @@ extern "C" void ashen_bend(const float *rest, const float *points, const float *
     std::vector<float> sums[2];
     each(2, [&](int64_t k) { sums[k] = facing(k ? bent : rest, n, corners, triangles); });
     blocks(n, [&](int64_t i) { restretch(bind[i], bones, at(&sums[0][size_t(3*i)]), at(&sums[1][size_t(3*i)]), directions+3*i); });
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; }
 
 inline uint64_t mixed(uint64_t h, uint64_t w) {
     h = (h^w)*0x9E3779B97F4A7C15ull;
@@ -464,7 +464,7 @@ inline uint64_t mixed(uint64_t h, uint64_t w) {
 }
 
 // A print of some bytes, the same on any number of threads. It tells whether they are still what they were.
-extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) {
+extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) try {
     const int64_t K = 1 << 18;
     std::vector<uint64_t> some(size_t((bytes+K-1)/K));
     each(int64_t(some.size()), [&](int64_t j) {
@@ -478,10 +478,10 @@ extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) {
     uint64_t h = uint64_t(bytes);
     for (const uint64_t one : some) h = mixed(h, one);
     return h;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // A print of which points have no side, for these get a row for each corner below.
-extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) {
+extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) try {
     const int64_t K = 1 << 14;
     std::vector<uint64_t> some(size_t((points+K-1)/K));
     each(int64_t(some.size()), [&](int64_t j) {
@@ -493,13 +493,13 @@ extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) {
     uint64_t h = uint64_t(points);
     for (const uint64_t one : some) h = mixed(h, one);
     return h;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // Give every point of a sculpture one row, however many corners share it. `from` gets the first corner of each row and
 // `index` the row of each corner, counted on from `base`. A point without a side gets a row for each corner, for it takes
 // its side from the triangle. Says whether anything in `index` is new.
 extern "C" void ashen_share(const float *normals, int64_t points, const uint32_t *corners, int64_t n, int kind, uint32_t base,
-                            uint32_t *from, uint32_t *index, int64_t *rows, int *fresh) {
+                            uint32_t *from, uint32_t *index, int64_t *rows, int *fresh) try {
     const uint32_t none = ~0u;
     std::vector<uint32_t> row(size_t(points), none);
     uint32_t used = 0, other = 0;
@@ -514,7 +514,7 @@ extern "C" void ashen_share(const float *normals, int64_t points, const uint32_t
     }
     *rows = used;
     *fresh = other != 0;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; }
 
 // Lay a sculpture out as flatten.py does, one row for each corner: point, normal, colour and finish, then what its
 // material and its copy give all of it, and last the point at rest where the row has room for it. `place` and `turn`
