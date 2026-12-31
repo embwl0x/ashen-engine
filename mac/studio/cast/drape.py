@@ -349,17 +349,28 @@ def plain(rest,up):
     return np.where(rest_>.002,np.maximum(lift,rest_.clip(0,.03)),lift)[:,None],even
 
 
-def free(P,N,deep=.01):
+def free(P,N,arms,lead,deep=.01):
     """How far each point of the skin may push, at every key. Deep in a crease, as under an arm that hangs, flesh presses
-    from all sides and is folded into itself. It holds cloth there and moves it nowhere."""
-    some = np.unique(np.r_[np.arange(0,len(P),4),len(P)-1])
+    from all sides and is folded into itself. It holds cloth there and moves it nowhere. So does an arm that touches the
+    side or sinks into it: pushed from both sides, a sleeve would climb to the shoulder. While clothes are put on, an arm
+    goes a hand's width from key to key, so each of those is looked at."""
+    some = np.unique(np.r_[np.arange(lead+1),np.arange(0,len(P),4),len(P)-1])
+    every,rest = np.ones(P.shape[1],bool),~np.logical_or.reduce(arms)
+    # Arms and the rest look for each other too, as the points nearest to one may all be its own. Between the two there is
+    # no room already when they are closer than cloth keeps from skin.
+    pairs = [(every,every,0)]+[pair for arm in arms for pair in ((arm,rest,.004),(rest,arm,.004))]
     held = []
     for p,n in zip(P[some],N[some]):
-        d,i = cKDTree(p).query(p,24,distance_upper_bound=.045,workers=hands())
-        near,i = d<.045,np.where(d<.045,i,0)
-        out = ((p[:,None]-p[i])*n[i]).sum(2)
-        aside = np.sqrt((d*d-out*out).clip(0),where=near,out=np.ones_like(d))
-        held.append(((-out/deep).clip(0,1)*(1-aside/.03).clip(0)*near*((n[i]*n[:,None]).sum(2)<-.3)).max(1))
+        under = np.zeros(len(p))
+        for ours,theirs,room in pairs:
+            q,m = p[theirs],n[theirs]
+            d,i = cKDTree(q).query(p[ours],24,distance_upper_bound=.045,workers=hands())
+            near,i = d<.045,np.where(d<.045,i,0)
+            out = ((p[ours,None]-q[i])*m[i]).sum(2)
+            aside = np.sqrt((d*d-out*out).clip(0),where=near,out=np.ones_like(d))
+            deepest = (((room-out)/deep).clip(0,1)*(1-aside/.03).clip(0)*near*((m[i]*n[ours,None]).sum(2)<-.3)).max(1)
+            under[ours] = np.maximum(under[ours],deepest)
+        held.append(under)
     u = np.interp(np.arange(len(P)),some,np.arange(len(some)))
     a = np.minimum(u.astype(int),max(0,len(some)-2))
     held,u = 1-np.minimum(1,2*np.array(held,"f4")),(u-a)[:,None].astype("f4")
@@ -431,7 +442,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     rest,up = felt(b.points,b.normals)
     skin_ = pages(len(bodies),(np.stack(felt(f.points-to,f.normals)) for f,to in zip(bodies,going)))
     P,N = skin_[:,0],skin_[:,1]
-    N *= free(P,N)
+    N *= free(P,N,[b.arms[s][0] for s in (1,-1)],lead)
     split = finer(rest,b.triangles)
     skin_ = pages(len(P),(np.stack(split(*q)) for q in skin_))
     (rest,up),P,N = split(rest,up),skin_[:,0],skin_[:,1]
@@ -607,7 +618,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             film = np.concatenate((film[:,:at],*(x.reshape(len(film),-1,3) for x in collar),film[:,at:]),1,dtype="f4")
         done.append([parts,film,state])
         if k==len(layers)-1: break
-        own,seams,lie = trimmed(parts,v,weave)
+        own,seams,lie,_ = trimmed(parts,v,weave)
         own,m = v[own],film.shape[1]
         # While it is put on it goes from where it was cut to where it hangs.
         on = p[:lead]+np.linspace(0,1,lead+1)[:-1,None,None]*(film[0]-p[lead])
@@ -820,9 +831,10 @@ def patch(x,n,bone,p,out,joint,tri):
 
 def fitting(panels,v,weave,body,visible,back=None):
     """Work from the outside in. A sleeve is covered by the sleeve around the same bones, even at the armpit. Everything else,
-    trousers too, is covered by whatever else lies over it, such as a coat or an apron."""
+    trousers too, is covered by whatever else lies over it, such as a coat or an apron. Gives the stitches of each garment, how
+    its trim goes along, and what presses it, if anything can."""
     layers = layered(panels)
-    if len(layers)<2: return [trimmed(parts,v,weave)[::2] for parts in layers]
+    if len(layers)<2: return [(*trimmed(parts,v,weave)[:3:2],None) for parts in layers]
     above,drawn = [],[]
     main = body.weights.argmax(1)
     for parts in reversed(layers):
@@ -843,14 +855,22 @@ def fitting(panels,v,weave,body,visible,back=None):
                       if (side==arm).sum()>=NEAR and len(here := np.flatnonzero(limb==arm))]
             on = patch(x,n,bone,body.points,body.normals,main,body.triangles)
             snug = partial(covered,on,covers,visible,edge[0].astype("f4") if edge else None)
-        drawn.append(trimmed(parts,v,weave,snug,cut)[::2])
+        own,_,lie,close = trimmed(parts,v,weave,cut)
+        drawn.append((own,lie,snug and partial(pressed,snug,close)))
         if edge is None: continue
         room,lining = edge
         above.append(((ids if back is None else back[ids])[lining],limb[lining],room[lining].astype("f4")))
     return drawn
 
 
-NEAR = 6
+def pressed(snug,close,film,p,out,bodies):
+    """The film of a garment under what covers it, and how much of its room each point has lost. p and out are the figure with
+    all that is worn over it, at the same moments."""
+    film = close(np.array(film))
+    return film,np.array([snug(x,a,b,f) for x,a,b,f in zip(film,p,out,bodies)])
+
+
+NEAR = 8
 
 
 def covered(on,covers,visible,edge,x,p,out,body):
@@ -858,7 +878,12 @@ def covered(on,covers,visible,edge,x,p,out,body):
     much, and the last 35 mm are given back smoothly. Up to the opening itself it stays under what covers it."""
     def tree(at,n): return cKDTree(np.hstack((at,.03*n)),compact_nodes=False,balanced_tree=False)
     many = hands()
-    def near(tree,at,n,k=1): return tree.query(np.hstack((at,.03*n)),k,workers=many)[1]
+    def near(tree,at,n):
+        """The nearest ones and how much each counts. The last counts nothing, so none comes or goes with a jump."""
+        away,i = tree.query(np.hstack((at,.03*n)),NEAR,workers=many)
+        much = (1-(away/away[:,-1:].clip(1e-9))**2)**2+1e-9
+        return i,much/much.sum(1,keepdims=True)
+    def mean(values,much): return np.einsum("ij,ijk->ik",much,values)
     # At the neck and waist the skin that shows has already given way.
     points = body.points.copy()
     points[visible] = p[:len(visible)]
@@ -868,15 +893,15 @@ def covered(on,covers,visible,edge,x,p,out,body):
     for here,at,far in covers:
         there = up[here]
         trees.append(tree(p[at],out[at]))
-        i = near(trees[-1],x[here],there,NEAR)
-        off = x[here,None]-p[at[i]]
-        out_ = dot(off,there[:,None])
-        off -= out_[...,None]*there[:,None]
+        i,share = near(trees[-1],x[here],there)
+        over = mean(p[at[i]],share)
+        off = x[here]-over
+        clear = -dot(off,there)
         # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
-        aside,clear = np.linalg.norm(off,axis=-1),-out_.mean(1)
-        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside.min(1)-.03)/.03)).clip(0,1)
-        own = (far[i]-aside).max(1)
-        rims.append((p[at[i]],there,(1+own/.015).clip(0,1)*lies))
+        aside = np.linalg.norm(off+clear[:,None]*there,axis=1)
+        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside-.03)/.03)).clip(0,1)
+        own = (share*far[i]).sum(1)-aside
+        rims.append((over,there,(1+own/.015).clip(0,1)*lies))
         own *= lies
         room[here] = np.maximum(room[here],own)
         under.append(here[own>0])
@@ -890,20 +915,21 @@ def covered(on,covers,visible,edge,x,p,out,body):
     size = np.linalg.norm(back,axis=1)
     free = room[some] if edge is None else np.minimum(room,edge)[some]
     y = x[some]+back*np.minimum(1,.5*(free-.035).clip(0)/size.clip(1e-6))[:,None]
-    i = near(tree(points,body.normals),y,up[some])
-    up = body.normals[i]
-    y -= dot(y-points[i],up)[:,None]*up
+    i,share = near(tree(points,body.normals),y,up[some])
+    up = norm(mean(body.normals[i],share))
+    y -= dot(y-mean(points[i],share),up)[:,None]*up
     ease = np.full(len(some),.002,"f4")
     for here,(_,at,_),above in zip(under,covers,trees):
         here = np.searchsorted(some,here)
         if not len(here): continue
         there = up[here]
-        gap = dot(p[at[near(above,y[here],there)]]-y[here],there)
+        i,share = near(above,y[here],there)
+        gap = dot(mean(p[at[i]],share)-y[here],there)
         # Where a sleeve has sunk into the arm, go below it.
         ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
     x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
     for (here,*_),(over,there,much) in zip(covers,rims):
-        high = dot(x[here,None]-over,there[:,None]).max(1)+.003
+        high = dot(x[here]-over,there)+.003
         x[here] -= (much*high.clip(0,.04))[:,None]*there
     return amount
 
@@ -914,10 +940,11 @@ def weave_of(parts,v,weave):
     return ids[pick],pieces,seams
 
 
-def trimmed(parts,v,weave,snug=None,cut=None):
+def trimmed(parts,v,weave,cut=None):
     """The stitches of a garment in a weave, first those of its pieces and then its collars, hems and buttons, the seams of
-    the pieces, and lie(film,n), which gives points and normals of all of them. film is what the pieces settled to and n
-    about where they look. Fit under any layers above before carrying the trim."""
+    the pieces, lie(film,n), which gives points and normals of all of them, and close(film), which draws the seams shut. film
+    is what the pieces settled to and n about where they look. amount says how far each point is pressed, which leaves the
+    trim that much less room."""
     ids,pieces,seams = cut or weave_of(parts,v,weave)
     trim = np.concatenate([np.arange(b,over) for _,b,*_,over in parts])
     # A seam is one line, whatever the pieces on its two sides know of it.
@@ -986,19 +1013,16 @@ def trimmed(parts,v,weave,snug=None,cut=None):
         weights = weights[None,:,:,None].astype("f4")
         local = np.einsum("nkij,nj->nki",F[i],off).astype("f4")
         looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6]).astype("f4")
-    def lie(film,n,p=None,out=None,bodies=None,first=0):
-        if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16],p,out,bodies,first+k) for k in range(0,len(film),16)))))
+    def lie(film,n,amount=None):
+        if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16],None if amount is None else amount[k:k+16]) for k in range(0,len(film),16)))))
         film = close(np.array(film))
-        if snug:
-            amount = np.array([snug(x,a,b,f) for x,a,b,f in zip(film,p[first:],out[first:],bodies[first:])])
-            close(film)
         F = frames(film,n)
         if not len(trim): return film,F[:,:,2]
         off = np.einsum("fnkij,nki->fnkj",F[:,i],local)
-        if snug: off *= 1-amount[:,i,None]
+        if amount is not None: off *= 1-amount[:,i,None]
         return (np.concatenate((film,((film[:,i]+off)*weights).sum(2)),1),
                 np.concatenate((F[:,:,2],np.einsum("fnij,ni->fnj",F[:,i[:,0]],looks)),1))
-    return np.concatenate((ids,trim)),seams,lie
+    return np.concatenate((ids,trim)),seams,lie,close
 
 
 def mantle(q):
