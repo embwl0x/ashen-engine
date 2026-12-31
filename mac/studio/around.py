@@ -26,6 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from . import collar, daylit, drape, elbow, eyes, graft, hairdo, kit, knobs, lugs, muscles, photo_hands, plainly, skull, spectacles, stance, strips, torso, visage
 from .bones import BIND, Bent, Binding, Limb, Skeleton, hinges, outer, pointed, split, told
+from .capture import revised
 from .clay import _native
 from .crew import each, hands
 from .match import View, seat
@@ -2836,6 +2837,7 @@ class Around(Skeleton):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures, or with `lit` stands in that of the scene.
         A look that only wants its joints or the camera needs nothing that hangs, and says `hangs=False`."""
         if face and not self.face: raise Problem("face", plainly.STILL if plainly.needed() else "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
+        do = revised(do)      # what hangs is remembered by the moves, so also by which file they were
         moving = do or life or carry or wind is not None or isinstance(pose, (list, tuple))
         if self.loose and moving and hangs: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
