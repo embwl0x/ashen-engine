@@ -102,6 +102,25 @@ def build(s, t):
     s.light(time=15)
     pose, fabric = banner()
     s.add(fabric.mesh(pose(t), "#a02018"))"""),
+    "studio.fabrics": ("Cotton, denim, jersey and leather for studio.cloth, with their weight, stretch and bending in physical units.", ("fabric",), """from functools import cache
+import numpy as np
+from studio.fabrics import fabric
+from studio.cloth import Cloth, Fabric, sheet, triangles
+
+DURATION = 2
+POINTS, QUADS = sheet(1, 1, 81, 81)
+POINTS = POINTS+[0, 0, 2]
+
+@cache
+def curtain():
+    spec = fabric("cotton", POINTS, triangles(QUADS), fixed=POINTS[:, 2] > 1.999)      # its top row stays where it is
+    return Cloth(POINTS, **spec).record(DURATION, wind=lambda t: (.3, .8+.6*np.sin(3*t), 0), steps=96), Fabric(QUADS, len(POINTS))
+
+def build(s, t):
+    s.camera((-1.2, -3, 1.6), (0, 0, 1.5), 32)
+    s.light(time=15)
+    pose, smooth = curtain()
+    s.add(smooth.mesh(pose(t), "#d8d0c0"))"""),
     "studio.swarm": ("A rotation of its own for every copy of s.swarm.", ("turns",), """import numpy as np
 from studio.swarm import turns
 
