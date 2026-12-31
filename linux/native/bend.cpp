@@ -130,14 +130,14 @@ struct Lean {
             i[k] = int(a);
             f[k] = a-float(i[k]);
         }
-        V sum = p;
+        V sum = {0, 0, 0};
         for (int c = 0; c < 8; ++c) {
             const int o[3] = {c&1, c>>1&1, c>>2};
             float w = 1;
             for (int k = 0; k < 3; ++k) w *= o[k] ? f[k] : 1.f-f[k];
             sum += at(shift+3*((size_t(i[0]+o[0])*size_t(n[1])+size_t(i[1]+o[1]))*size_t(n[2])+size_t(i[2]+o[2])))*w;
         }
-        return sum;
+        return p+sum;
     }
 };
 
@@ -259,6 +259,7 @@ void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, con
         stir += w*o.shape[1];
     }
     q = unit(q);
+    if (tag == 1 && join->bones[3]) swell *= (1.f-nearJoint(p, join->joint[0]))*(1.f-nearJoint(p, join->joint[1])); // a breath does not lift the chest out of the shoulders
     place = to+turned(q, p-middle)*(1.f+swell);
     n = turned(q, n);
     if (seat) {

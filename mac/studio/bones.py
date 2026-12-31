@@ -614,7 +614,9 @@ def leaned(p, bones):
 
 def bent(p, bind, bones):
     """What the GPU does, for a few points."""
-    w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; seat = np.where(w > 0, B[:, :, 17, 3], 0).max(1).astype(int); held = np.flatnonzero(seat); at = p; p, kept = leaned(p, bones); p = np.where((seat > 0)[:, None], at, p) if len(held) else p; c = bind["middle"]; q = B[:, :, 3].copy(); flip = (q*q[:, :1]).sum(2) < 0; q[flip] *= -1; q = (q*w[..., None]).sum(1); q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+    w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; seat = np.where(w > 0, B[:, :, 17, 3], 0).max(1).astype(int); held = np.flatnonzero(seat); at = p; p, kept = leaned(p, bones); p = np.where((seat > 0)[:, None], at, p) if len(held) else p; c = bind["middle"]; q = 0
+    for k in range(4): one = B[:, k, 3]*w[:, k:k+1]; q = q+np.where((q*one).sum(1, keepdims=True) < 0, -one, one)
+    q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
     turned = lambda q, v: v+q[:, 3:]*(t := 2*np.cross(q[:, :3], v))+np.cross(q[:, :3], t); s = 1+(w*B[:, :, 13, 0]).sum(1, keepdims=True); M = np.einsum("nk,nkij->nij", w, B[:, :, :3]); out = np.einsum("nij,nj->ni", M[:, :, :3], c)+M[:, :, 3]+turned(q, p-c)*s
     if len(held): H = bones[seat[held]-1, :3]; rest = np.einsum("nji,nj->ni", H[:, :, :3], out[held]-H[:, :, 3]); out[held] += np.einsum("nij,nj->ni", H[:, :, :3], leaned(rest, bones)[0]-rest)      # what turns in a socket leans as the place it has come to
     bones = kept
@@ -645,7 +647,7 @@ def hung(p, bind, bones, place, rest, flows):
         lean = (lean+into*out)*(1-.7*np.clip(into/long, 0, 1))
     place = place+lean
     if len(some):
-        for k in np.flatnonzero(beside(some, place)[1].min((1, 2)) < .05+some[:, 17, 2]):  # those far from every point push nothing
+        for k in np.flatnonzero(beside(some, place)[1].min((1, 2)) < .15+some[:, 17, 2]):  # those far from every point push nothing
             b = some[k:k+1]; over = b[0, 17, 2]; (n,), (now,) = beside(b, place); place = place+np.maximum(np.minimum(around(b, p[None])[1][0], over)-now, 0)*(now < over)*n
     return place
 
