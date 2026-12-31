@@ -207,6 +207,9 @@ class FigureFromSeveralSides(unittest.TestCase):
         self.assertGreater(fore.sum(), 100); self.assertLess(np.abs(p[fore, 1]).max(), 9)      # as deep as an arm, and not as all that is behind and before the body there
         raised = bent(figure.rest.positions, figure.bind, figure.mesh(do="cheer").bones)*100
         self.assertEqual(int(((np.abs(raised[:, 0]) > 34) & (np.abs(raised[:, 2]-110) < 16)).sum()), 0)      # and all of it goes up
+        posed = figure.mesh(pose={"left_arm.1": [0, -90, 0]})      # its elbow is its own: it is never taken in fewer points, as a sculpture with `elbows` may be
+        self.assertTrue(posed.amounts)
+        self.assertIs(posed.seen(.02), posed)
 
     def test_pictures_that_cannot_be_read_leave_what_was_there(self):
         from studio import sides

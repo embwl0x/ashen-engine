@@ -22,7 +22,7 @@ from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
-from . import bones as bones_, clay as clay_, faces, human, match as match_, rig, shapes as shapes_, hair as strands, whole as whole_, haircut, hairwords, tress
+from . import bones as bones_, clay as clay_, elbow, faces, human, match as match_, rig, shapes as shapes_, hair as strands, whole as whole_, haircut, hairwords, tress
 from .bones import BIND, FACE, Bent, Binding, lumps, outer, smooth, told
 from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, creased, held, keep, normals, pieces, sound, read as fetch
 from .crew import each, hands
@@ -737,6 +737,8 @@ def along(bone, move):
 class Sculpture:
     """Finished meshes in metres, standing on the floor."""
 
+    elbows = {}                                                          # which parts the elbows of `set: {"elbows": true}` move
+
     def __init__(self, doc, made, key, finishes, known=()):
         self.finishes = finishes
         self.doc, self.made, self.known, m = doc, made, known, human.settled({**human.MEASURES, **doc.get("measures", {})}); shape, self.views, self.misses = matched(doc, made, m); self.shape = shape; made = tinted(doc, made, shape, self.views, known) if shape else made; self.push = match_.Mover(shape, sent(doc, made, m, shape, self.views), pushes(doc))      # bones are tied to the shape as it was before the pushes
@@ -815,6 +817,23 @@ class Sculpture:
                 some = np.arange(0, len(f.raw), max(1, len(f.raw)//400000)); hair = Hair.of(self.bones, f.placed(f.raw[some]), f.tie(some), over=self.over.get(n), bound=any("patches" in q for q in haircut.ties(coiffed(self.doc["parts"][n]), 1)))
                 if hair: self.flows[n] = hair; hair.worn = self.beneath(got, host(self.doc["parts"], n)) if coats(self.doc["parts"], n) else None
         self.hangs = any(b["loose"].max(initial=0) > 0 for n, b in got.items() if n not in self.flows)
+        if self.doc.get("elbows"): self.pointed_elbows()
+
+    def pointed_elbows(self):
+        """Bend the elbows as those of a figure from pictures: the end of the bone stands out and the crook folds, as `elbow` says.
+        This changes what the parts hang on and how they bend, so it is asked for once, before the first pose."""
+        names = [n for n in self.meshes if "eye" not in self.doc["parts"].get(n, {})]
+        found = elbow.worn(self.bones, ((self.meshes[n].placed(self.meshes[n].raw), self.meshes[n].tie(slice(None)), not self.doc["parts"].get(n, {}).get("grow")) for n in names))
+        self.elbows = {}
+        for n, got in zip(names, found):
+            if got is None: continue
+            ids, middles, self.elbows[n] = got; f = self.meshes[n]
+
+            def tie(own, old=f.tie, ids=ids, middles=middles, count=len(f.raw)):
+                b = np.array(old(own)); at = np.arange(count)[own]; k = np.minimum(np.searchsorted(ids, at), len(ids)-1); hit = ids[k] == at; b["middle"][hit] = middles[k[hit]]; b.setflags(write=False); return b
+            f.tie = tie; f.looks = self.elbows[n].rows
+            for k in ("bind", "made"): f.__dict__.pop(k, None)                # what was tied before, also in fewer points
+            f.some = f.some[0], tie(f.pick)
 
     def beneath(self, got, skin):
         """What hair comes down on, as it lies at rest: a map of the trunk with all that is worn there, how high the eyes are, and the bone that carries most of it."""
@@ -854,6 +873,7 @@ class Sculpture:
                 mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0)
                 if n in long: mine = np.concatenate((mine, long[n]))
                 parts[n] = Bent(f, None, mine, (f.few(f.some[0], f.pick), f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
+                if n in self.elbows: parts[n].amounts = list(self.elbows[n].now(R))
             places = self.bones.places(R, T); headed = self.bones.headed
             for f in parts.values(): f.headed = headed
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places["eyes"] = np.concatenate(eyes).mean(0)
@@ -1159,8 +1179,8 @@ def merge(doc, change):
             sizes = match_.PARTS if n == "proportions" else match_.GIRTHS; fits = lambda k, v: k in sizes and np.shape(v) == (() if n == "proportions" else (sizes[k],)) and bool((np.abs(np.asarray(v, float)-1.1) <= .8).all())
             if q is not None and (not isinstance(q, dict) or not all(v is None or fits(k, v) for k, v in q.items())): raise Problem("set."+n, "Sizes from 0.3 to 1.9, 1 as it is: "+(", ".join(sizes) if n == "proportions" else ", ".join(f"{k} takes {v} numbers" for k, v in sizes.items())+", from its root to its tip"))
             new = {k: v for k, v in {**(doc.get(n) or {}), **q}.items() if v is not None} if q else {}; doc.pop(n, None); doc.update({n: new} if new else {}); continue
-        if n in ("measures", "floats", "bones", "pose", "push"):
-            if n == "floats": doc[n] = bool(q); continue
+        if n in ("measures", "floats", "elbows", "bones", "pose", "push"):
+            if n in ("floats", "elbows"): doc[n] = bool(q); continue
             if n in ("bones", "pose"):
                 if q is None or q is False and n == "bones": doc.pop(n, None); doc.update({n: False} if q is False else {}); continue
                 if not isinstance(q, dict): raise Problem("set."+n, "Give an object such as "+("{\"tail\": [[0, 10, 30], [0, 30, 20]]}. null takes a bone away" if n == "bones" else "{\"left_arm\": [0, 0, 20]}, in degrees"))

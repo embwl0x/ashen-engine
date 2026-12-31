@@ -340,7 +340,7 @@ All but `speech` can have tracks, such as `objects.hero.face.blink`. In Python u
 
 ## Use it in a scene
 
-In JSON a sculpture is one object. Its size in metres comes from its centimetres. It stands with its lowest point at zero. Set `"floats":true` in the sculpture to keep its own heights.
+In JSON a sculpture is one object. Its size in metres comes from its centimetres. It stands with its lowest point at zero. Set `"floats":true` in the sculpture to keep its own heights. A figure from a picture bends its elbows with a point over the end of the bone and a soft fold in the crook. `set: {"elbows": true}` gives the same to a sculpture with bones, and all it wears on its arms bends along. Without it elbows bend as before.
 
 ```json
 "dragon": {"shape": "sculpture", "sculpture": "dragon", "material": "floor", "position": [0, 0, 0], "rotation": [0, 0, 40],
