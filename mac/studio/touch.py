@@ -281,7 +281,7 @@ def again(name, here, reading, laid):
 def through(to, undo):
     """Where each point of a figure goes that gives up the face it learned, `undo`, and learns another, `to`. Below 0 it goes nowhere."""
     if undo is None: return to
-    many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); return back
+    many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)]; return back
 
 
 def combed(here, was, now, to):

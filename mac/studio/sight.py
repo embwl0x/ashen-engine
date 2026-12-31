@@ -165,6 +165,11 @@ class Painted(View):
     def __call__(self, p):
         u = super().__call__(p); at = np.moveaxis((u-self.low)/self.step, -1, 0); return u+np.stack([map_coordinates(q, at, order=1, mode="nearest") for q in self.way], -1)
 
+    def line(self, px):
+        px = np.asarray(px, float); u = px                                 # the way back: where a place lies whose paint is here
+        for _ in range(12): at = np.moveaxis((u-self.low)/self.step, -1, 0); u = px-np.stack([map_coordinates(q, at, order=1, mode="nearest") for q in self.way], -1)
+        return super().line(u)
+
 
 def as_painted(d, view, ahead, many):
     """Which of its pictures shows the face in this view, and the view as its paint lies, or None where none does. `ahead` are the places that count."""
@@ -346,7 +351,7 @@ def set_eyes(here, height, tell=lambda *a: None):
             for p in (coat, here/"raised.npz", here/"sleeves.npz", here/"worn.npz"):
                 if p.is_file():
                     with whole(old/p.name) as copy: copy.hardlink_to(p)
-        touch.renumber(here, d["key"], made[1])
+        touch.renumber(here, d["key"], made[1][:len(d["p"])])
         put(coat, Image.fromarray(np.dstack((np.uint8(made[3]*255+.5), coats[made[2]][..., 3]))), compress_level=1)
     with whole(here/"worn.npz") as file: np.savez(file, **new, sight=len(made[0]["p"]) if made else 0)
     return bool(made)

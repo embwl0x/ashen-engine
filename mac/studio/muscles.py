@@ -189,7 +189,7 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
             if l.get("as") != "eye": continue
             c, r = np.array(l["joints"][0]), l["radii"][0]+CLOSE; i = np.flatnonzero((np.linalg.norm(skin.p[near]-c, axis=1) < 1.5*r) & (skin.p[near, 1] < c[1])); v = skin.p[near[i]]-c; w = v+step[:, i]; far = np.linalg.norm(w, axis=2, keepdims=True); least = np.minimum(r, np.linalg.norm(v, axis=1))[None, :, None]+.4*np.linalg.norm(step[:, i], axis=2, keepdims=True); step[:, i] = w*np.maximum(1, least/far)-v
         return step
-    balls = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "eye"]; these = np.flatnonzero((d["seen"]["own"][n0:].reshape(len(p)-n0, -1, 4)[:, 0, 0] == -127) & (d["p"][n0:, 2] > head["joints"][0][2])); worn = d["p"][n0:][these].astype(float); v = skin.p[near]; tree = cKDTree(worn[:, ::2]) if len(worn) else None      # and skin behind glasses stays behind them
+    balls = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "eye"]; these = np.flatnonzero((d["seen"]["own"][n0:, 0, 0] == -127) & (d["p"][n0:, 2] > head["joints"][0][2])); worn = d["p"][n0:][these].astype(float); v = skin.p[near]; tree = cKDTree(worn[:, ::2]) if len(worn) else None      # and skin behind glasses stays behind them
     if len(worn): d_, i_ = cKDTree(v[:, ::2]).query(worn[:, ::2], 6); ahead_ = (d_[:, 0] < .4) & (worn[:, 1] < v[i_, 1].min(1)); worn, these = worn[ahead_], these[ahead_]; tree = cKDTree(worn[:, ::2]) if len(worn) else None      # what of them stands in front of the skin
     clear_ = np.ones(len(near))      # but not what lies on an eye
     for l in limbs:
@@ -467,28 +467,28 @@ def set_face(here, height, tell=lambda *a: None, files=None):
         d = was
     before = dict(d)
     coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = expressive(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell, files, lambda n: Image.open(here/"around"/n).convert("RGB")); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
+    if undo and not made:                                                  # it keeps the face it has
+        with whole(here/"worn.npz") as file: np.savez(file, **worn, does=json.dumps({**tried, "of": of}))
+        return False
     hair = None
-    if made or undo:
-        to = touch.through(made[1] if made else None, undo); hair = touch.combed(here, worn, new, to)
-        if hair is not None: to = np.r_[to, len(new["p"])+np.arange(len(hair["p"]))]      # which comes after everything else
-        touch.renumber(here, d["key"], to)
     if made:
+        to = touch.through(made[1][:len(before["p"])], undo); hair = touch.combed(here, worn, new, to)
+        if hair is not None: to = np.r_[to, len(new["p"])+np.arange(len(hair["p"]))]      # which comes after everything else
         many = len(before["p"]); went = made[1][:many]; kept = {}
         for k, q in before.items():                                      # of what every point has, only where it changed
             if len(np.shape(q)) and len(q) == many and len(new[k]) == len(new["p"]): i = np.flatnonzero((np.ascontiguousarray(new[k][went]).view("u1").reshape(many, -1) != np.ascontiguousarray(q).view("u1").reshape(many, -1)).any(1)); kept[k+"@on"], q = i, q[i]
             kept[k] = q
-        with whole(still) as file: np.savez(file, **kept, went=went)
-    def saved():
-        with whole(here/"worn.npz") as file:
-            np.savez(file, **new)
+        with whole(here/"worn.npz") as file, whole(still) as other:        # all of it is written before any of it counts
+            np.savez(file, **new); np.savez(other, **kept, went=went)
             if hair is not None:                                           # with it, or it would be grown anew
-                with whole(here/"mane.npz") as other: np.savez(other, **hair)
+                with whole(here/"mane.npz") as third: np.savez(third, **hair); touch.renumber(here, d["key"], to)
+            else: touch.renumber(here, d["key"], to)
     if made and made[2]:
         from .looks import settled
-        saved()
         settled(here, made[2], made[3], tell)
         with np.load(here/"worn.npz") as z: new.update(acts=z["acts"], does=z["does"])
-    new["does"] = json.dumps({**(json.loads(str(new["does"])) if made else {}), "of": of}); saved()
+    new["does"] = json.dumps({**(json.loads(str(new["does"])) if made else {}), "of": of})
+    with whole(here/"worn.npz") as file: np.savez(file, **new)
     return bool(made)
 
 
