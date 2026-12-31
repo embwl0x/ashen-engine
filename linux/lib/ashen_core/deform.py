@@ -139,9 +139,14 @@ def bent(mesh):
         out.surface = rest.surface.copy()
         out.surface[:, 3] = 1
     out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), getattr(rest, "still", points)
+    join = getattr(rest, "join", None)                  # where the arms are things of their own, and what each point belongs to
+    walls, tags = (None, None) if join is None else (np.frombuffer(join[0], "f4"), np.ascontiguousarray(join[1], "u1"))
+    if tags is not None and len(tags) != len(points):
+        raise ValueError("Every vertex needs to say whether it is of an arm or the trunk")
     flows = getattr(rest, "alive", 0) == 11             # hair has no faces, only a way it runs
     _native().ashen_bend(_at(points), _at(moved), _at(normals), _at(bind), ct.c_int64(len(points)), _at(bones), ct.c_int64(len(bones)),
-                         None if flows else _at(corners), ct.c_int64(len(corners)//3), _at(out.positions), _at(out.normals))
+                         None if flows else _at(corners), ct.c_int64(len(corners)//3), None if walls is None else _at(walls), None if tags is None else _at(tags),
+                         _at(out.positions), _at(out.normals))
     return out
 
 

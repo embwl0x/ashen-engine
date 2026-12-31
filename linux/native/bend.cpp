@@ -1,6 +1,6 @@
-// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreLean, coreHang and
-// coreFacing in mac/metal/Core.metal, which do the same on the GPU. Figures from pictures also join their arms to the
-// trunk there. A sculpture never does.
+// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreLean, coreHang,
+// coreJoined and coreFacing in mac/metal/Core.metal, which do the same on the GPU. Over the arms and the trunk of a figure
+// from pictures the Mac also lays one skin. Here they meet in a crease.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -141,7 +141,61 @@ struct Lean {
     }
 };
 
-void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, const Lean &lean, V p, bool faces, V &place, V &n) {
+// An arm and the trunk are two closed things that lie inside each other, as the start of CoreJoin says. For each side the
+// joint and its reach, the way a shoulder goes up and the way the arm goes. `bones` are the top of the trunk, the two upper
+// arms and whether those are whole.
+struct Join { float low[2][4], joint[2][4], lift[2][4], way[2][4]; int32_t size[4], bones[4]; };
+static_assert(sizeof(Join) == 160, "what joined in around.py puts first");
+
+inline float smooth(float a, float b, float x) { const float t = clamp1((x-a)/(b-a)); return t*t*(3.f-2.f*t); }
+inline V xyz(Q q) { return {q.x, q.y, q.z}; }
+inline Q quaternion(V v, float w) { return {v.x, v.y, v.z, w}; }
+inline Q after(Q a, Q b) { return quaternion(xyz(b)*a.w+xyz(a)*b.w+simd_cross(xyz(a), xyz(b)), a.w*b.w-simd_dot(xyz(a), xyz(b))); }
+inline float nearJoint(V q, const float *joint) { return 1.f-smooth(.2f, 1.f, simd_length(q-at(joint))/joint[3]); }
+
+// A part of a turn.
+inline Q part(Q q, float much) {
+    if (q.w < 0.f) q = {-q.x, -q.y, -q.z, -q.w};
+    const float s = simd_length(xyz(q)), half_ = std::atan2(s, q.w)*much;
+    return s < 1e-6f ? Q{0, 0, 0, 1} : quaternion(xyz(q)*(std::sin(half_)/s), std::cos(half_));
+}
+
+// How much of the turn of the trunk, as the arm sees it, the cap of the arm takes, for it belongs to the shoulder as well.
+inline Q cap(V rest, const float *joint, V way, Q d) {
+    const float down = simd_dot(rest-at(joint), way)/joint[3], much = 1.f-smooth(-.1f, 1.f, down), along = simd_dot(xyz(d), way);
+    const float size = std::sqrt(along*along*simd_dot(way, way)+d.w*d.w);
+    const Q twist = size < 1e-4f ? Q{0, 0, 0, 1} : quaternion(way*(along/size), d.w/size), swing = after(d, quaternion(xyz(twist)*-1.f, twist.w));
+    return after(part(swing, much*(1.f-smooth(.3f, 1.3f, 2.f*std::acos(std::min(std::fabs(swing.w), 1.f))))), part(twist, 1.f-smooth(-.1f, 1.7f, down)));
+}
+
+// How far a place on the trunk goes along with a shoulder that goes `up`.
+inline V drawn(V q, const Join &join, int a, V up) {
+    const V J = at(join.joint[a]), side = (J-at(join.joint[1-a]))*.5f;
+    const float half_ = std::max(std::hypot(side.x, side.y), 1e-4f), size = join.joint[a][3], slack = .1f*size;
+    const float down = (J.z-q.z)/size, out = ((q.x-J.x)*side.x+(q.y-J.y)*side.y)/(half_*half_)+1.f;
+    const float close = nearJoint(q, join.joint[a]), along = smooth(-.6f, .5f, down)*clamp1((2.6f-down)/1.6f);
+    return up*close+V{0, 0, (1.f-close)*smooth(.3f, 1.f, out)*along*(up.z+slack*(1.f-std::exp(-up.z/slack)))};
+}
+
+// Python lifts an arm that goes up out of its joint. The trunk comes along, and the round top of the shoulder folds flat.
+void joined(const Join &join, const Bone *bones, V rest, int tag, V &place) {
+    const bool whole = join.bones[3] != 0;
+    const Bone &trunk = bones[join.bones[0]];
+    if (tag == 1) for (int a = 0; a < 2; ++a) {
+        const V up = at(join.lift[a])*bones[join.bones[a+1]].swell[2], go = whole ? drawn(rest, join, a, up) : up*nearJoint(rest, join.joint[a]);
+        place += V{simd_dot(at(trunk.now[0]), go), simd_dot(at(trunk.now[1]), go), simd_dot(at(trunk.now[2]), go)};
+    } else if (whole) {
+        const int a = tag-2;
+        const Q b = bones[join.bones[a+1]].turn, c = trunk.turn;
+        Q d = quaternion(xyz(c)*b.w-xyz(b)*c.w-simd_cross(xyz(b), xyz(c)), b.x*c.x+b.y*c.y+b.z*c.z+b.w*c.w);
+        if (d.w < 0.f) d = {-d.x, -d.y, -d.z, -d.w};
+        const V way = at(join.way[a]), from = rest-at(join.joint[a]), now = turned(cap(rest, join.joint[a], way, d), from);
+        const float along = simd_dot(xyz(d), way), flat = .72f*smooth(1.4f, 2.7f, 2.f*std::acos(std::min(std::sqrt(along*along+d.w*d.w), 1.f)));
+        place += turned(b, now-from+way*(flat*std::clamp(-simd_dot(now, way), 0.f, .45f*join.joint[a][3])));
+    }
+}
+
+void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, const Lean &lean, const Join *join, int tag, V p, bool faces, V &place, V &n) {
     // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
     int seat = 0;
     if (lean.shift) {
@@ -179,6 +233,7 @@ void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, con
         place += turned(o.turn, lean(rest)-rest);
     }
     if (hangs) hang(b, bodies, p, q, air, stir, lag, faces, place, n);
+    if (tag) joined(*join, bones, p, tag, place);
 }
 
 // Which way the triangles around each point face, added up in their order so every run gives the same.
@@ -440,15 +495,16 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
 } catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // `rest` holds the points before a look or a bend of a joint moved some of them. Triangles are compared with how they lay
-// there, so what moved turns its sides too. Without corners, as for hair, only the bones turn the normals.
+// there, so what moved turns its sides too. `join` and `tags`, which say what each point belongs to, are there where the
+// arms are things of their own. Without corners, as for hair, only the bones turn the normals.
 extern "C" void ashen_bend(const float *rest, const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
-                           const uint32_t *corners, int64_t triangles, float *bent, float *directions) try {
+                           const uint32_t *corners, int64_t triangles, const Join *join, const uint8_t *tags, float *bent, float *directions) try {
     const Lean lean(bones, count);
     std::vector<Bone> bodies;
     for (int64_t k = 0; k < count; ++k) if (bones[k].shape[0] > 0.f) bodies.push_back(bones[k]);
     blocks(n, [&](int64_t i) {
         V place, way = at(normals+3*i);
-        bend(bind[i], bones, bodies, lean, at(points+3*i), corners != nullptr, place, way);
+        bend(bind[i], bones, bodies, lean, join, join ? tags[i]&3 : 0, at(points+3*i), corners != nullptr, place, way);
         put(bent+3*i, place);
         put(directions+3*i, way);
     });
