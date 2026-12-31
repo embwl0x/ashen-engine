@@ -14,9 +14,9 @@ from .threads import together
 
 # A scan can have tens of millions of corners, so the long lists are 32-bit and go through in batches.
 BATCH = 1 << 20
-# A motion file may hold every joint-frame the guide allows, each turned, moved and sized. A key of one number is kept as a time,
-# a value, how it goes on, two slopes and two weights, so this many take 1.5 GB.
-MOTION_KEYS = 2_600_000*10
+# A motion file may hold every joint-frame the guide allows, each turned and some of them moved. A key of one number is kept as a time,
+# a value, how it goes on, two slopes and two weights, so this many take about a gigabyte.
+MOTION_KEYS = 2_600_000*6
 
 
 class Broken(ValueError):
