@@ -161,6 +161,17 @@ def built_here(here):
     with np.load(here/"worn.npz") as z: return ("plain" in z.files) == plainly.needed()
 
 
+def spare(sides, needed=()):
+    """Of a great many pictures, the ones so close beside a better one that they tell nothing new of the shape. Each camera is a little off, and what sixty of them allow for that together grows into a web between the legs."""
+    out = []
+    for close, most in ((False, 16), (True, 24)):
+        some = [n for n in sides if sides[n][1] == close]; step = 360/most; best = {}
+        if len(some) <= most: continue
+        for n in sorted(some, key=lambda n: (n not in needed, round(abs(turned(sides[n][0]-step*round(sides[n][0]/step)))), -sides[n][2], n)): best.setdefault(round(turned(sides[n][0])/step) % most, n)
+        out += [n for n in some if n not in best.values() and n not in needed]
+    return out
+
+
 def as_made(here, reading, hands=False):
     """The figure of a folder just as it was made, whatever has come into its folder since."""
     with np.load(here/"worn.npz") as z: return kept(here, z, counted(here, reading), hands=hands or "hands" in z)
@@ -177,6 +188,7 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell, perform=perform)
     names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names, 4 if plainly.needed() else None)))
+    for n in spare({n: (q.side, q.close, q.mask.shape[0]) for n, q in some.items() if not (q.empty or q.tip or q.bare or touch.camera(here, n))}, {k for row in reading.get("worn") or () for k in row["seen"]}): del some[n]
     turn = {}
     for close in (False, True): turn.update(around.mirrored({n: q.side for n, q in some.items() if not q.empty and q.close == close and not (q.tip or q.bare or touch.camera(here, n))}))
     some.update({f"other-side-of-{n}": around.Picture(here/"around"/n, a, True) for n, a in turn.items()})
@@ -526,4 +538,4 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
     more = " It will do as it is. `better` lists what would make it better, with the words to give an image tool for each picture and the name to save it under in the folder." if better else ""
     return dict(step="2 of 2: alive", **fits, **({"every_part": say(near="everything")} if fits else {}), do="Look at the sheet: your pictures, the figure from the same sides under them, "+"the head large under its close pictures, "*("head" in figure.named)+"the arms raised as seen from all round, "*("cheer" in can)+"and the figure in motion. "+"Then look at `overlay`: the figure laid over your pictures from the very cameras they were taken with, the places that differ most first. `found` names them, and each has a `closer` look. Then run `every_part`: each part of the body beside each picture that shows it, the least alike first. Look at all of them before you say it is right, for a whole figure can look good while a cuff or a boot is not. "*bool(fits)+"Compare the face from the side with your picture. "*("head" in figure.named)+"Compare the armpits and the back with the arms up. "*("cheer" in can)+"If something it carries, such as a pouch or a holster, came out flat or as a swollen hip, mark its face with `carries` and it gets a shape of its own. "*(not reading.get("worn"))+"It is one solid thing and wears one coat, so nothing changes as a camera goes round it. If a picture was read from the wrong side, send its degrees with `change`. Otherwise it is done, and `next` films it."+(" Worth knowing: "+" ".join(notes) if notes else "")+more,
-                change=say(set=dict([min(answer["sides"].items())])), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], better=better, **({} if reading.get("worn") else {"carries": say(set={"worn": [{"name": "pouch", "deep": 3, "seen": {n: [[420, 574], [472, 579], [464, 644], [417, 639]] for n in [q["name"] for q in flat if not q["close"]][:2]}}]})}), scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
+                change=say(set=dict([min(answer["sides"].items())])), next=ask("render", scene=scene), ready=True, can=can, joints=figure.report["joints"], better=better, **({"extra": f"You gave {many} pictures. Those that show the same side as a better one were left aside, for they add nothing. They stay in the folder, and nothing is to be done."} if (many := len(reading["around"])) > 16 and many > len(figure.pictures) else {}), **({} if reading.get("worn") else {"carries": say(set={"worn": [{"name": "pouch", "deep": 3, "seen": {n: [[420, 574], [472, 579], [464, 644], [417, 639]] for n in [q["name"] for q in flat if not q["close"]][:2]}}]})}), scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
