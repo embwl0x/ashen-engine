@@ -213,6 +213,11 @@ class InTheEngine(Traced):
             shares.append(float(((seen > .15) & (seen < .85)).mean()))
         self.assertGreater(shares[1], max(.005, 4 * shares[0]), f"half lit dots {shares}")
 
+    def test_the_first_look_of_a_renderer_has_its_shadows(self):
+        # The pictures that rays start from have no mipmaps yet then, and the shadows were all missing.
+        _, _, seen = rendered(ball_on_floor(), 16, subframes=1)
+        self.assertGreater(int((seen < .5).sum()), 20)
+
     def test_a_lamp_is_not_shaded_by_its_bulb_and_what_throws_no_shadow_throws_none(self):
         made = stage(((0, -3, 1.6), (0, 0, 0), 40), power=0)
         made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)

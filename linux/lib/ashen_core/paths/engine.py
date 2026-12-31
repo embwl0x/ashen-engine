@@ -120,6 +120,7 @@ class Along:
         self.scene = None           # gathered rows of a pose, until they are on the card
         self.origin = np.zeros(3)
         self.hand = None            # hands the picture of each subframe to Vulkan
+        self.sampler = None         # reads the pictures as they are while they are packed
         self.pixels = self.packer = None    # the buffer of OpenGL the picture is packed in for that, and what packs it
         self.picture = None         # of the share of the sun each dot sees
 
@@ -151,15 +152,20 @@ class Along:
         if self.packer is None:
             self.packer = r._keep(ctx.compute_shader(PACK))
             self.pixels = r._keep(ctx.buffer(reserve=size))
+            # Until its mipmaps are first made, a picture that is read through them reads as all zero.
+            self.sampler = r._keep(ctx.sampler(filter=(gl.NEAREST, gl.NEAREST)))
         self.pixels.bind_to_storage_buffer(PACK_BINDING)
         ctx.memory_barrier()
         layers = (r.lit, r.depth), (r.normals,), (r.material,), (r.ambient, r.mirror_term, r.material)
         for kind, textures in enumerate(layers[:kinds]):
             for texture, unit_ in zip(textures, PACK_UNITS):
                 texture.use(unit_)
+                self.sampler.use(unit_)
             self.packer["kind"].value = kind
             self.packer.run(-(-r.width // 8), -(-r.height // 8))
         ctx.memory_barrier()
+        for unit_ in PACK_UNITS:
+            self.sampler.clear(unit_)
         spy, device = self.tracer.spy, self.tracer.device
         if self.hand is None:
             self.hand, why = interop.transport(spy, device, ctx)
