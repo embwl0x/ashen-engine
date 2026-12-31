@@ -196,7 +196,7 @@ def _rays(item, mixed=None):
     return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*flags + 64*getattr(item, "finish_mask", 0)
 
 
-def _wear(renderer, handle, worn, turned, seen=None, lit=False):
+def _wear(renderer, handle, worn, turned, seen=None, lit=False, count=None):
     """Lay the pictures of a figure on a mesh, or tell a pose of it how far head and trunk have turned."""
     more = getattr(worn.set, "raised", None)             # pictures it wears only as an arm goes up
     error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures)+(0 if more is None else len(more.pictures)), getattr(worn.set, "swing", 0), lit], np.int32)
@@ -204,7 +204,7 @@ def _wear(renderer, handle, worn, turned, seen=None, lit=False):
         raise ValueError("A figure that wears pictures needs the middle and the turn of its head and its trunk")
     if seen is not None:
         seen = np.ascontiguousarray(seen if more is None else np.concatenate((seen, more.seen), 1))
-        if seen.dtype.itemsize != 10 or seen.ndim != 2 or seen.shape[1] != kind[2]:
+        if seen.dtype.itemsize != 10 or seen.shape != (count, kind[2]):
             raise ValueError("Every vertex needs its place on every picture")
     if renderer._lib.ashen_mesh_wear(renderer._handle, handle, renderer._worn(worn.set), None if seen is None else seen.ctypes.data,
                                      turned.ctypes.data, kind.ctypes.data, error, len(error)):
@@ -236,7 +236,7 @@ class _Upload:
             self.paint = renderer._paint(mesh.paint)
             renderer._lib.ashen_mesh_paint(self.handle, self.paint)
         if getattr(mesh, "worn", None) is not None:
-            _wear(renderer, self.handle, mesh.worn, mesh.worn.still, mesh.worn.seen)
+            _wear(renderer, self.handle, mesh.worn, mesh.worn.still, mesh.worn.seen, count=self.count)
         if self.fixed:
             self.data = [self.data[0], None, None, None]
 
@@ -274,16 +274,19 @@ class _Posed:
         if getattr(rest, "bound", None) is not mesh.bind:
             if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 36 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
                 raise ValueError("Every vertex needs a place on the bones")
-            if lib.ashen_mesh_bind(renderer._handle, rest.handle, np.ascontiguousarray(mesh.bind).ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
+            bind = np.ascontiguousarray(mesh.bind)          # by a name, or a copy would be gone before it is read
+            if lib.ashen_mesh_bind(renderer._handle, rest.handle, bind.ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
                 raise _failure(error)
             join = getattr(mesh.rest, "join", None)
-            if join is not None and lib.ashen_mesh_join(renderer._handle, rest.handle, join[0], len(join[0]), np.ascontiguousarray(join[1], "u1").ctypes.data, error, len(error)):
+            much = None if join is None else np.ascontiguousarray(join[1], "u1")
+            if join is not None and lib.ashen_mesh_join(renderer._handle, rest.handle, join[0], len(join[0]), much.ctypes.data, error, len(error)):
                 raise _failure(error)
             rest.bound = mesh.bind
         moves = _amounts(getattr(mesh, "amounts", ())); looks = getattr(mesh.rest, "looks", None)      # what its face does
         if len(moves) and getattr(rest, "looks", None) is not looks:
             if looks is None or looks.dtype.itemsize != 28 or looks["at"].max(initial=0) >= rest.count: raise ValueError("A shape moves a vertex that is not there")
-            if lib.ashen_mesh_skin(renderer._handle, rest.handle, None, 0, np.ascontiguousarray(looks).ctypes.data, len(looks), error, len(error)): raise _failure(error)
+            table = np.ascontiguousarray(looks)
+            if lib.ashen_mesh_skin(renderer._handle, rest.handle, None, 0, table.ctypes.data, len(looks), error, len(error)): raise _failure(error)
             rest.looks = looks
         bodies = np.flatnonzero(self.bones[:getattr(mesh, "kept", None), 17, 0] > 0).astype("u4")
         self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), bodies.ctypes.data, len(bodies), moves.ctypes.data, len(moves), error, len(error))
