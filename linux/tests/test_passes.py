@@ -1,4 +1,4 @@
-"""Depth and things written beside a film."""
+"""Depth, things and lines written beside a film."""
 import json
 import os
 from pathlib import Path
@@ -81,7 +81,7 @@ class Files(unittest.TestCase):
         from studio import passes
         with tempfile.TemporaryDirectory() as folder:
             plain, without = film(SCENE, Path(folder)/"plain")
-            drawn, result = film(SCENE, Path(folder)/"passes", passes=["things", "depth"])
+            drawn, result = film(SCENE, Path(folder)/"passes", passes=["things", "lines", "depth"])
             np.testing.assert_array_equal(plain, drawn)                        # the movie is the same to the bit
             self.assertNotIn("passes", without)
             self.assertEqual(Path(result["passes"]).name, "film.passes")
@@ -93,6 +93,7 @@ class Files(unittest.TestCase):
         # one colour for the copies, none for smoke and the pane, the same from the name alone in any shot
         self.assertEqual(told["things"], {name: "#%02x%02x%02x" % passes.colour(name) for name in ("ball", "block", "wall")})
         self.assertEqual((told["clear"], told["moved"]), (["pane"], {}))
+        self.assertEqual((told["depth_step_percent"], told["crease_degrees"]), (1, 40))
         for i, away in ((0, 4.5), (5, 7.5)):
             depth, things = frames["depth"][i], frames["things"][i]
             self.assertEqual(depth.dtype, np.uint16)
@@ -102,6 +103,11 @@ class Files(unittest.TestCase):
             self.assertEqual(sum(wears(things, c).sum() for c in told["things"].values()), 160*90)
             self.assertTrue((depth > 0).all())
         self.assertTrue(wears(frames["things"][0], told["things"]["wall"])[45, 55])     # seen through the pane
+        lines, things = frames["lines"][0], frames["things"][0]
+        self.assertEqual((lines.dtype, set(np.unique(lines))), (np.uint8, {0, 255}))
+        ball = wears(things, told["things"]["ball"])
+        self.assertTrue(lines[ball & ~np.roll(ball, 1, 1)].all())              # outlined, on the nearer side
+        self.assertFalse(lines[:20].any())                                     # none across the flat wall or at the pane
 
     def test_helpers_write_the_same_files(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -128,7 +134,7 @@ class Files(unittest.TestCase):
         s.add("box", "#888888", (0, 0, 0), (1, 1, 1), name="block")
         s.camera((0, -4, .5), (0, 0, .5), 40)
         with Renderer.passes(160, 90, source=shader({"GLSL_MATERIAL": "if (fragIn.position.x < 80.0) discard;"})) as guide:
-            metres, things, names, _ = guide.look(s.scene, s.view, lambda one: ("block", False), passes.HAIR)
+            metres, things, names, *_ = guide.look(s.scene, s.view, lambda one: ("block", False), passes.HAIR)
         self.assertEqual(names, ["block"])
         self.assertFalse(things[:, :80].any() or metres[:, :80].any())
         self.assertTrue(things[45, 85] == 1 and abs(metres[45, 85]-3.5) < 1e-4)
@@ -139,6 +145,20 @@ class Words(unittest.TestCase):
         from studio import passes
         grey = passes.grey(np.array([0, .01, .1, 1, 10000, 1e9]), .1, 10000)
         self.assertEqual(grey.tolist(), [0, 65535, 65535, round(65535-65534/5), 1, 1])
+
+    def test_where_lines_are_drawn(self):
+        from studio import passes
+        row = lambda a: np.tile(np.asarray(a), (3, 1))
+        flat = np.tile((0., -1, 0), (3, 8, 1))
+        # a slope that goes on evenly, then a step, then another thing before nothing
+        metres = row([1/(1/(4+k)) for k in (0, 0, 0, 0)]+[6, 6, 2, 0])
+        things, hair = row([1, 1, 1, 1, 1, 1, 2, 0]), np.zeros((3, 8), bool)
+        self.assertEqual(passes.lines(metres, things, flat, hair)[0].tolist(), [0, 0, 0, 255, 0, 0, 255, 0])
+        hair[:, 4:6] = True                                                    # no line between hair and head
+        self.assertEqual(passes.lines(metres, things, flat, hair)[0].tolist(), [0, 0, 0, 0, 0, 0, 255, 0])
+        corner = flat.copy()
+        corner[:, 2:] = (1, 0, 0)
+        self.assertEqual(passes.lines(row([3.]*8), row([1]*8), corner, np.zeros((3, 8), bool))[0].tolist(), [0, 255, 0, 0, 0, 0, 0, 0])
 
     def test_names(self):
         from types import SimpleNamespace as Some

@@ -494,12 +494,14 @@ class Drawing(Reader):
                                                            lifelike=self.made["settings"].get("lifelike", False))
         scene, camera = self.pose_at(t)
         thing = partial(passes.thing, shot=self.shot, towns=getattr(scene, "towns", {}))
-        metres, things, names, clear = self.guide.look(scene, camera, thing, passes.HAIR)
+        metres, things, names, clear, facing, strands = self.guide.look(scene, camera, thing, passes.HAIR)
         self.renderer._make_current()                                          # the passes have a context of their own
         out = dict(camera=dict(second=round(t, 6), view=self.shot.interval(t)[0], eye=[float(v) for v in camera.eye],
                                target=[float(v) for v in camera.target], fov=float(camera.fov), roll=float(getattr(camera, "roll", 0))))
         if "depth" in wanted["list"]:
             out["depth"] = np.frombuffer(passes.png(passes.grey(metres, wanted["near"], wanted["far"])), "u1")
+        if "lines" in wanted["list"]:
+            out["lines"] = np.frombuffer(passes.png(passes.lines(metres, things, facing, strands)), "u1")
         if "things" in wanted["list"]:
             out.update(things=things, names=names, clear=clear)
         return out

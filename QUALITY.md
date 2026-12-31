@@ -152,6 +152,6 @@ These are earlier comparisons, at the settings and on the machines used then. Th
 - [x] Checked spaced titles, explicit direction, mixed scripts, clusters, digits and raised letters. All 59 control masks matched. The animated digits preview changed one channel level at one pixel.
 - [x] Watch found two jumps, black frames, a standstill and a late hit. Compared 24 faulty scenes to their warnings. Checked a tint-only revision and reverse-angle inspection through MCP.
 - [x] Repeated Daybreak frames matched. Compared 47 GPU frames and 240 moving ray poses. Concurrent renders shared the device. On M5 Max a 240-frame film matched exactly with helpers and took 4.6 s versus 19.9 s alone. Checked interruption and lost helpers.
-- [x] Depth and things beside films of glass, a town with a crowd, a sculpture, a car, trees and smoke. The pixels given to the encoder matched with passes on and off, the files matched with and without helpers, and names matched `agent point`.
+- [x] Depth, things and lines beside films of glass, a town with a crowd, a sculpture, a car, trees and smoke. The pixels given to the encoder matched with passes on and off, the files matched with and without helpers, and names matched `agent point`.
 
 [Linux credits](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#who-made-it) · nirzaf brought Linux and CUDA rendering, models, lettering, cloth, places and speech. qxp1X corrected movie colour and X11 support. ptyll brought sculpting to Linux and fixed stroke colour across platforms.

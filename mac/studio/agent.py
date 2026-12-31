@@ -78,7 +78,7 @@ ACTIONS = {
                 "timings":{"type":"boolean","description":"Say which second of the shot took longest to draw. The receipt has every second."},
                 "impacts":{"type":"boolean","description":'Hear blows, dropped props and broken or built pieces land. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
-                "passes":{**array(choice(*passes.NAMES),1,len(passes.NAMES)),"description":"Linux: beside the movie, in NAME.passes/, write for each frame depth as 16-bit grey, things as one flat colour for each named thing, and passes.json. On the command line depth,things."},
+                "passes":{**array(choice(*passes.NAMES),1,len(passes.NAMES)),"description":"Linux: beside the movie, in NAME.passes/, write for each frame depth as 16-bit grey, things as one flat colour for each named thing, lines as white outlines and creases on black, and passes.json. On the command line depth,things,lines."},
                 "depth_range":{**array(number(1e-5,1e7),2,2),"description":f"The distances in metres that the grey of the depth pass runs between, on a logarithmic scale. Default {passes.NEAR:g} and {passes.FAR:g}."},
                 "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
     "bring": ("Identify a motion file (.bvh, .npz, .npy or a skeleton clip) for person.do. Bring in a 3D model or a whole scene of another program (.glb, .gltf, .fbx, .usd, .obj, .stl, .ply or any kind Ashen was taught) with its pictures, bones and clips, or what was changed in a scene that Ashen sent out, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
@@ -1151,7 +1151,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
     for key in ("footsteps","impacts"):
         parser.add_argument("--"+key, action="store_true", default=None, help=ACTIONS["render"][1][key]["description"])
     parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
-    parser.add_argument("--passes", type=lambda text: text.split(","), help="render: depth,things beside the movie")
+    parser.add_argument("--passes", type=lambda text: text.split(","), help="render: depth,things,lines beside the movie")
     parser.add_argument("--depth-range", type=float, nargs=2, metavar=("NEAR","FAR"), help="render: metres the grey of the depth pass runs between")
     parser.add_argument("--size", help=SIZE["description"])
     parser.add_argument("--samples", type=int)

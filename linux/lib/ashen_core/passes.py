@@ -15,7 +15,7 @@ class Passes(Renderer):
             raise ValueError("The core.glsl of this shot is older than passes. Bring its changes into today's linux/core.glsl")
         super().__init__(width, height, 64, 1, source=source, lifelike=lifelike)
         try:
-            both = self._keep(self.ctx.texture((width, height), 2, dtype="f4"))
+            both = self._keep(self.ctx.texture((width, height), 4, dtype="f4"))
             self.both = self._keep(self.ctx.framebuffer([both], self._depth((width, height))))
         except BaseException:
             self.close()
@@ -23,7 +23,8 @@ class Passes(Renderer):
 
     def look(self, scene, camera, thing, hair):
         """The distance along the view in metres at each dot, 0 where there is nothing, and which thing is there, from 1.
-        thing(one) is studio.passes.thing for this shot. Gives also the names in that order, and those that are clear."""
+        thing(one) is studio.passes.thing for this shot. Gives also the names in that order, those that are clear,
+        which way the surface at each dot faces and whether it is a strand."""
         self._thing, self._hair = thing, hair
         return self.still(scene, camera, shadows=False)()
 
@@ -80,11 +81,17 @@ class Passes(Renderer):
         for vao, first, count, k in blocks:
             _set(self.programs["surface city"+nature], "passThing", (float(k), 0.))
             vao.render(vertices=count, first=first)
-        out = np.frombuffer(self.both.read(components=2, dtype="f4"), "f4").reshape(self.height, self.width, 2)[::-1]
+        out = np.frombuffer(self.both.read(components=4, dtype="f4"), "f4").reshape(self.height, self.width, 4)[::-1]
         if (error := ctx.error) != "GL_NO_ERROR":
             raise RuntimeError(f"OpenGL could not draw the passes of this frame ({error}). Try a smaller size")
-        metres, seen = out[..., 0].copy(), np.rint(out[..., 1]).astype("u2")
+        metres, seen = out[..., 0].copy(), np.rint(out[..., 1]).astype("u4")
+        strands, seen = seen >= 65536, (seen % 65536).astype("u2")
         there = np.flatnonzero(np.bincount(seen.ravel(), minlength=len(names)+1)[1:])+1      # names that show
         renumber = np.zeros(len(names)+1, "u2")
         renumber[there] = np.arange(1, len(there)+1)
-        return metres, renumber[seen], [names[k-1] for k in there], sorted(glass-solid)
+        x, y = out[..., 2], out[..., 3]
+        z = 1-np.abs(x)-np.abs(y)
+        under = z < 0
+        facing = np.stack((np.where(under, (1-np.abs(y))*np.copysign(1, x), x), np.where(under, (1-np.abs(x))*np.copysign(1, y), y), z), -1)
+        facing /= np.linalg.norm(facing, axis=-1, keepdims=True)
+        return metres, renumber[seen], [names[k-1] for k in there], sorted(glass-solid), facing, strands

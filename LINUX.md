@@ -139,19 +139,20 @@ Edit `objects.type.text` in [Solid letters](examples/solid-letters.json). Capita
 
 The launcher installs pinned HarfBuzz Python bindings and Shapely. Solid letters use outline fonts from the same folders as titles. A shop sign in a script that no font here has, such as 茶 without a Japanese font, stays a lit board, and a line on stderr says which letter is missing. `sudo apt install fonts-noto-cjk` brings Chinese, Japanese and Korean. Fonts and line widths can differ from the Mac. Each line takes its direction from the first strong character. Numbers keep their reading order and the objects returned by `s.text(..., letters=True)` stay in source order. Without FriBidi, use separate objects for different directions. Set `bevel` to zero to reduce triangle count or keep thin strokes sharp.
 
-### Depth and things beside a film
+### Depth, things and lines beside a film
 
 ```sh
-./run.sh agent render examples/crowd.json --passes depth,things
+./run.sh agent render examples/crowd.json --passes depth,things,lines
 ```
 
-In JSON this is `"passes": ["depth", "things"]`. Beside `NAME.mp4` the render writes `NAME.passes/`, one PNG for each frame of the movie, the same size and numbered from 0. The movie does not change.
+In JSON this is `"passes": ["depth", "things", "lines"]`. Beside `NAME.mp4` the render writes `NAME.passes/`, one PNG for each frame of the movie, the same size and numbered from 0. The movie does not change.
 
 - `depth/`: 16-bit grey, the distance from the camera plane on a logarithmic scale. `distance = near × (far / near) ^ ((65535 − value) / 65534)`, so 65535 is near, 1 is far and 0 is nothing. The ends are 0.1 m and 10 km unless `--depth-range NEAR FAR` or `"depth_range": [near, far]` gives others.
 - `things/`: one flat colour for each thing, black for nothing, with hard edges. Names are those `agent point` gives, except that a person or a sculpture is one thing with its hair and clothes, each of a crowd has its own colour (`crowd.12`) and copies of an object share one.
+- `lines/`: 8-bit grey, white on black: where a thing ends before another or nothing, where it steps in depth by more than 1% of its distance beyond its slope, and where neighbouring pixels of a thing face more than 40 degrees apart. Lines lie on the nearer side and none between hair and what it belongs to. `passes.json` records both numbers as `depth_step_percent` and `crease_degrees`.
 - `passes.json`: the size, rate and number of frames, `near`, `far` and the formula, the colour of each name, and for each frame its second, view, `eye`, `target`, up-down `fov` and `roll`.
 
-Both are taken at the middle of the shutter through a pinhole, so they have no motion blur or lens blur. A colour comes from the name alone. If two names in a film land on one colour, the later one moves to a free one and `moved` says so. Clear glass is looked through and its names are listed in `clear`. Smoke, fog, glow and light are nothing. Water is solid. Strands of hair are drawn at least 1.5 pixels wide.
+All are taken at the middle of the shutter through a pinhole, so they have no motion blur or lens blur. A colour comes from the name alone. If two names in a film land on one colour, the later one moves to a free one and `moved` says so. Clear glass is looked through and its names are listed in `clear`. Smoke, fog, glow and light are nothing. Water is solid. Strands of hair are drawn at least 1.5 pixels wide.
 
 A dry run says how much room the files can take before PNG packs them. The passes are drawn by the render and its helpers in a context of their own, so each frame is posed and drawn once more. Only film renders write them, not films from a shot list, previews or boards, and only on Linux for now. A shot with its own `core.glsl` needs the `ASHEN_PASSES` lines of this one. Holes that a `MATERIAL` hook cuts show in the passes. What a `SURFACE` hook hides after lighting does not.
 

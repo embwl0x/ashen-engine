@@ -1,4 +1,4 @@
-"""Depth and a mask of things, written beside a film in NAME.passes/. What they are called and how they are coded is
+"""Depth, a mask of things and a line drawing, written beside a film in NAME.passes/. What they are called and how they are coded is
 here, so that every renderer writes the same files. The renderer only tells how far away each dot is and what is there."""
 from hashlib import blake2b
 import io
@@ -9,9 +9,11 @@ from PIL import Image
 
 from .schema import Problem
 
-NAMES = "depth", "things"
+NAMES = "depth", "things", "lines"
 NEAR, FAR = .1, 10000.          # metres the grey of depth runs between, unless a range is given
 HAIR = 1.5                      # strands are drawn at least this many dots wide, which closes most of the gaps between them
+CREASE = 40                     # degrees between two neighbouring dots of one thing that draw a line
+JUMP = .01                      # and a step in depth that does: this share of the distance more than its slope goes on
 FORMULA = "distance = near × (far / near) ^ ((65535 − value) / 65534)"
 
 
@@ -28,7 +30,7 @@ def asked(args, size, frames):
         if not 0 < near < far < float("inf"):
             raise Problem("depth_range", "Give the near and the far end in metres, such as [0.5, 50]")
         out.update(near=near, far=far)
-    large = size[0]*size[1]*frames*sum({"depth": 2, "things": 3}[name] for name in names)
+    large = size[0]*size[1]*frames*sum({"depth": 2, "things": 3, "lines": 1}[name] for name in names)
     out.update(frames=frames, megabytes_at_most=round(large/1e6, 1))             # before PNG packs them
     return out
 
@@ -39,6 +41,27 @@ def grey(metres, near, far):
     there = metres > 0
     out[there] = np.rint(65535-65534*np.log(np.clip(metres[there], near, far)/near)/np.log(far/near))
     return out
+
+
+def lines(metres, things, facing, strands):
+    """255 where one thing ends before another or nothing, where it steps in depth and at a crease, else 0. A line lies on
+    the nearer side. Within one thing a strand draws none, so there is no line between hair and head."""
+    out = np.zeros(things.shape, bool)
+    near = np.where(metres > 0, 1/np.maximum(metres, 1e-9), 0)              # even along a flat surface, unlike metres
+    for axis in (0, 1):
+        name, w, way, hair, mark = (np.moveaxis(a, axis, 0) for a in (things, near, facing, strands, out))
+        slope = np.diff(w, axis=0)
+        bend = np.abs(np.diff(slope, axis=0))
+        edge = np.full((1, *slope.shape[1:]), np.inf)
+        most = JUMP*np.maximum(w[:-1], w[1:])
+        step = (np.minimum(np.concatenate((edge, bend)), np.concatenate((bend, edge))) > most) & (np.abs(slope) > most)
+        crease = (way[:-1]*way[1:]).sum(-1) < np.cos(np.radians(CREASE))
+        same = name[:-1] == name[1:]
+        line = ~same | (step | crease) & (name[:-1] > 0) & ~hair[:-1] & ~hair[1:]
+        first = w[:-1] >= w[1:]
+        mark[:-1] |= line & first
+        mark[1:] |= line & ~first
+    return out.view("u1")*255
 
 
 def png(pixels):
@@ -109,8 +132,9 @@ class Folder:
 
     def add(self, frame):
         file = f"{len(self.frames):06}.png"
-        if "depth" in frame:
-            (self.path/"depth"/file).write_bytes(frame["depth"])
+        for name in ("depth", "lines"):
+            if name in frame:
+                (self.path/name/file).write_bytes(frame[name])
         if "things" in frame:
             colours = np.array([(0, 0, 0), *self.give(frame["names"])], "u1")
             (self.path/"things"/file).write_bytes(png(colours[frame["things"]]))
@@ -123,6 +147,8 @@ class Folder:
         if "depth" in self.plan["list"]:
             out.update(near=self.plan["near"], far=self.plan["far"], formula=FORMULA,
                        depth="metres from the camera plane. 65535 is near or closer, 1 is far or farther, 0 is nothing")
+        if "lines" in self.plan["list"]:
+            out.update(lines="white where a thing ends, steps in depth or creases, on black", crease_degrees=CREASE, depth_step_percent=100*JUMP)
         if "things" in self.plan["list"]:
             out.update(things={name: said(rgb) for name, rgb in sorted(self.colours.items())},
                        moved={name: dict(row, would_be=said(colour(name))) for name, row in sorted(self.moved.items())},

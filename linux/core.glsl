@@ -2317,7 +2317,12 @@ void main() {
 #if ASHEN_PASSES
     // All that shapes the picture is done. Clear glass is looked through, water is not.
     if (passThing.y < .5 && vHolds != 3.0 && max(transmission, clear) > 0.0) discard;
-    fragColor = vec4(1.0 / gl_FragCoord.w, passThing.x, 0.0, 1.0);
+    // The way the mesh faces, folded onto a square, for the creases in the line drawing. A strand says it is one.
+    vec3 way = normalize(vNormal);
+    way /= abs(way.x) + abs(way.y) + abs(way.z);
+    vec2 folded = way.z >= 0.0 ? way.xy : (1.0 - abs(way.yx)) * vec2(way.x >= 0.0 ? 1.0 : -1.0, way.y >= 0.0 ? 1.0 : -1.0);
+    bool fine = ASHEN_LIFE == 3 || abs(vFinish.z + 11.35) < .5 || abs(vFinish.z + 19.0) < .5;
+    fragColor = vec4(1.0 / gl_FragCoord.w, passThing.x + (fine ? 65536.0 : 0.0), folded);
     return;
 #endif
     CoreEmitter emitter = coreEmitter(vCameraPoint);
