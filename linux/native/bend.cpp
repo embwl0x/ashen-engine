@@ -762,13 +762,13 @@ extern "C" void ashen_bend(const float *rest, const float *points, const float *
 // Which faces meet in each of `points` points: those of point i lie in `met` from start[i] to start[i+1], in their
 // order, once for each corner that names it. Every corner has to name one of the points. The card gathers the sums
 // of facing() from this, each point its own, so they come out the same every time.
-extern "C" void ashen_meet(const uint32_t *corners, int64_t triangles, int64_t points, uint32_t *start /* points+1 */, uint32_t *met /* 3*triangles */) {
+extern "C" void ashen_meet(const uint32_t *corners, int64_t triangles, int64_t points, uint32_t *start /* points+1 */, uint32_t *met /* 3*triangles */) try {
     std::fill(start, start+points+1, 0u);
     for (int64_t i = 0; i < 3*triangles; ++i) ++start[corners[i]+1];
     for (int64_t i = 0; i < points; ++i) start[i+1] += start[i];
     std::vector<uint32_t> next(start, start+points);
     for (int64_t i = 0; i < 3*triangles; ++i) met[next[corners[i]]++] = uint32_t(i/3);
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; }
 
 inline uint64_t mixed(uint64_t h, uint64_t w) {
     h = (h^w)*0x9E3779B97F4A7C15ull;
