@@ -19,6 +19,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from . import touch
 from .crew import hands
 from .eyes import NAMES, PART
 from .threads import batches, together
@@ -300,7 +301,7 @@ def grow(here, wish=None, tell=lambda *a: None):
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in ("key", "p", "n", "f", "colour", "seen", "start", "piece", "skin", "rings", "chin")}; key = whose(d)
     if not wish: was = file.is_file(); file.unlink(missing_ok=True); return was
     if following(here, d): return False
-    face = spots(here, d) if np.isfinite(d["chin"]) else None; made = grown(d, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), face) if face is not None else None
+    face = spots(here, d) if np.isfinite(d["chin"]) else None; made = grown(d, together(lambda p: np.asarray(Image.open(p)), touch.sheets_of(here, "coat")), face) if face is not None else None
     if made is None: was = file.is_file(); file.unlink(missing_ok=True); return was
     seen = made.pop("seen"); lock = made.pop("lock", None); at = np.flatnonzero(lent(seen, made["f"]).ravel()); made["p"], made["n"] = made["p"].astype("f4"), np.round(made["n"]*127).astype("i1"); tell("hair", len(made["p"]), "points", len(made["f"]), "facets")
     if lock is not None: e = d["f"][(d["f"] >= made["loose"][0]).all(1) & (d["f"] <= made["loose"][-1]).all(1)]-made["loose"][0]; j = np.flatnonzero(lent(lock, e).ravel()); made["locks"], made["lock"] = j.astype("u4"), lock.ravel()[j]

@@ -79,6 +79,12 @@ def numbered(i):
     return f"{i:02d}" if i < 100 else "9"*sum(range(2, len(str(i))))+str(i)
 
 
+def sheets_of(here, kind):
+    """The files of that kind which Ashen numbered itself, in order. What somebody put beside them under a name like coat-01-old.png is not one."""
+    ours = lambda n: n.isascii() and n.isdigit() and any(numbered(int(n[i:])) == n for i in range(len(n)))
+    return sorted(p for p in here.glob(kind+"-*.png") if ours(p.stem[len(kind)+1:]))
+
+
 def posed(here, names):
     """Those of the pictures that show a pose of their own, not how the figure stands."""
     return [n for n in names if (c := camera(here, n)) and "pose" in c]
@@ -257,7 +263,7 @@ def raised(name, figure, here, names, tell=lambda *a: None):
 def keep(here, more, code, corners):
     """Beside the figure, only for the points that wear them and those next to them, for a triangle at the edge asks all its three where it lies."""
     from .shared import whole
-    for old in here.glob("raised-[0-9][0-9]*.png"): old.unlink()
+    for old in sheets_of(here, "raised"): old.unlink()
     on = more.seen["face"].any(1); by = np.asarray(corners).reshape(-1, 3); by = by[(by < len(on)).all(1)]; on[by[on[by].any(1)]] = True; on = np.flatnonzero(on)
     for j, a in enumerate(more.pictures): put(here/f"raised-{numbered(j)}.png", Image.fromarray(a), compress_level=1)
     with whole(here/"raised.npz") as new: np.savez(new, key=code, on=on, seen=more.seen[on], start=more.start)
@@ -266,7 +272,7 @@ def keep(here, more, code, corners):
 def record(here, code):
     if (here/"raised.npz").is_file():
         with np.load(here/"raised.npz") as z:
-            if str(z["key"]) == code and len(z["start"]) == len(list(here.glob("raised-[0-9][0-9]*.png"))): return {k: z[k] for k in z.files}
+            if str(z["key"]) == code and len(z["start"]) == len(sheets_of(here, "raised")): return {k: z[k] for k in z.files}
 
 
 def again(name, here, reading, laid):
@@ -320,7 +326,7 @@ def kept(here, many, code):
     from types import SimpleNamespace
     if (z := record(here, code)) is None: return None
     rows = z["seen"]; seen = np.zeros((many, rows.shape[1]), rows.dtype); on = z["on"] < many; seen[z["on"][on]] = rows[on]; start = z["start"]
-    return SimpleNamespace(pictures=[np.asarray(Image.open(p)) for p in sorted(here.glob("raised-[0-9][0-9]*.png"))], start=start, seen=seen)
+    return SimpleNamespace(pictures=[np.asarray(Image.open(p)) for p in sheets_of(here, "raised")], start=start, seen=seen)
 
 
 def told(here, code, names):
@@ -410,7 +416,7 @@ def lay(here, code, z):
     """Sheets, places and what they are worn on go into one file, so there is never half of it."""
     from .shared import whole
     with whole(here/"sleeves.npz") as new: np.savez(new, **{q: v for q, v in z.items() if q not in ("sheets", "body")}, body=f"{code} {armed(here)}", **{f"sheet-{numbered(j)}": a for j, a in enumerate(z["sheets"])})
-    for old in here.glob("sleeve-[0-9][0-9]*.png"): old.unlink()      # they lay beside it once
+    for old in sheets_of(here, "sleeve"): old.unlink()      # they lay beside it once
 
 
 def held(here, code, names):
@@ -421,7 +427,7 @@ def held(here, code, names):
     if "body" not in z:                                                    # one with its sheets beside it says only which pictures it was made of
         names = inside(here, names)
         if not all((here/"around"/n).is_file() for n in names) or str(z["key"]) != told(here, code, names): return None
-        z["sheets"] = [np.frombuffer(p.read_bytes(), "u1") for p in sorted(here.glob("sleeve-[0-9][0-9]*.png"))]
+        z["sheets"] = [np.frombuffer(p.read_bytes(), "u1") for p in sheets_of(here, "sleeve")]
     elif str(z["body"]) != f"{code} {armed(here)}": return None
     return z if len(z["sheets"]) == len(z["start"]) and len({len(z[q]) for q in ("on", "at", "face", "shown") if q in z}) == 1 else None
 
