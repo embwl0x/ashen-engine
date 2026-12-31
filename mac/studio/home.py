@@ -429,7 +429,11 @@ class Back:
                 if kind not in ("objects", "groups"): continue
                 when, rows = samples(i)
                 up = next((whose["groups."+link] for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str) and "groups."+link in whose), None)
-                if not any(key.startswith(k+".") for k in self.held): self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose)
+                held = next((k for k in self.held if key.startswith(k+".")), None); inside = None
+                if held:                                            # its group is gone there and still holds it here
+                    if "on" in self.spot(held): continue            # what that is on is not in the way to here, so the part stays as said
+                    up, full = None, [ways.frames(laid, key, p) for p in rows]; inside = np.stack([R[0] for R, _ in full]), np.stack([T[0] for _, T in full])
+                self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose, inside=inside)
                 if kind == "objects" and not self.quick: self.shaped(path, i, own)
             self.colored(now); self.landed(times, now)
 
@@ -522,8 +526,9 @@ class Back:
             if f"objects.{key}.position" not in tracks: at = np.array([p["objects"][key]["position"] for p in now], float); self.put("objects."+key, "position", times, at, at+1e3, 1e-3)
 
     # one thing after the other
-    def placed(self, path, i, times, was, up=None, new=False, loose=False):
-        R, T = self.frames(i, times, up, new or loose)
+    def placed(self, path, i, times, was, up=None, new=False, loose=False, inside=None):
+        R, T = self.frames(i, times, up, new or loose or inside is not None)
+        if inside: back = np.linalg.inv(inside[0]); R, T = back @ R, np.einsum("nij,nj->ni", back, T-inside[1])      # from the world into what holds it
         there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
         flip = np.linalg.det(turn) < 0
         if new and (flip.any() or not np.allclose(turn.transpose(0, 2, 1) @ turn, np.eye(3), atol=1e-6)): return False
