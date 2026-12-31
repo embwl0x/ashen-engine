@@ -249,7 +249,10 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         if seat is not None: x,y = x+seat[0],y+seat[1]-behind
         if q.get("recorded"): turn = {k:turn[k] for k in (BONES.get(n,n) for n in track) if k in turn}
         goal.update(_led=(q.get("leads",1),q),_walks=walks,to=[x,y,0],heading=face)
-    if not flesh: return b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
+    shift = sum((np.asarray(v["move"])*.01 for v in track.values() if isinstance(v,dict) and "move" in v),np.zeros(3))
+    if not flesh:
+        R,T = b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
+        return R,T+shift
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or None)
     for k,g in held.items():
         # Bring the finger pads onto the prop in its own moving frame.
@@ -261,11 +264,9 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         center = f.joints["hand"+k]+palm@(np.asarray(g.get("offset",[0]*3))*.01)
         axes = palm@rotate(*g.get("turn",[0]*3))
         body.clear(b,f.points,[(1,{"hold"+k:lambda p:body.gap(box,(p-center)@axes),"touch":1,"grasp":1})])
-    for v in track.values():
-        if isinstance(v,dict) and "move" in v:
-            delta = np.asarray(v["move"])*.01
-            f.points += delta
-            for joint in f.joints.values(): joint += delta
+    if shift.any():
+        f.points += shift
+        for joint in f.joints.values(): joint += shift
     return f
 
 
@@ -411,19 +412,28 @@ class Turns:
         return frames
 
 
-def round_of(style,move,pace,seed):
-    """How the bones of somebody go through one round of a move, at even moments of it."""
+WHOLE = 20                                        # seconds. What hair does in a longer round is worked out where somebody looks, not for all of it
+
+
+def round_of(style,move,pace,seed,some=None):
+    """How the bones of somebody go through one round of a move, at even moments of it, or at `some` of them counted on through the rounds."""
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     b,word = figure(person,1080),plays(w,move)
     n = max(8,int(np.ceil(pace[1]*curtain.RATE/2)))
     return np.array([np.dstack(performance(b,w,move,u,pace[1:],word and partial(led.many,b,word,person["seed"],u) and
-                                           (lambda seat:(led.many(b,word,person["seed"],u,seat),0)),False)) for u in np.arange(n)/n])
+                                           (lambda seat:(led.many(b,word,person["seed"],u,seat),0)),False)) for u in (np.arange(n) if some is None else some%n)/n])
 
 
-def flung(c,own,k,wind):
-    """What the hair of somebody does in one stretch of moves that follow each other."""
+def flung(c,own,k,wind,go=None):
+    """What the hair of somebody does in one stretch of moves that follow each other, or of a long round on the way `go`."""
     period = own[2][1]
+    def again(looks):
+        x = looks/curtain.RATE*max(8,int(np.ceil(period*curtain.RATE/2)))/period
+        some = np.arange(int(x[0])-1,int(x[-1])+3)
+        M = curtain.between_turns(curtain.stood(c,round_of(*own,some)),x-some[0])
+        M[...,3] += (looks/curtain.RATE)[:,None,None]*np.asarray(go)
+        return M[:,[0,2]],M,np.broadcast_to(wind,(len(looks),3))
     def sample(looks):
         x = np.minimum(looks/(curtain.RATE*period),1)*last_key(period)
         first,end = int(x[0]),int(x[-1])+3
@@ -434,7 +444,7 @@ def flung(c,own,k,wind):
             rows.append(M[max(first,block*drape.LONG)-early:(block+1)*drape.LONG-early])
         M = curtain.between_turns(curtain.stood(c,np.concatenate(rows).astype(float)),x-first)
         return M[:,[0,2]],M,np.broadcast_to(wind,(len(looks),3))
-    return curtain.flown(c,k,sample,True)
+    return curtain.flown(c,k,again if go else sample,True)
 
 
 class Hangs:
@@ -449,6 +459,9 @@ class Hangs:
         """How far the strings are from where head and chest take them, t seconds into the move."""
         if self.timed:
             return curtain.hangs(max(0,t),lambda k:once(flung,self.c,self.own,k,wind))
+        if self.own[2][1]>WHOLE:
+            # One round on, so that there is always something before it.
+            return curtain.hangs(t%self.own[2][1]+self.own[2][1],lambda k:once(flung,self.c,self.own,k,wind,tuple(self.go)))
         x,long = once(rounded,self.c,self.own,self.go,wind)
         at = t/long%1*len(x)
         i,u = int(at),at%1
