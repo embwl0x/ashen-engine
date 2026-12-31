@@ -2,7 +2,7 @@
 // and coreWalk carries the light. At each stop it asks lamps, the sun and what glows, then goes on as the surface sends it,
 // and each way of meeting a light counts for the share of it that the other leaves. Nothing here fills a shadow.
 #if ASHEN_PATHS
-inline bool figureFinish(float3 finish, bool stands, thread float &rough, thread float &mirror) {
+WHOLE inline bool figureFinish(float3 finish, bool stands, thread float &rough, thread float &mirror) {
     const bool flesh = finish.z > -2.5f || (stands && finish.x < -.5f && finish.x > -1.5f);
     rough = flesh ? .48f : finish.z > -3.5f ? .6f : finish.z > -4.5f ? .08f : .85f;
     if (flesh) mirror = .027f;
@@ -148,7 +148,7 @@ WHOLE inline CoreMet meets(float3 from, float3 dir, float near, float cone, Core
 
 // Look just one hit ahead on the original line. Reuse that hit so nothing can intervene
 // between qualifying the window and crossing it. The first surface came from the raster pass.
-inline bool acrossWindow(Stop s, float3 line, float3 dir, float step, CoreWorld world, const device CoreObject *mesh,
+WHOLE inline bool acrossWindow(Stop s, float3 line, float3 dir, float step, CoreWorld world, const device CoreObject *mesh,
                          thread CoreMet &at, thread CoreMet &next) {
     if (s.pane || s.water || !sharpGlass(s.rough) || dot(s.n,dir)>=0.f) return false;
     ray r;
@@ -327,7 +327,11 @@ inline bool crosses(float3 p, float3 inverse, float far, float3 centre, float3 r
 // Follow only the boxes the ray enters. Replay each fork at the point that asked,
 // even if the ray has since crossed a clear pane. The host limits the tree to 23 levels.
 WHOLE inline float3 lampHits(const device CoreLamp *tree, uint draws, float3 origin, float3 p, float3 dir, float far, float run, float chance,
-                             bool lens, bool rested, float bulb, float4 glass, constant CoreView &view) {
+                             bool lens, bool rested, float bulb, float4 glass, constant CoreView &view
+#if ASHEN_MIST
+                             , float2 pixel, CoreShadow shadow, CoreWorld world, const device CoreObject *mesh
+#endif
+                             ) {
     if (!draws) return 0.f;
     const float3 inverse = 1.f/select(dir,float3(1e-20f),abs(dir)<1e-20f);
     uint pending[24], count = 0, node = 0;
@@ -349,6 +353,9 @@ WHOLE inline float3 lampHits(const device CoreLamp *tree, uint draws, float3 ori
                 const float asks = lampChance(l,(run+t)*(run+t),cosine,share);
                 float3 light = lampRadiance(l,dir)*(chance>0.f ? chance/(chance+asks) : 1.f);
                 if (!rested) light *= pathAir(p,dir,t,view).through;
+#if ASHEN_MIST
+                if (!rested) light *= pathMist(p,dir,t,pixel,true,view,shadow,world,mesh).a;
+#endif
                 sum += light*glassKeeps(glass,t);
             }
         }
@@ -421,8 +428,10 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         float3 line = view.eyeAndPlane.xyz;
         bool window = false;
         struct { float3 n = 0.f, way = 0.f; bool turned = false; } sheet;      // how the path went straight into a window
-        // Only absorption nests. A bend never saves a sampling weight to restore later.
-        float4 media[4];
+        // Only absorption nests. A bend never saves a sampling weight to restore later. What lies deeper than this stack is
+        // clear, and leaves the layers round it as they are.
+        constexpr int nests = 8;
+        float4 media[nests];
         int depth = 0;
         if (s.clear>0.f && !s.pane && dot(s.face,way)>0.f) {
             media[depth++] = glassLayer(s.base,s.wall,dot(s.n,way));
@@ -468,7 +477,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     if (dot(l,n)<=0.f) l = reflect(way,n);
                     turned = true;
                     chance = 0.f;
-                    if (inside && depth && depth<=4) media[depth-1] = glassLayer(s.base,s.wall,dot(l,s.n));
+                    if (inside && depth && depth<=nests) media[depth-1] = glassLayer(s.base,s.wall,dot(l,s.n));
                 } else {
                     if (straight) {
                         l = way;
@@ -485,7 +494,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                         body *= lost; face *= lost;
                     } else if (dot(l,l)<.5f) l = reflect(way,h);
                     else if (inside) depth = max(0,depth-1);
-                    else if (++depth<=4) media[depth-1] = glassLayer(s.base,s.wall,dot(l,s.n));
+                    else if (++depth<=nests) media[depth-1] = glassLayer(s.base,s.wall,dot(l,s.n));
                 }
                 if (!near) p += (dot(l,s.face)>0.f ? 1.f : -1.f)*step*s.face;
             } else {
@@ -644,7 +653,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                         if (one<=0.f) continue;
                         const float3 start = p-(dot(dir,s.face)<0.f ? 2.f*step : 0.f)*s.face;
                         float3 gets = reaches(start,dir,away,world,mesh,lamp,facet)*(all/one);
-                        if (depth) gets *= glassKeeps(media[min(depth,4)-1],away);
+                        if (depth && depth<=nests) gets *= glassKeeps(media[depth-1],away);
                         if (first) { soft += face*toBody*gets; shine += face*toFace*gets; }
                         else { soft += body*(toBody+toFace)*gets; shine += face*(toBody+toFace)*gets; }
                     }
@@ -685,17 +694,21 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
             const bool found = met.type!=intersection_type::none;
             at = met;
             const float along = found ? met.distance-offset : 20000.f;
-            const int top = min(depth,4)-1;
-            const float4 glass = depth ? media[top] : float4(0.f);
+            const bool tinted = depth && depth<=nests;
+            const float4 glass = tinted ? media[depth-1] : float4(0.f);
             // A light before the far face cannot have been sampled through the whole window.
             const float competing = window ? 0.f : chance;
             // Straight through panes only the mesh shows. Mirrors also catch highlights from hidden lamps.
-            const float3 bulbs = turned ? lampHits(tree,pass.z,origin,p,way,along,run,competing,lens,rested,bulb,glass,view) : float3(0.f);
+            const float3 bulbs = turned ? lampHits(tree,pass.z,origin,p,way,along,run,competing,lens,rested,bulb,glass,view
+#if ASHEN_MIST
+                                                  ,float2(pixel),shadow,world,mesh
+#endif
+                                                  ) : float3(0.f);
             soft += body*bulbs; if (rested) shine += face*bulbs; else lights += face*bulbs;
-            if (depth && found) {
+            if (tinted && found) {
                 const float3 lost = glassKeeps(glass,along);
                 body *= lost; face *= lost;
-                media[top].w = max(0.f,glass.w-along);
+                media[depth-1].w = max(0.f,glass.w-along);
             }
             // The sky already holds the distant air. Cross the same mist and water as coreSky.
 #if ASHEN_MIST
