@@ -7,6 +7,7 @@ from copy import copy
 import weakref
 from functools import cache
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from ashen_core import Material
@@ -79,11 +80,11 @@ def _native(touch):
 
 
 def _forget(kept):
+    """The native side deletes what `kept` points at and empties it at once, so nothing can delete it twice."""
     if kept[0]:
         call = library().ashen_cloth_forget
         call.argtypes, call.restype = [PTR], None
-        call(kept[0])
-        kept[0] = None
+        call(ct.addressof(kept))
 
 
 @cache
@@ -110,7 +111,7 @@ def recording(counts):
 
 
 # All that a step takes from the sheet itself. A sleeping sheet wakes when any of it no longer holds what it held.
-TAKEN = ("p", "freedom", "links", "rest", "give", "faces", "flat", "skin", "hinges", "angle", "bend", "hold",
+TAKEN = ("v", "p", "freedom", "links", "rest", "give", "faces", "flat", "skin", "hinges", "angle", "bend", "hold",
          "weight", "lift", "damping", "grip", "gust", "floor", "apart", "away", "slide", "rub")
 
 
@@ -152,52 +153,69 @@ class Cloth:
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
         if self.p.ndim != 2 or self.p.shape[1] != 3: raise Problem("cloth.points", "Give particles as N rows of x, y, z")
-        self.links = np.ascontiguousarray(links, "u4").reshape(-1, 2)
-        self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4").reshape(-1, 3)
+        self.links = np.array(links, "u4").reshape(-1, 2)
+        self.faces = np.zeros((0, 3), "u4") if faces is None else np.array(faces, "u4").reshape(-1, 3)
         if max(self.links.max(initial=0), self.faces.max(initial=0)) >= len(self.p): raise Problem("cloth.links", f"Links and faces count particles from 0 to {len(self.p)-1}")
         self.freedom = np.ones(len(self.p), "f4") if freedom is None else rows(freedom, 1, len(self.p), "cloth.freedom", f"Give one number for each of the {len(self.p)} particles").ravel()
         self.give = np.broadcast_to(np.float32(give), len(self.links)).copy()
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
         if np.any(np.asarray(snug) != 1): self.rest *= np.broadcast_to(np.float32(snug), len(self.links))
         self.flat, self.apart, self.away, self.slide, self.left = self.p.copy(), apart, away, slide, 0
-        self.skin = np.zeros((0, 3), "u4") if skin is None else np.ascontiguousarray(skin, "u4").reshape(-1, 3)
+        self.skin = np.zeros((0, 3), "u4") if skin is None else np.array(skin, "u4").reshape(-1, 3)
         if apart > 0 and not len(self.faces): raise Problem("cloth.apart", "Only a sheet with faces can keep its layers apart")
         if not all(np.isfinite(x) and x >= 0 for x in (apart, away, slide)): raise Problem("cloth.apart", "apart, away and slide are numbers from 0 up")
         if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all(): raise Problem("cloth.points", "Every particle needs a place")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor, self.rub = weight, lift, damping, grip, gust, floor, rub
         self.pins, self.bodies, self.body, self.seat = self.p.copy(), None, None, None
-        self.hold = np.ascontiguousarray(np.broadcast_to(np.float32(hold), len(self.p)))
+        self.hold = np.array(np.broadcast_to(np.float32(hold), len(self.p)))
         if not (np.isfinite(self.hold).all() and (self.hold >= 0).all()):
             raise Problem("cloth.hold", "hold is a number from 0 up for each particle")
         self.steps, self.calm, self.asleep = 0, 0, None
-        self.hinges = np.zeros((0, 4), "u4") if hinges is None else np.ascontiguousarray(hinges, "u4").reshape(-1, 4)
+        self.hinges = np.zeros((0, 4), "u4") if hinges is None else np.array(hinges, "u4").reshape(-1, 4)
         if self.hinges.max(initial=0) >= len(self.p):
             raise Problem("cloth.hinges", f"Hinges count particles from 0 to {len(self.p)-1}")
-        self.bend = np.ascontiguousarray(np.broadcast_to(np.float32(hinge_give), len(self.hinges)))
+        self.bend = np.array(np.broadcast_to(np.float32(hinge_give), len(self.hinges)))
         self.angle = np.zeros(len(self.hinges), "f4")
         if len(self.hinges):
             _angles()(len(self.hinges), self.p.ctypes.data, self.hinges.ctypes.data, self.angle.ctypes.data)
-        self._kept = [None]
+        self._begin()
+
+    def _begin(self):
+        """What belongs to this sheet in this process alone: where the native side keeps what it built, and whose turn it is."""
+        self._kept, self._lock = (PTR*1)(), Lock()
         weakref.finalize(self, _forget, self._kept)
 
     def __getstate__(self):
         """The kept trees are a pointer into this process and are built again where they are needed."""
-        return {k: v for k, v in vars(self).items() if k != "_kept"}
+        return {k: v for k, v in vars(self).items() if k not in ("_kept", "_lock")}
 
     def __setstate__(self, state):
         vars(self).update(state)
-        self._kept = [None]
-        weakref.finalize(self, _forget, self._kept)
+        self._begin()
 
     def forget(self):
         """Drop what is kept between steps to find contacts faster. The next step builds it again."""
-        _forget(self._kept)
+        with self._lock: _forget(self._kept)
+
+    def _sound(self):
+        """A shot may write into what the sheet holds, or put another array in its place. Before the native side reads all of
+        it by count and by index, see that each is of its kind and long enough, and that nothing counts past the particles."""
+        n, links, hinges = len(self.p), len(self.links), len(self.hinges)
+        for name, kind, count, *row in (("p", "f4", n, 3), ("v", "f4", n, 3), ("pins", "f4", n, 3), ("flat", "f4", n, 3), ("freedom", "f4", n),
+                                        ("hold", "f4", n), ("links", "u4", 0, 2), ("rest", "f4", links), ("give", "f4", links), ("faces", "u4", 0, 3),
+                                        ("skin", "u4", 0, 3), ("hinges", "u4", 0, 4), ("angle", "f4", hinges), ("bend", "f4", hinges)):
+            a = np.require(getattr(self, name), kind, "CW" if name in ("p", "v") else "C")
+            if a.ndim != 1+len(row) or a.shape[1:] != tuple(row) or len(a) < count:
+                raise Problem(f"cloth.{name}", f"Give {name} at least {count} rows"+(f" of {row[0]}" if row else ""))
+            setattr(self, name, a)
+        if max(self.links.max(initial=0), self.faces.max(initial=0), self.hinges.max(initial=0)) >= n:
+            raise Problem("cloth.links", f"Links, faces and hinges count particles from 0 to {n-1}")
 
     def _still(self, seconds, pins, bodies, skin, seat, wind, sleep):
         """Whether this step would change nothing worth seeing."""
         if not sleep or self.calm < .5 or any(wind) or (seat is None) != (self.seat is None):
             return False
-        if not self.steps and self.v.any() or not all(np.array_equal(getattr(self, name), was) for name, was in zip(TAKEN, self.asleep)):
+        if not all(np.array_equal(getattr(self, name), was) for name, was in zip(TAKEN, self.asleep)):
             return False
         same = lambda a, b: a is b or a is not None and b is not None and a.shape == b.shape and np.abs(a-b).max(initial=0) <= 1e-5
         if seat is not None and not same(np.asarray(seat, "f4").reshape(-1, 4), self.seat):
@@ -205,10 +223,15 @@ class Cloth:
         return same(pins, self.pins) and same(bodies, self.bodies if self.bodies is not None else bodies) and (skin is None or same(np.asarray(skin, "f4").reshape(-1, 3), self.body))
 
     def step(self, time, seconds, *, pins=None, bodies=None, skin=None, seat=None, wind=(0, 0, 0), steps=24, sleep=0):
+        with self._lock:                              # one step at a time for each sheet
+            return self._step(time, seconds, pins, bodies, skin, seat, wind, steps, sleep)
+
+    def _step(self, time, seconds, pins, bodies, skin, seat, wind, steps, sleep):
+        self._sound()
         pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
         bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A capsule is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
         if self._still(seconds, pins, bodies, skin, seat, wind, sleep):
-            self.v[:] = 0
+            self.v[:] = self.asleep[0][:] = 0       # asleep it is at rest, and a speed given to it wakes it
             self.steps = self.left = 0
             return self.p
         if not self.steps: self.calm = 0              # woken: what set it off may be too slow to show in one step
@@ -225,7 +248,7 @@ class Cloth:
             if self.body is not None and len(self.body) != len(body): raise Problem("cloth.skin", f"The skin had {len(self.body)} points in the step before and has {len(body)} now")
             if not np.isfinite(body).all(): raise Problem("cloth.skin", "Every point of the skin needs a place")
             was = body if self.body is None else self.body
-            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0, self._kept[0])
+            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0, ct.addressof(self._kept))
         if seat is not None: seat = rows(seat, 4, len(self.p), "cloth.seat", f"Give the way out and the room for each of the {len(self.p)} particles")
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
@@ -234,7 +257,7 @@ class Cloth:
                   *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))), self.rub,
                   len(self.hinges), at(self.hinges), at(self.angle), at(self.bend), at(self.hold) if self.hold.any() else None)
         _native(touch is not None)(ct.byref(s))
-        if touch is not None: self.body, self.left, self._kept[0] = body, touch.left, touch.kept
+        if touch is not None: self.body, self.left = body, touch.left
         self.pins, self.bodies, self.seat, self.steps = pins, bodies, seat, steps
         self.calm = self.calm+seconds if sleep and np.linalg.norm(self.v, axis=1).max(initial=0) < sleep else 0
         if self.calm >= .5: self.asleep = [np.array(getattr(self, name)) for name in TAKEN]
@@ -336,7 +359,7 @@ def rib(links, give, band, *, snug=.9, stretch=2e-5):
     """Elastic for a hem or a cuff. band says of each particle whether it belongs. Returns give and snug for Cloth.
 
     Links inside the band pull together to the share snug of their length and stretch further than the cloth around them."""
-    inside = np.asarray(band, bool)[np.asarray(links)].all(1)
+    inside = np.ravel(np.asarray(band, bool))[np.asarray(links)].all(1)
     return np.where(inside, stretch, give), np.where(inside, snug, 1.)
 
 

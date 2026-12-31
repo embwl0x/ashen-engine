@@ -894,6 +894,9 @@ class Shot:
                 p = pose(dict(self.data,objects={},tracks=changes),min(t,self.data["duration"]),weather=True)
                 return p.get("state",p["light"]).get("wind",[0.,0.])
             carry.wind = lambda t: np.linalg.solve(carry(t)[0],[*blows(t),0.])
+            boxes = [ways.carrier(self,k) for k,v in self.data["objects"].items() if v["shape"]=="box"]
+            still,moving = [b(0.) for b in boxes if not b.moves],[b for b in boxes if b.moves]
+            carry.floor = lambda t,xy: ways.floor((*xy,carry(t)[1][2]),[*still,*(b(t) for b in moving)])
         carry = self.carriers[key]
         if keys := self.data.get("tracks",{}).get("light.wind") or self.data.get("tracks",{}).get("world.wind"):
             from .bones import blown

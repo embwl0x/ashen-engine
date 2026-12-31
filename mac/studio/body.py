@@ -840,7 +840,16 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         fingers = sum(w*curls(r.get("grip"+suffix,"fist" if "hold"+suffix in r else curl)) for w,r in rows)
         H = world@chest@C@B@R["hand"+suffix]
         at = origin+world@(shoulder+chest@(C@(arm-collar)+upper+lower))
-        R.update(close(j,suffix,s,H,at,fingers,hold,b.pixels*.025,b.thickness[s]))
+        # The hand goes over into its hold as far as the rows that hold have it, and as far as they reach the thing. A free hand closes another way.
+        held = sum(w*r.get("touch",1) for w,r in rows if "hold"+suffix in r)
+        shut = partial(close,j,suffix,s,H,at,fingers,steps_per_curl=b.pixels*.025,thickness=b.thickness[s])
+        got = shut(hold=hold if held>0 else None)
+        if 0<held<1:
+            free = shut(hold=None)
+            F,G = (np.array([q[k] for k in got]) for q in (free,got))
+            turns = Rotation.from_rotvec(held*Rotation.from_matrix(G@F.transpose(0,2,1),assume_valid=True).as_rotvec()).as_matrix()@F
+            got = dict(zip(got,turns))
+        R.update(got)
     for bone,r in turn.items(): R[bone] = rotate(*r)@R.get(bone,np.eye(3))
     bones = j.keys()
     M = np.array([R.get(b,np.eye(3)) for b in bones])

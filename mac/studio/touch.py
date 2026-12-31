@@ -197,7 +197,7 @@ def light(c): return np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype
 @contextmanager
 def performing(figure, who):
     """The figure as the one that performed under a picture. Everybody does a cheer their own way, told apart by their joints, and new hands would make somebody else of them."""
-    mover, seen = figure.mover, ("_seen", "_asked", "_times"); was = mover.built; forget = lambda: [figure.__dict__.pop(k, None) for k in seen]
+    mover, seen = figure.mover, ("_seen", "_asked", "_times", "_ways"); was = mover.built; forget = lambda: [figure.__dict__.pop(k, None) for k in seen]
     if who is None or who == was[1]: yield; return
     try: mover._built = (was[0], who, *was[2:]); forget(); yield
     finally: mover._built = was; forget()
