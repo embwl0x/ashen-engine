@@ -1322,6 +1322,7 @@ struct CoreRenderer {
     void wearMesh(Mesh *mesh, const Worn *worn, const void *seen, const float *turned, const int *kind) {
         const Mesh &rest = mesh->shared();
         if (seen) {
+            if (!worn || kind[2] < 1 || size_t(kind[2]) != worn->pictures.size()) throw std::runtime_error("This mesh does not say where it lies on each of its pictures");
             mesh->worn = worn;
             spotted(mesh, static_cast<const Given *>(seen), kind[2]);
         }
