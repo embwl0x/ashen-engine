@@ -365,6 +365,7 @@ class Stage:
         if on is not None: self.lit[len(lamps)] = on
         if name is not None:
             self.roots[name] = joins.Frame(np.eye(3),pos)
+            self.roots[name].lamp = len(lamps)
             if on is not None: self.links[name] = on
         lamps.append(glow(ends[0], color, power, radius, ends[1], aim, spread, air))
         if show:
@@ -378,6 +379,8 @@ class Stage:
         objects.update({k:objects[v] for k,v in self.parts.items()})
         frames = joins.Frames(objects,self.links,self.roots)
         frames.leads = self.wholes
+        # A lamp goes by its name, unless something else of that name went elsewhere with it.
+        frames.lit = {r.lamp:k for k,r in self.roots.items() if hasattr(r,"lamp") and self.links.get(k)==self.lit.get(r.lamp)}
         return frames
 
     def _lens(self,pos,on=None):
