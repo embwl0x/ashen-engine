@@ -385,9 +385,9 @@ struct CoreBone {
     float4 turn;       // the same turn as a quaternion
     float4 late[3][3]; // how far something hanging from it is behind: short, middling and long
     float4 swell;      // x breathes the body out from its middle. For an upper arm y is how broadly it goes over into the trunk and z how far its shoulder has gone up
-    float4 air;        // the wind it feels, and the time
+    float4 air;        // the wind it feels, and the time. For a knot of cloth the colour of the light along its folds
     float4 round[2];   // the body around it at rest: both ends and how thick it is there
-    float4 shape;      // x how flat that is, or 0 for what has no such body, as an eye or a knot of cloth, y how much the air stirs by itself, z how much thicker a garment under another one makes it, or for a knot how much lighter its folds make it, w for what turns in a socket, as an eye does, the bone that holds it and one
+    float4 shape;      // x how flat that is, or 0 for what has no such body, as an eye or a knot of cloth, y how much the air stirs by itself, or for a knot how much light runs along its folds, z how much thicker a garment under another one makes it, or for a knot how much lighter its folds make it, w for what turns in a socket, as an eye does, the bone that holds it and one
 };
 
 inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
@@ -3600,6 +3600,26 @@ inline float3 epidermis(float red) {
 }
 
 #if ASHEN_WORN || ASHEN_RELIGHT
+// The sheen on a gown. Its pictures were taken once and its folds go on moving, so light runs along each fold as it lies now: one from above beside the lens, and one from behind on the other side.
+WHOLE inline float3 coreSheen(const device CoreObject &who, uint facet, float3 on, float3 n, float3 v, float fold) {
+    const device CoreWear &wear = *who.wear;
+    if (!wear.bind || wear.kind.x < 0) return 0.f;
+    float much = 0.f; float3 tint = 0.f;
+    for (int c=0; c<3; ++c) {
+        const CoreBind b = wear.bind[who.corners[3*facet+uint(c)]];
+        for (int k=0; k<4; ++k) if (b.weight[k] && int(b.bone[k]) >= wear.kind.x && wear.bones[b.bone[k]].shape.x == 0.f) {
+            const float w = on[c]*float(b.weight[k])/65535.f*wear.bones[b.bone[k]].shape.y; much += w; tint += w*wear.bones[b.bone[k]].air.xyz;
+        }
+    }
+    if (much <= 0.f) return 0.f;
+    if (dot(n,v) < 0.f) n = -n;
+    const float3 up = float3(0.f,0.f,1.f), side = normalize(cross(up,v)+float3(1e-5f,0.f,0.f));
+    const float3 key = normalize(.55f*v-.65f*side+.55f*up), back = normalize(-.35f*v+.9f*side+.35f*up);
+    const float a = saturate(dot(n,normalize(v+key))), b = saturate(dot(n,normalize(v+back)));
+    const float light = .5f*pow(a,26.f)+.5f*pow(a,110.f)+.6f*pow(b,16.f);
+    return much*light*exp(1.5f*min(fold,0.f))*tint/much;
+}
+
 WHOLE inline float3 coreDressed(bool stands, const device CoreObject &who, uint facet, uint3 corner, float3 on, CoreWornAt at_,
                                float3 dye, thread float3 &finish, float3 n, float3 v, float each, float2 deep,
                                constant CoreView &view, thread float4 &shining) {
@@ -3610,6 +3630,7 @@ WHOLE inline float3 coreDressed(bool stands, const device CoreObject &who, uint 
     float3 base = coreWorn(stands,at_,*who.wear,dye,over,coreSwing(stands,who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z,fold),1.f-abs(dot(n,v)),each,deep,shining);
     // A fold changes only brightness, even where one channel reaches white first.
     if (fold != 0.f) base *= min(exp(fold),.97f/max(max3(base.r,base.g,base.b),1e-3f));
+    if (!stands) { const float3 sheen = coreSheen(who,facet,on,n,v,fold); base += sheen*(1.f-min(base,1.f)); }
     // The pictures supply the incident light. Keep it and the colours of the fitted rows.
     if (finish.z< -9.36f) {
         float crown = (-finish.z-9.41f)/.07f;

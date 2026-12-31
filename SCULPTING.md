@@ -301,7 +301,7 @@ A `pose` says where things go and the body works out the rest. Knees and elbows 
 | `body` | `move` in centimetres and `turn` in degrees. Move it down to kneel or sit. |
 | Any joint | Three turns from −180 to 180 degrees, as in `"head": [4, 0, -12]` |
 
-In the sculpture itself give just one pose. In a scene, a list goes through up to 40 poses. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
+In the sculpture itself give just one pose. In a scene, a list goes through up to 40 poses. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. Leave `hold` out and it passes through without stopping, as one movement. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
 
 ```json
 "pose": [{"at": 0, "hold": 0.5, "pose": {}},

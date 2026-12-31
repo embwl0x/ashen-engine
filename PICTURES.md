@@ -91,13 +91,15 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `wave`, `small_wave`, `cheer`, `point`, `beckon` | Waves high or by the shoulder, throws all arms up, points one straight ahead or calls somebody over |
 | `clap`, `shrug`, `talk` | Claps, shrugs, or speaks with its hands |
 | `sit`, `rise` | Sits down on a seat behind it, or gets up from one |
-| `bow` | Bends forward and comes up again |
-| `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
+| `bow`, `curtsy`, `crouch` | Bends forward, sinks with one foot behind the other, or goes down on both knees' strength, and comes up again |
+| `reach`, `welcome`, `stretch` | Reaches for something ahead, opens both hands to somebody, or stretches with both arms up |
+| `hand_on_hip`, `look_back` | Rests a hand on a hip with the weight on one leg, or looks back over a shoulder |
+| `walk`, `run` | Steps forward and covers ground. Feet stay where they land. On two legs give `walk` a `speed` from 0.3 to 2 metres a second and `sway` from 0, an everyday walk, to 1, a runway. An animal seen from the side goes on all fours. |
 | `hop` | Jumps on the spot |
 | `dance` | Picks a dance for this figure. Name one with `groove`, `two_step`, `salsa`, `charleston`, `bounce` or `sway`. [`bpm` keeps it in time with music](#in-time-with-music). |
 | `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` from 0 to 12 metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. `arms: "against"` swings each arm against the leg on its side, as in a walk. |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
-| `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Without `by`, it turns 360° by `to`, or 90° a second if both are absent. |
+| `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Without `by`, it turns 360° by `to`, or 90° a second if both are absent. On two legs the head goes first and the arms follow. |
 
 Moves add up, so a figure can walk and wave. In JSON `from` and `to` run from 0 to 60 seconds. Put `to` after `from`. Without either a move runs throughout the shot.
 

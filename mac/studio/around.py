@@ -2668,7 +2668,7 @@ class Around(Skeleton):
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"][:len(p)], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170, fitted[2] if fitted else ()) if o.get("does") else None
         self.rest.looks = self.face.table if self.face else fitted[2] if fitted else None
-        self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
+        self.drape = drape.Drape(cloth, self) if cloth else None; self.drape and self.drape.dyed(self.bind, s[:, :3]); self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
         flesh = pointed(self, p, self.bind, piece != 3)
         if cloth and "form" in cloth:                                  # the top of a gown goes on into its skirt, so behind her both hang from the hips
@@ -2689,6 +2689,8 @@ class Around(Skeleton):
         self.whole_arms = bool(o.get("whole_arms", False)); self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
         if self.rest.join is None: self.risen = {}
+        elif "head" in self.named:                                     # what goes with the head is no part of a shoulder: hair, flowers, ears and jaw stay as they are when an arm goes up
+            walls, tags = self.rest.join; b = self.bind; tags = np.array(tags); tags[((b["bone"] == self.start[self.named["head"]])*b["weight"].astype(float)).sum(1) > .5*65535] = 0; self.rest.join = walls, tags
         self.report = dict(notes=([] if "head" in self.named else ["No joints of a person were found in these pictures, so it moves as one piece."])+([] if not made.get("odd") else ["In "+", ".join(made["odd"])+" the head is turned another way than the name says, so "+("it was" if len(made["odd"]) < 2 else "they were")+" left out. Better are pictures where head and shoulders turn together."]), outline=1., width_m=round(float(size[0]), 3), depth_m=round(float(size[1]), 3), joints={l.name: len(l.joints) for l in self.limbs}, triangles=len(o["f"]))
 
     def skinned(self):

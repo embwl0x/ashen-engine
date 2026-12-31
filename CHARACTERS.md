@@ -31,7 +31,7 @@ Use the same `do` list on a human figure in `s.bring`, a jointed human in `s.scu
 
 Give `do` one phrase or a list in order. In JSON use `objects.hero.person.do`. Try `s.person(do="walk 2.5 m")` or `s.person(do=["walk 3 m","turn right","wave","sit"])`. A walk forward covers the person's height by default. Left and right turns are 90° from the person's point of view. Try `"run 6 m"`, `"turn left 45 degrees"` or `"wait 2 s"`.
 
-People also `wave`, `small wave`, `cheer`, `point`, `beckon`, `clap`, `shrug`, `talk`, `look`, `nod`, `bow` and `hop`. For a dance say `groove`, `two step`, `salsa`, `charleston`, `bounce` or `sway`, or `dance` to let the person choose. Give it time with `"salsa for 8 s"`. Each dance has its own pace. For music write `{"like":"salsa","bpm":180,"beat":0.4,"seconds":8}`, with `beat` a second of the shot at which one of the beats falls.
+People also `wave`, `small wave`, `cheer`, `point`, `beckon`, `clap`, `shrug`, `talk`, `look`, `nod`, `bow`, `reach`, `welcome`, `stretch`, `curtsy`, `crouch`, `hand on hip`, `look back` and `hop`. For a dance say `groove`, `two step`, `salsa`, `charleston`, `bounce` or `sway`, or `dance` to let the person choose. Give it time with `"salsa for 8 s"`. Each dance has its own pace. For music write `{"like":"salsa","bpm":180,"beat":0.4,"seconds":8}`, with `beat` a second of the shot at which one of the beats falls.
 
 Name props first, as in [Interval](examples/interval.py). After reviewing that script run `./run.sh shot examples/interval.py board`. The first line below needs its stool and cup. The second needs a cup within reach.
 

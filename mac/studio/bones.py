@@ -228,7 +228,9 @@ class Skeleton:
     def placed(self, t, do, pose, life, heading, went=None, again=False):
         """Where its moves and poses alone would have every bone."""
         if isinstance(pose, (list, tuple)):
-            a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading, went)]]; made = self.mover.blend(*ends, u, b["at"]-a["at"]-a.get("hold", 0)) if b else ends[0]
+            a, b, u = between_poses(pose, t); do, way = steered(do, pose)
+            def stands(k): q, g, f = self.turned(t, do, k.get("pose"), life, heading, went); return q, g, f+(k.get("heading", 0) if way is None else way)
+            made = self.mover.blend(stands(a), stands(b), u, *(k and (stands(k), long) for k, long in past_poses(pose, a, b)), gap=b["at"]-a["at"]-a.get("hold", 0)) if b else stands(a)
         else: made = self.turned(t, do, pose, life, heading, went, again)
         total, go, face = made; R, T = self.turns(total); F = rotate(0, 0, face).astype(float); return F @ R, (T+go) @ F.T
 
@@ -333,6 +335,12 @@ def between_poses(poses, t):
     left = own[k-1]["at"]+own[k-1].get("hold", 0)
     if k == len(own) or t <= left: return own[k-1], None, 0.
     return own[k-1], own[k], (t-left)/max(own[k]["at"]-left, 1e-6)
+
+
+def past_poses(poses, a, b):
+    """The poses before a and after b where the figure goes through a and through b without a stop, each with how long the way there takes beside the one from a to b."""
+    own = sorted(poses, key=lambda q: q["at"]); i, j = (next(n for n, q in enumerate(own) if q is k) for k in (a, b)); long = lambda n: max(own[n]["at"]-own[n-1]["at"]-own[n-1].get("hold", 0), 1e-6)
+    return (own[i-1], long(i)/long(j)) if i and not a.get("hold") else (None, 1.), (own[j+1], long(j+1)/long(j)) if j+1 < len(own) and not b.get("hold") else (None, 1.)
 
 
 def swing(beat=1.5, loss=.42, long=90):
