@@ -1605,7 +1605,7 @@ class Script:
             # is a look between them, too, not always at the same third.
             for k in range(int(end*10)):
                 if moves: break
-                if (q := felt((u := 3*k+1+k%2)/30))[1]: insort(stood, (u, q[2:]), key=lambda q: q[0]); moves = far(q[2:])
+                if (q := felt((u := 3*k+1+k%2)/30))[1]: moves = bool(stood) and far(q[2:]); insort(stood, (u, q[2:]), key=lambda q: q[0])
 
             def seen(k):
                 """Where the shot has it at a thirtieth of a second. While it is away it stands where it was last, or will be first."""

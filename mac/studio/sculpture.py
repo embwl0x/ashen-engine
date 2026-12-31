@@ -813,7 +813,7 @@ class Sculpture:
         for n, f in self.meshes.items():                                  # long hair hangs in a curtain
             if self.doc["parts"].get(n, {}).get("grow") and got[n]["loose"].max(initial=0) > 0:
                 some = np.arange(0, len(f.raw), max(1, len(f.raw)//400000)); hair = Hair.of(self.bones, f.placed(f.raw[some]), f.tie(some), over=self.over.get(n), bound=any("patches" in q for q in haircut.ties(coiffed(self.doc["parts"][n]), 1)))
-                if hair: self.flows[n] = hair; hair.worn = self.beneath(got, host(self.doc["parts"], n))
+                if hair: self.flows[n] = hair; hair.worn = self.beneath(got, host(self.doc["parts"], n)) if coats(self.doc["parts"], n) else None
         self.hangs = any(b["loose"].max(initial=0) > 0 for n, b in got.items() if n not in self.flows)
 
     def beneath(self, got, skin):
