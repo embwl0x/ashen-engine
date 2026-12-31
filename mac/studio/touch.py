@@ -401,14 +401,22 @@ def fits(many):
     if (over := many-WEARS) > 0: raise Problem("picture", f"A figure wears up to {WEARS} pictures, and with these it would be {many}. Take {over} of those that start with {START}spot- or some of its other pictures out of the folder and bring it again. Spots that do not touch share one, four at a time")
 
 
+def counts(here, code, names, more):
+    """Whether a figure can wear its own pictures, those with the arms up that it wears or is about to, and `more` over them. An old set that comes back into use counts too."""
+    with np.load(here/"worn.npz") as z: joined = "join" in z.files
+    up = 0
+    if joined and not (up := len(fitting(here, names))) and (old := lifts(here, names)) and all((here/"around"/n).is_file() for n in old) and (z := record(here, told(here, code, old))) is not None: up = len(z["start"])
+    fits(len(list(here.glob("coat-[0-9][0-9].png")))+up+more)
+
+
 def sleeve(here, name, load, code, names, tell=lambda *a: None):
     """Put the pictures of bent arms and single spots on a figure that does not wear just these yet. True when there is something new. `load` gives the figure without any of them."""
-    fit, names = fitting(here, names), inside(here, names)
-    if not names or unable(): return False      # OpenGL cannot tell where a bent arm lies
+    every, names = names, inside(here, names)
+    if unable(): return False      # OpenGL cannot tell where a bent arm lies
+    if not names: counts(here, code, every, 0); return False
     key = told(here, code, names); z = held(here, code, names)
-    if z is not None and str(z["key"]) == key: return False
-    figure = load(); found, coats = sleeves(name, figure, here, names, tell); up = len(fit) if fit and figure.rest.join is not None else len(figure.coat.raised.pictures) if getattr(figure.coat, "raised", None) else 0
-    fits(len(figure.coat.pictures)+up+len(coats))
+    if z is not None and str(z["key"]) == key: counts(here, code, every, len(z["start"])); return False
+    found, coats = sleeves(name, load(), here, names, tell); counts(here, code, every, len(coats))
     def packed(a): out = BytesIO(); Image.fromarray(a).save(out, "PNG", compress_level=1); return np.frombuffer(out.getvalue(), "u1")
     lay(here, code, dict(found, key=key, sheets=[packed(a) for a in coats])); return True
 
