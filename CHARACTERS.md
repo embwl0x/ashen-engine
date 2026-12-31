@@ -157,6 +157,19 @@ Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"
 
 Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Use `tie="high ponytail"` or `tie=dict(like="braid",at="low")`, and `fringe="blunt"`, `"curtain"` or `"wispy"`. Or tie at a spot of your own with `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm. For a close shave use `"hair":{"like":"cropped","stubble":0.7}`. Up close the shadow breaks into short hairs.
 
+#### Things in the hair
+
+Anything goes into anybody's hair with `on="NAME.hair"`: a flower, a clip, a box, `s.sculpt`, `s.model`, `s.lamp`, text or a group. NAME is a person, a sculpture or a figure from pictures. It sinks in a little, the hair makes room and shades under it, and it goes along with the head. On somebody without hair it sits on the skin.
+
+```python
+s.flower("lily", on="amy.hair")                     # above the left ear
+s.bow("ribbon", on="amy.hair.tie", color="#2b5fa8") # where a tail or a bun is held
+s.flower("daisy", on="amy.hair.wreath all round")   # as many as fit
+s.sculpt("dragon", on="amy.hair.top", scale=.09)
+```
+
+Name the spot in words (`high`, `behind right ear`, `bun`, `tail`) or in degrees, as in `amy.hair.75,20`: 75 round from the back to the left and 20 up from the eyes. For a row write `amy.hair.5 from left temple over top to right temple`. JSON takes the same `on`. Text lies flat with `rot=(-90,0,0)`, a model or a sculpture inside `with s.group(on="amy.hair", rot=(-90,0,0)):`. `s.flower`, `s.sprig`, `s.bow`, `s.clip`, `s.pin`, `s.feather` and `s.comb` are shapes like any other, good in a vase, too. Run `./run.sh agent describe "hair ornaments"` for all spots and kinds.
+
 ### Dressing a walker
 
 Try `s.person(wear=["robe","sash","turban","shoes"])`. A scarf, shawl, sash or turban wraps over earlier turns. Give a top `hood=27` in cm to let the hood hang down its back.

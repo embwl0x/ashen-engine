@@ -72,6 +72,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Age, features or expressions | [Growing](examples/growing.json) · [Faces](examples/faces.json) · [Reply](examples/reply.json) | `describe who 45` or `describe feel "tired but amused"` |
 | Glance, turn and smile | [Listening](examples/listening.py) · [Afterglow](examples/afterglow.py) | `describe person speech` |
 | Coats, shoes, fabric and hair | [Dress a walker](CHARACTERS.md#dressing-a-walker) · [Tailor](examples/tailor.json) · [Parting](examples/parting.json) | `describe wear shirt`, `describe fabric denim`, `describe hair bob` |
+| Flowers, clips, bows or anything else in the hair | [Things in the hair](CHARACTERS.md#things-in-the-hair) | `describe "put a flower in her hair"` |
 | Sew panels, wrap a scarf or soak a coat | [Selvedge](examples/selvedge.json) · [Downpour](examples/downpour.json) | `describe wear "a long raincoat, too big, soaked"` |
 | Walk, turn, sit, stand or carry weight | [Routes](CHARACTERS.md#direct-a-route) · [Windwalk](MOVEMENT.md) | `render arrival --footsteps` |
 | Motion capture or text to motion | [Recorded moves](CHARACTERS.md#recorded-moves) · [Motion files](CONNECT.md#motion-files) | `bring FILE.bvh` or `describe mocap` |

@@ -626,7 +626,7 @@ class Shot:
                     raised[key] = mesh                       # only written down yet
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
-                             repr(item.get("splashes")))
+                             repr(item.get("splashes")),repr(item.get("kind")),item.get("color"))
                 if signature not in cache:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
@@ -1182,7 +1182,7 @@ class Shot:
                 look = materials.get(item.get("material"))
                 if not look or not look.matter: look = Surface(made=mesh.made,roughness=.7)
             else:
-                look = materials[item["material"]]
+                look = materials[item["material"]] if "material" in item else Surface("#ffffff")
             if item["shape"] == "place":
                 made = self.places[key]
                 shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))

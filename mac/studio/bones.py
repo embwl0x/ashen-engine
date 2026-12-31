@@ -105,6 +105,13 @@ class Skeleton:
         self.up = [self.named[l.on] if l.on else -1 for l in limbs]
         self.order = sorted(range(len(limbs)), key=self.depth); self.start = np.cumsum([0]+[max(1, len(l.joints)-1) for l in limbs]); return self
 
+    @property
+    def headed(self):
+        """The bones of the head, first and last, where it begins and where its eyes are, at rest. None without a head."""
+        if (i := self.named.get("head")) is None: return None
+        eyes = [l.joints[0] for l in self.limbs if "eye" in l.name and l.kind != "lid"]
+        return (int(self.start[i]), int(self.start[i+1])), self.limbs[i].joints[0], np.mean(eyes, 0) if eyes else None
+
     def bare(self, skin=True):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
         s = Skeleton(); s._solid = self.solid if skin else None; s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
