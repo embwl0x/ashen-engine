@@ -151,7 +151,8 @@ def settled(rest, first, last, alive, step, bodies):
 def ready(c, bodies, bone):
     """The curtain with the body it may lie on: capsules at rest and the bone that carries each."""
     b = fitted(c, bodies); push, hang = once(settled, c["rest"], c["first"], c["last"], c["alive"], c["step"], b)
-    return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float), spread=spread(c), ropes=[w for g in ropes(c) for w in g])
+    return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float), spread=spread(c), 
+                ropes=list(range(WAYS)) if c.get("bound") else [w for g in ropes(c) for w in g])      # where all of it is locs or small plaits, none may open
 
 
 TRUNK = "head", "neck_01", "spine_03", "spine_02", "spine_01", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "pelvis", "lowerarm_l", "lowerarm_r"

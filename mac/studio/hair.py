@@ -774,6 +774,7 @@ def comb(w,m,j):
             p,u = f.positions[some],(f.fall[:,0] if hasattr(f,"fall") else f.surface[:,3])[some]
             chest = hanging(p[:,2:],u[:,None])
             f.curtain = strung(p,begin[::1 if j else 7],(0,.02),free(u),np.column_stack((1-chest,chest)))
+            if f.curtain and getattr(f,"bound",False): f.curtain["bound"] = True
     return f
 
 
@@ -936,7 +937,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
             past = np.clip((np.arange(K)-start)/(K-1-start),0,1)
             u[tail] = np.maximum(u[tail],.95*past.repeat(2,1))
             begin[tail] = np.where(past>0,.01*lines[tail,start[:,0],2].mean(),0)
-        f.begin = begin.ravel()
+        f.begin,f.bound = begin.ravel(),any(k.patches for k in ropes)
     f.surface[:,5] = finish
     f.out,f.streak = bulk.out(q).astype("f4"),np.concatenate([combs(p,o) for p in (path if isinstance(path,tuple) else (path,))]).repeat(2,0).astype("f4")
     return f
