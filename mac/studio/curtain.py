@@ -19,6 +19,7 @@ from .once import whole
 WAYS, DOWN = 24, 14                               # strings round the head, and knots down each
 RATE, LONG, LEAD, OVER = 60, 120, 120, 24         # looks a second, how many of them one stretch has, how many it begins early, and how many it takes to come over from the one before
 SHORT = .07                                       # metres. What hangs less than that stays as it is
+ROPE = .06                                        # metres. Strings with nothing beside them that are together no wider than that are one tail, plait or tendril
 THICK = .012                                      # metres from the middle of a lock to its side
 LATE = .08                                        # seconds. Some locks are where the others were that long ago
 STEPS = 16
@@ -95,6 +96,16 @@ def fitted(c, bodies):
     return b
 
 
+def ropes(c):
+    """The strings that hang as one: a tail, a plait or a lone tendril."""
+    alive = c["alive"]; out = []
+    if alive.all(): return out
+    for w in (np.flatnonzero(~alive)[0]+np.arange(WAYS)) % WAYS:
+        if alive[w]: out.append([w]) if not alive[w-1] else out[-1].append(w)
+    wide = lambda g: max(np.linalg.norm(q[:, None]-q[None], axis=2).max(initial=0) for y in range(DOWN) if len(q := np.array([c["rest"][w, y, :2] for w in g if c["first"][w] <= y <= c["last"][w]]).reshape(-1, 2)))
+    return [g for g in out if wide(g) <= ROPE]
+
+
 def cloth(c, x):
     """The strings as threads: those beside each other pull a little, and each is stiff at its root."""
     n = WAYS*DOWN; at = np.arange(n).reshape(WAYS, DOWN); free = np.zeros((WAYS, DOWN), bool)
@@ -140,7 +151,7 @@ def settled(rest, first, last, alive, step, bodies):
 def ready(c, bodies, bone):
     """The curtain with the body it may lie on: capsules at rest and the bone that carries each."""
     b = fitted(c, bodies); push, hang = once(settled, c["rest"], c["first"], c["last"], c["alive"], c["step"], b)
-    return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float), spread=spread(c))
+    return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float), spread=spread(c), ropes=[w for g in ropes(c) for w in g])
 
 
 TRUNK = "head", "neck_01", "spine_03", "spine_02", "spine_01", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "pelvis", "lowerarm_l", "lowerarm_r"
@@ -292,6 +303,7 @@ def spread(c):
             by = next((q for d in (1, 2, 3) if (q := [k for k in ((w-d) % WAYS, (w+d) % WAYS) if alive[k] and last[k] >= y])), [w]); u = min(1, (y-last[w])/2)
             W[w, y, at[w, last[w]]] += 1-u
             for k in by: W[w, y, at[k, min(y, last[k])]] += u/len(by)
+    for g in ropes(c): W[g] = W[g].mean(0)                             # and hair that is tied moves as one
     s = c["source"]; return np.where((s < 0)[:, None, None], 0, W[s]).reshape(-1, WAYS*DOWN)
 
 
@@ -306,7 +318,8 @@ def table(c, x, base):
 
 def told(c, x, was, base):
     """The curtain as the GPU reads it: with the strings at x, some locks still where they `was`, and `base` where head and chest alone take them."""
-    out = packed(c, table(c, x, base), table(c, was, base)); both = np.stack((x, was))[:, c["alive"]].reshape(-1, 3); out[0, 2, :3], out[0, 3, :3] = both.min(0), both.max(0); return out
+    now, ago = table(c, x, base), table(c, was, base); one = np.isin(c["source"], c["ropes"]); ago[one] = now[one]
+    out = packed(c, now, ago); both = np.stack((x, was))[:, c["alive"]].reshape(-1, 3); out[0, 2, :3], out[0, 3, :3] = both.min(0), both.max(0); return out
 
 
 def packed(c, now, ago):
