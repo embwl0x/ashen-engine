@@ -23,6 +23,7 @@ from hashlib import sha256
 import importlib.util
 import math
 from math import gcd
+import os
 from pathlib import Path
 import re
 from threading import RLock
@@ -39,6 +40,7 @@ from studio.lifelooks import looks
 from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ranges
 from studio.matter import mirrors
 from studio.threads import together
+from .between import Frame, Span, Unlike
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -631,6 +633,17 @@ def _paint_runs(keys, chosen, starts, sizes):
     return zip(draw[first].tolist(), starts[first].tolist(), counts.tolist())
 
 
+def _context():
+    """A context of OpenGL 4.1. With ASHEN_THREE_POSES=1, of 4.3 where the card has it: a driver may give exactly what is
+    asked for, and compute shaders came with 4.3."""
+    if os.environ.get("ASHEN_THREE_POSES") == "1":
+        try:
+            return create_standalone_context(require=430)
+        except Exception:
+            pass                                    # the usual way goes on
+    return create_standalone_context(require=410)
+
+
 def capabilities():
     """Query the same OpenGL context used for rendering without allocating targets."""
     context = create_standalone_context(require=410)
@@ -765,6 +778,7 @@ class Renderer:
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
         self._kept, self._refilled = {}, {}              # memory that a moving sculpture fills again with every pose
+        self._between, self._span, self._keys = None, None, {}      # a shutter filled in from a few poses
         self._paints = {}
         self._pictures = {}
         self._samplers = {}
@@ -797,7 +811,7 @@ class Renderer:
             defines["ASHEN_COMPACT_HOOKS"] = True
         scene_dtype = "f2" if self._linear else "f1"
         try:
-            self.ctx = self._keep(create_standalone_context(require=410))
+            self.ctx = self._keep(_context())
             self._resources.callback(self._release_paints)
             self._matter = ExitStack()
             self._resources.callback(self._matter.close)
@@ -808,6 +822,7 @@ class Renderer:
             self._resources.callback(self._uploads.close)
             self._resources.callback(self._keep_blocks, {})
             self._resources.callback(lambda: [buffer.release() for buffer in self._refilled.values()])
+            self._resources.callback(lambda: [buffer.release() for buffer in self._keys.values()])
             self._resources.callback(self._kept.clear)
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
@@ -1332,14 +1347,55 @@ class Renderer:
         return self.submit(poses, frame_time, shadows=shadows)()
 
     def submit(self, poses, frame_time, *, shadows=True):
-        """Draw one pose per subframe and return a function that gives the pixels."""
+        """Draw one pose per subframe and return a function that gives the pixels.
+
+        A pose is (scene, camera), or (a frame of a span, camera or None). See between.py."""
         with self._lock:
             it = iter(poses)
             for i in range(self._subframes):
                 scene, camera = next(it)
                 self._make_current()
-                result = self._sample(scene, camera, shadows, i, frame_time, None, mirror(scene, camera.eye))
+                geometry = None
+                if isinstance(scene, Frame):
+                    span, time = scene.span, scene.time
+                    geometry, scene, camera = span.lay(time), span.lens(time), camera or span.camera(time)
+                elif self._keys:
+                    self._drop_keys()                        # a pose made here may need the room
+                result = self._sample(scene, camera, shadows, i, frame_time, geometry, mirror(scene, camera.eye))
             return lambda: result
+
+    def span(self, poses, times, *, shadows=True, curves=None, height=None):
+        """Lay out a few poses of one shutter, to draw any time between them. See between.py."""
+        with self._lock:
+            self._make_current()
+            self._span = None
+            try:
+                self._span = Span(self, poses, times, shadows, curves, height)
+            except Exception:
+                self._drop_keys()
+                raise
+            return self._span
+
+    def _drop_keys(self):
+        """Give back the card memory that the poses of a span take."""
+        self._span = None
+        while self._keys:
+            self._keys.popitem()[1].release()
+
+    def _key(self, k, size):
+        """Room on the card for the rows of the k-th pose of a span, kept from frame to frame."""
+        buffer = self._keys.get(k)
+        if buffer is None or buffer.size != size:
+            if buffer is not None:
+                self._keys.pop(k).release()
+            self.ctx.error                                  # reading it forgets what went wrong before
+            try:
+                buffer = self._keys[k] = self.ctx.buffer(reserve=size)
+            except Exception as e:
+                raise Unlike("no room on the card for the poses") from e
+            if self.ctx.error == "GL_OUT_OF_MEMORY":
+                raise Unlike("no room on the card for the poses")
+        return buffer
 
     def _keep_blocks(self, blocks):
         for token in self._blocks.keys()-blocks.keys():
@@ -1577,6 +1633,11 @@ class Renderer:
             geometry.matter &= ~geometry.land
         geometry.errors = _position_errors(items[:len(moving)], room, vertices, fill.orders)
         geometry.batches = batches
+        geometry.bounds = (low, high) if casts.any() else None
+        # Where the rows of each moving part that stands alone are, for a span to turn it by its matrix.
+        where = np.cumsum([0, *counts[:len(moving)]])
+        geometry.placed = [(item, int(heads[where[k]]), int(room[k])) if counts[k] == 1 and not hasattr(item, "records") else (item, 0, 0)
+                           for k, (item, _) in enumerate(items[:len(moving)])]
         geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
         geometry.life, geometry.eyes = {}, []
         # The older core.glsl of a shot lights the hair of people in its own way, but no sculpture.
@@ -1782,6 +1843,7 @@ class Renderer:
             return obj
 
         self._load_paints(geometry.paints)
+        self._buffers = None, None, []
         if geometry.palette:
             table = np.zeros((PALETTE_ROWS, 12), "f4")
             for paint in geometry.paints:
@@ -1810,6 +1872,8 @@ class Renderer:
                 correction.append((own(ctx.buffer(offsets)), "3f", "strandOffset"))
             content = [(buffer, layout, *names)] + correction
             still = [(self._refill("still", geometry.still), "4f", "still")] if geometry.life else []
+            # What a pose moves, for a span to fill in: the rows, what goes beside them and the offsets of thin strands.
+            self._buffers = buffer, still[0][0] if still else None, [one[0] for one in correction[len(correction)-len(geometry.strands):]]
             late = geometry.glass | geometry.light | geometry.smoky if self._screen else None
             for name, mask in (("surface", None), ("surface city", geometry.city), ("surface land", geometry.land),
                                ("surface matter", geometry.matter), ("surface grow", geometry.grow),

@@ -316,6 +316,28 @@ def bend(opening, middle, closing, u, height):
     return None
 
 
+# A shutter filled in from a few poses (ASHEN_THREE_POSES=1): where in it they are posed (-.5 opens it, .5 closes it), and
+# the curves tried through them, fewest poses first. The poses a curve does not go through check it.
+POSED = (-.5, -.375, -.25, -.125, 0., .125, .25, .375, .5)
+CURVES = ((-.5, 0., .5), (-.5, -.25, 0., .25, .5))
+
+
+def three_poses():
+    """Whether somebody asked for a shutter to be filled in from a few poses. Only ASHEN_THREE_POSES=1 does."""
+    return os.environ.get("ASHEN_THREE_POSES") == "1"
+
+
+def relit(poses, height):
+    """What of the lamps, sun or sky changes within the shutter, or nothing. Rows filled in between poses are all lit alike."""
+    middle, camera = poses[len(poses)//2]
+    bare = []
+    for scene in (middle, *(scene for scene, _ in poses)):
+        scene = copy(scene)
+        scene.objects = []
+        bare.append((scene, camera))
+    return next((why for one in bare[1:] if (why := bend(bare[0], one, bare[0], .5, height))), None)
+
+
 def falling(scene,camera):
     """Wrap a wind-borne volume round the lens, keeping each drop on its own path."""
     from .swarm import Swarm,turns
@@ -402,7 +424,7 @@ class Drawing(Reader):
         self.paths, self.lenses, self.next_pose = {}, {}, None
         # ASHEN_HAIR_STEADY=1 keeps the same strands from cut to cut, as fine as the nearest of the shot needs.
         self.steady = {} if os.environ.get("ASHEN_HAIR_STEADY") == "1" else None
-        self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
+        self.weather, self.framed, self.held, self.slow, self.few = self.facts = {}, {}, {}, {}, {}          # by the second
         self.shot, plan = shot, self.plan
         prepare(shot,plan,self.action)
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
@@ -483,13 +505,18 @@ class Drawing(Reader):
         if self.action == "render" and any(titles):
             from .titles import advice
             if found := list(advice(titles, self.plan["fps"])): self.report["found"] = found
-        self.weather, self.framed, self.held, self.slow = self.facts = gathered
+        self.weather, self.framed, self.held, self.slow, self.few = self.facts = gathered
         for (time, name), grasps in sorted(self.held.items(), key=lambda h: h[0]):
             from .grasp import summarize
             summarize(self.report, name, grasps, time)
         if self.slow:
             why = [w for _, w in sorted(self.slow.items())]
             self.report["posed_per_sample"] = {"frames": len(why), "because": {w: why.count(w) for w in dict.fromkeys(why)}}
+        if self.few:
+            said = [w for _, w in sorted(self.few.items())]
+            counted = {w: said.count(w) for w in dict.fromkeys(said)}
+            self.report["three_poses"] = {"filled_from": {k: v for k, v in counted.items() if isinstance(k, int)},
+                                          "not_because": {k: v for k, v in counted.items() if isinstance(k, str)}}
         self.report["device"] = {**self.renderer.device, **total}
 
     def pose_at(self, time):
@@ -729,6 +756,15 @@ class Drawing(Reader):
                 from ashen_core.renderer import shutter_moment
                 return shutter_moment(self.plan["paths"],total,i)
             return (i+.5)/total
+        # Motion that two poses on a line cannot follow may still go along a curve through three or five of them.
+        if self.plan.get("three_poses") and total > 15 and interval and not preview and not self.draft and self.plan.get("lighting") != "paths" and hasattr(renderer,"span"):
+            try:
+                frame, self.few[t] = self.filled(t, lo, hi, interval, [moment(i)-.5 for i in range(total)], apart)
+            except ValueError as e:
+                self.few[t] = re.sub(r"^\d+ rows", "rows", re.sub(r" \(\d+ of .*", "", str(e)))
+            else:
+                self.slow.pop(t, None)
+                return frame
         if total==1 or not interval or preview:
             scene, camera = ready or pose_at(t)
         else:
@@ -747,6 +783,18 @@ class Drawing(Reader):
                     yield scene,camera
         return renderer.submit(exposure(), t)
 
+
+    def filled(self, t, lo, hi, interval, samples, apart):
+        """The frame from a curve through three or five poses, and how many, or ValueError where that would show."""
+        if t-interval/2 < lo or t+interval/2 > hi: raise ValueError("a cut within the shutter")
+        poses = [self.pose_at(t+interval*u) for u in POSED]
+        if all(getattr(one,"near_fitted",False) for one,_ in poses):      # fitted to each pose: the nearest does for all of them
+            plane = min(c.near for _,c in poses); poses = [(one,replace(c,near=plane)) for one,c in poses]
+        if apart and not same_cast([one for one,_ in poses]): raise ValueError("things come and go")
+        poses = cast(poses)
+        if why := relit(poses, self.size[1]): raise ValueError(why)
+        span = self.renderer.span(poses, POSED, curves=CURVES, height=self.size[1])
+        return self.renderer.submit(((span.at(u), None) for u in samples), t), len(span.times)
 
     def halves(self, times, lo, hi):
         """Poses halfway between two frames, which serve the frame before and the one after."""
@@ -953,6 +1001,7 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     plan["reuse_geometry"] = reusable
     if steady(): plan["steady_blend"] = True
     if settings.get("lifelike") and getattr(Renderer, "optional_looks", False) and (asked := looks()): plan["looks_asked"] = asked
+    if three_poses(): plan["three_poses"] = True
     return plan, settings, reusable
 
 
