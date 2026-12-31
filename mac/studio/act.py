@@ -605,7 +605,7 @@ def appearance(key,style,color,fine):
             turn = R*float(place[3])
             head,below = np.c_[turn,shift],np.c_[C*place[3],below]
             under = ground and (lambda: ground.now((pos[lies[ground.take]]-below[:,3])@below[:,:3]*(100/place[3]**2)-[0,0,EYES]))
-            worn = Worn.between(hair,head,below,gust,under=under)
+            worn = Worn.between(hair,head,below,gust,under=under,flow=past and partial(swung,past,tick,key,style,color))
             mesh = Dressed(mesh,worn,turn,shift.astype("f4"),full,all_t)
             if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
         mesh.pieces = []
@@ -670,6 +670,21 @@ def glimpse(shown,who,i):
 WEAVE = 2
 
 
+def watched(past,early,end,first):
+    """Somebody at each key of a stretch."""
+    from .cast.drape import KEYS
+    shown,who = past
+    last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
+    seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
+    # Somebody who comes later or leaves sooner stands as he was first or last seen.
+    known = [i for i,q in enumerate(seen) if q]
+    if not known:
+        # He may be there at no key of this stretch, or only between two.
+        found = (glimpse(shown,None if shown.together else who,i) for step in (1,1/8,1/32) for i in sorted(np.arange(0,last+step,step),key=lambda i:abs(i-first)))
+        seen,known = [next(q[who] for q in found if who in q)]*len(seen),range(len(seen))
+    return [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
+
+
 def hung(past,k,key,style,color):
     """What clothes do in one stretch of a shot, as the way of every stitch off the place where skin alone would take it, seen
     from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
@@ -680,15 +695,8 @@ def hung(past,k,key,style,color):
     last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
     first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
     early = max(0,first-OVER)
-    seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
+    seen = watched(past,early,end,first)
     b,(v,_,panels,crown,carry,limb) = once(player,key),once(costume,key,style,color)
-    # Somebody who comes later or leaves sooner stands as he was first or last seen.
-    known = [i for i,q in enumerate(seen) if q]
-    if not known:
-        # He may be there at no key of this stretch, or only between two.
-        found = (glimpse(shown,None if shown.together else who,i) for step in (1,1/8,1/32) for i in sorted(np.arange(0,last+step,step),key=lambda i:abs(i-first)))
-        seen,known = [next(q[who] for q in found if who in q)]*len(seen),range(len(seen))
-    seen = [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
     if k>=0:
         name = hashlib.sha256(repr((CODE,HERE,WEAVE,key,style,first-early,end<last)).encode())
         for (M,T,rows,*more),*rest in seen:
@@ -737,6 +745,89 @@ def settled(past,t,key,style,color):
         except (OSError,ValueError,EOFError):
             if again==2: raise
             drop(folder)
+
+
+TRUNK = "head","neck_01","spine_03","spine_02","spine_01","clavicle_l","clavicle_r","upperarm_l","upperarm_r","pelvis","lowerarm_l","lowerarm_r"
+
+
+def hanging(key,style,color):
+    """What hangs from somebody's head, and the body it may lie on, both as they are at rest and seen as the hair is. None if nothing does."""
+    from .curtain import ready, rounds
+    hair = once(strands,key,style,color,1)
+    c = getattr(hair,"curtain",None)
+    if c is None: return
+    b,place = once(player,key),once(sewn,key,style,color)[2][5]
+    names = list(b.joints)
+    seat = lambda x: (np.asarray(x)-place[:3])/place[3]
+    p,j,most = seat(b.points),{k:seat(v) for k,v in b.joints.items()},b.weights.argmax(1)
+    ends = np.array([[0,.012,1.49],[0,.005,1.62]])
+    parts = [rounds(*ends,(.07,.075),(.07,.08),0)]
+    trunk = p[np.isin(most,[i for i,n in enumerate(names) if n.startswith(("spine","neck","clavicle","pelvis"))])]
+    def cut(z):
+        """The middle of the trunk at a height, and how far it reaches from there to the side and to the front, with what is worn on it."""
+        q = trunk[abs(trunk[:,2]-z)<.02]
+        lo,hi = np.quantile(q,.03,0),np.quantile(q,.97,0)
+        return np.r_[(lo[:2]+hi[:2])/2,z],(hi-lo)[0]/2+.012,(hi-lo)[1]/2+.012
+    neck,low = j["neck_01"][2],j["spine_01"][2]
+    hip = .5*(j["pelvis"][2]+j["thigh_l"][2])
+    levels = [hip-.12,hip,low,.5*(low+j["spine_03"][2]),j["spine_03"][2],.55*neck+.45*j["spine_03"][2],j["clavicle_l"][2]-.02]
+    for (a,x,y),(e,u,v),n in zip(map(cut,levels[:-1]),map(cut,levels[1:]),(9,9,4,3,2,2)): parts.append(rounds(a,e,(x,u),(y,v),n))
+    a,x,y = cut(neck+.03)
+    parts.append(rounds(a,j["head"]*[1,0,1]+[0,a[1],0],(x,x),(y,y),1))
+    for k,name in enumerate(("clavicle_l","clavicle_r")):
+        side = name[-2:]
+        a,e = j["neck_01"]*[1,1,0]+[0,0,j["upperarm"+side][2]],j["upperarm"+side]
+        q = p[(abs(p[:,0]-(a+e)[0]/2)<.02)&(p[:,2]>e[2]-.05)&(p[:,2]<neck+.06)]
+        r = .5*np.ptp(np.quantile(q[:,1],[.05,.95])) if len(q)>3 else .05
+        r = np.clip(r,.03,.06)
+        lift = (np.quantile(q[:,2],.97) if len(q)>3 else e[2]+r)+.012-r-e[2]
+        parts.append(rounds(a+[0,0,lift],e+[0,0,min(lift,.02)],(r,r),(r,r),5+k))
+        for limb,to,n in (("upperarm","lowerarm",7),("lowerarm","hand",10)):
+            a,e = j[limb+side],j[to+side]
+            q = p[most==names.index(limb+side)]
+            if len(q)<4: continue
+            u = (e-a)/np.linalg.norm(e-a)
+            r = np.quantile(np.linalg.norm(np.cross(q-a,u),axis=1),.8)+.012
+            parts.append(rounds(a,e,(r,r),(r,r),n+k))
+    bodies,bone = map(np.concatenate,zip(*parts))
+    c = ready(c,bodies,bone)
+    return dict(c,names=[names.index(n) for n in TRUNK],scale=float(place[3]),root=place[:3]/place[3])
+
+
+def stands(c,bones,turn,place):
+    """Where the bones that carry hair or touch it are, in the measure the hair was grown in."""
+    M,T,*_ = bones
+    R = np.asarray(M)[c["names"]]
+    return np.concatenate((turn@R,((R@c["root"]+np.asarray(T)[c["names"]]/c["scale"])@turn.T+place/c["scale"])[...,None]),2)
+
+
+def swings(past,k,key,style,color):
+    """What long hair does in one stretch of a shot, seen from the head."""
+    from .cast.drape import KEYS
+    from .curtain import doubled, flown
+    c = once(hanging,key,style,color)
+    def sample(looks):
+        # Whoever wears something was looked at for it, half as often as hair wants to know.
+        early,end = looks[0]//2,min(looks[-1]//2+1,max(looks[0]//2+1,int(np.ceil(past[0].duration*KEYS-1e-6))))
+        seen = watched(past,early,end,early)
+        M = np.stack([stands(c,*q[:3]) for q in seen])
+        wind = np.array([(*q[3],0) for q in seen])/c["scale"]
+        M,wind = (np.concatenate((x,np.repeat(x[-1:],looks[-1]//2+2-early-len(x)+1,0))) for x in (M,wind))
+        M,wind = doubled(M),wind.repeat(2,0)
+        take = looks-2*early
+        return M[take][:,[0,2]],M[take],wind[take]
+    return flown(c,k,sample)
+
+
+def swung(past,t,key,style,color,pose):
+    """The curtain of somebody's hair at a moment, for a head and a chest as Worn.between has them."""
+    from .curtain import LATE, hangs, told
+    c = once(hanging,key,style,color)
+    if c is None: return
+    t = np.clip(t,0,past[0].duration)
+    run = lambda k: once(swings,past,k,key,style,color)
+    base = c["hang"]+c["hold"][...,1:]*(c["hang"]@pose[:3,:3].T+pose[:3,3])
+    return told(c,hangs(t,run),hangs(max(0,t-LATE),run),base)
 
 
 def head(b,bones):

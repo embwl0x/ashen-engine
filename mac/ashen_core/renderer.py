@@ -79,7 +79,7 @@ def _library():
     lib.ashen_mesh_join.restype = ct.c_int
     lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_pose.restype = ptr
-    lib.ashen_mesh_hair.argtypes = [ptr, ptr, ptr, ptr, size, char, size]
+    lib.ashen_mesh_hair.argtypes = [ptr, ptr, ptr, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_hair.restype = ptr
     lib.ashen_paint_create.argtypes = [ptr, ptr, ptr, ptr, char, size]
     lib.ashen_paint_create.restype = ptr
@@ -300,9 +300,10 @@ class _Hair:
     """A shared cut and the pose of the chest relative to the head, at one end of the shutter."""
     def __init__(self, renderer, mesh):
         rest = self.rest = renderer._mesh(mesh.hair_rest)
-        error, pose, ground = ct.create_string_buffer(1024), mesh.pose, mesh.ground
+        error, pose, ground, flow = ct.create_string_buffer(1024), mesh.pose, mesh.ground, mesh.flow
         self.handle = renderer._lib.ashen_mesh_hair(renderer._handle, rest.handle, pose.ctypes.data,
-                                                    None if ground is None else ground.ctypes.data, 0 if ground is None else len(ground), error, len(error))
+                                                    None if ground is None else ground.ctypes.data, 0 if ground is None else len(ground),
+                                                    None if flow is None else flow.ctypes.data, 0 if flow is None else len(flow), error, len(error))
         if not self.handle: raise _failure(error)
         self.reach = mesh.bounds()
         self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles
@@ -710,7 +711,7 @@ class Renderer:
         if hair and mesh.unmoved:
             rest = self._mesh(mesh.hair_rest, marks)
             if mesh.hair_rest.box[:, 2].min() < mesh.pose[3, 3]:
-                self._lib.ashen_mesh_hair(self._handle, rest.handle, None, None, 0, None, 0)
+                self._lib.ashen_mesh_hair(self._handle, rest.handle, None, None, 0, None, 0, None, 0)
             return rest
         bent = hair or hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
@@ -1128,7 +1129,7 @@ class Renderer:
             if _layout(x.mesh) != _layout(y.mesh):
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if (x.mesh is not y.mesh and hasattr(x.mesh, "hair_rest") and x.mesh.hair_rest is getattr(y.mesh, "hair_rest", None)
-                    and np.array_equal(x.mesh.pose, y.mesh.pose) and np.array_equal(x.mesh.ground, y.mesh.ground)):
+                    and np.array_equal(x.mesh.pose, y.mesh.pose) and np.array_equal(x.mesh.ground, y.mesh.ground) and np.array_equal(x.mesh.flow, y.mesh.flow)):
                 ends[i] = y = copy(y)
                 y.mesh = x.mesh
             if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):

@@ -15,6 +15,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from .clay import normals, smooth_line
+from .curtain import moved, strayed
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
 from .haircut import plan, swept, ties
@@ -559,6 +560,19 @@ def under(p,trim,o=(0,0,EYES)):
 EAR = .01*(EYES-4)
 
 
+def free(u):
+    """How far hair goes with the curtain it hangs in, by how far down its own length a place is. As coreHair in Core.metal."""
+    return smooth_(0,.2,u)
+
+
+def lock(p,each):
+    """Which lock hair belongs to, from 0 to 1, by where it is rooted. `each` points are one hair. Locks swing one after the
+    other, which leaves gaps between them. As coreHair in Core.metal."""
+    if each: p = p[np.arange(len(p))//each*each]
+    x,y,z = p.T
+    return .5+.25*(np.sin(130*x+70*y+90*z)+np.sin(150*y-60*x+80*z))
+
+
 def hanging(z,u):
     """Share of a turn taken from the chest. Even at the nape the root belongs to the head."""
     return smooth_(EAR,EAR-.09,z)*smooth_(0,.5,u)       # coreHair
@@ -584,22 +598,28 @@ def loose_length(w):
 
 class Worn(Figure):
     """The chest in head coordinates. Only callers looking at vertices need a copy off the card."""
-    def __init__(self, hair, pose, under=None):
-        self.pose,self.under = pose,under
+    def __init__(self, hair, pose, under=None, flow=None):
+        self.pose,self.under,self.flow = pose,under,flow
         self.hair_rest = hair
+        if flow is not None:
+            self.pose = pose.copy()
+            self.pose[4,3] = getattr(hair,"each",0)
         self.surface,self.corners,self.alive = hair.surface,hair.corners,hair.alive
 
     @classmethod
-    def between(cls, hair, head, chest, gust=(0,0,0), wave=None, under=None):
-        """`under` gives what it hangs over at this moment, as Ground.now(), once somebody draws it."""
+    def between(cls, hair, head, chest, gust=(0,0,0), wave=None, under=None, flow=None):
+        """`under` gives what it hangs over at this moment, as Ground.now(), once somebody draws it. `flow` gives the curtain it
+        hangs in, for this pose. That knows of the wind already."""
         pose = np.zeros((6,4),"f4")
         pose[:3] = np.linalg.solve(head[:,:3],chest-head)
         pose[3] = (*gust,EAR)
         if wave is not None: pose[4:] = wave
-        return cls(hair,pose,under and cache(under))
+        flow = flow and flow(pose)
+        if flow is not None: pose[3:6,:3] = 0
+        return cls(hair,pose,under and cache(under),flow)
 
     def finer(self, hair):
-        return Worn(hair,self.pose,self.under)
+        return Worn(hair,self.pose,self.under,self.flow)
 
     def __getstate__(self):
         """What it hangs over goes to another process as it is, not as the way to find it."""
@@ -618,11 +638,12 @@ class Worn(Figure):
         both = np.vstack((box,box+box@g[:3,:3].T+g[:3,3]))
         gust,wave = g[3,:3],g[4,:3]
         both = np.vstack((both,both+gust-wave,both+gust+wave) if wave.any() else (both,both+gust))
+        if self.flow is not None: both = np.vstack((both,strayed(self.flow)))
         return both if self.under is None else np.vstack((both-.08,both+.08))
 
     @property
     def unmoved(self):
-        return self.under is None and not self.pose[3,:3].any() and not self.pose[4,:3].any() and (
+        return self.under is None and self.flow is None and not self.pose[3,:3].any() and not self.pose[4,:3].any() and (
             not self.pose[:3].any() or self.hair_rest.box[:,2].min()>=EAR)
 
     @cached_property
@@ -642,6 +663,10 @@ class Worn(Figure):
         if g[4,:3].any():
             gust = gust+np.sin(at@g[5,:3,None]+g[5,3])*g[4,:3]
         if gust.any(): at += self.surface[:,3:4]**2*gust
+        if self.flow is not None:
+            own,was = lock(p,int(self.pose[4,3])),at
+            at = moved(self.flow,p,own,free(self.surface[:,3]),at)
+            self.loft = (.3+.6*own)*smooth_(.005,.04,np.linalg.norm(at-was,axis=1))
         return at
 
     @cached_property
@@ -650,7 +675,7 @@ class Worn(Figure):
 
     def rise(self, at, height):
         """How far hair that hangs at `at`, and at rest at `height`, is moved so that it lies on what is under it. What is close to
-        that goes along, what hangs further out stays, and none passes another. As hairRise in Core.metal."""
+        that goes along, what hangs further out stays, and none passes another. What has swung there lies a little thicker. As hairRise in Core.metal."""
         move = np.zeros_like(at)
         some = np.flatnonzero(height<EAR)
         back,g = self.ground[:12].reshape(3,4),self.ground[16:]
@@ -669,9 +694,14 @@ class Worn(Figure):
         out,more = over.real,over.imag
         side = np.where(y>1.5,1,-1).astype("f4")
         h = side*y-out
+        known = 1
+        if self.flow is not None and len(at)==len(self.loft):
+            u = np.clip(self.loft[some]/.3,0,1)
+            known = 1-u+u*smooth_(-5,-1.5,h)              # hair flung over a shoulder lies on top of it, which the map does not know
         h = np.where(h<.3,.3*np.exp((np.minimum(h,.3)-.3)/.3),h)
+        if self.flow is not None and len(at)==len(self.loft): h = h+self.loft[some]*np.exp(-h/.8)
         to = out+h+more*np.exp(-h/np.maximum(3,1.5*abs(more)))
-        move[some] = (.01*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[some]))[:,None]*self.ground[12:15]
+        move[some] = (.01*known*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[some]))[:,None]*self.ground[12:15]
         return move
 
     def direction(self, n):
@@ -679,12 +709,14 @@ class Worn(Figure):
         d = n@self.pose[:3,:3].T
         d *= self.weight
         d += n
+        if self.flow is not None: p = self.hair_rest.positions; d = moved(self.flow,p,lock(p,int(self.pose[4,3])),free(self.surface[:,3]),p,d)[1]
         return norm(d)
 
     def tip(self, turn, shift):
         """Lowest point of a single person's hair. Project only heights until we know which one."""
         p,g = self.hair_rest.positions,self.pose
         up = turn[2]
+        if self.flow is not None: at = self.positions; return turn@at[(at@up).argmin()]+shift
         change,lift,wind = up@g[:3,:3],up@g[:3,3],up@g[3,:3]
         low,bends = np.inf,change.any() or lift
         for start in range(0,len(p),65536):
@@ -735,6 +767,11 @@ def comb(w,m,j):
         # The two turns of this box enclose every blend, without reading the strands again.
         lo,hi = f.positions.min(0),f.positions.max(0)
         f.box = np.where(np.arange(8)[:,None]&[1,2,4],lo,hi)
+        if hasattr(f,"begin"):
+            from .curtain import strung
+            p,u = f.positions[::2],f.surface[::2,3]
+            chest = hanging(p[:,2:],u[:,None])
+            f.curtain = strung(p,f.begin,(0,.02),free(u),np.column_stack((1-chest,chest)))
     return f
 
 
@@ -886,6 +923,18 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     q = f.positions*100
     f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*.95
     if still.any(): f.surface[:2*N*K,3].reshape(N,-1)[still] = 0         # the short ones at the edge come after them
+    f.each = 2*K
+    if grown:
+        # A tail swings from its tie, however high that is. All other hair hangs free from the ears down.
+        u,begin,lines = f.surface[:2*N*K,3].reshape(N,-1),np.full((N,K),EAR),path[0] if isinstance(path,tuple) else path
+        for k in ropes:
+            if k.end!="fall" or k.knot is None or not k.knot[1].any(): continue
+            tail = np.flatnonzero(k.take)[k.knot[1]]
+            start = np.broadcast_to(k.knot[0],k.knot[1].shape)[k.knot[1],None]
+            past = np.clip((np.arange(K)-start)/(K-1-start),0,1)
+            u[tail] = np.maximum(u[tail],.95*past.repeat(2,1))
+            begin[tail] = np.where(past>0,.01*lines[tail,start[:,0],2].mean(),0)
+        if j==1: f.begin = begin.ravel()
     f.surface[:,5] = finish
     f.out,f.streak = bulk.out(q).astype("f4"),np.concatenate([combs(p,o) for p in (path if isinstance(path,tuple) else (path,))]).repeat(2,0).astype("f4")
     return f
