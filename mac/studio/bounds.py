@@ -216,11 +216,13 @@ def beside(b, M, T, free):
             E, W = b.joints["lowerarm"+side], b.joints["hand"+side]; along = (b.points-E) @ (W-E)/((W-E) @ (W-E))
             pts = np.flatnonzero(np.isin(main, under[under.index(elbow):]) & ((main != elbow) | (along > .5))); arms[side] = under, wrist, pts[::max(1, len(pts)//60)]
         b._flanks = main, trunk[::max(1, len(trunk)//1500)], arms, names.index("spine_03")
-    if not any(q > 0 for q in free.values()): return M, T
-    main, trunk, arms, chest = b._flanks; near = .014*b.who["height"]*.01; posed = lambda v, i: np.einsum("nij,nj->ni", M[main[i]], v[i])
+    main, trunk, arms, chest = b._flanks
+    # Where next to nothing of the body is there, nothing is in the way.
+    if len(trunk) < 12 or not any(q > 0 for q in free.values()): return M, T
+    near = .014*b.who["height"]*.01; posed = lambda v, i: np.einsum("nij,nj->ni", M[main[i]], v[i])
     skin, out_of = posed(b.points, trunk)+T[main[trunk]], posed(b.normals, trunk)
     for side, (under, wrist, pts) in arms.items():
-        if free[side] <= 0: continue
+        if free[side] <= 0 or not len(pts): continue
         top = under[0]; out = np.sign(b.joints["upperarm"+side][0])
         for _ in range(2):
             J = M[top] @ b.joints["upperarm"+side]+T[top]; x = posed(b.points, pts)+T[main[pts]]

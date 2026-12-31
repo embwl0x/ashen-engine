@@ -415,6 +415,7 @@ class Turns:
 WHOLE = 20                                        # seconds. What hair does in a longer round is worked out where somebody looks, not for all of it
 
 
+@lasting
 def round_of(style,move,pace,seed,some=None):
     """How the bones of somebody go through one round of a move, at even moments of it, or at `some` of them counted on through the rounds."""
     w = json.loads(style)
