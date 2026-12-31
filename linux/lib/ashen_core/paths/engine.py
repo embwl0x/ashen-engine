@@ -41,22 +41,60 @@ void main() {
 """ % (*PACK_UNITS, PACK_BINDING)
 
 
+NOTHING = "there is no surface for rays to meet"
+MOVED = "a MOVE hook moves points on the card"
+PEOPLE = "people, their hair and their clothes are not traced yet"
+LAND = "towns, growing leaves, natural water and snow are not traced yet"
+CROWDS = "crowds and swarms that rays pass by are not traced yet"
+UNMET = "no surface of this shot is met by rays"
+
+
 def geometry_reason(renderer, geometry):
     """Why rays cannot follow this geometry, or None. Reads the rows, so ask before they are freed."""
     if not len(geometry.starts):
-        return "there is no surface for rays to meet"
+        return NOTHING
     if not renderer._stays:
-        return "a MOVE hook moves points on the card"
+        return MOVED
     # A finish below zero marks a figure, which is posed on the card. Rows the card bends are only there.
     if geometry.life or geometry.card or (geometry.vertices[:, 11] < 0).any():
-        return "people, their hair and their clothes are not traced yet"
+        return PEOPLE
     if geometry.nature or geometry.grow is not None or geometry.city is not None or geometry.batches:
-        return "towns, growing leaves, natural water and snow are not traced yet"
+        return LAND
     if (geometry.untraced & geometry.casts).any():
-        return "crowds and swarms that rays pass by are not traced yet"
+        return CROWDS
     if not _met(geometry).any():
-        return "no surface of this shot is met by rays"
+        return UNMET
     return None
+
+
+def scene_reason(scene, known):
+    """What geometry_reason would say of a scene, from its objects alone, before a point of them is laid out. A shot
+    is asked about all of its moments before any is drawn. `known` keeps what was found of each surface."""
+    atmosphere = getattr(scene, "atmosphere", ())
+    if len(atmosphere) > 11 and float(atmosphere[10, 2]) > 0:
+        return LAND
+    people = land = crowds = met = False
+    for item in scene.objects:
+        mesh = item.mesh
+        kind = getattr(mesh, "alive", 0)
+        land |= kind == 20 or hasattr(item, "drawn")
+        people |= bool(kind) and kind != 20
+        surface = getattr(mesh, "surface", None)
+        # A figure says in the finish of its points what each is. Smoke and painted matter write their own there.
+        if surface is not None and not hasattr(mesh, "smoke") and not getattr(getattr(item, "material", None), "matter", 0):
+            key = id(surface)
+            if key not in known:
+                known[key] = surface, bool((np.asarray(surface)[:, 5] < 0).any())        # held, so its id stays
+            people |= known[key][1]
+        traced = getattr(item, "traced", True)
+        crowds |= not traced and bool(getattr(item, "casts_shadow", True))
+        paint = getattr(mesh, "paint", None)
+        glass = paint is None and getattr(getattr(item, "material", None), "transmission", 0) > 0
+        light = paint is None and getattr(item, "light", False)
+        met |= bool(traced) and not (glass or light or hasattr(mesh, "smoke"))
+    if not len(scene.objects):
+        return NOTHING
+    return PEOPLE if people else LAND if land else CROWDS if crowds else None if met else UNMET
 
 
 def _met(geometry):
