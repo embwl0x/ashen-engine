@@ -160,7 +160,7 @@ Name each picture by its side, in degrees.
 | `look-joy.jpg`, `look-closed.jpg`, `look-say-A.jpg` | The same close front view with that look on the face. See [looks of its own](#looks-of-its-own). |
 | `above-front-0.jpg`, `top.jpg` | From about 45 degrees above, or from straight above. They show the hair on top and what lies between two buns. |
 
-**Only one to three pictures?** Give each a side first. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
+**Only one to three pictures?** Give each a side first. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `again`. `next` only films the figure as it is.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
@@ -264,7 +264,7 @@ Where many pictures meet, no two agree on every strand and seam. Once the figure
 
 1. Open the picture in `over`. Give it to your image tool as the picture to edit, with the words in `draw` and the pictures they name.
 2. Compare the result with `over`. The figure has to stand at the same place in the same size. If it moved, draw it again.
-3. Save it in your folder under `save_as` and run `next`.
+3. Save it in your folder under `save_as` and run `again`.
 
 First come two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face.
 
