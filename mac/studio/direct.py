@@ -18,7 +18,7 @@ from .hand import Door, among, laid_out, part_of, unknown
 from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
-from . import dynamics, ways, joins
+from . import dynamics, ways, joins, ornament
 from .drape import unscaled
 from .crew import each, every
 from .once import ByteCache
@@ -26,7 +26,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera, follow, vertical
 
-OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
+OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car", **{k:k for k in ornament.KINDS}}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 HOOKS = {
     "COMMON": ("Shared Metal functions for the other shader hooks.", "inline float twice(float a){return 2.f*a;}"),
@@ -376,7 +376,9 @@ class Stage:
     def _frames(self):
         objects = dict(zip(self.meshes,self.scene.objects))
         objects.update({k:objects[v] for k,v in self.parts.items()})
-        return joins.Frames(objects,self.links,self.roots)
+        frames = joins.Frames(objects,self.links,self.roots)
+        frames.leads = self.parts
+        return frames
 
     def _lens(self,pos,on=None):
         """The eye from a place in the axes of what carries it, how those axes lie in the world, and the camera itself."""
@@ -616,6 +618,20 @@ class Stage:
     box = partialmethod(add, "box")
     cylinder = partialmethod(add, "cylinder")
     ring = partialmethod(add, "ring")
+
+    def _ornament(self, form, kind=None, pos=(0,0,0), *, color=None, seed=0, name=None, on=None, **look):
+        """Something small to wear or to set down. kind is a name or a row with sizes in cm, such as {"like":"rose","size":6,"open":.5,"colors":["#c02040"]}.
+        color changes its main colour and seed makes another one. Its foot is at pos and it faces +Z.
+        on="amy.hair" sets it into the hair of anybody called amy. Takes scale, rot, tag and shadow like s.add."""
+        return self.add(ornament.ornament(form,kind,color,seed),pos=pos,name=name,on=on,**look)
+
+    flower = partialmethod(_ornament, "flower")
+    sprig = partialmethod(_ornament, "sprig")
+    bow = partialmethod(_ornament, "bow")
+    clip = partialmethod(_ornament, "clip")
+    pin = partialmethod(_ornament, "pin")
+    feather = partialmethod(_ornament, "feather")
+    comb = partialmethod(_ornament, "comb")
 
     def land(self, kind="alps", *, name="land", **fields):
         """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.

@@ -621,7 +621,10 @@ def appearance(key,style,color,fine):
             under = ground and (lambda: ground.now((pos[lies[ground.take]]-below[:,3])@below[:,:3]*(100/place[3]**2)-[0,0,EYES]))
             worn = Worn.between(hair,head,below,gust,under=under,flow=past and partial(swung,past,tick,key,style,color))
             mesh = Dressed(mesh,worn,turn,shift.astype("f4"),full,all_t)
-            if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
+            if not separate:
+                whole,mesh = mesh,Figure(mesh.positions,mesh.normals,full,all_t)
+                mesh.strands,mesh.turn,mesh.shift = whole.strands,whole.turn,whole.shift
+            mesh.grown = key,style,color,far                 # by which hairset.py finds this hair again
         mesh.pieces = []
         for kind,take,look,corners in parts:
             at = pos[take]

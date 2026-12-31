@@ -10,6 +10,8 @@ import json
 import math
 import re
 
+from .ornament import KINDS as ORNAMENTS
+
 
 # Scene fragments used by both the JSON shot and its Python example.
 EFFECTS = {
@@ -71,6 +73,7 @@ EXAMPLES = {
     "world": 's.world("after rain")',
     "ground": 's.ground("meadow")',
     "cover": 's.cover(s.plant("fir"), on="floor", count=500, seed=3)',
+    **{form: f's.{form}("{next(iter(kinds))}")' for form, kinds in ORNAMENTS.items()},
 }
 OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", "s.camera((2-4*s.u, -8, 1.8), (0, 0, 1))"),
        "t": ("The time in seconds, the same t that build gets.", 's.add("sphere", pos=(0, 0, 1+.2*s.t))'),
@@ -221,6 +224,10 @@ def method(name, skip=()):
         out["about"] = text
     if name in ("box","cylinder","sphere","ring"):
         out["about"] = SIZES[name][0]
+    if name in ORNAMENTS:
+        from .direct import Stage
+        out["about"] = " ".join(inspect.getdoc(Stage._ornament).split())
+        out["kinds"] = {k:dict(row) for k,row in ORNAMENTS[name].items()}
     if name == "person":
         from .schema import PERSON
         out["settings"] = {k: v.get("default", "auto") for k, v in PERSON["properties"].items()}
@@ -255,6 +262,13 @@ SIZES = {
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
     "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),
     "bottle": ("Open bottle, base at position, .246 m high, radius .045 m. Neck points up.", .5, .16, .12),
+    "flower": ("A cut flower, open toward +Z with its stem below, 3 to 10 cm across.", .32, .22, 0),
+    "sprig": ("A twig with leaves, about 10 cm long up +Y, flat in XY.", .34, .24, .01),
+    "bow": ("A ribbon tied in a bow, 11 cm wide in XY, tails down -Y.", .5, .4, -.02),
+    "clip": ("A hair clip with beads, or a plain slide, 6 cm long in X, facing +Z.", .22, .16, 0),
+    "pin": ("A pearl on a needle that points down -Z.", .14, .1, -.01),
+    "feather": ("A feather, 15 cm long up +Y, facing +Z.", .45, .36, .02),
+    "comb": ("A hair comb, 8 cm wide in X, teeth down -Y, facing +Z.", .3, .22, 0),
     "key": ("Skeleton key lying flat in XY, .12 m long, teeth toward +X.", .14, .16, 0),
     "pool": ("Rippling square, 3 m across in XY, centred at position. Scale XY for footprint.", 2.5, 1.6, 0),
     "spray": ("Droplets arc up about .2 m from splash XY in local metres. Needs splashes.", .55, .21, .09),
@@ -950,6 +964,7 @@ def shelves():
         "soundtrack": (sound.score.ROWS, "SOUNDTRACK = ?"),
         "instrument": (sound.INSTRUMENTS, 'SOUNDTRACK = dict(parts=[dict(voice=?,notes="D3")])'),
         "cue": (sound.LENGTHS, "SOUNDTRACK = dict(cues=[dict(at=0,kind=?)])"),
+        **{form:(kinds, f"s.{form}(?)") for form,kinds in ORNAMENTS.items()},
     }
 
 
@@ -1114,6 +1129,10 @@ def ask(question, most=3, backend=None):
                     formats="BVH, GLB, glTF, FBX, NPZ and NPY", use=use("climb.bvh"),
                     sequence=["wave",{"move":"clip.glb","clip":"Run","from":1,"to":4,"speed":1,"at":3},"walk to bob"],
                     timing="from and to trim source seconds. at starts on the shot clock. speed multiplies playback. See CHARACTERS.md.")
+    from . import hairset
+    if (what := hairset.asked(question)) is not None and not named_cut(question.lower().removeprefix("hair ")):
+        from .cast.people import PATTERN, garment
+        return {**hairset.guide(what), **({"wear":garment(question.lower())} if question.lower() in PATTERN else {})}
     head,_,cut = question.lower().partition(" ")
     if head=="hair" and cut and not named_cut(cut): return hairstyle(cut,True)
     from .urban import TOWNS, ROOMS
@@ -1184,7 +1203,7 @@ def ask(question, most=3, backend=None):
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair,haircut,hairwords
     HAIR = haircut.HAIR
-    if where=="hair" and not key: return dict(use=hair.__doc__,cuts=list(HAIR)+[k for k in hairwords.CUTS if k not in HAIR],more="describe hair tie, describe hair <any words>")
+    if where=="hair" and not key: return dict(use=hair.__doc__,cuts=list(HAIR)+[k for k in hairwords.CUTS if k not in HAIR],more="describe hair tie, describe hair <any words>, describe hair things")
     if where=="hair" and key in TIES:
         return dict(tie=dict(rows=haircut.KNOTS,at=haircut.PLACES,over=haircut.OVER,take="all top back front left right sides"),fringe=["blunt","curtain","wispy",dict(like="blunt",level=1.5)],
                     about=haircut.ties.__doc__,example=dict(hair=dict(length=30,tie=dict(like="bun",at="high",take="top",lay="braid"),fringe="curtain")))

@@ -6,6 +6,7 @@ from . import dynamics, ways, face
 from .grow import KINDS, GROUNDS, SEASONS, Planting
 from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
+from .ornament import FIELDS, HEARTS, KINDS as ORNAMENTS
 
 
 class Unwritten(ValueError):
@@ -183,7 +184,7 @@ FLY = {**record({
     "clearance": {**number(.05,100),"description":"Room around the camera in metres. By default it grows with speed."},
     "bank": {**number(0,2),"description":"How far to lean into turns. 1 is usual, 0 keeps the horizon level."}
 }, "to"), "description":'Fly from eye to this end, watching target and dodging obstacles, including arriving parts and fragments. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
-ON = {"type":"string","description":"Parent frame, e.g. car, hero.left_palm, flock.3 or flock for every copy. Position, rotation and scale are local."}
+ON = {"type":"string","description":"Parent frame, e.g. car, hero.left_palm, flock.3 or flock for every copy. hero.hair sets it into the hair, see describe hair things. Position, rotation and scale are local."}
 CAMERA = {"on":dict(ON,description="Mount the camera on a moving car or another named frame. Eye and target are local to it."), "fly": FLY, "eye": XYZ, "target": XYZ,
           "fov": {**number(3,140),"units":"degrees","default":45,"description":"Vertical field of view. Lower it to zoom in."},
           "near": {**number(.000001,249.999),"units":"m","description":"Near clipping plane in metres. Leave out to follow nearby things."},
@@ -323,7 +324,7 @@ PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
-SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
+SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *ORNAMENTS, *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "small_wave", "cheer", "point", "beckon", "clap", "shrug", "talk", "bow", "reach", "welcome", "stretch", "curtsy", "crouch", "hand_on_hip", "look_back", "look", "nod", "sit", "rise", "blink", "wink", "glance", "hop", "dance", "groove", "two_step", "salsa", "charleston", "bounce", "sway", "skate", "flap", "fly")
 MOVE = {"description":"Choose a move or give a motion file. For a file, from and to trim the source and at sets the shot time.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"units":"degrees","description":"For turn: degrees, counterclockwise from above. For glance: degrees the eyes go to its left, below nought to its right."},
     "bpm":{**number(20,300),"description":"For dances, nod, hop, cheer, clap and skate: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."},
@@ -1142,6 +1143,12 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 PAIR = array({"type":"number"},2,2)
+# One row for every small thing to wear. Lengths in it are centimetres, for a flower is not measured in metres.
+ORNAMENT = {**dict.fromkeys(("size","long","tails","stem"),number(0,1000)),"size":number(.05,1000),"wide":number(.001,1000),"colors":array(HEX,1,3),
+    "petals":number(1,400,"integer"),"beads":number(0,100,"integer"),"open":{**UNIT,"description":"0 is a bud and 1 is wide open."},
+    "rise":PAIR,"fall":PAIR,"turn":number(-90,90),**dict.fromkeys(("cup","ruffle","tip","wrap","notch"),UNIT),"heart":choice(*HEARTS),"ring":{"type":"boolean"}}
+ORNATE = {form:either(f"Try {next(iter(kinds))} or a row such as "+'{"like":"'+next(iter(kinds))+'","size":6}. Lengths in cm.',choice(*kinds),
+    record({"like":choice(*kinds),**{k:ORNAMENT[k] for k in ("size","colors",*sorted(FIELDS[form]))}})) for form,kinds in ORNAMENTS.items()}
 FORM = record(dict(water={"type":"number","description":"Where the water stands, in metres. With level it is a height and lies flat, as in a lake with level=-4 and water=-.6. With height it is measured from the old slope, as in a brook with height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile={**series(PAIR,2),"description":"Pairs of distance in radii and how much of the form is there, 1 all of it and 0 none."},
     level={"type":"number","description":"Height in metres that the ground is brought to, instead of a height added to it."},
     mix={"type":"boolean","description":"Older than level. Its profile counts the other way, 0 for height and 1 for the old ground."},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
@@ -1171,7 +1178,7 @@ OBJECT = {"on":ON, "pivot":XYZ, "land":LAND,**TRANSFORM, **PLANT, "ground":GROUN
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 stops that, and do and pose still count."},
           "face": {**EXPRESSION, "properties":{**EXPRESSION["properties"], "feel":FOLK["feel"]}, "description":"What the face of a sculpture with a mouth part does, or that of a figure from several pictures on a Mac, by the names it has for a person: speech, mouth, smile, smirk, gaze, brow, brow_left, brow_right and blink. All but speech can be animated, as in objects.ID.face.smile. A figure also takes feel: a feeling such as joy, a row of muscles such as {jawOpen: 0.5}, or [seconds, feeling] keys. See describe feel."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant or car name or a row. Try describe plant oak or describe car sports.",choice(*KINDS,*MOTORS),GROW,VEHICLE["anyOf"][1]),
+          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant, car or flower name or a row. Try describe plant oak, describe car sports or describe flower.",choice(*KINDS,*MOTORS,*(k for kinds in ORNAMENTS.values() for k in kinds)),GROW,VEHICLE["anyOf"][1]),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
@@ -1184,17 +1191,17 @@ OBJECT = {"on":ON, "pivot":XYZ, "land":LAND,**TRANSFORM, **PLANT, "ground":GROUN
 from .marks import BLOW, MARKS
 OBJECT.update(blows=BLOW(array,number,record,XYZ,NAMED,STUFF), marks=MARKS)
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
-USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
+USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*ORNAMENTS,*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "face": ("sculpture","figure"), "figure": ("figure",), "hands": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model","sculpture"), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
-           **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
+           **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant",*ORNAMENTS), "kind": ("car","plant",*ORNAMENTS), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-MEANS = {"land":LAND,"ground":GROUND,"plant":PLANT["kind"],"car":VEHICLE}               # what the word kind takes for each
-OWN_LOOK = ("crowd","plant","land","measured","person")                                 # these wear no material, and the ones after them can do without
+MEANS = {"land":LAND,"ground":GROUND,"plant":PLANT["kind"],"car":VEHICLE,**ORNATE}               # what the word kind takes for each
+OWN_LOOK = ("crowd","plant","land","measured","person",*ORNAMENTS)                                 # these wear no material, and the ones after them can do without
 BARE = ("building","car",*OWN_LOOK)
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice(*BARE)}}]}]}
 WORLDS = {
@@ -1408,7 +1415,7 @@ def check(data, where=None, apart=()):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
         if "kind" in item:
-            validate(item["kind"],MEANS["plant" if item["shape"]=="plant" else "car"],path+".kind")
+            validate(item["kind"],MEANS[item["shape"] if item["shape"] in MEANS else "car"],path+".kind")
         if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":
