@@ -597,6 +597,49 @@ class CardFaces(CardHair):
         self.assertLess(difference.mean(), .1)
         self.assertLess(np.percentile(difference, 99.9), 6)
 
+    def test_bent_elbows_of_a_sculpture_are_bent_on_the_card(self):
+        """A sculpture that asks for elbows moves its skin and sleeve ahead of the bones, in all points and in fewer."""
+        import tempfile
+        from studio import clay
+        from studio.direct import Stage
+        from studio.sculpture import build
+        from test_sculpture_elbows import BENT as ELBOW, DOC
+        kept = tempfile.TemporaryDirectory()
+        self.addCleanup(kept.cleanup)
+        with mock.patch.object(clay, "KEPT", type(clay.KEPT)(kept.name)):
+            made = build({**DOC, "elbows": True})
+
+        def stage(dot=None, still=False):
+            out = Stage(0, 2)
+            for name, mesh in made.at(0, pose=ELBOW, life=0)[0].items():
+                if dot is not None:
+                    mesh = mesh.seen(dot)
+                if still:                       # as it would be without elbows
+                    mesh = copy(mesh)
+                    mesh.amounts = []
+                out.add(mesh, name=name)
+            return out
+
+        usual, card = self.renderer(False), self.renderer(True, shapes=True, skin=True)
+        for dot in (None, .004):
+            with self.subTest(dot=dot):
+                expected = self.rows(usual, stage(dot))
+                self.assertFalse(np.array_equal(expected[0], self.rows(usual, stage(dot, still=True))[0]), "no elbow moves")
+                got, meshes = self.jobs(card, stage(dot))
+                self.assertEqual(sorted(mesh.alive for mesh in meshes if vars(mesh).get("acts")), [9, 12])
+                rows, other = expected[0], got[0]
+                self.assertEqual(got[3], expected[3])
+                self.assertEqual(other.shape, rows.shape)
+                self.assertLessEqual(np.abs(other[:, :3]-rows[:, :3]).max(), 2e-5)          # metres
+                # A stretch that turns a normal by less than .26 degrees leaves it as it is, and at that edge rounding
+                # decides, on a few points of a bent arm.
+                off = np.abs(other[:, 3:6]-rows[:, 3:6]).max(1)
+                self.assertLessEqual(off.max(), 6e-3)
+                self.assertLessEqual((off > 2e-3).mean(), 1e-3)
+                np.testing.assert_allclose(other[:, 6:], rows[:, 6:], rtol=0, atol=2e-3)
+                np.testing.assert_allclose(got[1], expected[1], rtol=0, atol=2e-5)
+                np.testing.assert_allclose(got[2], expected[2], rtol=0, atol=2e-5)
+
     def test_skin_can_be_bent_on_the_card(self):
         """With ASHEN_CARD_SKIN the card bends large skin too. It measures how far the lips are open, keeps the place of
         the pores, mixes the shapes and hands back the posed skin around the eyes, where the lids are found. All comes
