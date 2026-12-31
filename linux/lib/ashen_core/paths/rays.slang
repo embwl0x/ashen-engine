@@ -168,8 +168,9 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
             const float depth = layer(at, 0).w;
             if (depth < 1.0 && length(placeAt(float2(k) + 0.5, depth) - q) < 0.004 + 0.008 * length(q - u.eye)) {
                 const float4 drawnColour = layer(at, 2);
-                f.colour = layer(at, 0).rgb;
-                f.around = min(layer(at, 3).rgb, f.colour);
+                // A rare dot of a figure's surface comes out far below nothing. A ray must not carry that on.
+                f.colour = max(layer(at, 0).rgb, float3(0.0));
+                f.around = clamp(layer(at, 3).rgb, float3(0.0), f.colour);
                 f.base = saturate(drawnColour.rgb * (1.0 - drawnColour.a));
                 return f;
             }

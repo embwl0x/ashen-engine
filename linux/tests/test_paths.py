@@ -37,7 +37,21 @@ def ball_on_floor(glass=False, **light):
     return made
 
 
-# A shot that somebody walks into half way through, and one that rays can follow to its end.
+def person_on_floor(person=True, glass=False):
+    """Somebody close to the camera, with the sun from the front."""
+    made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35))
+    made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+    if person:
+        made.person((0, 0, 0))
+    if glass:
+        made.add("sphere", "#ffffff", (.6, -.3, 1.2), .2, roughness=.05, transmission=1)
+    return made
+
+
+CLOSE = dict(size=(320, 180))
+
+
+# A shot that a ball which rays pass by comes into half way through, and one that rays can follow to its end.
 BALL = """DURATION = 1
 def build(s, t):
     s.light((-.5, -.4, .75), 2.5, horizon=(.55, .6, .7), zenith=(.2, .33, .6))
@@ -45,8 +59,8 @@ def build(s, t):
     s.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
     s.add("sphere", "#808080", (-.3, 0, .5), .4, roughness=.6)
 """
-WALK = BALL + """    if t > .5:
-        s.person((.9, 0, 0))
+CROWD = BALL + """    if t > .5:
+        s.add("sphere", "#808080", (.9, 0, .3), .3, traced=False)
 """
 
 
@@ -119,12 +133,12 @@ class WithoutRays(unittest.TestCase):
     def test_a_shot_is_asked_about_all_of_its_moments(self):
         from ashen_core import Renderer
         there = ball_on_floor()
-        there.person((.9, 0, 0))
+        there.add("sphere", "#808080", (.9, 0, .3), .3, traced=False)
         plain = ball_on_floor().scene
         self.assertIsNone(Renderer.shot_reason([(0, plain), (1, plain)]))
         time, why = Renderer.shot_reason([(0, plain), (.5, there.scene), (1, there.scene)])
         self.assertEqual(time, .5)
-        self.assertIn("people", why)
+        self.assertIn("crowds", why)
 
     def test_a_shot_that_rays_cannot_finish_is_planned_as_without_them(self):
         from ashen_core import Renderer
@@ -134,12 +148,12 @@ class WithoutRays(unittest.TestCase):
             def planned(name, text, **args):
                 shot = scripted(folder, name, text)
                 return render.planned(shot, "preview", dict(size="draft", **args), "draft", (640, 360), 1, 60)
-            plain = planned("plain", WALK)
+            plain = planned("plain", CROWD)
             with redirect_stderr(io.StringIO()) as said:
-                walk = planned("walk", WALK, lighting="paths", paths=16, at=.1)
+                walk = planned("walk", CROWD, lighting="paths", paths=16, at=.1)
             self.assertEqual(said.getvalue().count("Ray tracing is not used"), 1)
             self.assertIn("first at 0.517 s", said.getvalue())
-            self.assertTrue(walk[0].pop("rays").startswith("not used: people"))
+            self.assertTrue(walk[0].pop("rays").startswith("not used: crowds"))
             self.assertEqual(walk, plain)                       # the settings of its quality, subframes included
             self.assertEqual(planned("ball", BALL, lighting="paths")[0]["lighting"], "paths")
             with mock.patch.object(Renderer, "no_rays", return_value="no Vulkan here"), redirect_stderr(io.StringIO()):
@@ -151,7 +165,7 @@ class WithoutRays(unittest.TestCase):
         from studio import film
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(Renderer, "no_rays", return_value=None):
             folder = Path(folder).resolve()
-            (folder/"walk.py").write_text(WALK)
+            (folder/"walk.py").write_text(CROWD)
             (folder/"ball.py").write_text(BALL)
             doc = {"shots": [{"name": name, "scene": f"{name}.py"} for name in ("walk", "ball")], "sound": False,
                    "look": {"lighting": "paths", "paths": 16}, "size": "draft"}
@@ -343,30 +357,69 @@ class InTheEngine(Traced):
         np.testing.assert_array_equal(first, second)
         print(f"\n  handed over by {device['paths_handover']}", flush=True)
 
-    def test_a_person_is_drawn_as_without_rays_and_it_is_said(self):
-        made = ball_on_floor()
-        made.person((.9, 0, 0))
-        for look in (dict(lighting="gi", gi_samples=2), dict(lighting="raster")):
-            with self.subTest(**look):
+    def test_paths_light_a_person_and_rays_the_rest(self):
+        made = person_on_floor()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            before, _, _ = rendered(made, **CLOSE)
+            after, device, _ = rendered(made, 64, **CLOSE)
+        self.assertEqual((device["paths"], device["lighting_method"]), (64, "paths"))
+        self.assertIn("paths_figures_handover", device)
+        chest, sky = (slice(60, 150), slice(140, 180)), (slice(0, 20), slice(0, 60))
+        off = np.abs(after - before).mean(2)
+        print(f"\n  a person with paths, difference on the chest {off[chest].mean():.2f}, in the sky {off[sky].mean():.2f}",
+              flush=True)
+        self.assertGreater(float(off[chest].mean()), 2)
+        self.assertLess(float(off[sky].mean()), 1)
+        # The figure is neither left out nor added twice.
+        lit = [float(picture[chest].mean()) for picture in (before, after)]
+        self.assertLess(abs(lit[1] - lit[0]), .25 * lit[0], f"without and with rays {lit}")
+
+    def test_a_still_and_an_exposure_of_one_pose_light_a_person_alike(self):
+        from ashen_core import Renderer
+        made = person_on_floor()
+        with Renderer(*CLOSE["size"], 1024, 1, lighting="raster", subframes=4, bloom=0, paths=64) as renderer:
+            still = renderer.render(made.scene, made.view).astype(int)[..., :3]
+            moving = renderer.expose([(made.scene, made.view)] * 4, 1 / 30).astype(int)[..., :3]
+        self.assertLess(float(np.abs(still - moving).mean()), 1)
+
+    def test_a_person_who_comes_or_goes_within_an_exposure_is_drawn(self):
+        from ashen_core import Renderer
+        there, gone = person_on_floor(), person_on_floor(person=False)
+        with Renderer(*CLOSE["size"], 1024, 1, lighting="raster", subframes=4, bloom=0, paths=16) as renderer:
+            for order in ((there, gone, gone, gone), (gone, there, there, there), (there, gone, there, gone)):
+                image = renderer.expose([(made.scene, made.view) for made in order], 1 / 30)
+                self.assertGreater(float(image[..., :3].mean()), 20)
+
+    def test_a_person_under_a_natural_sky_is_followed_only_when_it_is_clear(self):
+        from ashen_core import Renderer
+        for clouds, said in ((0, None), (.6, "clouded")):
+            made = person_on_floor()
+            made.light(time=16.5, clouds=clouds)
+            found = Renderer.shot_reason([(0, made.scene)])
+            with self.subTest(clouds=clouds), warnings.catch_warnings(record=True) as heard:
+                warnings.simplefilter("always")
+                before, _, _ = rendered(made, **CLOSE)
+                after, device, _ = rendered(made, 16, **CLOSE)
+                if said:
+                    self.assertIn(said, found[1])
+                    self.assertIn(found[1], device["paths"])
+                    np.testing.assert_array_equal(before, after)
+                else:
+                    self.assertIsNone(found)
+                    self.assertEqual(device["paths"], 16)
+
+    def test_a_person_that_paths_cannot_follow_is_drawn_as_without_rays(self):
+        from ashen_core import Renderer
+        for look, said in ((dict(glass=True), "beside glass"), (dict(subframes=1), "more than one subframe")):
+            made = person_on_floor(glass=look.pop("glass", False))
+            look = dict(CLOSE, **look)
+            with self.subTest(said):
                 before, _, _ = rendered(made, **look)
-                with self.assertWarnsRegex(UserWarning, "people"):
+                with self.assertWarnsRegex(UserWarning, said):
                     after, device, _ = rendered(made, 16, **look)
                 self.assertTrue(device["paths"].startswith("not used"))
-                off = float(np.abs(after - before).mean())
-                print(f"\n  person with {look['lighting']}, mean difference {off:.3f}", flush=True)
-                self.assertEqual(off, 0)
-
-    def test_a_moving_exposure_of_a_person_is_drawn_as_without_rays(self):
-        from ashen_core import Renderer
-        made = ball_on_floor()
-        made.person((.9, 0, 0))
-        pictures = []
-        for paths in (16, 0):
-            with Renderer(*SIZE, 1024, 1, lighting="raster", subframes=4, paths=paths) as renderer:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore")
-                    pictures.append(renderer.expose([(made.scene, made.view)] * 4, 1 / 30))
-        np.testing.assert_array_equal(*pictures)
+                np.testing.assert_array_equal(before, after)
 
     def test_scenes_that_rays_pass_by_are_said(self):
         for shadow, said in ((True, "crowds"), (False, "no surface")):
@@ -382,9 +435,8 @@ class InTheEngine(Traced):
             made = stage()
             made.add("sphere", "#808080", (0, 0, .5), .5, **how)
             return made
-        person = ball_on_floor()
-        person.person((.9, 0, 0))
-        for made in (ball_on_floor(glass=True), person, add(transmission=1), add(traced=False), add(traced=False, shadow=False)):
+        for made in (ball_on_floor(glass=True), person_on_floor(), person_on_floor(glass=True), add(transmission=1),
+                     add(traced=False), add(traced=False, shadow=False)):
             found = Renderer.shot_reason([(0, made.scene)])
             with self.subTest(found), warnings.catch_warnings(record=True) as said:
                 warnings.simplefilter("always")
