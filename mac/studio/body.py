@@ -989,8 +989,8 @@ class Body(SimpleNamespace):
         if still and "_bind" not in rows[0][1]:
             # An arm with nothing to do hangs beside this body. What posed it knew only a plain one.
             from .bounds import beside
-            free = {k:0 if aim and k[1:] in aim else still*max(0,1-has("hand"+k,"reach"+k,"hold"+k,"lap","seat","touch","grasp"))*(1-led[0]*(1 if led[1].get("recorded") else led[1]["soon"][i]) if led else 1) for i,(k,_) in enumerate(SIDE)}
-            M,T = beside(self,M,T,free)
+            idle = {k:0 if aim and k[1:] in aim else still*max(0,1-has("hand"+k,"reach"+k,"hold"+k,"lap","seat","touch","grasp"))*(1-led[0]*(1 if led[1].get("recorded") else led[1]["soon"][i]) if led else 1) for i,(k,_) in enumerate(SIDE)}
+            M,T = beside(self,M,T,idle)
         path = rows[0][1].get("_path")
         if led and path and (not path.support or leads(led[0],below)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
