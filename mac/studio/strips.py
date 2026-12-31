@@ -170,7 +170,9 @@ def agree(good, clear, path, wrist, p, arc, pictures, views, tell=lambda *a: Non
             like, d = max(tried); more[k] = (d if like > .7 else more[k][0], *more[k][1:]); show[k] = seen(k, *more[k])
     tell("heights", {k[:9]: round(more[k][0], 1) for k in show})
     drawn = np.mean([lines(k) for k in show], 0); quiet = gaussian_filter1d(drawn, 6, mode="nearest")[6:41]; first = 6+int(np.argmin(quiet+1e-4*np.abs(np.arange(35)-30))); top, rows = far[first], far[first:]
-    names = sorted(show, key=at.get); meets = {(i, j): seam(i, j) for i in names for j in names if i != j}
+    names = sorted(show, key=at.get)
+    if len(names) > 16: turn = lambda k: int((at[k] % full)/full*16); good = {k: float((see[k] > .5).mean()) for k in names}; names = [k for k in names if k == max((o for o in names if turn(o) == turn(k)), key=good.get)]      # of many the best from each direction, or trying them together would never end
+    meets = {(i, j): seam(i, j) for i in names for j in names if i != j}
     def worth(some): return -round(min(float(np.any([see[k] > .5 for k in some], 0).mean()), .99), 2), (sum(meets[i, j][0] for i, j in zip(some, some[1:]+some[:1])) if len(some) > 1 else 0)+.02*len(some)
     some = min((c for n in range(1, min(most, len(names))+1) for c in combinations(names, n)), key=worth); tell("meets", worth(some), [k[:9] for k in some])
     if len(some) < 2: return {some[0]: (top, rows, np.full(len(rows), -np.pi), np.full(len(rows), np.pi))}, kept()

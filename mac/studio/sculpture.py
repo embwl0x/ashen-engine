@@ -834,7 +834,8 @@ class Sculpture:
                 mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0)
                 if n in long: mine = np.concatenate((mine, long[n]))
                 parts[n] = Bent(f, None, mine, (f.few(f.some[0], f.pick), f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
-            places = self.bones.places(R, T)
+            places = self.bones.places(R, T); headed = self.bones.headed
+            for f in parts.values(): f.headed = headed
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places["eyes"] = np.concatenate(eyes).mean(0)
             self.last = key, (parts, places)
         return self.last[1]

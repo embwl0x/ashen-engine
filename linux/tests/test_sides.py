@@ -91,11 +91,18 @@ class FigureFromSeveralSides(unittest.TestCase):
         grey = Image.fromarray(np.where((np.abs(front.astype(int)-PLAIN).sum(2) > 9)[..., None], (30, 190, 200), front).astype("u1")); raised = seen(0, some=limbs(forearm=(40, 0, 143), hand=(58, 0, 155)))[0]
         for changed, words in ((dict(front=busy), "backdrop is not plain in front-0.png, or"), (dict(front=beside), "falls to pieces in front-0.png"), (dict(front=cut), "cut off by the edge in front-0.png"),
                                (dict(front=small), "only 1[0-9][0-9] pixels tall in front-0.png"), (dict(front=grey), "do not show the same person or thing.*front-0.png"), (dict(front=raised), "not sure where the left elbow and left wrist are: front-0.png and back-180.png"),
-                               (dict(back=None, left=None), "Only 2 of these"), (dict(right=self.drawn["left-90"][0]), 'feet in right-90.png point.*"right-90.png": -90')):
+                               (dict(right=self.drawn["left-90"][0]), 'feet in right-90.png point.*"right-90.png": -90')):
             with self.subTest(words), self.assertRaisesRegex(Problem, words): plainly.stand(self.pictures(**changed))
         some = self.pictures()
         for q, side in zip(some.values(), (45, 135, -135, -45)): q.side = side
-        with self.assertRaisesRegex(Problem, "straight from the front.*Add front-0.jpg.*To an image tool say: The same person"): plainly.stand(some)
+        self.assertIsNone(plainly.stand(some))      # nobody says no to them, it moves as one piece
+
+    def test_one_picture_is_enough_for_the_joints(self):
+        from studio import plainly
+        for gone in (dict(right=None, back=None, left=None), dict(back=None, left=None), dict(right=None, left=None)):
+            with self.subTest(gone):
+                joints = plainly.stand(self.pictures(**gone))
+                for name, at in JOINTS.items(): self.assertLess(np.linalg.norm((joints["left_"+name if name != "neck_1" else name]-np.array(at))[[0, 2]]), 7)
 
     def test_a_figure_cut_off_at_the_feet_is_said_at_once(self):
         """Wide feet on the lower edge look like a close picture and narrow ones like a whole figure. Taken for either the build ran for long and ended in a bare error."""

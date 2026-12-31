@@ -248,9 +248,7 @@ def kept(here, name, reading, get, ask):
     from . import sides
     around = reading.get("around", {})
     again = f"Run ./run.sh agent bring {name} before asking for --near moving"
-    if len(around) < 4: raise Problem("near", f"A figure needs at least 4 sides and has {len(around)}. Add the missing pictures. {again}")
     if unsaid := [n for n, a in around.items() if a is None]: raise Problem("near", f"Give the side in degrees for {', '.join(unsaid)}. {again}")
-    if sum(not n.startswith(sides.touch.START) for n in around) > sides.MOST: raise Problem("near", f"Keep at most {sides.MOST} pictures. {again}")
     try: code = sides.key(here, reading)
     except FileNotFoundError as exc: raise Problem("near", f"Put back the missing picture {exc.filename}. {again}") from None
     with np.load(here/"worn.npz") as z:

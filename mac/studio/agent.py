@@ -82,7 +82,7 @@ ACTIONS = {
     "bring": ("Identify a motion file (.bvh, .npz, .npy or a skeleton clip) for person.do. Bring in a 3D model or a whole scene of another program (.glb, .gltf, .fbx, .usd, .obj, .stl, .ply or any kind Ashen was taught) with its pictures, bones and clips, or what was changed in a scene that Ashen sent out, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pictures of one person or character from several sides become a figure that matches them all: on the command line pass their folder, with every file named by its side, such as front-0.jpg, right-90.jpg and back-180.jpg. A folder whose names say no sides becomes a film, unless kind is person. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, on the command line also of a folder of them, or the name of a figure or place already brought in."},
                "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .usd, .obj, .stl or .ply file or of any other kind, or the name of a model already brought in. For a kind Ashen does not know yet the answer says how to teach it. A helper that generates a file from words, such as an AI text to motion or text to 3D model, comes in the same way: ./run.sh agent bring 'WORDS' --with NAME."},
-               "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a folder of pictures: the side each one shows, in degrees, such as {\"back.jpg\": 180}, null leaves one out, and in \"worn\" the things it carries, such as {\"worn\": [{\"name\": \"pouch\", \"deep\": 3, \"faces\": 90, \"seen\": {\"right-90.jpg\": [[x,y],[x,y],[x,y],[x,y]]}}]}, the corners of each face in pixels. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
+               "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a folder of pictures: the side each one shows, in degrees, such as {\"back.jpg\": 180}, null leaves one out, and in \"worn\" the things it carries, such as {\"worn\": [{\"name\": \"pouch\", \"deep\": 3, \"faces\": 90, \"seen\": {\"right-90.jpg\": [[x,y],[x,y],[x,y],[x,y]]}}]}, the corners of each face in pixels. For a finished figure whose gown is of an older kind: {\"gown\": \"new\"} makes a copy of it in a gown of today. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
                "kind":{**choice("person","animal","thing","place","model","scene"),"description":"What a picture shows, when Ashen takes it for something else. person makes a figure of a folder whose file names say no sides. scene takes a file with a whole world as a scene of its own, with its things, lights, cameras and motion, and model takes it as one thing."}, "height":{**number(.01,100),"description":"How tall it is, in metres."},
                "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),3,4)],"description":"A closer look. At a place, with a fine ruler: one of its things by name, or [x, y, width] in pixels of the picture. At a figure from several pictures, laid over them: a part of the body such as face or left hand, a picture by name, or both, such as \"front-0 face\", or everything for each part of the body beside each picture that shows it, the least alike first."}}),
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
@@ -399,6 +399,21 @@ def model_file(what):
     return end in into.kinds() or end in blender.READS
 
 
+def gowned(what, change, kind, height, way, near):
+    """Bring in a figure. A finished one keeps the gown it has, and whoever asks for a gown of today gets a copy that wears it."""
+    from . import drape, figures
+    change = dict(change or {})
+    if "gown" in change:
+        if change != {"gown": "new"} or kind or height or near is not None: raise Problem("set.gown", 'Ask for {"gown": "new"} alone')
+        what, change = drape.renewed(what), {}
+    out = figures.advance(what, change, kind, height, way, near)
+    if out.get("ready") and out.get("figure") and drape.dated(figures.HOME/out["figure"]/"worn.npz"):
+        q = {"picture": out["figure"], "set": {"gown": "new"}}
+        out["gown"] = {"do": "Its gown is of an older kind and hangs stiffer than one made today. This makes a copy with a gown that swings and opens, and leaves this figure as it is.",
+                       "next": {"tool": "ashen_bring", "arguments": q} if way == "mcp" else {"action": "bring", **q} if way == "call" else f"./run.sh agent bring {shlex.quote(out['figure'])} --set {shlex.quote(json.dumps(q['set']))}"}
+    return out
+
+
 def connect_first(what):
     """Whether this is a file that is no picture, so another program made it."""
     path = Path(what).expanduser(); end = path.suffix.lower()
@@ -511,8 +526,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             from . import sides
             folder = Path(what).expanduser()
             if params.get("kind") == "person" or sides.called(folder, existing=True) or not (folder/"film.json").is_file() and sides.given(folder):
-                from .figures import advance
-                return advance(what, params.get("set"), None, params.get("height"), way, params.get("near"))
+                return gowned(what, params.get("set"), None, params.get("height"), way, params.get("near"))
             if way == "cli":
                 from . import live
                 what = what if "/" in what else "./"+what
@@ -527,8 +541,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind") not in (None, "model"): raise Problem("kind", "This is a model. Leave kind out")
             return models.advance(what, params.get("set"), params.get("height"), way)
-        from .figures import advance
-        return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
+        return gowned(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
         if backend and not getattr(backend, "sculptures", False): raise Problem("action", "Sculpt on a Mac or with the Linux OpenGL launcher. This backend does not draw sculptures")
         from .sculpture import advance

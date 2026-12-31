@@ -161,6 +161,19 @@ Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` f
 
 Hair that hangs past the ears moves by itself when a person turns, walks, jumps or shakes the head, and [in the wind](SCULPTING.md#hair-and-clothes-that-move). It lags, swings past and settles. There is nothing to set. Check a fast turn from behind and from the side, for locks fly out as far as the turn throws them.
 
+#### Things in the hair
+
+Anything goes into anybody's hair with `on="NAME.hair"`: a flower, a clip, a box, `s.sculpt`, `s.model`, `s.lamp`, text or a group. NAME is a person, a sculpture or a figure from pictures. It sinks in a little, the hair makes room and shades under it, and it goes along with the head. On somebody without hair it sits on the skin.
+
+```python
+s.flower("lily", on="amy.hair")                     # above the left ear
+s.bow("ribbon", on="amy.hair.tie", color="#2b5fa8") # where a tail or a bun is held
+s.flower("daisy", on="amy.hair.wreath all round")   # as many as fit
+s.sculpt("dragon", on="amy.hair.top", scale=.09)
+```
+
+Name the spot in words (`high`, `behind right ear`, `bun`, `tail`) or in degrees, as in `amy.hair.75,20`: 75 round from the back to the left and 20 up from the eyes. For a row write `amy.hair.5 from left temple over top to right temple`. JSON takes the same `on`. Text lies flat with `rot=(-90,0,0)`, a model or a sculpture inside `with s.group(on="amy.hair", rot=(-90,0,0)):`. `s.flower`, `s.sprig`, `s.bow`, `s.clip`, `s.pin`, `s.feather` and `s.comb` are shapes like any other, good in a vase, too. Run `./run.sh agent describe "hair ornaments"` for all spots and kinds.
+
 ### Dressing a walker
 
 Try `s.person(wear=["robe","sash","turban","shoes"])`. A scarf, shawl, sash or turban wraps over earlier turns. Give a top `hood=27` in cm to let the hood hang down its back.

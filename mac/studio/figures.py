@@ -560,6 +560,8 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
     page.info["cells"] = [(0,0,*left.size,"original"),(left.width,0,*sides.size,"sides"),(left.width,sides.height,*moving.size,"moves")]
     put(sheet, page)
     from .agent import save
+    from .sides import to_draw
+    better = [dict(why=f"One picture shows one side. For a figure in the round, with a head, a face and hands of its own, make a folder and put this picture in it as front-0.png. Then run bring on the folder with kind person. It works with this one alone and gets better with every side you add, these first.", pictures=to_draw((180, 90, -90)))] if reading["kind"] == "person" else []
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
     return dict(step="3 of 3: alive", do=f"Look at the sheet: the figure from four sides and in motion. If a limb looks wrong, send its points with `change`. Otherwise it is done, and `next` films it.{' Worth a look: '+'; '.join(notes[:3])+'.' if notes else ''}{soft}",
-                change=say(set={example: points[example]}), next=ask("render", scene=scene), ready=True, match=figure.report["outline"], can=can, joints=figure.report["joints"], scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
+                change=say(set={example: points[example]}), next=ask("render", scene=scene), ready=True, **({"better": better} if better else {}), match=figure.report["outline"], can=can, joints=figure.report["joints"], scene=scene, use={"json": {"shape": "figure", "figure": name, "do": lead, "material": "floor"}, "python": f's.bring("{name}", do="{lead}")'}, **answer)
