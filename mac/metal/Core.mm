@@ -536,7 +536,9 @@ struct CoreRenderer {
         return options;
     }
 
-    // Built from the source once, however many ask for it at the same moment.
+    // Built from the source once, however many ask for it at the same moment. A mistake in the source stays one. When only
+    // the compiler stopped, nothing is remembered and whoever comes next asks again.
+    struct Unanswered : std::runtime_error { using runtime_error::runtime_error; };
     struct Once { std::once_flag done; id<MTLLibrary> library; std::string failed; };
     std::mutex making;
     std::map<std::string, std::shared_ptr<Once>> libraries;
@@ -553,7 +555,9 @@ struct CoreRenderer {
             id<MTLDevice> gpu = device;
             NSString *words = shaders;
             one->library = asked(^id(NSError **wrong) { return [gpu newLibraryWithSource:words options:options error:wrong]; }, &error);
-            if (!one->library) one->failed = error ? plainly(error.localizedDescription) : "Could not compile Core.metal";
+            if (one->library) return;
+            one->failed = error ? plainly(error.localizedDescription) : "Could not compile Core.metal";
+            if (one->failed.find(" error: ") == std::string::npos) throw Unanswered(one->failed);
         });
         if (!one->library) throw std::runtime_error(one->failed);
         return one->library;
@@ -653,8 +657,11 @@ struct CoreRenderer {
         const auto first = std::find(ways.begin(), ways.end(), firstWay(kind, compute));
         std::rotate(ways.begin(), first, first + 1);
         NSError *error = nil;
-        auto built = [&](int way) {
-            auto [made, from] = make(way, &error);
+        auto built = [&](int way) -> decltype(make(0).first) {
+            decltype(make(0)) one;
+            try { one = make(way, &error); }
+            catch (const Unanswered &e) { error = [NSError errorWithDomain:@"Ashen" code:1 userInfo:@{NSLocalizedDescriptionKey: @(e.what())}]; }
+            auto &[made, from] = one;
             if (made && from.fresh) {
                 NSURL *temp = [from.file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
                 if ([from.fresh serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation, from.file.fileSystemRepresentation);
@@ -1421,7 +1428,7 @@ struct CoreRenderer {
                 else {
                     const NSUInteger flow = m->boneOffset + (m->flow || m->ground ? 24*sizeof(float) : 0);
                     const bool does[] = {m->ground, m->flow > 0};
-                    [e setBuffer:m->memory.data offset:flow + m->flow*boneBytes atIndex:6];
+                    [e setBuffer:m->memory.data offset:flow + m->ground*m->flow*boneBytes atIndex:6]; // without ground nothing lies behind the flow
                     [e setBytes:does length:sizeof(does) atIndex:7];
                     [e setBuffer:m->memory.data offset:flow atIndex:8];
                 }
@@ -1942,11 +1949,11 @@ struct CoreRenderer {
                 m->seen = serial;
                 live.push_back(m);
                 vertexMemory.push_back(m->memory.data);
-                if (m->wear) vertexMemory.push_back(m->wear), paintMemory.push_back(m->wear);
+                if (m->wear) paintMemory.push_back(m->wear), paintMemory.push_back(m->memory.data); // its bones and tones colour it too
                 if (m->marks) paintMemory.push_back(m->marks);
                 if (m->worn) {
                     paintMemory.push_back(m->dress); paintMemory.push_back(m->spots); paintMemory.push_back(m->memory.data);
-                    if (m->bind) vertexMemory.push_back(m->bind);
+                    if (m->bind) paintMemory.push_back(m->bind);
                     paintMemory.push_back(m->worn->record);
                     for (Texture t : m->worn->pictures) paintMemory.push_back(t);
                 }

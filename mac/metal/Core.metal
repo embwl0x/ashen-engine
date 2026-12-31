@@ -1796,10 +1796,14 @@ inline float2 coreTold(const device CoreObject &o, uint i) {
 }
 
 // What a corner of a figure takes on by its pose, and how a bone bends the light on it, as far through the shutter as its shape is.
+// A pose that does nothing has no tones, which is as good as none taken on.
+inline bool coreTakes(const device CoreObject &o, float moment) { return o.wear->tone || (moment > 0.f && o.later->wear->tone); }
 inline CoreCloth coreTaken(const device CoreObject &o, uint i, float moment) {
-    CoreCloth a = o.wear->tone[i];
-    if (moment > 0.f && o.later->wear->tone) {
-        const CoreCloth b = o.later->wear->tone[i]; const half h = half(moment);
+    CoreCloth a = {};
+    if (o.wear->tone) a = o.wear->tone[i];
+    if (moment > 0.f) {
+        CoreCloth b = {}; const half h = half(moment);
+        if (o.later->wear->tone) b = o.later->wear->tone[i];
         a.tone = mix(float4(a.tone),float4(b.tone),moment); a.light = mix(a.light,b.light,moment); a.hue = mix(float2(a.hue),float2(b.hue),moment);
         a.up = mix(a.up,b.up,h); a.fold = mix(a.fold,b.fold,h);
     }
@@ -1815,7 +1819,7 @@ inline float4 coreShaped(const device CoreObject &o, uint bone, float moment) {
 WHOLE inline float3 coreSwing(bool stands, const device CoreObject &o, uint facet, float3 where, float3 eye, float moment, thread float &fold) {
     const device CoreWear &wear = *o.wear;
     float light = 0.f; float3 hue = 0.f; // blood makes a fold in a face go warm, and pressed lips pale
-    if (wear.tone) for (int c=0; c<3; ++c) { const CoreCloth q = coreTaken(o,o.corners[3*facet+uint(c)],moment); light += where[c]*q.light; fold += where[c]*float(q.fold); hue.xz += where[c]*float2(q.hue); }
+    if (coreTakes(o,moment)) for (int c=0; c<3; ++c) { const CoreCloth q = coreTaken(o,o.corners[3*facet+uint(c)],moment); light += where[c]*q.light; fold += where[c]*float(q.fold); hue.xz += where[c]*float2(q.hue); }
     if (wear.bind) for (int c=0; c<3; ++c) { // cloth is dark down in a fold and light along its crest, wherever its folds go
         const CoreBind b = wear.bind[o.corners[3*facet+uint(c)]];
         for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) {
@@ -1849,7 +1853,7 @@ inline float coreLamp(float3 own, float4 wide, float3 close_) {
 WHOLE inline float4 coreRaised(bool stands, const device CoreObject &o, uint facet, float3 where, float each, float moment, thread float &lamp) { // `lamp`: how much of it is a light of its own
     constexpr sampler smooth(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
     const device CoreWear &wear = *o.wear; const device CoreWorn &set = *wear.set;
-    if (!wear.tone) return 0.f;
+    if (!coreTakes(o,moment)) return 0.f;
     const uint3 corner = uint3(o.corners[3*facet],o.corners[3*facet+1],o.corners[3*facet+2]);
     float4 cloth = 0.f, sum = 0.f; float up = 0.f;
     for (int c=0; c<3; ++c) { const CoreCloth q = coreTaken(o,corner[c],moment); cloth += where[c]*float4(q.tone); up += where[c]*q.up; }

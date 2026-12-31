@@ -225,6 +225,7 @@ class _Upload:
         if extra is not None and self.data[2].size != self.count*detail:
             raise ValueError("Surface detail needs one plume seed, three floats of a wrap or six floats per vertex")
         error = ct.create_string_buffer(1024)
+        corners = self.data[3]
         self.triangles = (self.count if corners is None else len(corners))//3
         self.handle = renderer._lib.ashen_mesh_create(
             renderer._handle, *self._pointers(), detail, self.count,
@@ -243,6 +244,8 @@ class _Upload:
         # Keep the converted arrays. The bounds scan reads the points again.
         self.data = [None if a is None else np.ascontiguousarray(a, kind)
                      for a, kind in zip(self.arrays, ("f4", "f4", "f4", np.uint32))]
+        if self.data[3] is not None and not len(self.data[3]):
+            self.data[3] = np.zeros(3, np.uint32)       # no triangles at all. Without corners its points would be taken for some
         self.address = self.data[0].ctypes.data
 
     def _pointers(self):
@@ -352,10 +355,10 @@ def _detail(mesh):
 
 
 def _layout(mesh):
-    """How a mesh lies on the chip. Only between two that lie alike does each vertex have a way to go."""
+    """How a mesh lies on the chip. Only between two that lie alike and wear the same does each vertex have a way to go."""
     mesh = getattr(mesh, "hair_rest", getattr(mesh, "rest", mesh))
     more = _detail(mesh)
-    return len(mesh.positions), 0 if more is None else 1 if more.ndim == 1 else more.shape[1]
+    return len(mesh.positions), 0 if more is None else 1 if more.ndim == 1 else more.shape[1], id(getattr(mesh, "worn", None))
 
 
 def _sun_matrix(low, high, direction):

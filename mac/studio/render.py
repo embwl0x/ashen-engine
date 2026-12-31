@@ -212,7 +212,8 @@ def flashes(x, y, z, u):
     """A sweep blends colour, emission and hook data. Everything else keeps its opening value."""
     if x is y is z: return False
     def fixed(o):
-        return o.casts_shadow, getattr(o, "traced", True), getattr(o, "light", False), getattr(o, "finish_mask", 0), getattr(o.mesh, "alive", 0)
+        return (o.casts_shadow, getattr(o, "traced", True), getattr(o, "light", False), getattr(o, "finish_mask", 0), getattr(o.mesh, "alive", 0),
+                id(getattr(getattr(o.mesh, "rest", o.mesh), "worn", None)))       # and the pictures it wears
     if not fixed(x) == fixed(y) == fixed(z): return True
     a, m, b = (getattr(o, "bulb", None) for o in (x, y, z))
     if not a is m is b and not (np.array_equal(a, m) and np.array_equal(a, b)): return True
