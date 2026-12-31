@@ -423,14 +423,15 @@ class Hair:
     def __init__(self, c, skeleton): self.c, self.s, self.runs = c, skeleton, {}
 
     @classmethod
-    def of(cls, s, p, bind, only=None, over=None):
-        """Its curtain, from its points at rest and what they hang on. None if none of it is long. `over` is how thick what lies between it and each bone is."""
+    def of(cls, s, p, bind, only=None, over=None, bound=False):
+        """Its curtain, from its points at rest and what they hang on. None if none of it is long. `over` is how thick what lies between it and each bone is. All of it is `bound` where it hangs in locs or small plaits."""
         some = np.flatnonzero((bind["loose"] > .02) & (bind["fall"] > 0) & (True if only is None else ((bind["bone"] == only)*bind["weight"].astype(int)).sum(1) > 32767)); some = some[::max(1, len(some)//200000)]
         if len(some) < 40: return
         p, bind = p[some].astype(float), bind[some]; w = bind["weight"]/65535; much = np.zeros(s.start[-1]); np.add.at(much, bind["bone"], w); high = p[:, 2] >= np.quantile(p[:, 2], .9); top = np.zeros(len(much)); np.add.at(top, bind["bone"][high], w[high])
         head = int(top.argmax()); own = np.flatnonzero(much > .003*len(p)); own = np.r_[head, own[own != head]]; hold = np.zeros((len(p), len(much))); np.add.at(hold, (np.arange(len(p))[:, None], bind["bone"]), w)
         a, r = s.round[head], s.round; c = strung(p, p[:, 2]+bind["fall"], (a[0, :2]+a[1, :2])/2, smooth(0, .2, bind["loose"]), hold[:, own])
         if c is None: return
+        c["bound"] = bound
         # All of the body that is not far below its ends may hold it up.
         low = c["rest"][c["alive"], c["last"][c["alive"]], 2].min()-.1; body = np.flatnonzero((s.flat > 0) & (r[:, :, 2].max(1) > low)); thick = r[..., 3]+(0 if over is None else np.asarray(over)[:, None])
         parts = [rounds(*r[b, :, :3].astype(float), thick[b], thick[b]/s.flat[b], len(own)+i) for i, b in enumerate(body)]; c = ready(c, *map(np.concatenate, zip(*parts)))
