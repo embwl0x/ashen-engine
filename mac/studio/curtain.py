@@ -372,8 +372,9 @@ def packed(c, now, ago):
     out[1:, :15] = full.reshape(rows, 15, 4); out[0, 0] = *c["axis"], c["top"], 1/c["step"]; out[0, 1, 1:3] = WAYS, DOWN; out[-1, 16] = MARK, rows+1, c.get("only", -1)+1, 0; return out
 
 
-def moved(rows, rest, own, much, at, n=None):
-    """coreFlow in Core.metal: where hair at `rest` goes that head and chest took to `at`, and which way it looks."""
+def gripped(rows, rest, own, much):
+    """The turn and shift the curtain gives each point of hair that rests at `rest`. Where head and chest took the point
+    does not enter into them, so those of one pose serve its points and its ways alike."""
     x0, y0, top, scale = rows[0, 0]; ways, down = rows[0, 1, 1:3].astype(int); cells = rows[1:, :15].reshape(-1, 3, 4)
     a = np.arctan2(rest[:, 0]-x0, rest[:, 1]-y0)*np.float32(ways/(2*np.pi)); d = (top-rest[:, 2])*scale; M = 0; own, much = (np.broadcast_to(np.asarray(v, "f4"), len(rest)) for v in (own, much))
     near = [np.rint(v).astype(int) for v in (a, d)]; share = [np.stack((.5*(.5-f)**2, .75-f*f, .5*(.5+f)**2)) for f in (v-i for v, i in zip((a, d), near))]
@@ -381,6 +382,13 @@ def moved(rows, rest, own, much, at, n=None):
         for j in range(3):
             cell = (near[0]+i-1) % ways*down+np.clip(near[1]+j-1, 0, down-1); w = share[0][i]*share[1][j]*much
             M = M+(w*(1-own))[:, None, None]*cells[cell]+(w*own)[:, None, None]*cells[cell+ways*down]
+    return M
+
+
+def moved(rows, rest, own, much, at, n=None, M=None):
+    """coreFlow in Core.metal: where hair at `rest` goes that head and chest took to `at`, and which way it looks. `M` is
+    what `gripped` gives for the same hair, for one who has it already."""
+    if M is None: M = gripped(rows, rest, own, much)
     out = (at+np.einsum("nij,nj->ni", M[:, :, :3], at)+M[:, :, 3]).astype("f4")
     return out if n is None else (out, n+np.einsum("nij,nj->ni", M[:, :, :3], n).astype("f4"))
 
