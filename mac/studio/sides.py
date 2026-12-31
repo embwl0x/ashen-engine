@@ -189,15 +189,15 @@ def load(here, reading, tell=lambda *a: None, *, perform=False):
         if same: swapped(here); return load(here, reading, tell, perform=perform)
     names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names, 4 if plainly.needed() else None)))
     for n in spare({n: (q.side, q.close, q.mask.shape[0]) for n, q in some.items() if not (q.empty or q.tip or q.bare or touch.camera(here, n))}, {k for row in reading.get("worn") or () for k in row["seen"]}): del some[n]
-    turn = {}
+    turn = {}      # what stands in for a side nobody has goes by the name of its picture and a stroke, which no file can have in its name
     for close in (False, True): turn.update(around.mirrored({n: q.side for n, q in some.items() if not q.empty and q.close == close and not (q.tip or q.bare or touch.camera(here, n))}))
-    some.update({f"other-side-of-{n}": around.Picture(here/"around"/n, a, True) for n, a in turn.items()})
+    some.update({f"{n}/other side": around.Picture(here/"around"/n, a, True) for n, a in turn.items()})
     upright = {n: q for n, q in some.items() if not (q.empty or q.close or q.tip or q.bare or q.mirrored or touch.camera(here, n))}; front = min(upright, key=lambda n: abs(upright[n].side), default=None)
-    if front and abs(upright[front].side) < 30 and all(abs(q.side) < 130 for q in upright.values()): some[f"unseen-back-of-{front}"] = around.unseen_back(here/"around"/front, upright[front])
+    if front and abs(upright[front].side) < 30 and all(abs(q.side) < 130 for q in upright.values()): some[f"{front}/unseen back"] = around.unseen_back(here/"around"/front, upright[front])
     for n, q in some.items():
-        if (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
+        if not q.mirrored and (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
     if plainly.needed(): plainly.stand(some)
-    empty = [n for n, q in some.items() if q.empty]
+    empty = [n for n, q in some.items() if q.empty and not q.mirrored]
     if empty: raise Problem("set", f"Nothing stands out from the backdrop in {', '.join(empty)}. Use a plainer picture, or leave it out with set {json.dumps({empty[0]: None})}")
     if all(q.close or q.tip or q.over for q in some.values()): raise Problem("picture", "All of these are cut off below. Add pictures that show the whole figure, from top to toe")
     out, coats, order, found, field = around.dressed(some, tell, reading.get("worn", ())); made = dict(out=out, coats=coats, field=field, bare=any(q.bare for q in some.values()), odd=[n for n, q in some.items() if not (q.tip or q.over) and n not in found["views"]]); figure = Around(made, reading.get("height", 1.7))

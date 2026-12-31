@@ -2836,8 +2836,8 @@ class Around(Skeleton):
     def unstretched(self, o, s, whole=False):
         """Skin that a raised arm pulls out of the armpit was never in a picture. It wears the plain colour of what lies around it."""
         arms = [self.start[self.named[l.name]] for l in self.limbs if "arm" in l.name]
-        if not arms or o["seen"].shape[1] < 4: return
-        if whole: o["seen"]["see"][:, :4] &= 254; return      # nothing is pulled where the arms are things of their own
+        o["seen"]["see"][:, :4] &= 254      # the last bits say how much a point is pulled, and until that is known nothing is
+        if not arms or o["seen"].shape[1] < 4 or whole: return      # nothing is pulled where the arms are things of their own
         p, n, f, b = self.rest.positions, o["skin"], o["f"], self.bind; f = f[((f < n) & (b["bone"].max(1) < self.start[-1])[f]).all(1)]; e = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1), axis=0); w = b["weight"]/65535.; far = 0
         bone = np.minimum(b["bone"], self.start[-1]-1)      # cloth hangs from knots of its own, which no arm pulls, and is not asked
         for move, t in (("cheer", 2.), ("wave", 1.5)):
