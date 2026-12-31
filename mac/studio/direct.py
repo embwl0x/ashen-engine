@@ -18,7 +18,7 @@ from .hand import Door, among, laid_out, part_of, unknown
 from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
-from . import dynamics, joins
+from . import dynamics, ways, joins
 from .crew import each, every
 from .once import ByteCache
 from .sculpt import rotate, triangle_count
@@ -1547,6 +1547,11 @@ class Script:
                     return origin.R[0],origin.T[0]
                 carry.moves = True
                 carry.wind = lambda t: np.linalg.solve(carry(t)[0],np.r_[self.sample(min(t,self.data["duration"])).wind,0.])
+                def floor(t,xy):
+                    at = (*xy,carry(t)[1][2]); frames = self.sample(min(t,self.data["duration"]))
+                    boxes = [frames.origin(k) for k,o in frames.objects.items() if getattr(o,"studio_primitive",("",))[0]=="box"]
+                    return ways.floor(at,[q for f in boxes for q in zip(f.R,f.T)])
+                carry.floor = floor
                 self.airs[key,True] = carry
             return self.airs[key,True]
         if key not in self.airs:
