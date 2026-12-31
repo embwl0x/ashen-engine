@@ -22,7 +22,7 @@ struct ClothTouch {
     float apart, away, slide;               // metres between layers, metres off the skin, friction between them
     int every;                              // steps between searches
     uint32_t left;                          // out: pairs that could not be kept apart
-    void *kept;                             // in and out: trees and lists of edges from the step before, or null
+    void **kept;                            // the owner's place for the trees and lists of edges of the step before, written the moment they change
 };
 
 namespace contact {
@@ -278,6 +278,9 @@ public:
         since = 0;
         again = false;
         left = 0;
+        // A fall or a tight fold lists many times what the garment needs once it has opened again. Give that back.
+        const auto trim = [](auto &list) { if (list.capacity() > 4*list.size()+4096) list.shrink_to_fit(); };
+        trim(pairs); trim(tight); trim(caught); trim(rests); trim(ways);
         pairs.clear();
         rests.clear();
         if (c.skinFaces) { deep.assign(particles, -DEPTH); move(0); }

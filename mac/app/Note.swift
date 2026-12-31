@@ -233,7 +233,15 @@ struct Mail {
         return all.max { ($0.1, $0.0.seen) < ($1.1, $1.0.seen) }?.0
     }
 
-    func recipient(_ note: Note) -> Session? { one(of: note.waits ?? note.pick ?? note.makers ?? []) }
+    /// Whom the person picked for this note or its picture, else who has the film it belongs to, else who drew it.
+    func recipient(_ note: Note, in talk: Talk?) -> Session? {
+        if let chosen = note.waits ?? note.pick { return one(of: chosen) }
+        if let id = note.talk {
+            if let talk, talk.id == id { if let to = director(talk) { return to } }
+            else if let to = Talk.saved("picked."+id) { return one(of: [to]) }
+        }
+        return one(of: note.makers ?? [])
+    }
 
     func one(of makers: [Session]) -> Session? {
         let all = makers.map { maker -> Session in

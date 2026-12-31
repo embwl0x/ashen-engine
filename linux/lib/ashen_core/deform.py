@@ -57,7 +57,7 @@ def pose_scene(scene):
             item = copy(item)
             item.mesh = shared[key]
         elif isinstance(mesh, Bent):
-            key = id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes()
+            key = id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes(), tuple(map(tuple, getattr(mesh, "amounts", ()))), getattr(mesh, "lit", False)
             if key not in shared:
                 shared[key] = bent(mesh)
             item = copy(item)
@@ -121,18 +121,32 @@ def posed(mesh):
 
 def bent(mesh):
     """Bend a sculpture or a figure from a picture by its bones, as coreBend does on the Mac. The bones turn the run of a hair and the skin
-    that stretches between them turns the rest. `still` is where each point was before."""
+    that stretches between them turns the rest. `still` is where each point was before. Whatever moves points before the bones do, as a face,
+    a hand or an elbow, says so in `amounts`: a run of the rows in `looks` and how much of it."""
     from studio.clay import _at, _native
     rest = mesh.rest
     points, normals, bones = (np.ascontiguousarray(a, "f4") for a in (rest.positions, rest.normals, mesh.bones))
     bind, corners = np.ascontiguousarray(mesh.bind), np.ascontiguousarray(rest.corners, "u4")
     if len(bind) != len(points) or bind.dtype.itemsize != 36 or bones.shape[1:] != (18, 4) or bind["bone"].max(initial=0) >= len(bones):
         raise ValueError("Every vertex needs a place on the bones")
-    out = copy(rest)
+    out, moved = copy(rest), points
+    if amounts := getattr(mesh, "amounts", ()):
+        moved = points.copy()
+        for start, size, much in amounts:
+            changes = rest.looks[start:start+size]      # their other three numbers are light in the pictures, which OpenGL does not draw
+            moved[changes["at"]] += np.float32(much)*changes["p"]
+    if getattr(mesh, "lit", False):                     # in the light of the scene and not that of its pictures, as bring.py says it
+        out.surface = rest.surface.copy()
+        out.surface[:, 3] = 1
     out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), getattr(rest, "still", points)
+    join = getattr(rest, "join", None)                  # where the arms are things of their own, and what each point belongs to
+    walls, tags = (None, None) if join is None else (np.frombuffer(join[0], "f4"), np.ascontiguousarray(join[1], "u1"))
+    if tags is not None and len(tags) != len(points):
+        raise ValueError("Every vertex needs to say whether it is of an arm or the trunk")
     flows = getattr(rest, "alive", 0) == 11             # hair has no faces, only a way it runs
-    _native().ashen_bend(_at(points), _at(normals), _at(bind), ct.c_int64(len(points)), _at(bones), ct.c_int64(len(bones)),
-                         None if flows else _at(corners), ct.c_int64(len(corners)//3), _at(out.positions), _at(out.normals))
+    _native().ashen_bend(_at(points), _at(moved), _at(normals), _at(bind), ct.c_int64(len(points)), _at(bones), ct.c_int64(len(bones)),
+                         None if flows else _at(corners), ct.c_int64(len(corners)//3), None if walls is None else _at(walls), None if tags is None else _at(tags),
+                         _at(out.positions), _at(out.normals))
     return out
 
 

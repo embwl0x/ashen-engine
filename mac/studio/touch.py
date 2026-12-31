@@ -196,7 +196,7 @@ def light(c): return np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype
 @contextmanager
 def performing(figure, who):
     """The figure as the one that performed under a picture. Everybody does a cheer their own way, told apart by their joints, and new hands would make somebody else of them."""
-    mover, seen = figure.mover, ("_seen", "_asked", "_times"); was = mover.built; forget = lambda: [figure.__dict__.pop(k, None) for k in seen]
+    mover, seen = figure.mover, ("_seen", "_asked", "_times", "_ways"); was = mover.built; forget = lambda: [figure.__dict__.pop(k, None) for k in seen]
     if who is None or who == was[1]: yield; return
     try: mover._built = (was[0], who, *was[2:]); forget(); yield
     finally: mover._built = was; forget()
@@ -262,12 +262,6 @@ def record(here, code):
     if (here/"raised.npz").is_file():
         with np.load(here/"raised.npz") as z:
             if str(z["key"]) == code: return {k: z[k] for k in z.files}
-
-
-def adds(here, had, reading, new):
-    """Whether all that is new or gone are pictures worn over the others, so a finished figure stays as it is under them."""
-    plain = lambda r: {**{k: v for k, v in r.items() if k not in ("looks", "folder", "from")}, "without": [n for n in r.get("without", ()) if n not in over], "around": {n: a for n, a in r["around"].items() if n not in over}}
-    over = {*inside(here, had["around"]), *inside(here, reading["around"])}; return {*new} <= over and plain(had) == plain(reading)
 
 
 def again(name, here, reading, laid):

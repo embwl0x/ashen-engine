@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 from .. import capture, clay, body, doing, head as faces, face as features, hair, haircut, hairwords, human, led, sculpt, steps, tress
 from ..crew import once
 from ..once import lasting
+from ..schema import Problem
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import hanging, natural
@@ -147,7 +148,9 @@ def dressed(value,index,base,dyes,rng,seed):
     q = person(value,index)
     # A full street is many of the same few people.
     w = json.loads(one(json.dumps(q),q.get("seed",q.get("body",{}).get("seed",seed))))
-    if q.get("male",0)>.5 and "wear" not in w and not PEOPLE[base].get("male"): base = next(k%len(PEOPLE) for k in range(base+1,base+1+len(PEOPLE)) if PEOPLE[k%len(PEOPLE)].get("male"))
+    # A man takes what somebody of the street wears as it is, except a dress, a skirt or what goes with them. Then the next man's.
+    if q.get("male",0)>.5 and "wear" not in w and {"dress","skirt","veil"} & set(PEOPLE[base]["wear"]):
+        base = next(k%len(PEOPLE) for k in range(base+1,base+1+len(PEOPLE)) if PEOPLE[k%len(PEOPLE)].get("male"))
     w.setdefault("wear",PEOPLE[base]["wear"])
     for i,k in enumerate(("color","trousers","accent","hair")):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
@@ -567,6 +570,8 @@ def route(actions,pace,sizes=None):
     """Integrate each straight or circular leg from its own starting point."""
     beat,period,stride = pace
     actions = [dict(move=q) if isinstance(q,str) else q for q in actions]
+    if odd := next((k for q in actions if q.get("move")=="walk" and not capture.recorded(q) for k in ("speed","sway") if k in q),None):
+        raise Problem("moves",f"Leave {odd} out of a crowd's walk. Each walks at a pace of their own, which who.hurry and who.rhythm change")
     if any(map(capture.recorded,actions)):
         actions = [{**(dict(move="idle",_take=q) if capture.recorded(q) else q),"from":a,"to":b}
                    for a,b,q in capture.timeline(actions)]

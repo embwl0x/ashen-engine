@@ -296,6 +296,8 @@ class Span:
             raise Unlike("a pose is so far off that float32 rows lose too much")
         if getattr(geometry, "card", None):
             raise Unlike("the card bends it already")
+        if geometry.vertices is None:               # one still scene for all poses, which is laid out once and stays on the card
+            raise Unlike("nothing moves but the camera")
         meta = {name: getattr(geometry, name) for name in
                 ("sizes", "starts", "casts", "light", "glass", "shiny", "untraced", "smoky", "city", "grow", "matter", "land",
                  "paint", "caster_paint", "solid", "tints", "shades", "local", "data", "nature", "recipes", "glass_levels",

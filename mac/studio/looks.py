@@ -170,7 +170,7 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
     know = np.maximum(see(told(rgb, size)[..., None], u)[:, 0], smooth(.5, .15, cKDTree(np.concatenate([part(a, q) for q in ("contour", "lips", "nose", "crest")])).query(u)[0]/size)); ok = np.flatnonzero(face > .2); ok = ok[::max(1, len(ok)//4000)]; far_, by2 = cKDTree(np.c_[u[ok]/size, 1.5*up[ok]]).query(np.c_[u/size, 1.5*up], 160, workers=hands()); by2 = ok[by2]; g2 = np.exp(-(far_/.7)**2)*know[by2]; g2 /= g2.sum(1, keepdims=True)+3.; pull = np.repeat(np.sqrt(know[some])+.15, 2)
     def along(x): out = x.copy(); out[by_] = G @ x[few]; return out      # nobody sees how far skin slides along a lip, so that much goes evenly
     def one(word):
-        im = Image.open(files[word]).convert("RGB"); at = eyes.head_of(im); b = None if at is None else eyes.face(im, *at)
+        im = Image.open(files[word]).convert("RGB"); b = eyes.marked(im)
         if b is None: return None
         im, b, off, _ = framed(np.asarray(im, "f4")/255, b, rgb, a); f = flow(rgb, im, a, b, seam, hidden, size); go = f(u, up)/size
         gap = (f(line, np.zeros(40))-f(line, np.ones(40)))/size; ends_ = np.minimum(np.arange(40), np.arange(40)[::-1])/39*(x[-1]-x[0])/size; open_ = np.interp(u[:, 0], x, gaussian_filter(smooth(.05, .12, gap[:, 1])*(gap[:, 1].max() > .14), 1.)*smooth(0, .3, ends_)); whole = f(u, np.full(len(u), .5))/size; k = (by*(1-open_))[:, None]; go = go*(1-k)+whole*k      # lips that stay closed go as one
@@ -217,10 +217,10 @@ def row(im, b, view, deep, light_):
 
 
 def forward(p, before, skin, view, size):
-    """How far each dot across the upper teeth can come to the front in a look: as far as the lips and cheeks before it let it, and none where nothing is before it. From the side a row that stays back leaves a dark gap beside it."""
+    """How far each dot across the upper teeth comes to the front in a look: as far as the lips and cheeks before it let it, and none where nothing is before it. From the side a row that stays back leaves a dark gap beside it. It comes as one, since a row whose ends come further than its middle is a flat strip from the side, and only a little more at its ends."""
     way = view.turn[1]; far = (p-view.mid) @ way; n = len(p)//(many := before.max()+1); q, far = view(p).reshape(n, many, 2)/np.exp(view.v[3]), far.reshape(n, many); s, deep = view(skin)/np.exp(view.v[3]), (skin-view.mid) @ way; d, i = cKDTree(s).query(q.reshape(-1, 2), 8)
     room = np.where(d[:, 0] < .12*size, far.ravel()-deep[i].max(1)-.14*size, np.inf).reshape(n, many).min(0); mid = q[n//2]; aside = np.abs(mid[:, 0]-np.median(mid[:, 0])); rim = np.array([deep[(np.abs(s-c) < [.15*size, 1.2*size]).all(1)].max(initial=-np.inf) for c in mid])
-    free = np.minimum(room, far[n//2]-rim-(.2+.12*np.clip(aside/3/size, 0, 1))*size); free = np.clip(np.where(np.isfinite(free), free, 0), 0, 1.4*size); return np.minimum(free, gaussian_filter1d(minimum_filter1d(free, 9), 7))
+    free = np.minimum(room, far[n//2]-rim-(.2+.12*np.clip(aside/3/size, 0, 1))*size); free = np.clip(np.where(np.isfinite(free), free, 0), 0, 1.4*size); free = np.minimum(free, gaussian_filter1d(minimum_filter1d(free, 9), 7)); arch = far[n//2]-np.median(far[n//2][aside < .5*size]); return np.minimum(free, free[aside < 1.5*size].min()+np.clip(.45*arch, 0, .3*size))
 
 
 def sill(im, e, view, deep, light_):
@@ -228,7 +228,7 @@ def sill(im, e, view, deep, light_):
     Gives the places, the triangles, the colours, how solid it is, which ends where the teeth do, how much of each place is behind the lip, and which dot across each belongs to."""
     size = float(np.exp(view.v[3])); x = np.arange(e[0, 0], e[-1, 0], .02*size); lip, top = (gaussian_filter1d(np.interp(x, e[:, 0], e[:, i]), 4) for i in (1, 2)); y = top+np.arange(-.12, .7, .02)[:, None]*size; tall = lip-top
     c = gaussian_filter(see(im, np.stack((np.tile(x, (len(y), 1)), y), -1)).mean(-1), (.7, 1)); white = np.where((y > top) & (y < top+.8*tall), c, 0).max(0); dark = np.where(y < top+.3*tall, c, 9).min(0); up = np.arange(len(y))[:, None]; from_ = np.argmax(y > top+.5*tall, 0); at = np.take_along_axis(y, np.where((c < (white+dark)/2) & (up <= from_), up, 0).max(0)[None], 0)[0]
-    at = np.clip(gaussian_filter1d(median_filter(at, 5), 1.), top-.1*size, top+.5*tall); solid = smooth(-.03, .03, (y-at)/size)*smooth(0, .15, np.minimum(x-x[0], x[-1]-x)/size); px = np.stack((np.tile(x, (len(y), 1)), y), -1)
+    at = np.clip(gaussian_filter1d(median_filter(at, 5), 1.), top-.1*size, top+.5*tall); solid = smooth(-.03, .03, (y-at)/size)*smooth(0, .42, np.minimum(x-x[0], x[-1]-x)/size); px = np.stack((np.tile(x, (len(y), 1)), y), -1)
     a, d = view.line(px.reshape(-1, 2)); z = np.tile(np.interp(x, *deep), (len(y), 1)).ravel(); p = a+d*((z-(a-view.mid) @ view.turn[1])/(view.turn[1] @ d.mean(0)))[:, None]; n, m = y.shape; k = (np.arange(n-1)[:, None]*m+np.arange(m-1)).ravel(); f = np.concatenate((np.stack((k, k+m, k+m+1), 1), np.stack((k, k+m+1, k+1), 1))); f = f[solid.ravel()[f].max(1) > 0]
     tint = see(light_(im), np.stack((px[..., 0], np.clip(y, at+.03*size, np.maximum(top+.7*tall, at+.03*size))), -1)); return p, f, tint.reshape(-1, 3), solid.ravel(), smooth(0, .15, (y-lip)/size).ravel(), np.tile(np.arange(m), n)
 

@@ -159,7 +159,7 @@ void spread(Level &l) {                                                  // a sm
 }
 
 // `rgb` holds four floats a dot, 0 to 1. Dots of `hole` are painted. Dots of `known` may be copied from.
-extern "C" int ashen_picture_fill(float *rgb, const uint8_t *hole, const uint8_t *known, int w, int h) {
+extern "C" int ashen_picture_fill(float *rgb, const uint8_t *hole, const uint8_t *known, int w, int h) try {
     std::vector<Level> levels; levels.push_back({w, h, std::vector<float>(rgb, rgb+size_t(w)*h*4), std::vector<uint8_t>(hole, hole+size_t(w)*h), std::vector<uint8_t>(known, known+size_t(w)*h)});
     for (size_t i=0; i<size_t(w)*h; ++i) levels[0].rgb[i*4+3] = 0;
     while (std::min(levels.back().w, levels.back().h) > 48) {
@@ -188,7 +188,7 @@ extern "C" int ashen_picture_fill(float *rgb, const uint8_t *hole, const uint8_t
     }
     std::memcpy(rgb, levels[0].rgb.data(), levels[0].rgb.size()*4);
     return 0;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // ---- edges ----------------------------------------------------------------------------------------
 namespace {
@@ -205,7 +205,7 @@ void blurred(const std::vector<float> &a, std::vector<float> &b, int w, int h, f
 }
 
 // Pull soft edges tight, the way a drawing has them. `light` is brightness, one float a dot, and is changed in place.
-extern "C" void ashen_picture_sharpen(float *light, int w, int h, int rounds, float width, float strength) {
+extern "C" void ashen_picture_sharpen(float *light, int w, int h, int rounds, float width, float strength) try {
     std::vector<float> g(light, light+size_t(w)*h), s;
     for (int r=0; r<rounds; ++r) {
         blurred(g, s, w, h, width); std::vector<float> out = g; const float *G = g.data(), *S = s.data(); float *O = out.data();
@@ -219,7 +219,7 @@ extern "C" void ashen_picture_sharpen(float *light, int w, int h, int rounds, fl
         g.swap(out);
     }
     std::memcpy(light, g.data(), g.size()*4);
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; }
 
 // ---- where everything went ----------------------------------------------------------------------
 // Optical flow, which on the Mac comes from Vision. From coarse to fine, and at every size in two steps, each written from
@@ -442,7 +442,7 @@ Field doubled(const Field &u, int w, int h, int W, int H) {
 
 // Where every dot of one picture went in another of the same size: two numbers a dot, across and down. Light should be about
 // the same in both. What has no drawing on it goes along with what lies round it.
-extern "C" int ashen_picture_moved(const uint8_t *from, const uint8_t *to, int w, int h, float *out) {
+extern "C" int ashen_picture_moved(const uint8_t *from, const uint8_t *to, int w, int h, float *out) try {
     if (!from || !to || !out || w < 1 || h < 1) return 0;
     auto grey = [&](const uint8_t *p) { Grey g{w, h, Field(size_t(w)*h)}; for (size_t i=0; i<g.v.size(); ++i) g.v[i] = (.299f*p[i*4]+.587f*p[i*4+1]+.114f*p[i*4+2])/255.f; return g; };
     std::vector<Grey> A, B; A.push_back(grey(from)); B.push_back(grey(to));
@@ -459,4 +459,4 @@ extern "C" int ashen_picture_moved(const uint8_t *from, const uint8_t *to, int w
     }
     for (size_t i=0; i<u.size(); ++i) { out[2*i] = u[i]; out[2*i+1] = v[i]; }
     return 1;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }

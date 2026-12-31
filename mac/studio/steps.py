@@ -232,7 +232,7 @@ class Path:
         self.x = x = np.arange(round(first*RATE), round(self.until*RATE)+1)/RATE
         zero = round(-first*RATE); go, quick, sway, haste, of = (np.zeros_like(x) for _ in range(5))
         for a, b, fast, pace, much in self.walks: fade = min(.7, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); go = np.maximum(go, w); quick = np.maximum(quick, w*fast); sway = np.maximum(sway, w*much); haste += w*pace; of += w
-        at = np.flatnonzero(of > 1e-9); haste = np.interp(x, x[at], haste[at]/of[at]) if len(at) else np.full_like(x, stride.SPEED); share = haste/stride.SPEED
+        ends = sorted((q, pace) for a, b, _, pace, _ in self.walks for q in (a, b)); haste = np.where(of > 1e-9, haste/np.maximum(of, 1e-9), np.interp(x, *zip(*ends)) if ends else stride.SPEED); share = haste/stride.SPEED
         self.glide, slide = np.zeros_like(x), np.zeros_like(x)
         for a, b, speed in self.slides: fade = min(1.1, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); self.glide = np.maximum(self.glide, w); slide = np.maximum(slide, w*speed)
         moves = np.maximum(go, self.glide)

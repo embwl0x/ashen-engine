@@ -18,7 +18,7 @@ from .hand import Door, among, laid_out, part_of, unknown
 from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
-from . import dynamics, joins
+from . import dynamics, ways, joins
 from .crew import each, every
 from .once import ByteCache
 from .sculpt import rotate, triangle_count
@@ -916,8 +916,8 @@ class Stage:
               coarse=False, name=None, shadow=True, tag=0, face=None, on=None, hands=False):
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
         "wave", or a list of moves with `from` and `to` in seconds. `pose` turns single joints in degrees
-        and `life=0` holds it still. `lit=True` puts it in the light of the shot. `hands=True` fits hands on an older multi-view figure.
-        `face` says what the face of a figure from several pictures does: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
+        and `life=0` stops the breathing and idling. `lit=True` puts it in the light of the shot. `hands=True` fits hands on an older multi-view figure.
+        `face` says what the face of a figure from several pictures does on a Mac: {"feel": "joy"}, {"feel": [[0, "rest"], [1.5, "surprise"]]}, {"speech": [...]},
         `smile`, `brow`, `gaze` and `blink`, as `describe feel` and `describe speech` tell."""
         from .bring import bring
         from .figures import load
@@ -1547,6 +1547,11 @@ class Script:
                     return origin.R[0],origin.T[0]
                 carry.moves = True
                 carry.wind = lambda t: np.linalg.solve(carry(t)[0],np.r_[self.sample(min(t,self.data["duration"])).wind,0.])
+                def floor(t,xy):
+                    at = (*xy,carry(t)[1][2]); frames = self.sample(min(t,self.data["duration"]))
+                    boxes = [frames.origin(k) for k,o in frames.objects.items() if getattr(o,"studio_primitive",("",))[0]=="box"]
+                    return ways.floor(at,[q for f in boxes for q in zip(f.R,f.T)])
+                carry.floor = floor
                 self.airs[key,True] = carry
             return self.airs[key,True]
         if key not in self.airs:

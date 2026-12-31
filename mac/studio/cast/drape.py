@@ -757,7 +757,7 @@ def margins(parts,pieces,seams):
         end = first+g.size//3
         at = np.arange(first,end).reshape(g.shape[:2])
         first = end
-        if not q.get("_lining") or q.get("_over"): continue
+        if q.get("_over"): continue
         lining[at] = True
         for side,line in enumerate((at[:,0],at[:,-1],at[0],at[-1])):
             sides.append((side,line))
@@ -819,7 +819,8 @@ def patch(x,n,bone,p,out,joint,tri):
 
 
 def fitting(panels,v,weave,body,visible,back=None):
-    """Work from the outside in. A sleeve is covered by the sleeve around the same bones, even at the armpit."""
+    """Work from the outside in. A sleeve is covered by the sleeve around the same bones, even at the armpit. Everything else,
+    trousers too, is covered by whatever else lies over it, such as a coat or an apron."""
     layers = layered(panels)
     if len(layers)<2: return [trimmed(parts,v,weave)[::2] for parts in layers]
     above,drawn = [],[]
@@ -831,7 +832,7 @@ def fitting(panels,v,weave,body,visible,back=None):
         for a,_,q,*_ in parts:
             if "_limb" in q:
                 names,count = q["_limb"]
-                limb[(ids>=a)&(ids<a+count)] = 1+list(body.joints).index(names[-1])
+                if not names[-1].startswith("thigh"): limb[(ids>=a)&(ids<a+count)] = 1+list(body.joints).index(names[-1])
         edge = margins(parts,pieces,seams)
         snug = None
         if above:
@@ -854,7 +855,7 @@ NEAR = 6
 
 def covered(on,covers,visible,edge,x,p,out,body):
     """What is covered at this moment lies on the skin. How far the cloth above still reaches from here to its opening says how
-    much, and the last 35 mm are given back smoothly."""
+    much, and the last 35 mm are given back smoothly. Up to the opening itself it stays under what covers it."""
     def tree(at,n): return cKDTree(np.hstack((at,.03*n)),compact_nodes=False,balanced_tree=False)
     many = hands()
     def near(tree,at,n,k=1): return tree.query(np.hstack((at,.03*n)),k,workers=many)[1]
@@ -863,7 +864,7 @@ def covered(on,covers,visible,edge,x,p,out,body):
     points[visible] = p[:len(visible)]
     home,up = on@points,norm(on@body.normals)
     room = np.zeros(len(x),"f4")
-    trees,under = [],[]
+    trees,under,rims = [],[],[]
     for here,at,far in covers:
         there = up[here]
         trees.append(tree(p[at],out[at]))
@@ -874,7 +875,9 @@ def covered(on,covers,visible,edge,x,p,out,body):
         # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
         aside,clear = np.linalg.norm(off,axis=-1),-out_.mean(1)
         lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside.min(1)-.03)/.03)).clip(0,1)
-        own = (far[i]-aside).max(1)*lies
+        own = (far[i]-aside).max(1)
+        rims.append((p[at[i]],there,(1+own/.015).clip(0,1)*lies))
+        own *= lies
         room[here] = np.maximum(room[here],own)
         under.append(here[own>0])
     amount = np.zeros(len(x),"f4")
@@ -899,6 +902,9 @@ def covered(on,covers,visible,edge,x,p,out,body):
         # Where a sleeve has sunk into the arm, go below it.
         ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
     x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
+    for (here,*_),(over,there,much) in zip(covers,rims):
+        high = dot(x[here,None]-over,there[:,None]).max(1)+.003
+        x[here] -= (much*high.clip(0,.04))[:,None]*there
     return amount
 
 

@@ -49,7 +49,7 @@ Blender, Godot, Unity and Unreal have [live links](#both-programs-at-once). The 
 
 For NumPy give `fps` and either `joint_names` in column order or `parents` with −1 for a root. Use plain arrays in an NPZ or put the details for `dance.npy` in `dance.json`. Include a standing `rest_positions` array of joints × 3 if the first pose is hard to read. Give toes or side names to tell left from right. A count such as 30 or 77 alone can't tell Ashen the joint order.
 
-Many models that turn words into movement leave their joints unnamed but share one body. Ashen knows its 22, 24, 52 and 55 joints, as positions or as turns (`poses`, or `root_orient` and `pose_body` with `trans`). If a model can write BVH, take that. It says everything itself.
+Many models that turn words into movement leave their joints unnamed but share one body. Ashen knows it with 22, 24, 52 or 55 joints, as positions or as turns (`poses`, or `root_orient` and `pose_body` with `trans`). It takes the first 22, the body without fingers and face. If a model can write BVH, take that. It says everything itself.
 
 - `positions` holds world points, frames × joints × 3. This is the default for NPY.
 - For `local_rotations` or `global_rotations` give frames × joints × 3 × 3 matrices, or four numbers with `quaternion_order` set to `xyzw` or `wxyz`. For rotation vectors in radians use `local_rotvecs` or `global_rotvecs`. Include `parents` and either `joint_offsets` or `rest_positions`. Add `root_translation` for travel. For NPY set `"array":"local_rotations"` or the corresponding name in the JSON.
@@ -64,7 +64,7 @@ Models that turn words into movement, things or pictures can work for Ashen. Non
 ./run.sh agent bring "a tired man climbs a ladder" --with mymodel --set '{"seconds": 6}'
 ```
 
-The first time the answer names a small Python file in `takes/ways/`, already begun. Write in `make` how the model is called on this computer and return the file it wrote. Run the same command again. Ashen takes that file in like any other and answers with lines to use. The same words and settings give the file that is already here. Give another `seed` for another try. What was made stays in `takes/made/`. Drawing a film never asks the model, so a film stays the same.
+The first time the answer names a small Python file in `takes/ways/`, already begun. Write in `make` how the model is called on this computer and return the file it wrote. Run the same command again. Ashen takes that file in like any other and answers with lines to use. The same words and settings give the file that is already here, until you change that Python file. Give another `seed` for another try. What was made stays in `takes/made/`. Drawing a film never asks the model, so a film stays the same.
 
 ## A kind of file Ashen does not know
 

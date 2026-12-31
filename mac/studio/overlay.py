@@ -286,8 +286,8 @@ class Laid:
         names = [n for n in self.names if not n.startswith(touch.START)]; reading = said(self.here/"reading.json"); tale, best = [], None
         with np.load(self.here/"worn.npz") as z: now = {k: z[k] for k in z.files}
         for r in range(rounds+1):
-            f = self.figure; f.lean = None; k = f.scale; p, n = f.rest.positions/k, f.rest.normals; seen = self.drawn(names, 1100); high = mend.head(f, bool(self.close))
-            firm = {a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None}; arm, still = mend.arms(f, p); by = {a: high(p) if a in self.close else 1-high(p) for a in names}
+            seen = told = None; f = self.figure; f.lean = None; k = f.scale; p, n = f.rest.positions/k, f.rest.normals; seen = self.drawn(names, 1100); high = mend.head(f, bool(self.close))
+            firm = {a: (c, m) for a, m in self.marks.items() if a in seen and a in self.head and -self.views[a].eye[1] > .55 and (c := self.found_on(seen[a][0], len(m))) is not None}; arm, still = mend.arms(f, p); up = high(p); low = 1-up; by = {a: up if a in self.close else low for a in names}
             told = dict(zip(names, together(lambda a: mend.told(p, n, (self.views[a], self.own[a], seen[a][1], self.picture(a), seen[a][0]), by[a], arm, firm.get(a)), names, 6))); off = mend.apart(told, by)
             if off is None: break
             tale.append(off)

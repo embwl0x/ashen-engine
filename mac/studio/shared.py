@@ -2,8 +2,12 @@
 
 A file is written beside its place and then put there whole, so a run that is ended halfway ruins nothing that was there.
 What is read, changed and written again belongs to one run at a time. The system lets go of it when that run ends, however
-it ends, so nothing is ever left locked."""
+it ends, so nothing is ever left locked.
+
+A thing that takes many files is changed as one: `anew` gives a copy of its folder to work on, which takes the place of the
+folder once all of it is done."""
 from contextlib import contextmanager, suppress
+import errno
 from functools import cache
 from hashlib import sha256
 import json
@@ -22,6 +26,7 @@ from .schema import Problem
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = tuple(f"{ROOT/k}{os.sep}" for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge", ".build"))
 NEW = ".new-"
+NEXT = ".next"                               # beside things that are changed as one: the folder with what will take their place
 _mine = threading.local()
 
 
@@ -58,12 +63,26 @@ def put(path, what, **how):
     if Path(path).name == "sheet.png": who.made(path)
 
 
+def system():
+    import ctypes
+    return ctypes.CDLL(None)
+
+
+def cloned(path, to):
+    return sys.platform == "darwin" and system().clonefile(os.fsencode(Path(path).resolve()), os.fsencode(to), 0) == 0
+
+
 def copy(path, to):
     """A copy that takes no room of its own where the disk can do that."""
-    if sys.platform == "darwin":
-        import ctypes
-        if ctypes.CDLL(None).clonefile(os.fsencode(Path(path).resolve()), os.fsencode(to), 0) == 0: return
-    Path(path).copy(to)
+    cloned(path, to) or Path(path).copy(to)
+
+
+def again(path, to):
+    """A file once more under another name, for whoever only ever puts whole files in the place of others. It takes no room
+    where the disk knows clones or a second name for one file."""
+    if cloned(path, to): return
+    try: os.link(path, to)
+    except OSError: shutil.copy2(path, to)
 
 
 def read(path):
@@ -138,6 +157,58 @@ def alone(thing, patience=600):
             yield
         finally:
             del vars(_mine)[file]
+
+
+def turn(here, patience=600):
+    """One run at a time may change a thing as a whole. Whoever only reads it does not wait for that."""
+    return alone(Path(here).with_name(NEXT)/".turn"/Path(here).name, patience)
+
+
+def traded(a, b):
+    """Two folders take each other's name in one step. False where the disk cannot do that."""
+    a, b = os.fsencode(a), os.fsencode(b)
+    try: return (system().renamex_np(a, b, 2) if sys.platform == "darwin" else system().renameat2(-100, a, -100, b, 2)) == 0
+    except AttributeError: return False
+
+
+def found(here):
+    """The folder of a thing, put back first if a run ended between the two steps some disks take to change it."""
+    here = Path(here); old = here.with_name(NEXT)/(here.name+".old")
+    if old.is_dir() and not here.exists():
+        with alone(here), suppress(FileNotFoundError):
+            if not here.exists(): old.rename(here)
+    return here
+
+
+def held(folder):
+    """What lies in a folder, told apart without reading it."""
+    return {str(p.relative_to(folder)): (s.st_size, s.st_mtime_ns) for p in folder.rglob("*") if not p.is_dir() and (s := p.lstat())}
+
+
+@contextmanager
+def anew(here, patience=600):
+    """Change a thing with many files as one. Gives a copy of its folder to work on. When that is done the copy takes the
+    place of the folder in one step. Until then everybody reads what was there, and whatever ends this sooner, be it a kill,
+    leaves that to the last byte. A copy that was taken away or is still the same changes nothing."""
+    here = Path(here); new = here.with_name(NEXT)/here.name
+    with turn(here, patience):
+        found(here)
+        for old in new.parent.iterdir():                         # what a run that was ended left there, unless somebody is at it
+            if old.is_dir() and not old.name.startswith("."):
+                with suppress(Problem), turn(here.with_name(old.name.removesuffix(".old")), 0):
+                    if not old.name.endswith(".old") or here.with_name(old.name[:-4]).exists(): shutil.rmtree(old, ignore_errors=True)
+        try:
+            if here.exists(): shutil.copytree(here, new, symlinks=True, copy_function=again, ignore=shutil.ignore_patterns(NEW+"*"))
+            else: new.mkdir()
+            yield new
+            if new.exists() and (not here.exists() or held(new) != held(here)):
+                with alone(here):                                # whoever is reading it now reads it to the end
+                    if not here.exists(): new.rename(here)
+                    elif not traded(new, here): old = new.with_name(here.name+".old"); here.rename(old); new.rename(here); shutil.rmtree(old, ignore_errors=True)
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSPC, errno.EDQUOT): raise
+            raise Problem("disk", f"The disk is full, so {here.name} {'stays as it was' if here.exists() else 'could not be made'}. Make room and run this again") from None
+        finally: shutil.rmtree(new, ignore_errors=True)
 
 
 def local(here):
