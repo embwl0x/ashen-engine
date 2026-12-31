@@ -23,6 +23,7 @@ ROPE = .06                                        # metres. Strings with nothing
 THICK = .012                                      # metres from the middle of a lock to its side
 LATE = .08                                        # seconds. Some locks are where the others were that long ago
 STEPS = 16
+FEW = 15                                          # a figure is asked for half as many looks, that many at a time
 FAST = 5                                          # metres a second
 WIDTH = 18                                        # rows of four numbers, as wide as a bone: they lie behind the bones of a figure
 MARK = 8888.
@@ -357,11 +358,16 @@ def stand(s, do, pose, life, heading, k):
     R, T = s.standing(k/(RATE//2), do, pose, life, heading, again=True); return np.concatenate((R, T[:, :, None]), 2)
 
 
+def stands(s, names, n, do, pose, life, heading):
+    """Where some bones are for half a second. Two stretches need most of them, so they are asked for once."""
+    from .crew import each
+    return np.stack(each(partial(stand, s, do, pose, life, heading), range(n*FEW, (n+1)*FEW)))[:, names]
+
+
 def swings(s, c, k, do, pose, life, heading, ways):
     """One stretch of a sculpture's or a figure's hair. `ways` has where the scene carries it and the wind, for each look a figure is asked for."""
-    from .crew import each
-    first = max(0, k*LONG-LEAD)//2; carry, air = ways
-    M = np.stack(each(partial(stand, s, do, pose, life, heading), range(first, first+len(air))))[:, c["names"]]
+    first = max(0, k*LONG-LEAD)//2; carry, air = ways; last = first+len(air)
+    M = np.concatenate([whole(stands, s, c["names"], n, do, pose, life, heading, local=once) for n in range(first//FEW, (last-1)//FEW+1)])[first % FEW:][:len(air)]
     M = np.concatenate((np.einsum("fij,fbjk->fbik", carry[:, :, :3], M[..., :3]), (np.einsum("fij,fbj->fbi", carry[:, :, :3], M[..., 3])+carry[:, None, :, 3])[..., None]), 3)
     M, air = doubled(M), np.repeat(np.einsum("fij,fj->fi", carry[:, :, :3], air), 2, 0); n = c["hold"].shape[2]
 
