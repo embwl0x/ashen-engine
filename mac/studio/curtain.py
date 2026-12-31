@@ -103,7 +103,7 @@ def cloth(c, x):
         i = np.arange(c["first"][w], c["last"][w]); links.append(np.c_[at[w, i], at[w, i+1]]); give.append(np.zeros(len(i)))
         i = i[:-1]; links.append(np.c_[at[w, i], at[w, i+2]]); give.append(1/(20+900*np.exp(-depth[w, i+1]/.035)))
     for w in range(WAYS):
-        i = np.flatnonzero(free[w] & free[(w+1) % WAYS]); links.append(np.c_[at[w, i], at[(w+1) % WAYS, i]]); give.append(np.full(len(i), 1/60.))
+        i = np.flatnonzero(free[w] & free[(w+1) % WAYS]); links.append(np.c_[at[w, i], at[(w+1) % WAYS, i]]); give.append(np.full(len(i), 1/200.))
     s = Cloth(c["rest"].reshape(-1, 3), np.concatenate(links), freedom=free.ravel(), give=np.concatenate(give), hold=.5*free.ravel(), damping=.05, grip=.02)
     s.p[:] = x; return s
 
@@ -138,7 +138,7 @@ def settled(rest, first, last, alive, step, bodies):
 def ready(c, bodies, bone):
     """The curtain with the body it may lie on: capsules at rest and the bone that carries each."""
     b = fitted(c, bodies); push, hang = once(settled, c["rest"], c["first"], c["last"], c["alive"], c["step"], b)
-    return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float))
+    return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float), spread=spread(c))
 
 
 TRUNK = "head", "neck_01", "spine_03", "spine_02", "spine_01", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "pelvis", "lowerarm_l", "lowerarm_r"
@@ -271,16 +271,26 @@ def hangs(t, run):
     return x if not k or u >= 1 else x+(look(k-1)-x)*(1-float(smooth(0, 1, u)))
 
 
+def spread(c):
+    """Which knots say what the hair at each place of the table does: a share of every knot for each place."""
+    at = np.arange(WAYS*DOWN).reshape(WAYS, DOWN); W = np.zeros((WAYS, DOWN, WAYS*DOWN), "f4"); alive, first, last = c["alive"], c["first"], c["last"]
+    for w in np.flatnonzero(alive):
+        for y in range(first[w]+1, DOWN):
+            if y <= last[w]: W[w, y, at[w, y]] = 1; continue
+            # Hair that reaches further down than the string beside it belongs to one that does as well.
+            by = next((q for d in (1, 2, 3) if (q := [k for k in ((w-d) % WAYS, (w+d) % WAYS) if alive[k] and last[k] >= y])), [w]); u = min(1, (y-last[w])/2)
+            W[w, y, at[w, last[w]]] += 1-u
+            for k in by: W[w, y, at[k, min(y, last[k])]] += u/len(by)
+    s = c["source"]; return np.where((s < 0)[:, None, None], 0, W[s]).reshape(-1, WAYS*DOWN)
+
+
 def table(c, x, base):
     """How far each knot at x has gone from `base`, as a turn and a shift that also hold for the hair round it."""
-    out = np.zeros((WAYS, DOWN, 3, 4)); g = [np.gradient(p, axis=1) for p in (base, x)]
-    for w in np.flatnonzero(c["alive"]):
-        a, e = c["first"][w], c["last"][w]; i = np.arange(a, e+1); d = [np.gradient(p[w, i], axis=0) for p in (base, x)]; u, v = (q/np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9) for q in d)
-        # The least turn that takes one way to the other.
-        m, cos = np.cross(u, v), (u*v).sum(1); K = np.zeros((len(i), 3, 3)); K[:, 0, 1], K[:, 0, 2], K[:, 1, 2] = -m[:, 2], m[:, 1], -m[:, 0]; K -= K.transpose(0, 2, 1); A = K+K @ K/np.maximum(1+cos, .05)[:, None, None]
-        out[w, i, :, :3] = A; out[w, i, :, 3] = x[w, i]-base[w, i]-np.einsum("nij,nj->ni", A, base[w, i]); out[w, e+1:] = out[w, e]
-        out[w, :a+1] = 0
-    s = c["source"]; return np.where((s < 0)[:, None, None, None], 0, out[s])
+    w, y = np.arange(WAYS)[:, None], np.arange(DOWN); lo, hi = np.maximum(y-1, c["first"][:, None]), np.minimum(y+1, c["last"][:, None])
+    u, v = (d/np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-9) for d in (p[w, hi]-p[w, np.minimum(lo, DOWN-1)] for p in (base, x)))
+    # The least turn that takes one way to the other.
+    m, cos = np.cross(u, v), (u*v).sum(2); K = np.zeros((WAYS, DOWN, 3, 3)); K[..., 0, 1], K[..., 0, 2], K[..., 1, 2] = -m[..., 2], m[..., 1], -m[..., 0]; K -= K.swapaxes(2, 3); A = K+K @ K/np.maximum(1+cos, .05)[..., None, None]
+    return (c["spread"] @ np.concatenate((A, (x-base-np.einsum("wdij,wdj->wdi", A, base))[..., None]), 3).reshape(WAYS*DOWN, 12)).reshape(WAYS, DOWN, 3, 4)
 
 
 def told(c, x, was, base):
