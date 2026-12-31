@@ -579,7 +579,7 @@ class Face:
         if "speech" in face: check_speech(face["speech"])
         for k in face.keys()-EXPRESSION["properties"].keys()-{"feel"}: raise Problem("face."+k, "Try "+", ".join(("feel", *EXPRESSION["properties"])))
         def told(f):
-            q = {"smile": 0., "brows": 0., "eyeBlink": 0., **self.felt(f)}; q["shut"] = q.pop("blink", 0); q["full"] = float(any(q.values()) and not any(k.endswith(HIGH) for k in q)); return q      # a look from a picture is whole as it is
+            q = {"smile": 0., "brows": 0., "eyeBlink": 0., **self.felt(f)}; q["shut"] = q.pop("blink", 0); q["full"] = 0. if any(k.endswith(HIGH) for k in q) else min(1., 10*max(map(abs, q.values()))); return q      # the very first of a feeling takes the place of the face at rest bit by bit, and a look from a picture is whole as it is
         feel = face.get("feel"); keyed = isinstance(feel, (list, tuple)); none = {"smile": 0., "brows": 0., "eyeBlink": 0., "full": 0.}; w = dict(seed=0, feel=[[a, told(f)] for a, f in feel] if keyed else none if feel is None else told(feel), **{k: face[k] for k in ("speech", "mouth") if k in face}, **({"sounds": self.said} if len(self.sounds[0]) > 2 else {})); q = expression(w, t)
         full = q.pop("full", 0)
         get = lambda k: float(face.get(k, 0)); out = {}; eyes_ = {"look": [q.pop("right", 0.), q.pop("up", 0.)]}; shut = q.pop("shut", 0.)

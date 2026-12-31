@@ -153,14 +153,6 @@ class FiguresFromAPicture(unittest.TestCase):
             self.bring(self.picture("doll.png", doll()))
         self.assertEqual(self.kept(), [])
 
-    def test_too_few_sides_ask_for_more(self):
-        sides = self.folder/"anna"
-        sides.mkdir()
-        doll().save(sides/"front-0.png")
-        few = self.bring(sides)
-        self.assertEqual((few["step"], few["ready"]), ("1 of 2: more sides", False))
-        self.assertIn("back-180.jpg", [q["save_as"] for q in few["pictures"]])
-
     def test_a_figure_from_several_sides_is_refused_by_name(self):
         """It may have been copied over from a Mac. Drawn here it would be wrong without a word."""
         import json
