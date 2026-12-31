@@ -21,6 +21,7 @@ from copy import copy
 from functools import cache, lru_cache, partial
 from hashlib import sha256
 import importlib.util
+from itertools import chain
 import math
 from math import gcd
 import os
@@ -29,6 +30,7 @@ import re
 from threading import RLock
 from time import monotonic
 from types import SimpleNamespace
+import warnings
 
 import moderngl as gl
 from weakref import WeakKeyDictionary
@@ -50,7 +52,7 @@ _spec = importlib.util.spec_from_file_location("ashen_core.metal_renderer", Path
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
 _Sun, _SHADOW_WORK, mirror = _metal._Sun, _metal._SHADOW_WORK, _metal._mirror
-shutter_moment = _metal.shutter_moment
+shutter_moment, _path_range = _metal.shutter_moment, _metal._path_range
 
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
@@ -734,7 +736,8 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, lifelike=False, auto_aperture=False):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, lifelike=False, auto_aperture=False,
+                 paths=0):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -747,6 +750,8 @@ class Renderer:
             raise ValueError("The OpenGL backend exports SDR only. Use codec h264, hevc or prores")
         if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
             raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
+        if type(paths) != int or paths != 0 and not 2 <= paths <= 16384:
+            raise ValueError("Use 2 to 16384 paths, or 0 for none")
         if type(subframes) != int or not 1 <= subframes <= 128 or (aperture is not None and not 0 <= aperture <= 150):
             raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes < 2) or (focus is not None and (not aperture or not .001 <= focus <= 10000)):
@@ -797,6 +802,8 @@ class Renderer:
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
+        self._along, self._told = None, set()                              # ray tracing
+        self._again = self._without = None          # what makes, and then is, a renderer of the same shot without rays
         self._uploads = ExitStack()
         self._blocks = {}
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
@@ -825,6 +832,24 @@ class Renderer:
         self._parts, default = sections(source, kind), sections(stock)
         self._stays = "// ASHEN_MOVE" in self._parts["surface.vert"]
         builtin = lambda *stages: all(stage_source(self._parts, stage) == stage_source(default, stage) for stage in stages)
+        no_rays = self._no_rays() if paths else None
+        if paths and not no_rays:
+            # Rays take the place of the screen-space passes of gi, so the picture is drawn as for gi.
+            if lighting == "raster":
+                # A pose that rays cannot follow is drawn as if none were asked, by a renderer without them: in the
+                # screen pipeline wet floors have no mirrored view, so leaving its passes out would not be the same.
+                self._again = partial(type(self), width, height, shadow_size, samples, source=source,
+                                      lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
+                                      subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail,
+                                      lifelike=lifelike, auto_aperture=auto_aperture)
+            self._screen, self._samples, self._linear = 2, 1, True
+            self._rays = self._rays or 4                # of gi.frag, for a pose that rays cannot follow
+            kind = ("film", "screen")
+            self._parts, default = sections(source, kind), sections(stock)
+            programs.update(SCREEN)
+            defines.update(ASHEN_LINEAR=True, ASHEN_SCREEN=True)
+            if paths and not no_rays:
+                defines.update(ASHEN_RAYS=True)
         # A Python shot always brings the whole source. Only what changes how things are drawn
         # makes it custom: that code can read gl_PrimitiveID, tags, every map and other uniforms.
         self._custom = not builtin(*(stage for name in ("caster", "surface", *(SCREEN if self._screen else ())) for stage in programs[name]))
@@ -836,7 +861,7 @@ class Renderer:
             defines["ASHEN_COMPACT_HOOKS"] = True
         scene_dtype = "f2" if self._linear else "f1"
         try:
-            self.ctx = self._keep(_context(lifelike and cardhair.wanted()))
+            self.ctx = self._keep(_context(bool(paths) or (lifelike and cardhair.wanted())))
             self._resources.callback(self._release_paints)
             self._matter = ExitStack()
             self._resources.callback(self._matter.close)
@@ -974,6 +999,58 @@ class Renderer:
                                 diffuse_rays=self._rays, exposure=exposure, scene_format="RGBA16Float",
                                 subframes=subframes, aperture_mm=aperture or 0, focus_m=focus or "target",
                                 bloom=self._bloom, detail=detail, ray_pass_frames=0)
+        if paths:
+            self._start_paths(paths, no_rays)
+
+    def _no_rays(self):
+        """Why this machine or this shot cannot be ray traced at all, or None."""
+        if not self._stays:
+            return "a MOVE hook moves points on the card"
+        try:
+            from .paths import device
+            device()
+        except RuntimeError as exc:
+            return str(exc)
+        return None
+
+    def _start_paths(self, paths, why):
+        if not why and self.ctx.version_code < 430:
+            why = "it needs OpenGL 4.3"
+        if not why:
+            try:
+                from .paths.engine import Along
+                self._make_current()
+                self._along = Along(self, paths)
+                self._resources.callback(self._along.close)
+            except RuntimeError as exc:
+                why = str(exc)
+        if why:
+            self._say_no_paths(why, "as without rays" if self._again or not self._screen else
+                               "with the screen-space passes of lighting=gi")
+        else:
+            self._device.update(paths=self._along.total, lighting_method="paths")
+
+    def _rays_pass_by(self, scene, camera, shadows):
+        """The renderer without rays, if this pose is one they cannot follow and the quality has no screen passes."""
+        if not (self._along and self._again):
+            return None
+        from .paths.engine import geometry_reason
+        self._make_current()
+        geometry = self._geometry(scene, shadows, camera, shown=mirror(scene, camera.eye))
+        # Once loaded its rows are gone, and what was found in them then stands.
+        why = geometry_reason(self, geometry) if geometry.vertices is not None else self._along.why
+        if not why:
+            return None
+        self._say_no_paths(why, "as without rays")
+        if self._without is None:
+            self._without = self._again()
+        return self._without
+
+    def _say_no_paths(self, why, drawn):
+        if why not in self._told:
+            self._told.add(why)
+            warnings.warn(f"Ray tracing is not used: {why}. The picture is drawn {drawn}.", stacklevel=2)
+        self._device["paths"] = f"not used: {why}"
 
     def _make_sky_targets(self):
         ctx = self.ctx
@@ -1270,6 +1347,8 @@ class Renderer:
         with self._lock:
             if self.ctx is None:
                 return
+            if self._without is not None:
+                self._without.close()                   # first, as it leaves another context current
             self._make_current()
             self._resources.close()
             self.ctx = None
@@ -1366,6 +1445,8 @@ class Renderer:
     def still(self, scene, camera, *, shadows=True):
         """Start a frame of one frozen pose. With subframes only the camera sample changes."""
         with self._lock:
+            if other := self._rays_pass_by(scene, camera, shadows):
+                return other.still(scene, camera, shadows=shadows)
             self._make_current()
             shown = mirror(scene, camera.eye)
             geometry = self._geometry(scene, shadows, camera, shown=shown)
@@ -1382,6 +1463,13 @@ class Renderer:
         A pose is (scene, camera), or (a frame of a span, camera or None). See between.py."""
         with self._lock:
             it = iter(poses)
+            if self._again and self._along:
+                first = next(it)
+                it = chain((first,), it)
+                if other := self._rays_pass_by(*first, shadows):
+                    frame = other.submit(it, frame_time, shadows=shadows)
+                    self._device.update({k: v for k, v in other.device.items() if k in ("aperture_mm", "focus_m")})
+                    return frame
             for i in range(self._subframes):
                 scene, camera = next(it)
                 self._make_current()
@@ -1397,6 +1485,8 @@ class Renderer:
     def span(self, poses, times, *, shadows=True, curves=None, height=None):
         """Lay out a few poses of one shutter, to draw any time between them. See between.py."""
         with self._lock:
+            if self._along:
+                raise Unlike("ray tracing follows every pose")
             self._make_current()
             self._span = None
             try:
@@ -1765,6 +1855,8 @@ class Renderer:
         if len(lamps) and (np.abs(eye) >= 8).any():
             lamps = lamps.astype(float)
             lamps[:, :2, :3] = np.asarray(scene.lamps, float).reshape(lamps.shape)[:, :2, :3]
+        if self._along:
+            self._along.soft = getattr(scene, "softness", .27)
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
         dark = scene.sun.power == 0 or not color.any()
@@ -1969,6 +2061,8 @@ class Renderer:
                     if name == "surface" and geometry.nature:
                         _set(self._program("surface paint nature", "surface.vert", "surface.frag"), "separateUV", multiple)
                         self._vaos["surface paint nature"] = own(array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)]))
+        if self._along:
+            self._along.gather(geometry)
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
         geometry.vertices = geometry.index = geometry.extra = geometry.still = geometry.palette = geometry.strands = None
@@ -2635,6 +2729,18 @@ class Renderer:
         # Smoke, the bulb of a lamp and whatever else rays pass by comes after the picture that metal looks at, but shows through glass.
         apart = behind & geometry.untraced & shiny.any()
         draw_view(self.color_target if sky_only else self.camera_target, self._size, main, mirrored, behind & ~apart)
+        if self._along and not sky_only and self._along.shaded:
+            # From what was just drawn, rays find how much of the sun each dot sees. The dots are drawn again,
+            # lit with that in place of the shadow maps. Glass and the mirrored view keep their maps.
+            from .paths.engine import SHADE_UNIT
+            self._along.shadows(main, i, total)
+            lit_by_rays = [program for key, program in programs.items() if key.startswith("surface")]
+            for program in lit_by_rays:
+                _set(program, "rayShade", SHADE_UNIT)
+                _set(program, "rayShaded", 1)
+            draw_view(self.camera_target, self._size, main, mirrored, behind & ~apart)
+            for program in lit_by_rays:
+                _set(program, "rayShaded", 0)
         if self._screen and not sky_only:
             ctx.disable(gl.DEPTH_TEST)
             # Reconstruct and trace in the same local frame. Adding the
@@ -2650,7 +2756,13 @@ class Renderer:
                 screen_view = self._screen_view
                 screen_view.write(local.tobytes())
             screen_view.bind_to_uniform_block(1)
-            self._screen_passes()
+            traced = self._along is not None and not self._along.why
+            if self._along:
+                if traced:
+                    self._device.update(paths=self._along.total, lighting_method="paths")
+                else:
+                    self._say_no_paths(self._along.why, "with the screen-space passes of lighting=gi")
+            self._screen_passes((main, i, total) if traced else None)
             if len(geometry.sizes) and i + 1 == total:
                 # Studio reads this to warn when lighting passes had no geometry.
                 self._device["ray_pass_frames"] += 1
@@ -2778,7 +2890,8 @@ class Renderer:
         mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
         return np.exp2(np.clip(.61*(np.log2(.15)-mean),-1.55,3.1))
 
-    def _screen_passes(self):
+    def _screen_passes(self, rays=None):
+        """With `rays`, the view, number and count of a subframe, they take the place of ao, ssr and gi."""
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
                          (9, self.material), (10, self.mirror_term), (4, self.hook), (3, self.lean)):
             t.use(unit_)
@@ -2789,7 +2902,11 @@ class Renderer:
                 self._mipmaps(self.lit)
                 self.lean.use(3)  # the area filter uses this unit
                 self.lit.use(14)
+            if rays and name in ("ao", "ssr", "gi"):
+                continue
             if name == "compose":
+                if rays:
+                    self._along.draw(*rays)
                 for unit_, t in ((11, self.occlusion), (12, self.reflections), (13, self.bounce or self.dummy),
                                  (15, self.sky_panorama)):
                     t.use(unit_)

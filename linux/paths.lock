@@ -1,0 +1,8 @@
+# What ray tracing on Linux (lighting=paths) needs beside linux.lock. It is fetched into .build/ the first time a shot
+# asks for it, and never into the environment that setup makes. Hash-locked. typing-extensions is what SlangPy asks for
+# besides NumPy, which the environment has.
+slangpy==0.43.1 \
+    --hash=sha256:b1fa32b60f867f085e1b626232561d785f69d78950d929c2a9d704da80e2a1dd \
+    --hash=sha256:b31ea105a1f231973ebac7a44d304923c2fd8e0a9b6fc9b0ad4e642ecf888ae5
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

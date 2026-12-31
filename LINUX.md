@@ -166,7 +166,7 @@ A dry run says how much room the files can take before PNG packs them. The passe
 
 ## Quality
 
-Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default. `photo` needs a Mac with ray tracing. On Linux use `--quality high` and omit `--lighting` and `--paths` when adapting a photo shot.
+Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default. `photo` needs a Mac with ray tracing. On Linux use `--quality high` when adapting a photo shot. `--lighting paths` adds [ray tracing](#ray-tracing) on cards that have it.
 
 These historical CPU measurements predate lamp shadows and scene reflections.
 
@@ -216,15 +216,44 @@ Use up to 16 panels. `turn` rotates one in degrees. `toward` is the direction fr
 
 With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The default is 1 for draft or at least 12 subframes, otherwise 4. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
 
+## Ray tracing
+
+Off unless asked for. `--lighting paths` adds Vulkan ray queries to the screen pipeline. OpenGL draws the picture as for `gi`, with patterns, hooks, fog and the mirrored view of water. Rays then take over what a picture alone cannot know:
+
+- **Shadows of the sun and the area light.** Rays find how much of the disc each dot sees, so a wide `softness` gives a smooth penumbra and not one copy per subframe. The other lamps keep their shadow maps.
+- **Reflections**, also of what is off screen, hidden or behind the camera.
+- **Ambient occlusion and one bounce of light**, from the whole scene.
+
+```sh
+./run.sh shot examples/observatory.py preview --lighting paths --size 1280x720
+```
+
+The first shot that asks fetches [SlangPy](https://github.com/shader-slang/slangpy) 0.43.1 from PyPI into `.build/`, about 90 MB to download and 286 MB on disk, checked against the hashes in [paths.lock](linux/paths.lock). It does not touch `.venv-linux/`. SlangPy is under Apache 2.0 with the LLVM exception. Its wheel also carries NVIDIA OptiX headers under NVIDIA's own license, which Ashen does not use.
+
+It needs x86_64 or ARM64 Linux with glibc 2.34 or newer, OpenGL 4.3, the Vulkan loader (`libvulkan1` on Debian or Ubuntu) and a card whose driver offers acceleration structures and ray queries. It was tried on an NVIDIA RTX 4090 and on lavapipe. Without these, a warning says why and the picture is drawn with the lighting of its quality. `device.paths` in the receipt holds the count or the reason.
+
+`--paths` sets the rays per pixel of each frame, 128 unless set. More rays give less grain and take longer. They are shared among 12 subframes unless `--subframes` says otherwise, because the picture rays start from has one sample a pixel. Fewer are quicker, about three times with 4, and leave thin lines and small stars rougher than Film without rays.
+
+Not everything is traced yet:
+
+- A shot with a `MOVE` hook is drawn without rays.
+- A pose with sculpted or generated people, growing leaves and cover, copied crowds, towns, or natural water and snow is not traced. It is drawn as without this option at the same subframes, in High with the screen-space passes of `gi`, and a warning names the reason. Where the quality has no screen passes, a second renderer without rays draws it, which takes its own memory on the card. This is decided frame by frame, so a shot that a person walks into changes its lighting at that frame. It still takes the 12 subframes, so ask such a shot without `--lighting paths` to save time.
+- Rays pass through glass, smoke and pictures of light, which are drawn as before. The coloured shadow of glass stays.
+- Where a surface has holes cut by its picture, the pose keeps the shadow maps, and rays see such a part whole.
+- What a ray finds off screen is the plain colour of its part, with its own light. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
+- Water keeps its mirrored view and its glint. Where a ray meets water that the picture does not show, it takes the sky or the ground, as High does. In the mirrored view and behind glass the shadows come from the maps.
+
+Where OpenGL and Vulkan can share memory on the card, pictures pass without leaving it. Elsewhere they are copied through the processor. `ASHEN_PATHS_SHARE=0` asks for copies.
+
 ## Bridge
 
 Only the full repository has the artwork. Use `./run.sh photo` for the arch or `./run.sh full --fps 60` for the eight-second flight. [Linux Bridge](linux/bridge.py) uses the original OpenGL passes. Full-size modes draw 1920 × 1080 with eight samples at 30 or 60 fps. Draft `still` and `preview` use 6 fps. Add `--require-gpu` to reject software rendering. See [Bridge controls](MAC.md#bridge) for edits, formats, comparison and encoding.
 
 ## What differs from the Mac
 
-- Studio accepts `standard`, `film` and `high`, with native SDR output. For traced light, MetalFX or HDR use a compatible Mac. OpenGL estimates reflections and bounce from visible surfaces. Glass inside glass is approximate.
+- Studio accepts `standard`, `film` and `high`, with native SDR output. For MetalFX or HDR use a compatible Mac, and for `photo` too. OpenGL estimates reflections and bounce from visible surfaces, unless [rays are asked for](#ray-tracing). Glass inside glass is approximate.
 - Set sun power to zero or its colour to black to remove the disk and halo from the sky and reflections. The disk takes the colour of its light. It fades below a power of one and keeps its brightness above that, while direct light grows stronger.
-- Lamp shadows come from shadow maps instead of rays. A spotlight up to 120° takes one map. Wider spots, other lamps and the area light each take six. There is room for 48 maps. With eight or more subframes, lamps can take turns in groups, one group per four subframes. Try `--subframes 24` for many bulbs. With the built-in shader, above-average lights can use spare maps to stay on every turn. Changing the active set during an exposure can still affect lights that take turns. The weakest lamps that get no turn cast no shadow. Sunlight takes the colour of glass. Lamps shine through clear glass without taking its colour.
+- Lamp shadows come from shadow maps instead of rays, apart from the area light with [ray tracing](#ray-tracing). A spotlight up to 120° takes one map. Wider spots, other lamps and the area light each take six. There is room for 48 maps. With eight or more subframes, lamps can take turns in groups, one group per four subframes. Try `--subframes 24` for many bulbs. With the built-in shader, above-average lights can use spare maps to stay on every turn. Changing the active set during an exposure can still affect lights that take turns. The weakest lamps that get no turn cast no shadow. Sunlight takes the colour of glass. Lamps shine through clear glass without taking its colour.
 - OpenGL expands copies and model poses into triangles. The packed scene fits 24 million rows, normally eight million triangles. Sculpture triangles can share a row where their corners meet. Reduce cover, visible copies or model detail if a landscape exceeds it. Sculptures can lose detail even with `--geometry original`.
 - Hair and brow shadows use maps. Backlit ears glow less. In High, skin and eyes reflect sky and ground. Use `--lifelike` for nearby objects in sculpted eyes.
 - The MCP server identifies as `ashen-opengl`. Use `ashen_bring` with a saved model name. Import model files and change their settings with the local launcher.

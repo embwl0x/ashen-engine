@@ -1,0 +1,220 @@
+"""Ray tracing inside the renderer.
+
+OpenGL draws the picture as for lighting=gi. Its surfaces are drawn twice: from the first picture rays find how
+much of the sun each dot sees, and the second is lit with that in place of the shadow maps. In place of its three screen-space passes (ao.frag, gi.frag, ssr.frag)
+Vulkan follows rays through the whole scene (rays.slang) and writes the same textures, so compose.frag and all after
+it stay as they are. The picture of one subframe goes over through interop.py. The geometry is the same rows that
+OpenGL draws, gathered before they leave the processor.
+
+Poses whose points only the card knows, people among them, keep the screen-space passes, and that is said.
+"""
+import moderngl as gl
+import numpy as np
+
+from . import interop
+from .tracer import Tracer
+
+# The card packs the picture as floats into one buffer, the layers of rays.slang one after another, to be handed over
+# as one. Units and binding are ones nothing else uses.
+LAYERS = 4
+# Units for packing. The screen passes bind theirs there only after the rays are done.
+PACK_UNITS, PACK_BINDING = (11, 12, 13), 12
+# Where core.glsl reads what each dot sees of the sun. No other picture of a surface is bound there.
+SHADE_UNIT = 28
+PACK = """#version 430
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = %d) uniform sampler2D first_;
+layout(binding = %d) uniform sampler2D second_;
+layout(binding = %d) uniform sampler2D third_;
+layout(std430, binding = %d) writeonly buffer Packed { vec4 dots[]; };
+uniform int kind;
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy), size = textureSize(first_, 0);
+    if (at.x >= size.x || at.y >= size.y) return;
+    vec4 a = texelFetch(first_, at, 0), b = texelFetch(second_, at, 0);
+    // Light and depth. Normal and roughness. Colour and metalness. Sky light and whether compose.frag asks for a
+    // mirror: a is the metalness, b.r the share of a guess and b.a, below zero, the weight of a whole mirror.
+    dots[kind * size.x * size.y + at.y * size.x + at.x] =
+        kind == 0 ? vec4(a.rgb, b.r) : kind == 1 || kind == 2 ? a :
+        vec4(a.rgb, max(b.a > 0.0 ? texelFetch(third_, at, 0).a : b.r, -b.a));
+}
+""" % (*PACK_UNITS, PACK_BINDING)
+
+
+def geometry_reason(renderer, geometry):
+    """Why rays cannot follow this geometry, or None. Reads the rows, so ask before they are freed."""
+    if not len(geometry.starts):
+        return "there is no surface for rays to meet"
+    if not renderer._stays:
+        return "a MOVE hook moves points on the card"
+    # A finish below zero marks a figure, which is posed on the card. Rows the card bends are only there.
+    if geometry.life or geometry.card or (geometry.vertices[:, 11] < 0).any():
+        return "people, their hair and their clothes are not traced yet"
+    if geometry.nature or geometry.grow is not None or geometry.city is not None or geometry.batches:
+        return "towns, growing leaves, natural water and snow are not traced yet"
+    if (geometry.untraced & geometry.casts).any():
+        return "crowds and swarms that rays pass by are not traced yet"
+    if not _met(geometry).any():
+        return "no surface of this shot is met by rays"
+    return None
+
+
+def _met(geometry):
+    """The ranges rays meet. They pass through glass, smoke and pictures of light, which are drawn after."""
+    return (geometry.sizes >= 3) & ~(geometry.untraced | geometry.glass | geometry.light | geometry.smoky)
+
+
+def _linear(rgb):
+    return np.power(np.clip(rgb, 0, None), 2.2)
+
+
+def holes(geometry):
+    """Whether a shadow here has holes, as that of lace or a leaf cut from a picture. Rays see such a part whole."""
+    cut = geometry.caster_paint
+    return cut is not None and bool(((cut >= 0) & geometry.solid).any())
+
+
+def rows(geometry):
+    """(positions and metal, colours and light of their own, triangles, how many of them cast) of what rays meet,
+    about an origin, and that origin. The triangles that cast shadows come first."""
+    vertices, index = geometry.vertices, geometry.index
+    origin = np.rint(vertices[::max(1, len(vertices) // 4096), :3].mean(0).astype(float) / 16) * 16
+    positions = np.empty((len(vertices), 4), "f4")
+    positions[:, :3] = vertices[:, :3] - origin.astype("f4")        # whole multiples of 16, exact in float32
+    metal = vertices[:, 10]
+    # Two more means that the shot chose it over the pictures of its model, as core.glsl reads it.
+    positions[:, 3] = np.clip(np.where(metal > 1.5, metal - 2, metal), 0, 1)
+    positions[vertices[:, 12] > 0, 3] = -1                          # water and wet floors, which show a mirrored view
+    colours = np.empty((len(vertices), 4), "f4")
+    colours[:, :3] = _linear(vertices[:, 6:9])
+    colours[:, 3] = np.clip(vertices[:, 13], 0, None)
+    triangles, casting = [], 0
+    met = np.flatnonzero(_met(geometry))
+    for k in met[np.argsort(~geometry.solid[met], kind="stable")]:
+        start, size = geometry.starts[k], geometry.sizes[k]
+        corners = index[start:start + size] if index is not None else np.arange(start, start + size)
+        corners = np.asarray(corners, "u4")
+        paint = geometry.paints[geometry.paint[k]] if geometry.paint is not None and geometry.paint[k] >= 0 else None
+        if paint is not None:
+            # A ray past the edge of the picture meets the mean colour of a picture on a surface.
+            own = np.unique(corners)
+            picture = paint.pictures[0]
+            if picture is not None and not isinstance(picture, tuple):
+                colours[own, :3] *= _linear(picture[..., :3].reshape(-1, 3)[::7] / 255).mean(0).astype("f4")
+            colours[own, :3] *= np.asarray(paint.numbers[:3], "f4")
+        triangles.append(corners[:len(corners) // 3 * 3])
+        casting += len(corners) // 3 if geometry.solid[k] else 0
+    return positions, colours, np.concatenate(triangles).reshape(-1, 3), casting, origin
+
+
+class Along:
+    """The part of one Renderer that traces rays."""
+
+    def __init__(self, renderer, paths):
+        self.renderer = renderer
+        self.paths = paths
+        self.tracer = Tracer()
+        self.why = None             # why rays cannot follow the pose that is loaded
+        self.shaded = True          # whether rays find the shadows of the sun for it too
+        self.soft = .27             # the radius of the sun in degrees, as the shot says
+        self.scene = None           # gathered rows of a pose, until they are on the card
+        self.origin = np.zeros(3)
+        self.hand = None            # hands the picture of each subframe to Vulkan
+        self.pixels = self.packer = None    # the buffer of OpenGL the picture is packed in for that, and what packs it
+        self.picture = None         # of the share of the sun each dot sees
+
+    @property
+    def total(self):
+        # Every subframe sends at least one ray.
+        return max(self.paths, self.renderer._subframes)
+
+    def close(self):
+        """With the OpenGL context current."""
+        self.tracer.close()
+        if self.hand is not None:
+            self.hand.close()
+        self.hand = None
+
+    def gather(self, geometry):
+        """Read the rows of a pose before they leave the processor."""
+        self.why = geometry_reason(self.renderer, geometry)
+        self.scene = None if self.why else rows(geometry)
+        self.shaded = not self.why and not holes(geometry)
+        self.picture = None         # the picture the sun's shadows are read from in the surface shader
+
+    def _hand_over(self, kinds=LAYERS):
+        """Pack what rays start from and put it where Vulkan reads it: self.hand holds it. `kinds` says how many
+        of the layers are asked for; the others keep what they held."""
+        r = self.renderer
+        ctx = r.ctx
+        size = LAYERS * r.width * r.height * 16
+        if self.packer is None:
+            self.packer = r._keep(ctx.compute_shader(PACK))
+            self.pixels = r._keep(ctx.buffer(reserve=size))
+        self.pixels.bind_to_storage_buffer(PACK_BINDING)
+        ctx.memory_barrier()
+        layers = (r.lit, r.depth), (r.normals,), (r.material,), (r.ambient, r.mirror_term, r.material)
+        for kind, textures in enumerate(layers[:kinds]):
+            for texture, unit_ in zip(textures, PACK_UNITS):
+                texture.use(unit_)
+            self.packer["kind"].value = kind
+            self.packer.run(-(-r.width // 8), -(-r.height // 8))
+        ctx.memory_barrier()
+        spy, device = self.tracer.spy, self.tracer.device
+        if self.hand is None:
+            self.hand, why = interop.transport(spy, device, ctx)
+            r._device["paths_handover"] = "shared memory" if why is None else f"copied: {why}"
+        try:
+            self.hand.fill(self.pixels, size)
+        except interop.Unshared as exc:
+            self.hand.close()
+            self.hand = interop.Copied(spy, device)
+            r._device["paths_handover"] = f"copied: {exc}"
+            self.hand.fill(self.pixels, size)
+
+    def _ready(self):
+        if self.scene is not None:
+            positions, colours, triangles, casting, self.origin = self.scene
+            self.tracer.scene(positions, colours, triangles, casting)
+            self.scene = None       # the card has it, and the rows are large
+        self.tracer.target(*self.renderer._size)
+
+    def _values(self, main, i, total):
+        """The members of Params in rays.slang for one subframe."""
+        from ..renderer import AT, _path_range
+        rays, first = _path_range(self.total, total, i)
+        return dict(local=main[AT.camera:AT.inverse].T, back=main[AT.inverse:AT.eye].T, eye=main[AT.eye, :3],
+                    shift=main[AT.origin, :3].astype(float) - self.origin, sun=main[13, :3],
+                    power=float(main[13, 3]), light=main[14, :3], ambient=float(main[14, 3]), area=main[AT.area, :3],
+                    radius=float(main[21, 3]), first=first, rays=rays, mirrored=min(rays, 16),
+                    soft=float(np.radians(max(self.soft, .01))))
+
+    def shadows(self, main, i, total):
+        """With the surfaces of a subframe drawn once: leave at SHADE_UNIT the share of the sun or the round lamp
+        that each dot sees, for them to be drawn again."""
+        r = self.renderer
+        self._ready()
+        self._hand_over(2)          # depths and normals
+        seen = self.tracer.shadows(self.hand, self._values(main, i, total))
+        if self.picture is None:
+            self.picture = r._keep(r.ctx.texture(r._size, 1, dtype="f4"))
+            self.picture.filter = gl.NEAREST, gl.NEAREST
+        self.picture.write(seen.tobytes())
+        self.picture.use(SHADE_UNIT)
+
+    def draw(self, main, i, total):
+        """Write the occlusion, bounce and reflection textures of one subframe."""
+        from ..renderer import AT
+        r = self.renderer
+        self._ready()
+        self._hand_over()
+        count = int(main[AT.room, 0])
+        lamps = main[AT.lamps:AT.lamps + 4 * count].astype("f4").reshape(-1, 4, 4).copy()
+        if count:
+            lamps[:, :2, :3] = main[AT.ends:AT.ends + 2 * count, :3].reshape(-1, 2, 3)
+            lamps = lamps[lamps[:, 2, :3].any(axis=1)]
+        self.tracer.lamps(lamps.reshape(-1, 16))
+        around, seen = self.tracer.walk(self.hand, self._values(main, i, total))
+        r.occlusion.write((np.clip(around[..., 3].astype("f4"), 0, 1) * 255 + .5).astype("u1").tobytes())
+        r.bounce.write(around.tobytes())
+        r.reflections.write(seen.tobytes())

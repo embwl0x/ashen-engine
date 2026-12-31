@@ -1736,6 +1736,10 @@ layout(location = 5) out vec4 gHook;     // what a SURFACE hook adds to the fini
 layout(location = 6) out vec4 gLean;     // and how much of that colour it keeps, crease
 #endif
 uniform sampler2D mirrorMap;
+#ifdef ASHEN_RAYS
+uniform sampler2D rayShade; // the share of the sun or the round lamp that rays found each dot to see
+uniform int rayShaded;      // 1 while the dots it holds are drawn
+#endif
 uniform vec2 targetSize;
 #if ASHEN_PAINT
 in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
@@ -2339,6 +2343,13 @@ void main() {
         lit = !unlit && facingLight > -max(.4, spread) ?
               lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     } else if (!unlit && lit > 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
+#ifdef ASHEN_RAYS
+    if (rayShaded == 1 && !unlit) {
+        // Glass colours the sun where rays say it arrives, also where the maps said it did not.
+        if (spread <= 0.0 && lit <= 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
+        lit = texelFetch(rayShade, ivec2(gl_FragCoord.xy), 0).r;
+    }
+#endif
 #if ASHEN_NATURE
     if (!unlit && spread <= 0.0 && lit > 0.0) lit *= natureVolumeShadow(p + n * .01, light);
 #endif
