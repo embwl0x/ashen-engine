@@ -74,12 +74,17 @@ class SculptureElbows(unittest.TestCase):
         sleeve = self.plain.meshes["sleeve"]
         p, bind = sleeve.placed(sleeve.raw), np.array(sleeve.tie(slice(None)))
         elbow = np.asarray(self.plain.bones.limbs[self.plain.bones.named["left_arm"]].joints[1], float)
-        arm = bind["bone"][:, 0].copy()
         share = np.clip((p[:, 0]-elbow[0]+.07)/.05, 0, 1)        # less and less of the arm from 2 to 7 cm above the elbow
         part = (p[:, 0] > 0) & (share < 1)
-        bind["bone"][part, 1], bind["weight"][part, 0] = 0, np.round(65535*share[part])
-        bind["weight"][part, 1] = 65535-bind["weight"][part, 0]
-        self.assertTrue((arm[part] != 0).all())
+        # Which place holds which bone is the machine's own matter, so every weight is scaled, whatever it is of.
+        bone, weight = bind["bone"][part], bind["weight"][part]/65535.
+        rows, last, most = np.arange(len(weight)), weight.argmin(1), weight.argmax(1)
+        weight[rows, last] = 0                      # the body takes the place of the least weight, the rest keep their proportions
+        weight *= (share[part]/weight.sum(1))[:, None]
+        weight[rows, last], bone[rows, last] = 1-share[part], 0
+        units = np.round(65535*weight).astype(int)
+        units[rows, most] += 65535-units.sum(1)
+        bind["bone"][part], bind["weight"][part] = bone, units
         _, _, elbows = worn(self.plain.bones, [(p, bind, True)])[0]
         move = np.zeros((len(p), 3))
         for first, count, much in elbows.now(self.posed_turns()):
@@ -90,8 +95,8 @@ class SculptureElbows(unittest.TestCase):
         jump = np.linalg.norm(move[pairs[:, 0]]-move[pairs[:, 1]], axis=1)
         self.assertGreater(np.linalg.norm(move, axis=1).max(), .004)
         cut = (share[pairs].max(1) > .9) & (share[pairs].min(1) <= .9)          # where only points with most of it used to move
-        # What moves at the elbow changes steeply over the fade, and how steeply depends on how the mesh falls: about 3 to 5 mm
-        # between points 6 mm apart, on different machines. A torn sleeve, with no fade, jumps 10 mm and more.
+        # With the fade, points 6 mm apart differ by about 4 mm, a little more or less with how the mesh falls on a machine.
+        # A torn sleeve, with no fade, jumps about 12 mm.
         self.assertLess(jump[cut].max(), .006)
 
     def posed_turns(self):
