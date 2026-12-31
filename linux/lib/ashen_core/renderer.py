@@ -36,7 +36,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.lifelooks import looks
+from studio.lifelooks import left_off, looks
 from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, row_width, visible_ranges
 from studio.matter import mirrors
 from studio.pupil import pupil
@@ -812,6 +812,10 @@ class Renderer:
         if source is None:
             source = stock
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
+        self._skin = asked.get("ASHEN_SKIN_LIGHT")
+        if self._skin and not self._screen:
+            left_off("ASHEN_SKIN_LIGHT", "It needs lighting reflections or gi, as quality high has")
+            self._skin = None
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
         if lifelike:
             defines["ASHEN_LIFELIKE"] = True
@@ -823,6 +827,11 @@ class Renderer:
             programs.update(SCREEN)
         kind = (("film",) if self._linear else ()) + (("screen",) if self._screen else ())
         self._parts, default = sections(source, kind), sections(stock)
+        if "skin.frag" not in self._parts:          # a shot with an older core.glsl of its own
+            self._skin = None
+        if self._skin:
+            defines["ASHEN_SKIN_LIGHT"] = round(self._skin * 1000)
+            programs["skin"] = "screen.vert", "skin.frag"
         self._stays = "// ASHEN_MOVE" in self._parts["surface.vert"]
         builtin = lambda *stages: all(stage_source(self._parts, stage) == stage_source(default, stage) for stage in stages)
         # A Python shot always brings the whole source. Only what changes how things are drawn
@@ -894,7 +903,9 @@ class Renderer:
             # coordinates. Replacement passes and hooks retain the main view.
             self._screen_view = None
             if self._screen:
-                for name, stages in SCREEN.items():
+                for name, stages in programs.items():
+                    if name not in SCREEN and name != "skin":
+                        continue
                     block = self.programs[name].get("CoreView", None)
                     if block is not None and builtin(*stages):
                         block.binding = 1
@@ -1032,9 +1043,13 @@ class Renderer:
                 self.screen_targets[name] = self._keep(ctx.framebuffer([target]))
         units = dict(depthMap=5, directMap=6, ambientMap=7, normalMap=8, materialMap=9, mirrorMap=10,
                      occlusionMap=11, reflectionMap=12, bounceMap=13, litMap=14, skyMap=15, hookMap=4, leanMap=3)
-        for name in SCREEN:
-            for uniform, unit_ in units.items():
-                _set(self.programs[name], uniform, unit_)
+        if self._skin:
+            self.softened = texture()
+            self.screen_targets["skin"] = self._keep(ctx.framebuffer([self.softened]))
+        for name in (*SCREEN, "skin"):
+            if name in self.programs:
+                for uniform, unit_ in units.items():
+                    _set(self.programs[name], uniform, unit_)
 
     def _glass_depth(self, depth):
         """Capture the nearest opaque surface before glass replaces screen depth."""
@@ -1699,6 +1714,12 @@ class Renderer:
             kinds = np.repeat([alive(item.mesh) if paint is None else 0 for (item, _), paint in zip(items, paints)], counts)
             geometry.life = {f"{kind}{day}": kinds == kind for kind in np.unique(kinds[kinds > 0]).tolist()}
         geometry.still = fill.still
+        geometry.who = None
+        if self._skin and any(str(name).split()[0] == "1" for name in geometry.life):
+            # A sculpture's parts are one person. Anything else alive is its own.
+            people = {}
+            geometry.who = np.repeat([people.setdefault(body["name"] if (body := getattr(item, "body", None)) else id(item), len(people))
+                                      for item, _ in items], counts)
         geometry.card = (fill.jobs, self._card.token) if fill.jobs else None
         if self._lifelike:
             geometry.eyes = [(a+b)/2 for item in moving if alive(item.mesh) == 2 and not hasattr(item, "records")
@@ -1710,9 +1731,11 @@ class Renderer:
     def _tell_looks(self, life):
         """Report the down of a face once skin that takes it is drawn: that of a sculpture. Generated people of a crowd
         and everything else are drawn as ever."""
-        if "ASHEN_PEACH_FUZZ" in self._asked and any(str(name).split()[0] == "1" for name in life):
-            self._taken["ASHEN_PEACH_FUZZ"] = self._asked["ASHEN_PEACH_FUZZ"]
-            self._device.update(looks=dict(self._taken))
+        if any(str(name).split()[0] == "1" for name in life):
+            for name in ("ASHEN_PEACH_FUZZ", "ASHEN_SKIN_LIGHT"):
+                if name in self._asked and (name != "ASHEN_SKIN_LIGHT" or self._skin):
+                    self._taken[name] = self._asked[name]
+                    self._device.update(looks=dict(self._taken))
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry, shown):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
@@ -2124,8 +2147,14 @@ class Renderer:
             for program, mask in (("surface city"+suf,geometry.city), ("surface land"+suf,geometry.land), ("surface matter"+suf,geometry.matter),
                                   *((f"surface life {kind}"+suf,mask) for kind, mask in geometry.life.items())):
                 if mask is None: continue
-                for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
-                    self._vaos[program].render(vertices=count, first=first)
+                if geometry.who is not None and program.startswith("surface life 1"):
+                    for who in np.unique(geometry.who[chosen & mask]).tolist():
+                        _set(self.programs[program], "skinWho", float(who))
+                        for first, count in _runs(chosen & mask & (geometry.who == who), geometry.starts, geometry.sizes):
+                            self._vaos[program].render(vertices=count, first=first)
+                else:
+                    for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
+                        self._vaos[program].render(vertices=count, first=first)
                 chosen = chosen & ~mask
         base_name = "surface" if name in ("surface", "surface nature") else name
         keys = geometry.paint if base_name == "surface" else geometry.caster_paint
@@ -2782,6 +2811,10 @@ class Renderer:
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),
                          (9, self.material), (10, self.mirror_term), (4, self.hook), (3, self.lean)):
             t.use(unit_)
+        if self._skin:                              # first, so that every later pass sees the softened light
+            self.screen_targets["skin"].use()
+            self.vaos["skin"].render(vertices=3)
+            self.softened.use(6)
         for name in SCREEN:
             if name not in self.screen_targets:
                 continue

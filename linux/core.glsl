@@ -798,6 +798,12 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
 // `fill` is the light from all around. It comes back in the colours of the surface, for later passes to shade.
 // One light on its way to a point, drawn in proportion to what each would give, and how much of it arrives.
 struct Arrival { vec3 direction, light; };
+#if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
+// With ASHEN_SKIN_LIGHT, skin.frag spreads the light that entered the skin over the skin beside it.
+bool skinSpreads = false;     // whether that happens to the place being shaded
+vec3 skinEntered = vec3(0.0); // the light that entered here, before the colour of the skin
+uniform float skinWho;        // whose skin this is, so that light stays with one person
+#endif
 #ifdef ASHEN_LIFELIKE
 in float vOpen;
 bool fromSun = false;       // whether the light that arriving() drew last is the sun
@@ -1121,6 +1127,12 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
 #ifdef ASHEN_LIFELIKE
         {
             vec3 c = vec3(dot(nr, s.direction), dot(ng, s.direction), dot(nd, s.direction));
+#if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
+            // The light is about to be spread for real. Do not also wrap it round the place or soften
+            // its shadow by colour. The sharpest of the three shadows is nearest to the shadow itself.
+            if (skinSpreads) scattered += s.light * saturate(c.z) * (fromSun ? sunHere.b : 1.0);
+            else
+#endif
             scattered += s.light * saturate((c + round_) / (1.0 + round_)) / (1.0 + round_) * (fromSun ? sunHere : vec3(1.0));
             if (fromSun) s.light *= dot(sunHere, vec3(.25, .5, .25));
         }
@@ -1162,6 +1174,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
 #endif
     // The oil on skin is a smoother mirror than skin, which only panels bright and narrow enough can show.
     if (panelled > 0.0) fill += (.028 + .22 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * (1.0 - .9 * covered) * coreAround(reflect(-v, ns), .36);
+#if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
+    skinEntered = scattered / float(looks);
+#endif
     return base * scattered / float(looks) + shine / float(looks);
 }
 #endif
@@ -2438,6 +2453,10 @@ void main() {
 #else
         ambient = ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky;
 #endif
+#if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
+        // Skin as told() writes it. A wet or mirrored place keeps the usual skin.
+        skinSpreads = mirrorMode >= 0.0 && natRefl <= 0.0 && vFinish.x >= 0.0 && vFinish.z > -9.5 && vFinish.z < -8.5;
+#endif
         direct = living(vFinish, vNormal, vLocal, fragIn.position.xy, n, v, vCameraPoint, facet, base, ambient, emitter, lit);
         sheen = vec3(0.0);
     }
@@ -2693,6 +2712,16 @@ void main() {
         gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(sees, 0.0, 0.0, -coat);
         gHook = vec4(rgb - lean * drawn, 0.0);
         gLean = vec4(lean, crease);
+#if defined(ASHEN_SKIN_LIGHT) && ASHEN_LIFE == 1
+        // Skin mirrors nothing through these numbers. They carry the light that entered it and, below
+        // every other value, whose it is. The colour goes on apart and unshaded, so that pores and
+        // freckles are not blurred, and what shades bounced light waits in the hook's alpha.
+        if (skinSpreads) {
+            gMaterial = vec4(base, metalness);
+            gMirror = vec4(skinEntered, -2.0 - skinWho);
+            gHook.a = vOpen;
+        }
+#endif
     }
 #ifdef ASHEN_COMPACT_HOOKS
     // The R16F targets restore these as alpha through texture swizzles.
@@ -3170,6 +3199,80 @@ void main() {
     fragColor = vec4(sum / float(rays), 1.0);
 }
 
+//// skin.frag
+// ASHEN_SKIN_LIGHT. Light that entered the skin leaves it some way off, red the furthest. Gather what
+// entered around each place, as far in millimetres on the face whatever the camera and the size of the
+// picture, and put the place's own colour on it. The shine was never part of it and stays sharp.
+out vec4 fragColor;
+uniform sampler2D depthMap;
+uniform sampler2D directMap;
+uniform sampler2D normalMap;
+uniform sampler2D materialMap;
+uniform sampler2D mirrorMap;
+
+// As on a Mac with rays: a quarter of the light falls off over this distance, in metres, and three
+// quarters over three times it. The setting is in thousandths.
+const vec3 APART = vec3(.00115, .00047, .00027) * (float(ASHEN_SKIN_LIGHT) * .001);
+const int TAPS = 24; // of each of two sizes
+
+// Light that leaves a ring of this radius, for each metre of radius.
+vec3 ring(float r) {
+    return .25 * exp(-r / APART) / APART + .75 * exp(-r / (3.0 * APART)) / (3.0 * APART);
+}
+
+void main() {
+    ivec2 g = ivec2(gl_FragCoord.xy);
+    vec4 drawn = texelFetch(directMap, g, 0);
+    vec4 here = texelFetch(mirrorMap, g, 0);
+    fragColor = drawn;
+    if (here.a > -1.5) return; // not skin
+    ivec2 size = textureSize(depthMap, 0);
+    vec2 uv = (vec2(g) + .5) / vec2(size);
+    float depth = texelFetch(depthMap, g, 0).r;
+    vec3 p = coreLocalAt(uv, depth), eye = coreLocalEye(), n = normalize(texelFetch(normalMap, g, 0).xyz);
+    // How far one dot to the side and one dot up lead on the skin itself.
+    mat2x3 step_;
+    float height = dot(p - eye, n);
+    for (int k = 0; k < 2; ++k) {
+        vec3 way = coreLocalAt(uv + (k == 0 ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) / vec2(size), depth) - eye;
+        float to = dot(way, n), least = .15 * length(way); // a place seen on edge would lead anywhere
+        to = abs(to) < least ? (height < 0.0 ? -least : least) : to;
+        step_[k] = eye + way * (height / to) - p;
+    }
+    vec3 across = normalize(step_[0] - n * dot(step_[0], n)), up = cross(n, across);
+    mat2 flat_ = mat2(dot(step_[0], across), dot(step_[0], up), dot(step_[1], across), dot(step_[1], up));
+    float det = determinant(flat_);
+    if (!(abs(det) > 1e-16)) return;
+    mat2 dots = inverse(flat_); // from metres on the skin to dots of the picture
+    // The share of the light that leaves within this very dot.
+    float own = sqrt(abs(det) / 3.14159265);
+    vec3 stays = 1.0 - .25 * exp(-own / APART) - .75 * exp(-own / (3.0 * APART));
+    vec3 sum = vec3(0.0), total = vec3(0.0);
+    // Beyond it, look along a spiral, at radii that are thick where either end of the colours needs them.
+    // The same places every time: nothing to flicker.
+    float wide = 3.0 * APART.r, near_ = 2.0 * APART.g;
+    for (int i = 0; i < 2 * TAPS; ++i) {
+        float scale = (i & 1) == 0 ? wide : near_, u = (float(i >> 1) + .5) / float(TAPS);
+        float x = -scale * log(1.0 - u), a = 2.399963 * float(i);
+        ivec2 q = g + ivec2(floor(dots * ((own + x) * vec2(cos(a), sin(a))) + .5));
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+        vec4 there = texelFetch(mirrorMap, q, 0);
+        if (abs(there.a - here.a) > .5) continue; // eyes, hair, cloth, somebody else, the sky
+        vec3 to = coreLocalAt((vec2(q) + .5) / vec2(size), texelFetch(depthMap, q, 0).r) - p;
+        float r = own + x, off = abs(dot(to, n)), far = length(to);
+        // A step in depth, or skin that faces away, such as the other lip.
+        float w = (1.0 - smoothstep(.0004 + .3 * r, .0008 + .6 * r, off))
+                * smoothstep(.1, .7, dot(n, normalize(texelFetch(normalMap, q, 0).xyz)));
+        float proposal = .5 * exp(-x / wide) / wide + .5 * exp(-x / near_) / near_;
+        vec3 share = ring(max(r, far)) * (w / proposal);
+        sum += share * there.rgb;
+        total += share;
+    }
+    vec3 around = mix(here.rgb, sum / max(total, vec3(1e-20)), step(vec3(1e-20), total));
+    vec3 spread = mix(around, here.rgb, stays);
+    fragColor.rgb = max(drawn.rgb + texelFetch(materialMap, g, 0).rgb * (spread - here.rgb), vec3(0.0));
+}
+
 //// compose.frag
 // Puts the screen-space light together, then fog and the planar water mirror.
 out vec4 fragColor;
@@ -3245,6 +3348,10 @@ void main() {
     vec3 p = coreLocalAt((vec2(g) + .5) / size, depth);
     vec3 v = normalize(coreLocalEye() - p);
     vec3 base = material.rgb;
+#ifdef ASHEN_SKIN_LIGHT
+    // Skin that skin.frag has finished. Give its numbers back what they mean to the rest.
+    if (mirror.a < -1.5) { base *= texelFetch(hookMap, g, 0).a; mirror = vec4(0.0); }
+#endif
     float metal = material.a, rough = normal.w;
     float open;
     vec3 bounce;

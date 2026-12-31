@@ -5,8 +5,10 @@ import os
 import sys
 
 LOOKS = {"ASHEN_PEACH_FUZZ": (0.0, .2),     # optical thickness of the down of a face; 0 is off
-         "ASHEN_SOFT_FILTER": (.35, 1.0)}   # sigma of a bell-shaped pixel filter, in pixels; 0 keeps the square one. A
+         "ASHEN_SOFT_FILTER": (.35, 1.0),   # sigma of a bell-shaped pixel filter, in pixels; 0 keeps the square one. A
                                             # narrower bell moves the looks closer together than the square does: rougher edges
+         "ASHEN_SKIN_LIGHT": (.25, 4.0)}    # light spreads under the skin of sculptures; 1 is as far as on a Mac with rays.
+                                            # Needs lighting reflections or gi; 0 is off
 told = set()                                # values that were said to be wrong
 
 
@@ -30,3 +32,10 @@ def looks():
             told.add((name, text))
             print(f"{name}={text[:40]} is left off. It takes 0, which is off, or a number from {low:g} to {high:g}", file=sys.stderr)
     return asked
+
+
+def left_off(name, why):
+    """Say once why a look that was asked for is not drawn."""
+    if (name, why) not in told:
+        told.add((name, why))
+        print(f"{name} is left off. {why}", file=sys.stderr)
