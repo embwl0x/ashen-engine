@@ -1909,6 +1909,10 @@ vec2 foldedWay(vec3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
     return n.z < 0.0 ? (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0))) : n.xy;
 }
+#ifdef ASHEN_WRINKLES
+// A folded way in one number, eleven bits for each half, which paths.slang opens again.
+float packedWay(vec2 way) { vec2 u = round(clamp(way * .5 + .5, 0.0, 1.0) * 2047.0); return u.x * 2048.0 + u.y; }
+#endif
 #endif
 uniform sampler2D mirrorMap;
 #ifdef ASHEN_RAYS
@@ -2988,9 +2992,17 @@ void main() {
         gPlace = vec4(vCameraPoint, kind_);
         gPaint = vec4(saturate(base), rough_);
         gWays = vec4(foldedWay(normal_), foldedWay(facet));
-        gRound = vec4(foldedWay(round_), 0.0, 0.0);
+        // What of the sun's light under a natural sky reaches this place: clouds shade it and water above takes of
+        // it, by how deep it lies. Paths light the whole dot and what it passes on with that.
+        vec3 spot = vCameraPoint + view.cameraOrigin.xyz;
+        float deep = view.sky.z > 0.0 ? max(view.sky.z - spot.z, 0.0) : 0.0;
+        float sunOn = view.daylight.x > 0.0 && view.lamp.w <= 0.0 && view.beam.g > 0.0 ?
+                      coreBeam(spot).g / (view.beam.g * exp(-.055 * deep)) : 1.0;
+        gRound = vec4(foldedWay(round_), sunOn, deep);
 #ifdef ASHEN_WRINKLES
-        if (tracedUnfolded != vec3(0.0)) gRound.zw = foldedWay(dot(tracedUnfolded, round_) < 0.0 ? -tracedUnfolded : tracedUnfolded);
+        // Both numbers left are taken, so the way of the round surface and of skin without its folds are packed.
+        if (tracedUnfolded != vec3(0.0))
+            gRound.xy = vec2(2.0 + packedWay(foldedWay(round_)), packedWay(foldedWay(dot(tracedUnfolded, round_) < 0.0 ? -tracedUnfolded : tracedUnfolded)));
 #endif
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1

@@ -1064,7 +1064,7 @@ class Renderer:
             self._make_current()
             geometry = self._geometry(scene, shadows, camera, shown=mirror(scene, camera.eye))
             # Once loaded its rows are gone, and what was found in them then stands.
-            why = geometry_reason(self, geometry, scene) if geometry.vertices is not None else self._along.why
+            why = geometry_reason(self, geometry) if geometry.vertices is not None else self._along.why
             if not why:
                 return None
             self._say_no_paths(why, "as without rays")
