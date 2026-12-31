@@ -57,6 +57,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Closing the window ends the app. It stays while something is still being written, so that it can say so.
     func windowShouldClose(_ window: NSWindow) -> Bool { NSApp.terminate(nil); return false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        room?.deafen()
         guard Writing.isGoing else { return .terminateNow }
         room.wait()
         Writing.wait { sender.reply(toApplicationShouldTerminate: true) }

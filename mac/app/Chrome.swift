@@ -27,7 +27,7 @@ final class Looks: ObservableObject {
     @Published var talk: Talk?                        // somebody directs, and there may be no film yet
     @Published var wide = 640.0
     @Published var tall = 260.0                       // the room there is for what somebody says
-    var direct: () -> Void = {}, goLive: () -> Void = {}, tell: () -> Void = {}, roll: () -> Void = {}, fresh: () -> Void = {}, hear: () -> Void = {}, typed: () -> Void = {}
+    var direct: () -> Void = {}, goLive: () -> Void = {}, tell: () -> Void = {}, roll: () -> Void = {}, fresh: () -> Void = {}, hear: () -> Void = {}, typed: () -> Void = {}, renew: () -> Void = {}
     var lines = [String: String]()                    // older mailboxes carry only the note
     @Published var kept = Set(UserDefaults.standard.stringArray(forKey: "waiting") ?? []) {
         didSet { UserDefaults.standard.set(Array(kept), forKey: "waiting") }
@@ -344,7 +344,7 @@ struct Recipient: View {
 
     var body: some View {
         if let note = face.note {
-            let to = face.mail.recipient(note), gone = face.missing == note.id && to?.here == false
+            let to = face.mail.recipient(note, in: face.talk), gone = face.missing == note.id && to?.here == false
             let label = to?.name ?? "Whoever is free", drew = { (id: String?) in note.guessed != true && note.makers?.contains { $0.id == id } == true ? " · drew this" : "" }
             VStack(alignment: .leading) {
                 if gone { Text(label+" is away. Send to someone else or wait?").fixedSize(horizontal: false, vertical: true) }
