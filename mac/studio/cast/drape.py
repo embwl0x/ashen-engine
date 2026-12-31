@@ -15,7 +15,7 @@ from scipy.sparse import csr_matrix, kron, block_diag
 from scipy.sparse.csgraph import connected_components, dijkstra
 
 from .. import clay
-from ..cloth import library
+from ..cloth import falling
 from ..crew import hands
 from ..schema import FRICTION
 from ..sculpt import indices, norm
@@ -168,7 +168,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     jumps = [i for i,(a,b,*_) in enumerate(plan) if a in cuts and a!=b] if cuts else []
     for end in [*jumps,len(rows)]:
         if first<end:
-            chip = library().ashen_fall(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
+            chip = falling()(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
                               (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),rows[first:].ctypes.data_as(ct.c_void_p),
                               air[first:].ctypes.data_as(ct.c_void_p),end-first,ends.ctypes.data_as(ct.c_void_p),len(joined))
             side = rows[first:end,2].sum()%2
