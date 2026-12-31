@@ -501,7 +501,7 @@ def set_face(here, height, tell=lambda *a: None, files=None):
         undo = len(d["p"]), went
         d = was
     before = dict(d)
-    coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = expressive(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell, files, lambda n: Image.open(here/"around"/n).convert("RGB")); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
+    coats = [np.asarray(Image.open(q)) for q in touch.sheets_of(here, "coat")]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = expressive(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell, files, lambda n: Image.open(here/"around"/n).convert("RGB")); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
     if undo and not made: raise Problem("picture", "The face of this figure cannot be learned anew from these pictures")
     hair = None
     if made:
