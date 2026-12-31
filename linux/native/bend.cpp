@@ -1,5 +1,5 @@
 // Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreLean, coreHang,
-// coreJoined and coreFacing in mac/metal/Core.metal, which do the same on the GPU. Over the arms and the trunk of a figure
+// coreFlow, coreJoined and coreFacing in mac/metal/Core.metal, which do the same on the GPU. Over the arms and the trunk of a figure
 // from pictures the Mac also lays one skin. Here they meet in a crease.
 #include <algorithm>
 #include <cmath>
@@ -74,8 +74,8 @@ inline V stirred(V p, float t, float own) {
 }
 
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
-// and the air have it, and stays as long as it is.
-void hang(const Bind &b, const std::vector<Bone> &bodies, V p, Q q, const float *air, float stir, V lag, bool faces, V &place, V &n) {
+// and the air have it, and stays as long as it is. Long hair `flows`: the curtain has taken it along already.
+void hang(const Bind &b, const std::vector<Bone> &bodies, V p, Q q, const float *air, float stir, V lag, bool faces, bool flows, V &place, V &n) {
     const float own = float(b.own)/65535.f, fall = half(b.fall);
     // The end of a long one answers the air a little later.
     const V rest = turned(q, {0, 0, -1}), blown = {air[0], air[1], air[2]};
@@ -83,7 +83,7 @@ void hang(const Bind &b, const std::vector<Bone> &bodies, V p, Q q, const float 
     const V waves = stirred(place-blown*(.6f*t), t*(1.f+.15f*speed), own);
     V wind = blown*(1.f+.4f*waves.y)+waves*(stir+.3f*speed);
     wind *= simd_length(wind)/10.f*fall/(fall+.07f);                    // near what holds it, it is stiff
-    const V way = unit(mixv(rest, {0, 0, -1}, b.loose)+(lag/fall+wind)*b.loose+V{0, 0, -1e-4f});
+    const V way = unit((flows ? rest : mixv(rest, {0, 0, -1}, b.loose))+(lag/fall+wind)*b.loose+V{0, 0, -1e-4f});
     V lean = (way-rest)*fall, out = {0, 0, 0};
     // Blown against the body it lies down on it, and hardly slides.
     float room = 1e9f;
@@ -195,7 +195,41 @@ void joined(const Join &join, const Bone *bones, V rest, int tag, V &place) {
     }
 }
 
-void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, const Lean &lean, const Join *join, int tag, V p, bool faces, V &place, V &n) {
+// All that hangs from a head is a curtain of strings round it. A table says how each part of it, some way round the head and
+// some way down, has turned and gone from where the bones alone take it. A lock looks that up by where it is at rest. Some
+// locks are still where the others were a moment ago, `own` says how much, so hair opens when it swings: curtain.py.
+void flow(const float *rows, V rest, float own, float much, V &place, V &n) {
+    const int ways = int(rows[5]), down = int(rows[6]);
+    const float a = std::atan2(rest.x-rows[0], rest.y-rows[1])*float(ways)/(2.f*float(M_PI)), d = (rows[2]-rest.z)*rows[3];
+    const float i0 = std::rint(a), j0 = std::rint(d), f = a-i0, g = d-j0;
+    const float u[3] = {.5f*(.5f-f)*(.5f-f), .75f-f*f, .5f*(.5f+f)*(.5f+f)}, v[3] = {.5f*(.5f-g)*(.5f-g), .75f-g*g, .5f*(.5f+g)*(.5f+g)};
+    float m[3][4] = {};
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) {
+        const int cell = (int(i0)+i-1+ways)%ways*down+std::clamp(int(j0)+j-1, 0, down-1);
+        for (int late = 0; late < 2; ++late) {
+            const int k = cell+late*ways*down;
+            const float *row = rows+72*(1+k/5)+12*(k%5);                     // as wide as a bone, and its last three rows stay empty
+            const float w = u[i]*v[j]*much*(late ? own : 1.f-own);
+            for (int c = 0; c < 12; ++c) m[c/4][c%4] += w*row[c];
+        }
+    }
+    const V x = at(m[0]), y = at(m[1]), z = at(m[2]);
+    place += V{simd_dot(x, place)+m[0][3], simd_dot(y, place)+m[1][3], simd_dot(z, place)+m[2][3]};
+    n += V{simd_dot(x, n), simd_dot(y, n), simd_dot(z, n)};
+}
+
+// The curtain of long hair lies behind the bones, and its last row says so. After it may come the shifts for an eye: lean.py.
+struct Curtain { const float *rows = nullptr; int only = 0; };
+Curtain curtain(const Bone *bones, int64_t count) {
+    const auto floats = [&](int64_t k) { return reinterpret_cast<const float *>(bones+k); };
+    const float *box = floats(count-1);
+    if (count > 1 && box[0] == 7777.f) count -= int64_t(box[8])+1;
+    const float *last = floats(count-1)+64;
+    if (last[0] != 8888.f) return {};
+    return {floats(count-int64_t(last[1])), int(last[2])};
+}
+
+void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, const Lean &lean, const Curtain &hair, const Join *join, int tag, V p, bool faces, V &place, V &n) {
     // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
     int seat = 0;
     if (lean.shift) {
@@ -232,7 +266,17 @@ void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, con
         const V d = place-V{o.now[0][3], o.now[1][3], o.now[2][3]}, rest = at(o.now[0])*d.x+at(o.now[1])*d.y+at(o.now[2])*d.z;
         place += turned(o.turn, lean(rest)-rest);
     }
-    if (hangs) hang(b, bodies, p, q, air, stir, lag, faces, place, n);
+    if (hangs) {
+        float whole = hair.rows && !hair.only;                              // a figure in one piece says which bone holds its hair, for more may hang from it
+        if (hair.rows && hair.only) for (int k = 0; k < 4; ++k) if (b.bone[k]+1 == hair.only) whole += float(b.weight[k])/65535.f;
+        const bool flows = whole > .5f;
+        if (flows) {
+            const float much = clamp1(b.loose/.2f);
+            lag = {0, 0, 0}; air[0] = air[1] = air[2] = 0;
+            flow(hair.rows, p, own, much*much*(3.f-2.f*much), place, n);
+        }
+        hang(b, bodies, p, q, air, stir, lag, faces, flows, place, n);
+    }
     if (tag) joined(*join, bones, p, tag, place);
 }
 
@@ -502,9 +546,10 @@ extern "C" void ashen_bend(const float *rest, const float *points, const float *
     const Lean lean(bones, count);
     std::vector<Bone> bodies;
     for (int64_t k = 0; k < count; ++k) if (bones[k].shape[0] > 0.f) bodies.push_back(bones[k]);
+    const Curtain hair = curtain(bones, count);
     blocks(n, [&](int64_t i) {
         V place, way = at(normals+3*i);
-        bend(bind[i], bones, bodies, lean, join, join ? tags[i]&3 : 0, at(points+3*i), corners != nullptr, place, way);
+        bend(bind[i], bones, bodies, lean, hair, join, join ? tags[i]&3 : 0, at(points+3*i), corners != nullptr, place, way);
         put(bent+3*i, place);
         put(directions+3*i, way);
     });

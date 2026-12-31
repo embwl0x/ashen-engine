@@ -1,5 +1,6 @@
 """One loop per costume and move. A group keeps its members, even through the shutter."""
 from copy import copy
+from functools import partial
 from pathlib import Path
 import hashlib
 import json
@@ -14,7 +15,7 @@ from .crew import every, once
 from .once import lasting
 from .schema import Problem
 from . import capture, cast as players, moves, steps, stride
-from .hair import Worn
+from .hair import Worn, loose_length
 from .hairwords import restyled, styled
 from .sculpt import Figure, norm, rotate
 from .swarm import Swarm
@@ -344,6 +345,10 @@ class Crowd:
                     self.seeds[i] = seed+i
                     self.size[i] *= sizes[i]
                 if any(wind): w.setdefault("wind",list(wind))
+                if any(w.get("wind",(0,0))) and loose_length(w)>12:
+                    # Wind blows long hair the same way on everybody, whichever way they face, to a quarter of a turn.
+                    x,y = self.places(0,np.eye(3)[None],np.zeros((1,3)),lambda k:(0,0))[1][0,i,:2,0]
+                    w["faces"] = int(np.round(np.degrees(np.arctan2(y,x))/90))%4*90
                 if together>1: w["together"] = True
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
                     cols = int(np.ceil(np.sqrt(n)))
@@ -683,8 +688,14 @@ class Crowd:
                         height = 18*frame[2]
                         height[3] += 5*t
                         if not wind.any(): height[:] = 0
-                        key = (*gust,*wave,*height)
-                        if key not in cuts: cuts[key] = Worn.between(hair,a,chest,gust,((*wave,0),height),under)
+                        flow,air = getattr(hair,"swings",None),()
+                        if flow:
+                            # What hangs knows of the wind and of every step. All who go the same way through the same air share it.
+                            if wind.any(): air = tuple((np.r_[hair.wind,0.]@norm(turn[pick[row]].T).T)[:2].round(2))
+                            gust,wave,height = np.zeros(3),np.zeros(3),np.zeros(4)
+                            flow = partial(flow,t if phase is None else x/count*period,wind=air or (0.,0.))
+                        key = (*gust,*wave,*height,*air)
+                        if key not in cuts: cuts[key] = Worn.between(hair,a,chest,gust,((*wave,0),height),under,flow)
                         one.mesh = cuts[key]
                         box = one.mesh.bounds()@frame[:,:3].T+frame[:,3]
                         one.low,one.high = box.min(0),box.max(0)

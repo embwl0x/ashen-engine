@@ -427,8 +427,8 @@ inline Step stepOf(float3 q) { return {dfdx(q),dfdy(q),1.f}; }
 inline Step apart(float3 q) { return {dfdx(q),dfdy(q),quad_all(!simd_is_helper_thread()) ? 1.f : 0.f}; }
 
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
-// and the air have it, and stays as long as it is.
-WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
+// and the air have it, and stays as long as it is. Long hair `flows`: the curtain has taken it along already.
+WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces, bool flows,
                      thread float3 &place, thread float3 &n) {
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     // The end of a long one answers the air a little later.
@@ -437,7 +437,7 @@ WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows,
     const float3 waves = coreStir(place-.6f*air.xyz*t,t*(1.f+.15f*speed),own);
     float3 wind = air.xyz*(1.f+.4f*waves.y)+(stir+.3f*speed)*waves;
     wind *= length(wind)/10.f*fall/(fall+.07f);  // near what holds it, it is stiff
-    const float3 way = normalize(mix(rest,float3(0,0,-1),b.loose)+b.loose*(lag/fall+wind)+float3(0,0,-1e-4f));
+    const float3 way = normalize((flows ? rest : mix(rest,float3(0,0,-1),b.loose))+b.loose*(lag/fall+wind)+float3(0,0,-1e-4f));
     float3 lean = fall*(way-rest), out = 0;
     // Blown against the body it lies down on it, and hardly slides.
     float room = 1e9f;
@@ -463,6 +463,27 @@ WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows,
         const float4 here = coreBeside(o,place);
         if (here.w < o.shape.z) place += max(min(coreRound(o,p).w,o.shape.z)-here.w,0.f)*here.xyz;
     }
+}
+
+// All that hangs from a head is a curtain of strings round it. A table says how each part of it, some way round the head and
+// some way down, has turned and gone from where the bones alone take it. A lock looks that up by where it is at rest. Some
+// locks are still where the others were a moment ago, `own` says how much, so hair opens when it swings: curtain.py.
+WHOLE inline void coreFlow(const device float4 *flow, float3 rest, float own, float much, thread float3 &place, thread float3 &n) {
+    const float4 head = flow[0]; const int2 many = int2(flow[1].yz);
+    const float2 at = float2(atan2(rest.x-head.x,rest.y-head.y)*float(many.x)/(2.f*M_PI_F),(head.z-rest.z)*head.w), near = rint(at), f = at-near;
+    const float2 w[3] = {.5f*(.5f-f)*(.5f-f),.75f-f*f,.5f*(.5f+f)*(.5f+f)};
+    float4 x = 0, y = 0, z = 0;
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) {
+        const int cell = (int(near.x)+i-1+many.x)%many.x*many.y+clamp(int(near.y)+j-1,0,many.y-1);
+        for (int late = 0; late < 2; ++late) {
+            const int k = cell+late*many.x*many.y; const device float4 *row = flow+18*(1+k/5)+3*(k%5); // as wide as a bone, and its last three rows stay empty
+            const float v = w[i].x*w[j].y*much*(late ? own : 1.f-own);
+            x += v*row[0]; y += v*row[1]; z += v*row[2];
+        }
+    }
+    const float4 p = float4(place,1.f);
+    place += float3(dot(x,p),dot(y,p),dot(z,p));
+    n += float3(dot(x.xyz,n),dot(y.xyz,n),dot(z.xyz,n));
 }
 
 // An arm and the trunk are two closed things that lie inside each other. Raised, the arm takes the top of the
@@ -674,6 +695,10 @@ template <bool whole> WHOLE inline float3 coreJoined(float3 p, float3 rest, uint
 
 // After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
 // three numbers each, and last what the box is: lean.py.
+inline uint coreLeans(const device CoreBone *bones, uint count) {
+    const device float *box = (const device float *)(bones+count-1);
+    return count < 2 || box[0] != 7777.f ? 0 : uint(box[8])+1;
+}
 WHOLE inline float3 coreLean(const device CoreBone *bones, uint count, float3 p) {
     const device float *box = (const device float *)(bones+count-1);
     if (count < 2 || box[0] != 7777.f) return p;
@@ -730,7 +755,15 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
         const float3 out = place-float3(o.now[0].w,o.now[1].w,o.now[2].w), rest = o.now[0].xyz*out.x+o.now[1].xyz*out.y+o.now[2].xyz*out.z;
         place += coreTurn(o.turn,coreLean(bones,rows.x,rest)-rest);
     }
-    if (hangs) coreHang(b,bones,rows,p,q,air,stir,lag,faces,place,n);
+    if (hangs) {
+        // The curtain of long hair lies behind the bones, and its last row says so: curtain.py.
+        const uint many = rows.x-coreLeans(bones,rows.x); const float4 last = bones[many-1].round[1]; const bool curtain = last.x == 8888.f;
+        float held = curtain && last.z == 0.f; // a figure in one piece says which bone holds its hair, for more may hang from it
+        if (curtain && last.z > 0.f) for (int k = 0; k < 4; ++k) if (float(b.bone[k])+1.f == last.z) held += float(b.weight[k])/65535.f;
+        const bool flows = held > .5f;
+        if (flows) { lag = 0.f; air.xyz = 0.f; coreFlow((const device float4 *)(bones+many-uint(last.y)),p,own,smoothstep(0.f,.2f,b.loose),place,n); }
+        coreHang(b,bones,rows,p,q,air,stir,lag,faces,flows,place,n);
+    }
     if (does.x) {
         float4 tone = 0.f;
         if (tags[i]) place = join.bones.w ? coreJoined<true>(place,p,tags[i],join,grids,bones,tone) : coreJoined<false>(place,p,tags[i],join,grids,bones,tone);
@@ -748,7 +781,8 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
 #if ASHEN_KERNEL
 // How far back hair at a place in the frame of the chest is moved so that it lies on what is under it. What is close to that goes
 // along, what hangs further out stays, and none passes another. The map holds how far out that was, and how much further it is now.
-inline float hairRise(const device float *map, float3 p) {
+// Hair that has swung to another place lies there `loft` centimetres thick.
+inline float hairRise(const device float *map, float3 p, float loft) {
     const float3 q = 100.f*(p-float3(0.f,0.f,1.568f));
     const int2 size = int2(map[4],map[5]);
     const float2 at = (q.xz-float2(map[0],map[1]))*map[2];
@@ -763,17 +797,20 @@ inline float hairRise(const device float *map, float3 p) {
         ground += w[i].x*w[j].y*cells[c.x*size.y+c.y];
     }
     const float side = behind ? 1.f : -1.f, over = side*q.y-ground.x;
-    const float h = over < .3f ? .3f*exp((over-.3f)/.3f) : over;
+    float h = over < .3f ? .3f*exp((over-.3f)/.3f) : over;
+    h += loft*exp(-h/.8f);
     const float to = ground.x+h+ground.y*exp(-h/max(3.f,1.5f*abs(ground.y)));
-    return .01f*side*(to-side*q.y)*smoothstep(0.f,3.f,abs(q.y-1.5f));
+    // The map knows the front and the back. Hair flung over a shoulder or an arm is far inside of both and lies on top: the strings know.
+    const float known = mix(1.f,smoothstep(-5.f,-1.5f,over),saturate(loft/.3f));
+    return .01f*side*(to-side*q.y)*smoothstep(0.f,3.f,abs(q.y-1.5f))*known;
 }
 
 // In the head's frame the chest gives just the difference. Bend once before shadows, rays and the shutter.
 kernel void coreHair(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
                      const device packed_float3 *surface [[buffer(2)]], constant float4 *pose [[buffer(3)]],
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
-                     const device float *ground [[buffer(6)]], constant bool &lies [[buffer(7)]],
-                     uint i [[thread_position_in_grid]]) {
+                     const device float *ground [[buffer(6)]], constant bool2 &does [[buffer(7)]], // whether it lies on something, and whether it flows
+                     const device float4 *flow [[buffer(8)]], uint i [[thread_position_in_grid]]) {
     float3 p = points[i], n = normals[i];
     float3x3 change(pose[0].xyz,pose[1].xyz,pose[2].xyz);
     float u = surface[2*i+1].x;
@@ -782,13 +819,22 @@ kernel void coreHair(const device packed_float3 *points [[buffer(0)]], const dev
     float3 gust = pose[3].xyz;
     if (any(pose[4].xyz!=0.f)) gust += pose[4].xyz*sin(dot(pose[5],float4(at,1.f)));
     at += u*u*gust;
-    n = strandNormal(n+w*(n*change));
-    if (lies && p.z < pose[3].w) {
+    n = n+w*(n*change);
+    float loft = 0;
+    if (does.y) {
+        // A hair belongs to a lock by where it is rooted. As many points as pose says are one hair.
+        const uint each = uint(pose[4].w); const float3 was = at, root = each ? float3(points[i/each*each]) : p;
+        const float own = .5f+.25f*(sin(130.f*root.x+70.f*root.y+90.f*root.z)+sin(150.f*root.y-60.f*root.x+80.f*root.z));
+        coreFlow(flow,p,own,smoothstep(0.f,.2f,u),at,n);
+        loft = (.3f+.6f*own)*smoothstep(.005f,.04f,distance(at,was));
+    }
+    n = strandNormal(n);
+    if (does.x && p.z < pose[3].w) {
         const float3x3 back(float3(ground[0],ground[4],ground[8]),float3(ground[1],ground[5],ground[9]),float3(ground[2],ground[6],ground[10]));
         const float3 q = back*at+float3(ground[3],ground[7],ground[11]), out = float3(ground[12],ground[13],ground[14]);
-        const float much = smoothstep(0.f,.09f,pose[3].w-p.z), rise = hairRise(ground+16,q);
+        const float much = smoothstep(0.f,.09f,pose[3].w-p.z), rise = hairRise(ground+16,q,loft);
         at += much*rise*out;
-        n = strandNormal(n+much*(hairRise(ground+16,q+.005f*(back*n))-rise)/.005f*out);
+        n = strandNormal(n+much*(hairRise(ground+16,q+.005f*(back*n),loft)-rise)/.005f*out);
     }
     bent[i] = at;
     turned[i] = n;

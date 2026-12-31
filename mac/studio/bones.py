@@ -20,6 +20,7 @@ from ashen_core import Mesh
 from . import bounds
 from .capture import revised
 from .clay import _at, _native
+from .curtain import ending, moved, strayed
 from .moves import Mover, across, steered
 from .steps import Leg
 from .sculpt import rotate
@@ -115,7 +116,7 @@ class Skeleton:
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
         if "skinned" in self.__dict__ or "_making" in self.__dict__: self.solid                      # the skin stays here, and what came of it goes along
-        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "_seen", "_making", "skinned")}
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "_seen", "_making", "skinned", "long")}
 
     def depth(self, i):
         d = 0
@@ -263,7 +264,7 @@ class Skeleton:
         """How far whatever hangs loose lags behind each bone, for short, middling and long things, and the air each bone feels.
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
-        do = revised(do); carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry
+        do = revised(do); carry = getattr(carry, "scene", carry); carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry
         n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 
@@ -610,7 +611,10 @@ def bent(p, bind, bones):
     turned = lambda q, v: v+q[:, 3:]*(t := 2*np.cross(q[:, :3], v))+np.cross(q[:, :3], t); s = 1+(w*B[:, :, 13, 0]).sum(1, keepdims=True); M = np.einsum("nk,nkij->nij", w, B[:, :, :3]); out = np.einsum("nij,nj->ni", M[:, :, :3], c)+M[:, :, 3]+turned(q, p-c)*s
     if len(held): H = bones[seat[held]-1, :3]; rest = np.einsum("nji,nj->ni", H[:, :, :3], out[held]-H[:, :, 3]); out[held] += np.einsum("nij,nj->ni", H[:, :, :3], leaned(rest, bones)[0]-rest)      # what turns in a socket leans as the place it has come to
     bones = kept
-    if len(m := np.flatnonzero((bind["loose"] > 0) & (bind["fall"] > 0))): out[m] = hung(p[m], bind[m], bones, out[m], turned(q[m], np.tile(np.float32([0, 0, -1]), (len(m), 1))))
+    if len(m := np.flatnonzero((bind["loose"] > 0) & (bind["fall"] > 0))):
+        flow = ending(bones); flows = np.zeros(len(m), bool); down = turned(q[m], np.tile(np.float32([0, 0, -1]), (len(m), 1)))
+        if flow is not None: only = int(flow[-1, 16, 2]); flows = ((bind["bone"][m]+1 == only)*w[m]).sum(1) > .5 if only else ~flows; k = m[flows]; out[k] = moved(flow, p[k], bind["own"][k]/65535, smooth(0, .2, bind["loose"][k]), out[k])
+        out[m] = hung(p[m], bind[m], bones, out[m], down, flows)
     return out
 
 
@@ -620,13 +624,13 @@ def around(b, p):
     return n/np.maximum(np.sqrt((n*n).sum(2, keepdims=True)), 1e-7), (far-(b[:, None, 15, 3:]*(1-t)+b[:, None, 16, 3:]*t))/b[:, None, 17, :1]
 
 
-def hung(p, bind, bones, place, rest):
-    """coreHang in Core.metal: where something that hangs is."""
+def hung(p, bind, bones, place, rest, flows):
+    """coreHang in Core.metal: where something that hangs is. What `flows` its curtain has taken along already."""
     size = lambda v: np.linalg.norm(v, axis=1, keepdims=True); w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; fall, own, much = (x.astype("f4")[:, None] for x in (bind["fall"], bind["own"]/65535, bind["loose"])); down = np.float32([0, 0, -1])
     beat = np.clip(np.log2(np.maximum(fall*(.75+.6*own), 1e-4)/.07)/1.6, 0, 2); low = np.minimum(beat.astype(int), 1); each = np.einsum("nk,nkbij,nj->nbi", w, B[:, :, 4:13].reshape(*B.shape[:2], 3, 3, 4), np.c_[p-fall*down, np.ones(len(p))]); at = np.arange(len(p)); lag = each[at, low[:, 0]]*(1-beat+low)+each[at, low[:, 0]+1]*(beat-low)
-    air = np.einsum("nk,nkj->nj", w, B[:, :, 14]); stir = (w*B[:, :, 17, 1]).sum(1, keepdims=True); wind, t = air[:, :3], air[:, 3:]-.35*np.sqrt(fall); speed = size(wind); q = place-.6*wind*t; a = np.float32([1.7, 2.3, 1.9])*(t*(1+.15*speed))+own*np.float32([6.28, 3.1, 4.7]); (x, y, z), (i, j, k) = q.T, a.T
+    air = np.einsum("nk,nkj->nj", w, B[:, :, 14]); lag[flows], air[flows, :3] = 0, 0; stir = (w*B[:, :, 17, 1]).sum(1, keepdims=True); wind, t = air[:, :3], air[:, 3:]-.35*np.sqrt(fall); speed = size(wind); q = place-.6*wind*t; a = np.float32([1.7, 2.3, 1.9])*(t*(1+.15*speed))+own*np.float32([6.28, 3.1, 4.7]); (x, y, z), (i, j, k) = q.T, a.T
     waves = np.stack((np.sin(i+3.1*y+2*z)+.6*np.sin(2.1*j+5*x), np.sin(j+2.7*z+3*x)+.6*np.sin(1.7*k+5*y), .5*np.sin(k+2.9*x+3*y)), 1)/1.6; wind = wind*(1+.4*waves[:, 1:2])+(stir+.3*speed)*waves; wind = wind*size(wind)/10*fall/(fall+.07)
-    way = rest*(1-much)+down*much+much*(lag/fall+wind)+down*1e-4; lean = fall*(way/size(way)-rest); some = bones[bones[:, 17, 0] > 0]
+    way = np.where(flows[:, None], rest, rest*(1-much)+down*much)+much*(lag/fall+wind)+down*1e-4; lean = fall*(way/size(way)-rest); some = bones[bones[:, 17, 0] > 0]
 
     def beside(b, p): n, far = around(b, (p-b[:, None, :3, 3]) @ b[:, :3, :3]); return n @ b[:, :3, :3].transpose(0, 2, 1), far
     if len(some):
@@ -665,6 +669,7 @@ class Bent(Mesh):
     def __init__(self, rest, bind, bones, some):
         """`some` are the points that show how far it reaches. Without `bind`, they come with their places on the bones, and `rest` knows the others."""
         self.rest, self.bones, self.corners = rest, bones, rest.corners; p, b = (rest.positions[some], bind[some]) if bind is not None else some; self.reach = self.positions = bent(p, b, bones).astype("f4")
+        if (flow := ending(leaned(p[:0], bones)[1])) is not None: self.reach = self.positions = np.concatenate((self.positions, strayed(flow).astype("f4")))
         if bind is not None: self.bind = bind
         if hasattr(rest, "alive"): self.alive = rest.alive
 

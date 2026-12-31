@@ -139,6 +139,7 @@ struct Mesh {
     NSUInteger tagOffset = 0;
     NSUInteger boneOffset = 0, toneOffset = 0;
     bool hair = false, ground = false; // ground: what the hair hangs over comes after its pose
+    NSUInteger flow = 0;              // and before that the curtain it hangs in, as many rows as wide as a bone
     bool fresh = false;       // still to be bent
     // A model from a file has bones of another kind, and shapes that move some of its points.
     Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
@@ -1297,7 +1298,7 @@ struct CoreRenderer {
         if (!skinned) skinned = kernel(@"coreSkin"), shaped = kernel(@"coreShape");
     }
 
-    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false, const float *ground = nullptr, NSUInteger wide = 0) {
+    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false, const float *ground = nullptr, NSUInteger wide = 0, const float *flow = nullptr, NSUInteger rows = 0) {
         if (hair && rest->detail != 6) throw std::runtime_error("A strand needs its surface");
         if (hair && !combed) combed = kernel(@"coreHair");
         if (!hair && !rest->skin && !rest->looks) throw std::runtime_error("This mesh has no bones");
@@ -1314,10 +1315,12 @@ struct CoreRenderer {
         ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->hair = hair;
-        const NSUInteger bytes = hair ? 24*sizeof(float) : count*48;
+        const NSUInteger bytes = hair ? 24*sizeof(float) : count*48, flowing = rows*boneBytes;
         mesh->ground = wide > 0;
-        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16) + wide*sizeof(float));
-        if (wide) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes, ground, wide*sizeof(float));
+        mesh->flow = rows;
+        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16) + flowing + wide*sizeof(float));
+        if (rows) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes, flow, flowing);
+        if (wide) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes + flowing, ground, wide*sizeof(float));
         if (bytes) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, bytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -1361,8 +1364,11 @@ struct CoreRenderer {
                 [e setBuffer:m->memory.data offset:block atIndex:5];
                 if (!m->hair) [e setBytes:&m->rest->ways length:sizeof(unsigned) atIndex:6];
                 else {
-                    [e setBuffer:m->memory.data offset:m->boneOffset + (m->ground ? 24*sizeof(float) : 0) atIndex:6];
-                    [e setBytes:&m->ground length:sizeof(bool) atIndex:7];
+                    const NSUInteger flow = m->boneOffset + (m->flow || m->ground ? 24*sizeof(float) : 0);
+                    const bool does[] = {m->ground, m->flow > 0};
+                    [e setBuffer:m->memory.data offset:flow + m->flow*boneBytes atIndex:6];
+                    [e setBytes:does length:sizeof(does) atIndex:7];
+                    [e setBuffer:m->memory.data offset:flow atIndex:8];
                 }
                 [e dispatchThreads:MTLSizeMake(m->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(pipeline.maxTotalThreadsPerThreadgroup, 1, 1)];
             }
@@ -2991,14 +2997,14 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
     }
 }
 
-extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, const float *ground, size_t wide, char *error, size_t length) {
+extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, const float *ground, size_t wide, const float *flow, size_t rows, char *error, size_t length) {
     if (!pose) {
         static_cast<Mesh *>(rest)->hair = true;
         return rest;
     }
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true, ground, wide);
+            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true, ground, wide, flow, rows);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;
