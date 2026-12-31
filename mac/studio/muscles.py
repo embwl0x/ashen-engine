@@ -497,6 +497,7 @@ def set_face(here, height, tell=lambda *a: None, files=None):
             else: q[on, :old.shape[1]] = old                               # it has been given more pictures since
             was[k] = q
         if len(d["start"]) > len(was["start"]): rings = was["rings"].copy(); rings[0] = d["rings"][0]; was.update({k: d[k] for k in ("start", "even", "pictures", "wears") if k in d}, rings=rings)
+        for k in [k for k in was if k.startswith("cloth.")]: del was[k]      # no look changes what hangs on it, and that may have been renewed since
         was.update({k: q for k, q in d.items() if k not in was and k != "acts"})      # and what else was found out about it
         undo = len(d["p"]), went
         d = was

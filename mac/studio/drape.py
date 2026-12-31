@@ -27,6 +27,7 @@ from .crew import hands, once
 from .once import whole
 
 KNOTS, RATE, BEFORE = 200, 60, 150               # knots of a coat at most, looks a second, and how many of them it gets to settle before a scene
+LONGEST = 40                                      # letters in the name of a figure
 ROUND, DOWN = 84, 30                              # knots round a gown and from its top edge to its hem
 WINDOW = 2*RATE                                   # nearby frames, and how often to keep the solver
 AIR = .3                                         # how much of the air a gown catches. With all of it the back of a skirt stands off like a tent instead of swinging in with each step
@@ -297,7 +298,7 @@ def regrade(source, target):
     with np.load(source) as z:
         d = {k[6:]: z[k] for k in z.files if k.startswith("cloth.")}
         if "form" not in d or len(d["knots"]) != ROUND*DOWN: raise ValueError("This figure has no gown net")
-        changed = grade(d, float(z["height"]))
+        changed = grade(d, float(z["height"]) if "height" in z.files else 1.7)      # as tall as every figure was at first
     changed.update(settled(dict(d, **changed)))
     with NamedTemporaryFile(dir=Path(target).parent) as file:
         shared.changed(source, file, {f"cloth.{k}": q for k, q in changed.items()}); file.flush()
@@ -305,23 +306,31 @@ def regrade(source, target):
 
 
 def dated(file):
-    """Whether the gown of a kept figure was woven before a gown had cloth enough to open."""
+    """Whether the gown of a kept figure was woven before a gown had cloth enough to open, on the net that one of today has too."""
     if not is_zipfile(file): return False
-    with ZipFile(file) as z: names = {*z.namelist()}
-    return "cloth.form.npy" in names and "cloth.full.npy" not in names
+    with ZipFile(file) as z:
+        names = {*z.namelist()}
+        if "cloth.form.npy" not in names or "cloth.full.npy" in names: return False
+        with z.open("cloth.knots.npy") as f: np.lib.format.read_magic(f); return np.lib.format.read_array_header_1_0(f)[0][0] == ROUND*DOWN
 
 
 def renewed(name):
     """A copy of a finished figure in a gown of today, and the name it has. The figure itself stays as it is."""
     from . import figures
     from .schema import Problem
-    here = figures.folder(name); wrong = lambda why: Problem("set.gown", why)
-    if not is_zipfile(here/"worn.npz"): raise wrong("Finish bringing in the figure first, then ask for its gown by the name of the figure")
-    if not dated(here/"worn.npz"): raise wrong("This figure has no gown of an older kind, so there is nothing to renew")
-    to = next(n for i in count(1) if not (figures.HOME/(n := f"{name}-gown{'' if i == 1 else f'-{i}'}")).exists())
-    with shared.alone(figures.HOME/name), figures.changing(to) as new:
-        copytree(here, new, dirs_exist_ok=True, copy_function=shared.again, ignore=ignore_patterns("worn.npz", figures.ASKED, "before*", ".*")); regrade(here/"worn.npz", new/"worn.npz")
-    return to
+    wrong = lambda why: Problem("set.gown", why); figures.folder(name)
+    with shared.turn(figures.HOME/name):                          # it changes for nobody while it is copied
+        here = figures.folder(name)
+        if not is_zipfile(here/"worn.npz"): raise wrong("Finish bringing in the figure first, then ask for its gown by the name of the figure")
+        if not dated(here/"worn.npz"): raise wrong("This figure has no gown that can be renewed. Its gown is one of today, or it wears none, or one from before gowns had a net of their own")
+        for i in count(1):
+            end = "-gown" if i == 1 else f"-gown-{i}"; to = name[:LONGEST-len(end)].rstrip("-_")+end
+            has = lambda: any(os.path.lexists(home/to) for home in (figures.HOME, figures.SHIPPED))
+            if has(): continue
+            with figures.changing(to) as new:                     # nobody else can take the name from here on, and somebody may have just before
+                if has(): continue
+                copytree(here, new, dirs_exist_ok=True, copy_function=shared.again, ignore=ignore_patterns("worn.npz", figures.ASKED, "before*", ".*")); regrade(here/"worn.npz", new/"worn.npz")
+            return to
 
 
 def soft(d, scale=1.):

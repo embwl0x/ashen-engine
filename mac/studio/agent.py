@@ -403,14 +403,19 @@ def gowned(what, change, kind, height, way, near):
     """Bring in a figure. A finished one keeps the gown it has, and whoever asks for a gown of today gets a copy that wears it."""
     from . import drape, figures
     change = dict(change or {})
+    def ask(action, first, **q):
+        if way == "cli": return f"./run.sh agent {action} {shlex.quote(first)}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
+        q = {{"bring": "picture", "render": "scene"}[action]: first, **q}; return {"tool": "ashen_"+action, "arguments": q} if way == "mcp" else {"action": action, **q}
     if "gown" in change:
         if change != {"gown": "new"} or kind or height or near is not None: raise Problem("set.gown", 'Ask for {"gown": "new"} alone')
-        what, change = drape.renewed(what), {}
+        from .shared import put
+        from .sides import beside
+        name = drape.renewed(what); here = figures.HOME/name; figure = figures.load(name); can = figure.mover.can(); some = [m for m in ("turn", "walk", "dance", "sway") if m in can]      # shown as it is, and nothing of it is made anew
+        put(here/"sheet.png", beside(name, figure, here, some)); scene = save(dict(figures.stage(name, figure, [{"do": [{"move": some[0], "from": .5, "to": 3.5}]}], aspect="square"), duration=4))
+        return dict(figure=name, look=str(here/"sheet.png"), ready=True, can=can, do=f"This is a copy of {what} in a gown that swings and opens. {what} is as it was. Look at the sheet, then run `next` to see the gown move.", next=ask("render", scene))
     out = figures.advance(what, change, kind, height, way, near)
     if out.get("ready") and out.get("figure") and drape.dated(figures.HOME/out["figure"]/"worn.npz"):
-        q = {"picture": out["figure"], "set": {"gown": "new"}}
-        out["gown"] = {"do": "Its gown is of an older kind and hangs stiffer than one made today. This makes a copy with a gown that swings and opens, and leaves this figure as it is.",
-                       "next": {"tool": "ashen_bring", "arguments": q} if way == "mcp" else {"action": "bring", **q} if way == "call" else f"./run.sh agent bring {shlex.quote(out['figure'])} --set {shlex.quote(json.dumps(q['set']))}"}
+        out["gown"] = {"do": "Its gown is of an older kind and hangs stiffer than one made today. This makes a copy with a gown that swings and opens, and leaves this figure as it is.", "next": ask("bring", out["figure"], set={"gown": "new"})}
     return out
 
 
