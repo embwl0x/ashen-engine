@@ -558,6 +558,45 @@ class CardFaces(CardHair):
             with mock.patch.object(cardhair.CardHair, "_acted", autospec=True, side_effect=AssertionError("moved for nothing")):
                 self.rows(card, stage([]))
 
+    def test_a_figure_with_one_skin_over_arm_and_trunk_stays_on_this_side(self):
+        """The card has neither the join nor the one skin, so it must leave such a figure to the processor, and still bend
+        what stands beside it."""
+        from ashen_core import cardhair
+        from studio.bones import Bent, outer
+        from studio.sculpt import Figure as Sculpture
+        from test_one_skin import Figure
+        made = Figure()
+        surface = np.tile(np.array([.8, .5, .4, 0, 0, -8], "f4"), (len(made.points), 1))
+        corners = made.corners.ravel()
+
+        def stage(join):
+            rest = Sculpture(made.points, made.normals, surface, corners)
+            rest.bind, rest.own = made.bind, np.arange(len(made.points))     # a part the card knows, as of a sculpture
+            if join is not None:
+                rest.join = join
+            some = outer(made.points, made.bind, 3)
+            out = self.stage()
+            out.add(Bent(rest, None, made.bones(165), (made.points[some], made.bind[some])), name="figure")
+            return out, rest
+
+        usual, card = self.renderer(False), self.renderer(True, shapes=True, skin=True)
+        self.assertTrue(cardhair.takes(stage(None)[0].scene.objects[-1], card._card), "it would go to the card without its join")
+        self.assertFalse(cardhair.takes(stage(made.join())[0].scene.objects[-1], card._card))
+        expected = self.rows(usual, stage(made.join())[0])
+        alone = self.rows(usual, stage(made.join(whole=False))[0])
+        self.assertFalse(np.array_equal(expected[0], alone[0]), "no one skin is laid")
+        shown, rest = stage(made.join())
+        got, meshes = self.jobs(card, shown)
+        self.assertTrue(meshes, "nothing went to the card")
+        self.assertFalse(any(mesh.card[0] is rest for mesh in meshes), "the figure went to the card")
+        self.close(expected, got)
+        drawn = stage(made.join())[0]
+        picture = np.asarray(usual.render(drawn.scene, drawn.view), float)[..., :3]
+        drawn = stage(made.join())[0]
+        difference = np.abs(picture-np.asarray(card.render(drawn.scene, drawn.view), float)[..., :3])
+        self.assertLess(difference.mean(), .1)
+        self.assertLess(np.percentile(difference, 99.9), 6)
+
     def test_skin_can_be_bent_on_the_card(self):
         """With ASHEN_CARD_SKIN the card bends large skin too. It measures how far the lips are open, keeps the place of
         the pores, mixes the shapes and hands back the posed skin around the eyes, where the lids are found. All comes
