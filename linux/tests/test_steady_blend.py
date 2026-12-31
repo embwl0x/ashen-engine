@@ -90,12 +90,12 @@ class SteadyBlend(unittest.TestCase):
                     times = [i/rate if digits is None else round(i/rate, digits) for i in range(12)]
                     np.testing.assert_allclose(self.shares(times), np.tile([.25, .5], (11, 1)), atol=.01)
 
-    def test_poses_further_apart_than_a_frame_of_film_ease(self):
+    def test_poses_further_apart_than_a_frame_of_film_go_as_without_it(self):
         for rate in (22, 20, 12):
             with self.subTest(rate=rate):
                 times = [i/rate for i in range(6)]
                 np.testing.assert_array_equal(self.shares(times), self.shares(times, ""))
-                self.assertGreater(np.abs(self.shares(times)[:, 1]-.5).min(), .2)
+                self.assertLess(self.shares(times)[0, 0], .2)          # it starts gently from the first
 
     def test_only_one_turns_it_on(self):
         times = [i*STEP for i in range(4)]

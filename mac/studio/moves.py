@@ -216,7 +216,7 @@ class Mover:
         if two: size |= doing.back(low, max(top, low+.12*height))
         if two and self.neck: size["neck"] = max(self.limb(self.neck).joints[-1][2]-top, .01*height)
         if two and self.arms:
-            arm = self.limb(self.arms[0]).joints; seg = np.linalg.norm(np.diff(arm, axis=0), axis=1); size |= dict(arm=seg[0], forearm=seg[1]) if len(seg) > 1 else dict(arm=seg[0]/2, forearm=seg[0]/2); size |= dict(collar=max(np.mean([abs((self.limb(a).joints[0]-body[-1]) @ self.right) for a in self.arms]), .02*height), drop=top-arm[0][2])
+            arm = self.limb(self.arms[0]).joints; seg = np.maximum(np.linalg.norm(np.diff(arm, axis=0), axis=1), .01*height); size |= dict(arm=seg[0], forearm=seg[1]) if len(seg) > 1 else dict(arm=seg[0]/2, forearm=seg[0]/2); size |= dict(collar=max(np.mean([abs((self.limb(a).joints[0]-body[-1]) @ self.right) for a in self.arms]), .02*height), drop=top-arm[0][2])
         self.middle_of, self.leg_low = middle, low_leg
         about = zlib.crc32(np.round([len(self.f.limbs), self.f.height, *(l.joints[-1].sum() for l in self.f.limbs)], 3).tobytes()); self._built = doing.measures(height, **size), about, np.column_stack((self.right, -self.ahead, UP)); return self._built
 
@@ -286,7 +286,7 @@ class Mover:
             if self.kinds.get(l.on) == "shoulder":
                 b = self.f.limbs[self.f.named[l.on]]; under = R[self.f.start[self.f.up[self.f.named[l.on]]]+self.f.grown[self.f.named[l.on]]]; C = W[own+"_collar"] @ W["chest"].T @ under; new[l.on] = under.T @ C; base = C; place = R[self.f.start[self.f.named[l.on]]] @ b.joints[0]+T[self.f.start[self.f.named[l.on]]]; root = place+C @ (j[0]-b.joints[0])
             else: c = self.f.start[self.f.up[i]]+self.f.grown[i]; root = R[c] @ j[0]+T[c]
-            root = root+go; joint, elbow, wrist = (at[own+k] for k in ("_arm", "_forearm", "_hand")); to = wrist-joint; bones = np.diff(j, axis=0); size = np.linalg.norm(bones, axis=1); turned = lambda R0, d, way: spin(between(R0 @ d, way)) @ R0; hung = lambda d: spin(between(-UP, d)).T
+            root = root+go; joint, elbow, wrist = (at[own+k] for k in ("_arm", "_forearm", "_hand")); to = wrist-joint; bones = np.diff(j, axis=0); bones[np.linalg.norm(bones, axis=1) < 1e-6] = -1e-4*UP; size = np.linalg.norm(bones, axis=1); turned = lambda R0, d, way: spin(between(R0 @ d, way)) @ R0; hung = lambda d: spin(between(-UP, d)).T
             far = root+to*size[:2].sum()/(np.linalg.norm(elbow-joint)+np.linalg.norm(wrist-elbow)); far = far+(wrist-far)*(1-walking)*(len(self.walkers) == 2)*q["soon"][int(own == "right")]      # only a hand that has something to do goes to the very spot. One that hangs keeps the bend of its elbow
 
             if q.get("recorded"): far = root+to
@@ -566,6 +566,10 @@ class Mover:
             elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); skated.append((a, b, item))
             elif name in LIMBS: told.append(item)
             else: asked.append((name, a, b, own, item.get("by")))
+        alone = life > 0 and not told and len(self.walkers) == 2 and len(self.arms) == 2 and not slides and not asked      # nobody told it what to do with itself
+        if alone and life < 1:                                           # only half alive it is halfway between a statue and somebody
+            still, awake = (self.moved(items, t, heading, v, put) for v in (0., 1.)); read = lambda q, k: (lambda m: m if np.ndim(m) == 2 else rotate(*m).astype(float))(q[0].get(k, I)); mix = lambda a, b: np.asarray(a)+(np.asarray(b)-a)*life
+            return {k: read(still, k) @ part(read(still, k).T @ read(awake, k), life) for k in {**still[0], **awake[0]}}, *(mix(a, b) for a, b in zip(still[1:], awake[1:]))
         skated.sort(key=lambda q: max(0, q[0]))                          # one goes over into the next, however they are listed
         for *_, item in skated: rolls = rolling(rolls, item)
         key = json.dumps([walks, faces, slides]), heading; path = self.paths.pop(key, None); go = glide = 0.; skates = None
@@ -577,7 +581,7 @@ class Mover:
         for old in list(self.paths)[:-64]: self.paths.pop(old, None)
         face = float(path.face(t))
         if self.walkers: go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
-        if told or life and len(self.walkers) == 2 and len(self.arms) == 2 and not slides and not asked:
+        if told or alone:
             busy = self.busy(path, [*walks, *slides]) if self.walkers else []; on = self.stepping(busy, t, .3 if any(q["move"] in FEET for q in told) else 1.1); core = self.core(told, path, busy, t)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
         led = core["soon"] if core else (0., 0.); eased = {}
