@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -89,6 +90,7 @@ constexpr NSUInteger recordFloats = 36;
 constexpr MTLPixelFormat factFormats[] = {MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Unorm, MTLPixelFormatRGBA16Snorm, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA8Unorm};
 // Someone in a crowd whose steps are all in one mesh, one after another.
 inline bool walks(const Object &o) { return o.finish[2] == -21.f && o.finish[0] < 0; }
+inline bool water(const Object &o) { return o.finish[3] > 2.5f && o.turn[7] <= 0; } // pathWater in Core.metal
 inline bool sways(const Object &o) { return o.finish[2] == -22.f && (o.data[0] != 0 || o.data[1] != 0); }
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 36, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
@@ -142,6 +144,7 @@ struct Mesh {
     NSUInteger tagOffset = 0;
     NSUInteger boneOffset = 0, toneOffset = 0;
     bool hair = false, ground = false; // ground: what the hair hangs over comes after its pose
+    NSUInteger flow = 0;              // and before that the curtain it hangs in, as many rows as wide as a bone
     bool fresh = false;       // still to be bent
     // A model from a file has bones of another kind, and shapes that move some of its points.
     Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
@@ -183,11 +186,16 @@ struct Mesh {
             low = simd_min(low,at); high = simd_max(high,at);
         }
     }
-    // A sheet has no second interface. Test the points used by the triangles, before placement.
+    // A sheet has no second interface. Test the points used by the triangles once. Whoever asks at the same moment finds the same.
+    mutable std::atomic<int8_t> sheet{-1};
     bool pane() const {
         const auto &m = shared();
-        const auto p = static_cast<const float *>(m.memory.data.contents);
-        const auto c = corners ? reinterpret_cast<const uint32_t *>(p + m.cornerOffset/sizeof(float)) : nullptr;
+        if (m.sheet<0) m.sheet = m.flat();
+        return m.sheet;
+    }
+    bool flat() const {
+        const auto p = static_cast<const float *>(memory.data.contents);
+        const auto c = corners ? reinterpret_cast<const uint32_t *>(p + cornerOffset/sizeof(float)) : nullptr;
         auto point = [&](NSUInteger i) {
             const auto q = p + 3*(c ? c[i] : i);
             return simd_double3{q[0],q[1],q[2]};
@@ -579,8 +587,13 @@ struct CoreRenderer {
     NSString *cache;
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; id<MTLBinaryArchive> fresh; };
     // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name,
-    // and the first that is asked for looks there. People get through with one search for all rays.
-    static int firstWay(Kind kind, bool compute) { return kind & solar && kind & folk && !compute ? 8 : 0; }
+    // and the first that is asked for looks there. People get through with one search for all rays. Where light bounces,
+    // they and hair in clear air need the rays to lamps taken in.
+    int firstWay(Kind kind, bool compute) const {
+        if (compute || !(kind & solar)) return 0;
+        if (flags & Bounce && (kind & folk || (alive(kind) == 3 && !(kind & nature)))) return 1;
+        return kind & folk ? 8 : 0;
+    }
     Kept kept(NSString *functions, Kind kind, bool depthOnly, int way = 0, bool compute = false) {
         auto options = recipe(kind, depthOnly, compute);
         NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
@@ -628,43 +641,32 @@ struct CoreRenderer {
     }
 
     // The largest shaders are close to what Apple's compiler can take, and which form of one is too much for it differs from
-    // chip to chip. The first gets through for nearly all. If it does not, three others are asked for at once. The first in
-    // the list that was built counts and is kept, whichever came first, so every process draws with the same.
+    // chip to chip. The first gets through for nearly all, so those are asked for side by side. One that stops the compiler
+    // takes down all that is being built beside it. So whatever did not come is asked for again alone, in the same order for
+    // everybody, and what gets through first counts and is kept.
+    std::shared_mutex beside;
     template <class Make> auto formed(Kind kind, bool compute, const char *trouble, Make make) -> decltype(make(0).first) {
-        const std::vector<std::vector<int>> asks = !(kind & solar) ? std::vector<std::vector<int>>{{0}}
-            : firstWay(kind, compute) ? std::vector<std::vector<int>>{{firstWay(kind, compute)}, {0, 4, 12}, {1, 9, 13}, {2, 3, 5}}
-            : compute ? std::vector<std::vector<int>>{{0}, {8, 2, 10}}
-            : kind & nature ? std::vector<std::vector<int>>{{0}, {8, 4, 12}, {1, 9, 13}, {2, 3, 5}}
-            : std::vector<std::vector<int>>{{0}, {8, 1, 9}, {2, 3, 10}};
+        std::vector<int> ways = !(kind & solar) ? std::vector<int>{0}
+            : compute ? std::vector<int>{0, 8, 2, 10}
+            : kind & (nature | folk) ? std::vector<int>{0, 8, 4, 12, 1, 9, 13, 2, 3, 5}
+            : std::vector<int>{0, 8, 1, 9, 2, 3, 10};
+        const auto first = std::find(ways.begin(), ways.end(), firstWay(kind, compute));
+        std::rotate(ways.begin(), first, first + 1);
         NSError *error = nil;
-        for (const auto &ways : asks) {
-            std::vector<decltype(make(0))> made(ways.size());
-            std::vector<NSError *> wrong(ways.size());
-            std::vector<std::string> broken(ways.size());
-            auto *out = made.data();
-            auto *why = wrong.data();
-            auto *what = broken.data();
-            const int *way = ways.data();
-            dispatch_apply(ways.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
-                @autoreleasepool {
-                    NSError *no = nil;
-                    try { out[i] = make(way[i], &no); why[i] = no; }
-                    catch (const std::exception &e) { what[i] = e.what(); }
-                }
-            });
-            for (size_t i = 0; i < ways.size(); ++i) {
-                if (made[i].first) {
-                    const Kept &from = made[i].second;
-                    if (from.fresh) {
-                        NSURL *temp = [from.file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
-                        if ([from.fresh serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation, from.file.fileSystemRepresentation);
-                    }
-                    return made[i].first;
-                }
-                error = wrong[i] ?: error;
+        auto built = [&](int way) {
+            auto [made, from] = make(way, &error);
+            if (made && from.fresh) {
+                NSURL *temp = [from.file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
+                if ([from.fresh serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation, from.file.fileSystemRepresentation);
             }
-            for (const auto &one : broken) if (!one.empty()) throw std::runtime_error(one); // the source is wrong, and in any other form as well
+            return made;
+        };
+        {
+            std::shared_lock<std::shared_mutex> hold(beside);
+            if (auto made = built(ways[0])) return made;
         }
+        std::unique_lock<std::shared_mutex> alone(beside);
+        for (int way : ways) if (auto made = built(way)) return made;
         check(nil, trouble, error);
         return nil;
     }
@@ -1019,6 +1021,13 @@ struct CoreRenderer {
 
     Mesh *addMesh(const float *points, const float *normals, const float *extra, const uint32_t *corners,
                   NSUInteger detail, NSUInteger count, NSUInteger indices) {
+        std::atomic<bool> inside{true};     // whatever follows a corner here or on the GPU trusts it
+        spread(indices, 1 << 20, [&](size_t, size_t a, size_t b) {
+            uint32_t most = 0;
+            for (size_t i = a; i < b; ++i) most = std::max(most, corners[i]);
+            if (b > a && most >= count) inside = false;
+        });
+        if (!inside) throw std::runtime_error("Triangle outside the mesh. Check the vertex indices.");
         auto mesh = std::make_unique<Mesh>();
         mesh->count = count;
         mesh->detail = detail;
@@ -1052,10 +1061,7 @@ struct CoreRenderer {
         auto index = static_cast<const uint32_t *>(rest->memory.data.contents)+rest->cornerOffset/4;
         auto list = static_cast<uint32_t *>(rest->facing.contents);
         std::fill_n(list,n+1,0u);
-        for (NSUInteger i=0;i<m;++i) {
-            if (index[i]>=n) throw std::runtime_error("Skin triangle outside the mesh. Check the vertex indices.");
-            ++list[index[i]];
-        }
+        for (NSUInteger i=0;i<m;++i) ++list[index[i]];
         list[0] += n+1;
         for (NSUInteger i=1;i<=n;++i) list[i] += list[i-1];
         for (NSUInteger i=m;i--;) list[--list[index[i]]] = i/3;
@@ -1347,7 +1353,7 @@ struct CoreRenderer {
         if (!skinned) skinned = kernel(@"coreSkin"), shaped = kernel(@"coreShape");
     }
 
-    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false, const float *ground = nullptr, NSUInteger wide = 0) {
+    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false, const float *ground = nullptr, NSUInteger wide = 0, const float *flow = nullptr, NSUInteger rows = 0) {
         if (hair && rest->detail != 6) throw std::runtime_error("A strand needs its surface");
         if (hair && !combed) combed = kernel(@"coreHair");
         if (!hair && !rest->skin && !rest->looks) throw std::runtime_error("This mesh has no bones");
@@ -1364,10 +1370,12 @@ struct CoreRenderer {
         ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->hair = hair;
-        const NSUInteger bytes = hair ? 24*sizeof(float) : count*48;
+        const NSUInteger bytes = hair ? 24*sizeof(float) : count*48, flowing = rows*boneBytes;
         mesh->ground = wide > 0;
-        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16) + wide*sizeof(float));
-        if (wide) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes, ground, wide*sizeof(float));
+        mesh->flow = rows;
+        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16) + flowing + wide*sizeof(float));
+        if (rows) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes, flow, flowing);
+        if (wide) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset + bytes + flowing, ground, wide*sizeof(float));
         if (bytes) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, bytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -1411,8 +1419,11 @@ struct CoreRenderer {
                 [e setBuffer:m->memory.data offset:block atIndex:5];
                 if (!m->hair) [e setBytes:&m->rest->ways length:sizeof(unsigned) atIndex:6];
                 else {
-                    [e setBuffer:m->memory.data offset:m->boneOffset + (m->ground ? 24*sizeof(float) : 0) atIndex:6];
-                    [e setBytes:&m->ground length:sizeof(bool) atIndex:7];
+                    const NSUInteger flow = m->boneOffset + (m->flow || m->ground ? 24*sizeof(float) : 0);
+                    const bool does[] = {m->ground, m->flow > 0};
+                    [e setBuffer:m->memory.data offset:flow + m->flow*boneBytes atIndex:6];
+                    [e setBytes:does length:sizeof(does) atIndex:7];
+                    [e setBuffer:m->memory.data offset:flow atIndex:8];
                 }
                 [e dispatchThreads:MTLSizeMake(m->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(pipeline.maxTotalThreadsPerThreadgroup, 1, 1)];
             }
@@ -1866,7 +1877,7 @@ struct CoreRenderer {
                 o.name = names[i % count];
                 if (flags & Paths) {
                     if (sways(o)) o.breeze = time;
-                    else if (clears(o.albedo[3]) && m.pane()) o.breeze = -1;
+                    else if (clears(o.albedo[3]) && !water(o) && m.pane()) o.breeze = -1;
                     o.emission = o.turn[7];
                     o.triangles = (m.corners ?: m.count)/3;
                 }
@@ -3041,14 +3052,14 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
     }
 }
 
-extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, const float *ground, size_t wide, char *error, size_t length) {
+extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, const float *ground, size_t wide, const float *flow, size_t rows, char *error, size_t length) {
     if (!pose) {
         static_cast<Mesh *>(rest)->hair = true;
         return rest;
     }
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true, ground, wide);
+            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true, ground, wide, flow, rows);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

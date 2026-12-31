@@ -9,7 +9,7 @@ Ashen works out where each was taken from, lays them on each other and says whic
 import contextlib
 from copy import copy
 import ctypes as ct
-from functools import partial
+from functools import cached_property, partial
 import json
 import re
 from types import SimpleNamespace
@@ -29,6 +29,7 @@ from .bones import BIND, Bent, Binding, Limb, Skeleton, hinges, outer, pointed, 
 from .capture import revised
 from .clay import _native
 from .crew import each, hands
+from .curtain import Hair
 from .match import View, seat
 from .place import fill, native, notice, strands_through
 from .schema import Problem
@@ -2881,14 +2882,24 @@ class Around(Skeleton):
         if (piece == 4).any(): W[piece == 4] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]      # glasses
         return hinges(self, p, b.bind(p, W, loose=loose, fall=fall, own=apart_), own)
 
+    @cached_property
+    def long(self):
+        """Its long hair, if it has any, and whether nothing else of it hangs."""
+        if "head" not in self.named: return
+        only = self.start[self.named["head"]]; b = self.flesh; m = np.flatnonzero((b["loose"] > 0) & (b["fall"] > 0)); hair = Hair.of(self, self.rest.positions[m], b[m], only)
+        if hair: hair.all = bool((((b["bone"][m] == only)*b["weight"][m].astype(int)).sum(1) > 32767).all())
+        return hair
+
     def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None, hangs=True):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures, or with `lit` stands in that of the scene.
         A look that only wants its joints or the camera needs nothing that hangs, and says `hangs=False`."""
         if face and not self.face: raise Problem("face", plainly.STILL if plainly.needed() else "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
         do = revised(do)      # what hangs is remembered by the moves, so also by which file they were
         moving = do or life or carry or wind is not None or isinstance(pose, (list, tuple))
-        if self.loose and moving and hangs: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
+        long = self.long if self.loose and moving and hangs else None
+        if self.loose and moving and hangs and not (long and long.all): late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
+        long = long and (long, long.rows(t, R, T, do, pose, life, heading, wind, carry))
         broad = {}; acts, turns = self.face(face, t, self.limbs, lambda l: (lambda i: R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]])(self.named[l.name])) if face else ((), {})
         if turns: R, T = self.faced(R, T, turns)
         shut_ = {}
@@ -2906,6 +2917,7 @@ class Around(Skeleton):
         if self.drape and not hangs: B = np.concatenate((B, np.repeat(B[self.start[trunk]][None], self.drape.many, 0)))
         elif self.drape: B = np.concatenate((B, self.drape.told(self.drape.at(t, do, pose, life, heading, wind, carry) if moving or pose else self.drape.lies(R, T))))
         B = np.concatenate((B, told(*(a[len(R):] for a in self.loosened(R, T))))); B[len(B)-len(self.hips):, 13, 0] = swell[[b for b, *_ in self.hips]]
+        if long: long[0].behind(long[1], B); B = np.concatenate((B, long[1]))
         out = Bent(self.rest, self.flesh, B, self.some if hangs else self.some[::16]); out.kept = len(B); out.amounts = acts; out.drawn = [a for a, *_ in worn]; out.lean = self.lean and (self.lean, R, T); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
         up = [0., 0.]
@@ -2915,4 +2927,4 @@ class Around(Skeleton):
         still = np.ones(len(R), bool)
         for l in self.limbs:
             if l.name in self.stance["turns"] or l.kind in ("eye", "lid", "finger", "ulna"): i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
-        swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; out.lit = lit; return out
+        swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; out.lit = lit; out.headed = self.headed; return out

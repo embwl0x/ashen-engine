@@ -112,6 +112,9 @@ def geometry(item):
     from . import dynamics
     if shape in dynamics.SHAPES:
         return dynamics.geometry(item)
+    from . import ornament
+    if shape in ornament.KINDS:
+        return ornament.ornament(shape,item.get("kind"),item.get("color"),item.get("seed",0))
     if shape == "bottle":
         from .sculpt import Sculpt, xyz, profile
         # One continuous section including the punt, lip and inner wall.
