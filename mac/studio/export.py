@@ -510,13 +510,21 @@ def placement(shot,p,t,carried,set_in=None):
     p["lamps"] = lamps
 
 
+def nearest(there):
+    """For every moment the closest one at which something is there. As many as fit can be more or fewer later. One that is gone waits where it was or will be."""
+    k = np.flatnonzero(there); every = np.arange(len(there)); j = np.searchsorted(k,every)
+    a,b = k[np.maximum(j-1,0)],k[np.minimum(j,len(k)-1)]
+    return np.where(abs(every-a)<abs(b-every),a,b)
+
+
 def carriers(stage,top,clip,f,now,host):
-    """An animated parent node per copy. The child keeps its own placement and clips."""
+    """An animated parent node per copy. The child keeps its own placement and clips. While a copy is not there it has no size."""
     nodes = []; name = host+"_parent"
     frames = [p["parents"][host] for p in now]
     for i in range(max(len(a.T) for a in frames)):
+        there = np.array([i<len(a.T) for a in frames])
         row = np.empty((len(frames),3,4))
-        row[:,:,:3],row[:,:,3] = zip(*((a.R[k],a.T[k]) for a in frames for k in [min(i,len(a.T)-1)]))      # as many as fit may be fewer later
+        row[:,:,:3],row[:,:,3] = zip(*((frames[k].R[i],frames[k].T[i]) for k in nearest(there)))
         at,R,scale = apart(row); inner = None
         if not np.allclose(R*scale[:,None],row[:,:,:3],atol=1e-6):
             # Turning inside an unequal scale takes two turns. Keep equivalent axes close between keys.
@@ -527,6 +535,7 @@ def carriers(stage,top,clip,f,now,host):
             for j in range(1,len(inner)):
                 swap = axes[np.argmax((axes*(inner[j-1]@inner[j].T)).sum((1,2)))]
                 R[j],scale[j],inner[j] = R[j]@swap.T,abs(swap)@scale[j],swap@inner[j]
+        scale[~there] = 1e-5
         move,turn,size = at@TURN.T,quaternions(TURN@R@TURN.T),scale[:,[0,2,1]]
         n = stage.add(name,top,move=tuple(move[0]),turn=tuple(turn[0]),size=tuple(size[0]))
         track(clip,n,f,stage.nodes[n],move,turn,size)
@@ -832,9 +841,9 @@ class Out:
             track(clip, node, t, stage.nodes[node], move, turn)
             for what, v in (("hue", hue), ("power", power)):
                 if np.abs(v-v[0]).max() > 1e-4*max(1, np.abs(v).max()): clip.tracks.append((node, what, t, v.astype("f4")))
-        for key in now[0].get("lamps", {}):
-            q = [p["lamps"][key] for p in now]; at, way = home.beam(q)
-            shines("lamp_"+key, "spot" if "aim" in q[0] else "point", at, way, [Material(v.get("color", "#ffd2a0")).linear_rgb() for v in q], [LAMP*v.get("power", 1) for v in q], radius=float(q[0].get("radius", .03)), **({"spread": float(q[0].get("spread", 60))} if "aim" in q[0] else {}))
+        for key in dict.fromkeys(k for p in now for k in p.get("lamps", {})):
+            there = np.array([key in p["lamps"] for p in now]); q = [now[i]["lamps"][key] for i in nearest(there)]; at, way = home.beam(q)
+            shines("lamp_"+key, "spot" if "aim" in q[0] else "point", at, way, [Material(v.get("color", "#ffd2a0")).linear_rgb() for v in q], there*[LAMP*v.get("power", 1) for v in q], radius=float(q[0].get("radius", .03)), **({"spread": float(q[0].get("spread", 60))} if "aim" in q[0] else {}))
             if "to" in q[0]: self.say(f"The tube {key} shines from its middle there.")
         if not data.get("lamps") and (rows := [np.array(getattr(s, "lamps", ()), float).reshape(-1, 4, 4) for s in scenes]) and (n := max(map(len, rows))):
             full = np.zeros((len(rows), n, 4, 4)); there = np.zeros((len(rows), n), bool)
