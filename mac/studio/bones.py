@@ -564,9 +564,10 @@ def hinges(s, p, bind, skin):
     return bind
 
 
-def pointed(s, p, bind, skin):
+def pointed(s, p, bind, skin, shape=None):
     """The same binding with a bone at the tip of every elbow. What lies over the tip of a bent elbow goes out further than what
-    lies beside it. If all of it goes out alike, there is a ball at the end of the arm."""
+    lies beside it. If all of it goes out alike, there is a ball at the end of the arm. `shape` says which of the points tell how
+    thick the arm is, where some only lie on it."""
     move = Mover(s); out = bind
     for i, _ in hinge_lines(s, move):
         l = s.limbs[i]; j = l.joints
@@ -574,7 +575,7 @@ def pointed(s, p, bind, skin):
         along, turn, _ = span; inside = across(along, turn if np.linalg.norm(turn) > .1 else move.ahead, [0, 0, 1], move.side); own = np.r_[s.start[i]:s.start[i+1], [s.start[k] for k, q in enumerate(s.limbs) if q.kind == "ulna" and q.on == l.name]]
         ids = np.flatnonzero(skin & (np.linalg.norm(p-j[1], axis=1) < 3*l.radii[1])); ids = ids[(bind["weight"][ids]*np.isin(bind["bone"][ids], own)).sum(1) > 60000]
         if len(ids) < 50: continue
-        x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[1]).T; ring = np.abs(x) < .25*l.radii[1]
+        x, y, z = np.array([along, inside, np.cross(along, inside)]) @ (p[ids]-j[1]).T; ring = (np.abs(x) < .25*l.radii[1]) & (True if shape is None else shape[ids])
         if ring.sum() < 8: continue
         low, high = np.percentile(np.c_[y[ring], z[ring]], [2, 98], axis=0); r, wide = (high-low)/2; side = (z-(high[1]+low[1])/2)/wide; much = smooth(high[0]-.6*r, low[0]+.3*r, y)*np.exp(-(x/(LONG*r))**2)
         if out is bind: out = bind.copy()
@@ -672,6 +673,23 @@ def outer(p, bind, count, ways=26):
     return np.unique(np.concatenate(keep))
 
 
+_THINNED = {}
+
+
+def thinned(rows, own, amounts):
+    """The rows that move points before the bones do, and the runs of them in `amounts`, for a mesh of fewer points: `own` says
+    which point of the full mesh each of its points is. A run that lost all its points is left out."""
+    runs = tuple((first, count) for first, count, _ in amounts); key = id(rows), id(own)
+    got = _THINNED.get(key)
+    if got is None or got[0] is not rows or got[1] is not own:
+        back = np.full(max(int(own.max(initial=0)), int(rows["at"].max(initial=0)))+1, -1); back[own] = np.arange(len(own))
+        at = back[rows["at"]]; kept = rows[at >= 0].copy(); kept["at"] = at[at >= 0]
+        if len(_THINNED) >= 256: _THINNED.clear()
+        got = _THINNED[key] = rows, own, kept, np.concatenate(([0], np.cumsum(at >= 0)))
+    kept, before = got[2], got[3]
+    return kept, [(int(before[first]), int(before[first+count]-before[first]), much) for (first, count), (_, _, much) in zip(runs, amounts) if before[first+count] > before[first]]
+
+
 class Bent(Mesh):
     """A mesh at rest and the bones that bend it. Only the bones travel, and the GPU does the rest."""
 
@@ -695,5 +713,7 @@ class Bent(Mesh):
         if rest is self.rest: return self
         if not hasattr(rest, "bind"): rest.bind = self.rest.tie(rest.own)
         made = self.__dict__.setdefault("made", {})
-        if id(rest) not in made: out = copy(self); del out.made; out.rest, out.corners = rest, rest.corners; made[id(rest)] = out
+        if id(rest) not in made:
+            out = copy(self); del out.made; out.rest, out.corners = rest, rest.corners; made[id(rest)] = out
+            if amounts := getattr(self, "amounts", None): rest.looks, out.amounts = thinned(self.rest.looks, rest.own, amounts)
         return made[id(rest)]
