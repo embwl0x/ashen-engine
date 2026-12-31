@@ -17,7 +17,7 @@ from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import Worn, hanging, natural
 from ..hairwords import styled
 from ..matter import recipe
-from .cut import cloth, neckline, seen, tailor, threads
+from .cut import beneath, cloth, neckline, seen, tailor, threads
 from .neck import Neck, Spine
 from . import drape
 
@@ -835,6 +835,26 @@ def split(kinds,t,surface,v,own,place):
     return parts
 
 
+def carries(b,v,panels):
+    """Which points long hair hangs over: the trunk and the shoulders with all that is worn there."""
+    limb = v[:,9].astype(int)
+    limb[limb<0] = b.weights.argmax(1)[-1-limb[limb<0]]
+    apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
+    return beneath(v,panels,list(b.joints))[0]&~np.isin(limb,apart)
+
+
+def ground_of(v,t,lies,box,place):
+    """The map of what hair in this box hangs over, and which points it is made of."""
+    low,high = (100*edge(0)-[0,0,human.EYES] for edge in (box.min,box.max))
+    lies = np.intersect1d(lies,t)
+    if low[2]>=-9 or not len(lies): return None,lies
+    within = np.full(len(v),-1)
+    within[lies] = np.arange(len(lies))
+    faces = within[t.reshape(-1,3)]
+    ground = tress.Ground(100*(v[lies,:3]-place[:3])/place[3]-[0,0,human.EYES],faces[(faces>=0).all(1)],low,high)
+    return ground,lies[ground.take]
+
+
 def kind_of(finish):
     """Which code draws a point: 9 skin, 10 eyes, 11 hair, 21 all that is worn."""
     return np.where((finish<-8.5)&(finish>-12),np.rint(-finish),21).astype(int)
@@ -866,6 +886,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     chest = transforms[:,list(b.joints).index(BONES["chest"])].copy()
     # The distant cut is already sewn into the figure.
     weight = np.empty((0,1),"f4")
+    hang = None
     swing = hair is not None and getattr(hair,"curtain",None)
     if swing: swing = Hangs(once(curtain.laid,swing,b,place[:4]),own)
     at = (first+np.arange(len(p)))/last_key(pace[1])*pace[1] if actions else (np.arange(len(p)) if len(between)==len(p) else when)/len(between)*pace[1]
@@ -880,10 +901,14 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
             whole = Figure(hair.positions,hair.normals,np.column_stack((hair.surface[:,:3],hair.fall,hair.surface[:,4:])),hair.corners)
             whole.box,whole.alive,whole.each = hair.box,hair.alive,len(hair.positions)
             top = transforms[:,list(b.joints).index("head")]
-            for f in range(len(p)):
-                H,C = (np.c_[M[:,:3]*place[3],M[:,:3]@place[:3]+M[:,3]] for M in (top[f],chest[f]))
-                worn_so = Worn.between(whole,H,C,flow=lambda pose:swing(at[f],pose,air))
-                p[f,locks],n[f,locks] = worn_so.positions@H[:,:3].T+H[:,3],worn_so.normals@top[f,:,:3].T
+            def hang(t,p,n):
+                """Once the clothes have their folds, so the hair lies on them."""
+                ground,lies = ground_of(v,t,np.flatnonzero(carries(b,v,panels)),whole.box,place)
+                for f in range(len(p)):
+                    H,C = (np.c_[M[:,:3]*place[3],M[:,:3]@place[:3]+M[:,3]] for M in (top[f],chest[f]))
+                    under = ground and (lambda:ground.now((p[f,lies]-C[:,3])@C[:,:3]*(100/place[3]**2)-[0,0,human.EYES]))
+                    worn_so = Worn.between(whole,H,C,under=under,flow=lambda pose:swing(at[f],pose,air))
+                    p[f,locks],n[f,locks] = worn_so.positions@H[:,:3].T+H[:,3],worn_so.normals@top[f,:,:3].T
         hair = None
         for f,M in enumerate(chest if not swing else ()):
             p[f,locks] += weight*(v[locks,:3]@M[:,:3].T+M[:,3]-p[f,locks])
@@ -914,6 +939,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
             film,amount = take(weave),None
             if press: film,amount = press(film,p,n,frames)
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],amount)
+        if hang: hang(t,p,n)
         if panels:
             t = drape.lining(p,n,t,panels,b,bodyids,height,whole=not actions)
         if not shared: return t
@@ -947,8 +973,10 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     if shared: return fit(j,t,p,n)
     t = fit(j,t,p,n)
     pressed = bound = ()
+    below = carries(b,v,panels)
     if panels:
         some,back,pressed,bound = seen(v,t,panels)
+        below = below[some]
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         throat = back[throat[0]],throat[1]
@@ -964,6 +992,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         neck.pose(x,y,C[:,:3],C[:,3],H[:,:3],final=not awake)
         return x,y
     p,n = zip(*(fit_neck(x,y,bones) for x,y,bones in zip(p,n,between)))
+    if hair is not None: ground,lies = ground_of(v,t,np.union1d(np.flatnonzero(below),neck.band),hair.box,place)
     kinds = kind_of(v[:,12])
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)
@@ -975,11 +1004,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     if hair is not None:
         hair.swings = swing or None
-        low,high = (100*edge(0)-[0,0,human.EYES] for edge in (hair.box.min,hair.box.max))
-        if low[2]<-9:
-            at = 100*(v[neck.band,:3]-place[:3])/place[3]-[0,0,human.EYES]
-            ground = tress.Ground(at,neck.tri,low,high)
-            hair.nape = ground,back[neck.band[ground.take]],place[3]
+        if ground: hair.nape = ground,back[lies],place[3]
     poses[0].parts = parts,hair,Turns(b,v,back,place,neck,weight,between)
     if actions: poses[0].travel = np.array(travel)
     if awake: poses[0].awake = Awake(person,play,v,back,place,neck,screen,head,weight)
