@@ -1,6 +1,6 @@
-// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreHang and
-// coreFacing in mac/metal/Core.metal, which do the same on the GPU. Figures from pictures also join their arms to the
-// trunk there. A sculpture never does.
+// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreLean, coreHang,
+// coreJoined and coreFacing in mac/metal/Core.metal, which do the same on the GPU. Over the arms and the trunk of a figure
+// from pictures the Mac also lays one skin. Here they meet in a crease.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -108,7 +108,100 @@ void hang(const Bind &b, const std::vector<Bone> &bodies, V p, Q q, const float 
     }
 }
 
-void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, V p, bool faces, V &place, V &n) {
+// After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
+// three numbers each, and last what the box is: lean.py.
+struct Lean {
+    const float *box, *shift = nullptr;
+    int n[3];
+
+    // `count` is then how many real bones there are.
+    Lean(const Bone *bones, int64_t &count) : box(reinterpret_cast<const float *>(bones+count-1)) {
+        if (count < 2 || box[0] != 7777.f) return;
+        for (int k = 0; k < 3; ++k) n[k] = int(box[1+k]);
+        count -= int64_t(box[8])+1;
+        shift = reinterpret_cast<const float *>(bones+count);
+    }
+
+    V operator()(V p) const {
+        int i[3];
+        float f[3];
+        for (int k = 0; k < 3; ++k) {
+            const float a = std::min(std::max((p[k]-box[4+k])*box[7], 0.f), float(n[k])-1.001f);
+            i[k] = int(a);
+            f[k] = a-float(i[k]);
+        }
+        V sum = p;
+        for (int c = 0; c < 8; ++c) {
+            const int o[3] = {c&1, c>>1&1, c>>2};
+            float w = 1;
+            for (int k = 0; k < 3; ++k) w *= o[k] ? f[k] : 1.f-f[k];
+            sum += at(shift+3*((size_t(i[0]+o[0])*size_t(n[1])+size_t(i[1]+o[1]))*size_t(n[2])+size_t(i[2]+o[2])))*w;
+        }
+        return sum;
+    }
+};
+
+// An arm and the trunk are two closed things that lie inside each other, as the start of CoreJoin says. For each side the
+// joint and its reach, the way a shoulder goes up and the way the arm goes. `bones` are the top of the trunk, the two upper
+// arms and whether those are whole.
+struct Join { float low[2][4], joint[2][4], lift[2][4], way[2][4]; int32_t size[4], bones[4]; };
+static_assert(sizeof(Join) == 160, "what joined in around.py puts first");
+
+inline float smooth(float a, float b, float x) { const float t = clamp1((x-a)/(b-a)); return t*t*(3.f-2.f*t); }
+inline V xyz(Q q) { return {q.x, q.y, q.z}; }
+inline Q quaternion(V v, float w) { return {v.x, v.y, v.z, w}; }
+inline Q after(Q a, Q b) { return quaternion(xyz(b)*a.w+xyz(a)*b.w+simd_cross(xyz(a), xyz(b)), a.w*b.w-simd_dot(xyz(a), xyz(b))); }
+inline float nearJoint(V q, const float *joint) { return 1.f-smooth(.2f, 1.f, simd_length(q-at(joint))/joint[3]); }
+
+// A part of a turn.
+inline Q part(Q q, float much) {
+    if (q.w < 0.f) q = {-q.x, -q.y, -q.z, -q.w};
+    const float s = simd_length(xyz(q)), half_ = std::atan2(s, q.w)*much;
+    return s < 1e-6f ? Q{0, 0, 0, 1} : quaternion(xyz(q)*(std::sin(half_)/s), std::cos(half_));
+}
+
+// How much of the turn of the trunk, as the arm sees it, the cap of the arm takes, for it belongs to the shoulder as well.
+inline Q cap(V rest, const float *joint, V way, Q d) {
+    const float down = simd_dot(rest-at(joint), way)/joint[3], much = 1.f-smooth(-.1f, 1.f, down), along = simd_dot(xyz(d), way);
+    const float size = std::sqrt(along*along*simd_dot(way, way)+d.w*d.w);
+    const Q twist = size < 1e-4f ? Q{0, 0, 0, 1} : quaternion(way*(along/size), d.w/size), swing = after(d, quaternion(xyz(twist)*-1.f, twist.w));
+    return after(part(swing, much*(1.f-smooth(.3f, 1.3f, 2.f*std::acos(std::min(std::fabs(swing.w), 1.f))))), part(twist, 1.f-smooth(-.1f, 1.7f, down)));
+}
+
+// How far a place on the trunk goes along with a shoulder that goes `up`.
+inline V drawn(V q, const Join &join, int a, V up) {
+    const V J = at(join.joint[a]), side = (J-at(join.joint[1-a]))*.5f;
+    const float half_ = std::max(std::hypot(side.x, side.y), 1e-4f), size = join.joint[a][3], slack = .1f*size;
+    const float down = (J.z-q.z)/size, out = ((q.x-J.x)*side.x+(q.y-J.y)*side.y)/(half_*half_)+1.f;
+    const float close = nearJoint(q, join.joint[a]), along = smooth(-.6f, .5f, down)*clamp1((2.6f-down)/1.6f);
+    return up*close+V{0, 0, (1.f-close)*smooth(.3f, 1.f, out)*along*(up.z+slack*(1.f-std::exp(-up.z/slack)))};
+}
+
+// Python lifts an arm that goes up out of its joint. The trunk comes along, and the round top of the shoulder folds flat.
+void joined(const Join &join, const Bone *bones, V rest, int tag, V &place) {
+    const bool whole = join.bones[3] != 0;
+    const Bone &trunk = bones[join.bones[0]];
+    if (tag == 1) for (int a = 0; a < 2; ++a) {
+        const V up = at(join.lift[a])*bones[join.bones[a+1]].swell[2], go = whole ? drawn(rest, join, a, up) : up*nearJoint(rest, join.joint[a]);
+        place += V{simd_dot(at(trunk.now[0]), go), simd_dot(at(trunk.now[1]), go), simd_dot(at(trunk.now[2]), go)};
+    } else if (whole) {
+        const int a = tag-2;
+        const Q b = bones[join.bones[a+1]].turn, c = trunk.turn;
+        Q d = quaternion(xyz(c)*b.w-xyz(b)*c.w-simd_cross(xyz(b), xyz(c)), b.x*c.x+b.y*c.y+b.z*c.z+b.w*c.w);
+        if (d.w < 0.f) d = {-d.x, -d.y, -d.z, -d.w};
+        const V way = at(join.way[a]), from = rest-at(join.joint[a]), now = turned(cap(rest, join.joint[a], way, d), from);
+        const float along = simd_dot(xyz(d), way), flat = .72f*smooth(1.4f, 2.7f, 2.f*std::acos(std::min(std::sqrt(along*along+d.w*d.w), 1.f)));
+        place += turned(b, now-from+way*(flat*std::clamp(-simd_dot(now, way), 0.f, .45f*join.joint[a][3])));
+    }
+}
+
+void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, const Lean &lean, const Join *join, int tag, V p, bool faces, V &place, V &n) {
+    // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
+    int seat = 0;
+    if (lean.shift) {
+        for (int k = 0; k < 4; ++k) if (b.weight[k]) seat = std::max(seat, int(bones[b.bone[k]].shape[3]));
+        if (!seat) p = lean(p);
+    }
     const V middle = at(b.middle);
     const float own = float(b.own)/65535.f, fall = half(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
@@ -134,7 +227,13 @@ void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, V p
     q = unit(q);
     place = to+turned(q, p-middle)*(1.f+swell);
     n = turned(q, n);
+    if (seat) {
+        const Bone &o = bones[seat-1];
+        const V d = place-V{o.now[0][3], o.now[1][3], o.now[2][3]}, rest = at(o.now[0])*d.x+at(o.now[1])*d.y+at(o.now[2])*d.z;
+        place += turned(o.turn, lean(rest)-rest);
+    }
     if (hangs) hang(b, bodies, p, q, air, stir, lag, faces, place, n);
+    if (tag) joined(*join, bones, p, tag, place);
 }
 
 // Which way the triangles around each point face, added up in their order so every run gives the same.
@@ -218,7 +317,7 @@ extern "C" int64_t ashen_kept() {
 // its points only where one of them can be nearer than what was found. `most` is how many bytes may wait for the next call.
 extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, const float *const *points, const int64_t *count,
                           const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
-                          double reach, float *away, int64_t most) {
+                          double reach, float *away, int64_t most) try {
     const Bench bench(most);
     std::vector<std::vector<Near>> &some = bench.at.some;
     std::vector<Near> &sorted = bench.at.sorted;
@@ -393,24 +492,27 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
         }
     });
     return 1;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
-// Without corners, as for hair, only the bones turn the normals.
-extern "C" void ashen_bend(const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
-                           const uint32_t *corners, int64_t triangles, float *bent, float *directions) {
+// `rest` holds the points before a look or a bend of a joint moved some of them. Triangles are compared with how they lay
+// there, so what moved turns its sides too. `join` and `tags`, which say what each point belongs to, are there where the
+// arms are things of their own. Without corners, as for hair, only the bones turn the normals.
+extern "C" void ashen_bend(const float *rest, const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
+                           const uint32_t *corners, int64_t triangles, const Join *join, const uint8_t *tags, float *bent, float *directions) try {
+    const Lean lean(bones, count);
     std::vector<Bone> bodies;
     for (int64_t k = 0; k < count; ++k) if (bones[k].shape[0] > 0.f) bodies.push_back(bones[k]);
     blocks(n, [&](int64_t i) {
         V place, way = at(normals+3*i);
-        bend(bind[i], bones, bodies, at(points+3*i), corners != nullptr, place, way);
+        bend(bind[i], bones, bodies, lean, join, join ? tags[i]&3 : 0, at(points+3*i), corners != nullptr, place, way);
         put(bent+3*i, place);
         put(directions+3*i, way);
     });
     if (!corners) return;
     std::vector<float> sums[2];
-    each(2, [&](int64_t k) { sums[k] = facing(k ? bent : points, n, corners, triangles); });
+    each(2, [&](int64_t k) { sums[k] = facing(k ? bent : rest, n, corners, triangles); });
     blocks(n, [&](int64_t i) { restretch(bind[i], bones, at(&sums[0][size_t(3*i)]), at(&sums[1][size_t(3*i)]), directions+3*i); });
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; }
 
 inline uint64_t mixed(uint64_t h, uint64_t w) {
     h = (h^w)*0x9E3779B97F4A7C15ull;
@@ -418,7 +520,7 @@ inline uint64_t mixed(uint64_t h, uint64_t w) {
 }
 
 // A print of some bytes, the same on any number of threads. It tells whether they are still what they were.
-extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) {
+extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) try {
     const int64_t K = 1 << 18;
     std::vector<uint64_t> some(size_t((bytes+K-1)/K));
     each(int64_t(some.size()), [&](int64_t j) {
@@ -432,10 +534,10 @@ extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) {
     uint64_t h = uint64_t(bytes);
     for (const uint64_t one : some) h = mixed(h, one);
     return h;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // A print of which points have no side, for these get a row for each corner below.
-extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) {
+extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) try {
     const int64_t K = 1 << 14;
     std::vector<uint64_t> some(size_t((points+K-1)/K));
     each(int64_t(some.size()), [&](int64_t j) {
@@ -447,13 +549,13 @@ extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) {
     uint64_t h = uint64_t(points);
     for (const uint64_t one : some) h = mixed(h, one);
     return h;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; return 0; }
 
 // Give every point of a sculpture one row, however many corners share it. `from` gets the first corner of each row and
 // `index` the row of each corner, counted on from `base`. A point without a side gets a row for each corner, for it takes
 // its side from the triangle. Says whether anything in `index` is new.
 extern "C" void ashen_share(const float *normals, int64_t points, const uint32_t *corners, int64_t n, int kind, uint32_t base,
-                            uint32_t *from, uint32_t *index, int64_t *rows, int *fresh) {
+                            uint32_t *from, uint32_t *index, int64_t *rows, int *fresh) try {
     const uint32_t none = ~0u;
     std::vector<uint32_t> row(size_t(points), none);
     uint32_t used = 0, other = 0;
@@ -468,7 +570,7 @@ extern "C" void ashen_share(const float *normals, int64_t points, const uint32_t
     }
     *rows = used;
     *fresh = other != 0;
-}
+} catch (const std::exception &) { ashen_dispatch::failed() = true; }
 
 // Lay a sculpture out as flatten.py does, one row for each corner: point, normal, colour and finish, then what its
 // material and its copy give all of it, and last the point at rest where the row has room for it. `place` and `turn`

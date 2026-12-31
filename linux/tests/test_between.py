@@ -190,6 +190,17 @@ class Between(Sculpted):
             r.span([self.pose(u, prop=False, sweep=0, lens=jump) for u in every], every, curves=curves, height=1080)
         self.assertEqual(r._keys, {})
 
+    def test_a_still_scene_is_left_to_the_usual_way(self):
+        # All its poses share one token, and once laid out its rows are only on the card.
+        poses = self.poses(prop=False, sweep=0)
+        for scene, _ in poses:
+            scene._static_token = poses[0][0]._static_token
+        r = self.renderer(3)
+        for _ in range(2):                              # a second frame finds it laid out by the first
+            with self.assertRaisesRegex(ValueError, "nothing moves but the camera"):
+                r.span(poses, TIMES)
+            self.assertGreater(r.expose(poses, 1.3).std(), 0)
+
     def test_poses_that_differ_beside_the_rows_are_refused(self):
         from ashen_core.between import Unlike
         r = self.renderer()

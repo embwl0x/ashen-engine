@@ -1295,6 +1295,33 @@ class ImportedModels(unittest.TestCase):
             mesh.paint = original
             np.testing.assert_array_equal(renderer.render(*shot.frame(0)), reference)
 
+    def test_a_finish_the_shot_asks_for_replaces_that_of_the_maps(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.direct import Stage
+        from studio.paint import Paint
+        name, _ = models.take_in(panel(self.folder))
+        mesh = next(iter(models.load(name).meshes.values()))
+        original = mesh.paint
+        maps, numbers = list(original.pictures), np.array(original.numbers)
+        maps[1], numbers[4:6] = np.full((4,4,4), 255, "u1"), (.1, 1)
+        said = Paint(maps, numbers)                     # a file that says what the shot asks for
+        with Renderer(128,80,128,1,lighting="reflections") as renderer:
+            def draw(paint, places, **look):
+                mesh.paint, stage = paint, Stage(0, 1)
+                stage.camera((.6,-4,2), (.6,0,1), 45)
+                stage.model(name, places, clip="none", **look)
+                return renderer.render(stage.scene, stage.view).astype(int), renderer._geometry(stage.scene, True).shiny
+            for places in ((0,0,0), [(-.6,0,0), (1.8,0,0)]):
+                with self.subTest(copies=np.ndim(places)):
+                    (asked, shiny), (expected, _), (plain, _) = (
+                        draw(original, places, roughness=.1, metallic=1), draw(said, places), draw(original, places))
+                    self.assertLess(abs(asked-expected).max(), 3)
+                    self.assertGreater(np.count_nonzero(abs(asked-plain) > 8), 100)
+                    self.assertTrue(shiny.all())
+                    self.assertFalse(draw(original, places, metallic=0)[1].any())
+        mesh.paint = original
+
     def test_cached_pose_releases_host_arrays_only_after_successful_upload(self):
         from weakref import ref
         from ashen_core import Renderer
