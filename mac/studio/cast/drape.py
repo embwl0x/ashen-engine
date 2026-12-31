@@ -901,7 +901,7 @@ def covered(on,covers,visible,edge,x,p,out,body):
         aside = np.linalg.norm(off+clear[:,None]*there,axis=1)
         lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside-.03)/.03)).clip(0,1)
         own = (share*far[i]).sum(1)-aside
-        rims.append((over,there,(1+own/.015).clip(0,1)*lies))
+        rims.append((p[at[i]],there,(1+own/.015).clip(0,1)*lies))
         own *= lies
         room[here] = np.maximum(room[here],own)
         under.append(here[own>0])
@@ -929,7 +929,7 @@ def covered(on,covers,visible,edge,x,p,out,body):
         ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
     x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
     for (here,*_),(over,there,much) in zip(covers,rims):
-        high = dot(x[here]-over,there)+.003
+        high = dot(x[here,None]-over,there[:,None]).max(1)+.003
         x[here] -= (much*high.clip(0,.04))[:,None]*there
     return amount
 
