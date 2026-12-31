@@ -102,12 +102,24 @@ def header(f, size):
         raise ValueError("Motion array size does not match its shape")
 
 
+def words(v):
+    """Every number and word in what a JSON file holds."""
+    if isinstance(v,(dict,list)):
+        for q in v.values() if isinstance(v,dict) else v: yield from words(q)
+    else: yield v
+
+
 def arrays(path):
     if path.suffix.lower() == ".npy":
         with path.open("rb") as f: header(f, path.stat().st_size)
         side = path.with_suffix(".json")
         if side.exists() and side.stat().st_size > 1 << 20: raise ValueError(LARGE)
         data = json.loads(side.read_text()) if side.exists() else {}
+        # NumPy gives every word of a list the room of the longest, so one long word among many short ones asks for gigabytes.
+        for v in data.values():
+            count,long = 0,0
+            for q in words(v): count,long = count+1,max(long,len(q) if isinstance(q,str) else 0)
+            if count*long > 1<<18: raise ValueError(LARGE)
         data[data.pop("array", "positions")] = np.load(path, allow_pickle=False)
         return data
     with ZipFile(path) as z:

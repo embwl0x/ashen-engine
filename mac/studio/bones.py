@@ -18,6 +18,7 @@ from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
 from . import bounds
+from .capture import revised
 from .clay import _at, _native
 from .moves import Mover, across, steered
 from .steps import Leg
@@ -214,6 +215,7 @@ class Skeleton:
     def standing(self, t, do=(), pose=None, life=0., heading=None, went=None, frame=None, again=False):
         """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone. Its arms go round its body.
         `again` says that the same moment will be asked for with another pose, as `trailing` does."""
+        do = revised(do)      # all that is remembered of poses is told which file it was
         solid = self.solid; R, T = self.placed(t, do, pose, life, heading, went, again)      # what it wears says how its arms hang, so that comes first
         if not solid: return R, T
         if not (do or life or isinstance(pose, (list, tuple))): return bounds.kept(self, solid, R, T)
@@ -261,7 +263,7 @@ class Skeleton:
         """How far whatever hangs loose lags behind each bone, for short, middling and long things, and the air each bone feels.
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
-        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry
+        do = revised(do); carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry
         n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 

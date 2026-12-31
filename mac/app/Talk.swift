@@ -346,7 +346,7 @@ struct Director: View {
             }
             .buttonStyle(.plain).help(hears ? "Stop listening" : "Talk. What you say goes off when you pause").accessibilityLabel(hears ? "Stop listening" : "Talk")
             TextField(hears ? "I am listening" : talk.isNew ? "A rainy street at night, somebody waits under a lamp" : "What should change?", text: Binding(get: { talk.words }, set: { if $0 != talk.words { talk.words = $0; face.typed() } }))
-                .textFieldStyle(.plain).font(.system(size: 15)).focused($typing).onSubmit(face.tell).onExitCommand { talk.words = ""; face.typed() }
+                .textFieldStyle(.plain).font(.system(size: 15)).focused($typing).onSubmit { face.tell(); DispatchQueue.main.async(execute: face.typing) }.onExitCommand { talk.words = ""; face.typed() }
             if talk.shows, talk.words.isEmpty {
                 Button(action: face.roll) { Text("Roll").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).frame(height: 28).background(.white.opacity(0.16), in: Capsule()).contentShape(Capsule()) }
                     .buttonStyle(.plain).help("Draw it for real")

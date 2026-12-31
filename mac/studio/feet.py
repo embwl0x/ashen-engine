@@ -29,7 +29,7 @@ def person(opts, seconds, ground=None):
 def figure(mover, do, pose, heading, seconds):
     """A figure or a sculpture that walks, runs, dances or hops."""
     from .doing import until
-    from .moves import steered
+    from .moves import steered, steers
     from . import capture
     if not mover.walkers or not do: return []
     do,way = steered(do,pose)
@@ -38,11 +38,13 @@ def figure(mover, do, pose, heading, seconds):
     key = json.dumps(do,default=float),heading,long,capture.revisions(do)
     if key not in known:
         if any(map(capture.recorded,do)):
-            steps = []
-            for a,b,q in capture.timeline(do):
+            steps, rows = [], capture.timeline(do)
+            for a,b,q in rows:
                 if a>=long: break
                 if capture.recorded(q): hits = capture.landings(q,mover.built[0],b-a)
-                else: hits = figure(mover,[{**q,"from":0.,"to":b-a}],None,heading,b-a)
+                else:                    # no further than is asked for: before a file that starts late lies a wait of any length
+                    own,clock = mover.timed_from(a,b,q,steers(do),heading)
+                    hits = figure(mover,own,None,clock,(min(b,long) if b<rows[-1][1] else long)-a)
                 steps.extend((a+t,s,g,mover.sole(do,a+t,heading,s)) for t,s,g,_ in hits if a+t<long)
             known[key] = sorted(steps,key=lambda q:q[0])
         else:
