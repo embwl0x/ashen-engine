@@ -13,6 +13,7 @@ from scipy.optimize import lsq_linear
 from scipy.spatial import cKDTree
 
 from .crew import hands
+from .machine import spare
 from .muscles import Laid, part, smooth
 from .threads import together
 
@@ -183,7 +184,7 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
         bare = (1-covered)*sure
         def light(at): q = seen(im, at)-seen(rgb, u); return np.clip((q-np.median(q[bare > .9]))*bare, -1.6, 1.2).astype("f4")
         tell("look", word, "off", round(off, 4), "muscles leave", round(float(np.sqrt(np.mean((A @ w-y)**2))), 3), "of", round(float(np.sqrt(np.mean(y**2))), 3)); return w, (v+out).astype("f4"), light(u+go*size), light, shut(a, b, rgb, im), im, b
-    words_ = list(files); return {k: q for k, q in zip(words_, together(one, words_)) if q is not None}
+    words_ = list(files); return {k: q for k, q in zip(words_, together(one, words_, at_once())) if q is not None}
 
 
 def bite(im, b, size):
@@ -261,6 +262,11 @@ def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05, deep=.55, br
     top = (top-ahead*smooth(0, .3, hem)+.05*smooth(.1, 0, hem)).ravel()      # wherever it can be seen it lies in front, and only what is clear goes under the skin
     a, b = view.line(px); lead = (view.turn[1] @ (b.mean(0))); at = a+b*((top-(a-view.mid) @ view.turn[1])/lead)[:, None]; t = -np.radians(goes); v = at-c; v = np.stack((v[:, 0], v[:, 1]*np.cos(t)-v[:, 2]*np.sin(t), v[:, 1]*np.sin(t)+v[:, 2]*np.cos(t)), 1); r = np.linalg.norm(v, axis=1, keepdims=True); home = v/r*np.minimum(r, R)*deep; h, w = X.shape; k = (np.arange(h-1)[:, None]*w+np.arange(w-1)).ravel(); f = np.concatenate((np.stack((k, k+w, k+w+1), 1), np.stack((k, k+w+1, k+1), 1)))
     return c+home, v-home, f, see(light_(im), px), smooth(.1, .9, hem).ravel()
+
+
+def at_once(each=1 << 30):
+    """How many looks are worked out side by side, for each of them holds much while it is."""
+    return max(1, spare()//each)
 
 
 def in_parts(one, many, most=2048):
@@ -349,12 +355,11 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     import json
     from gc import collect
 
-    from .figures import worn
+    from .figures import load, worn
     from .muscles import ACT, FINE, HIGH, LOW
     from .overlay import Laid as Over
-    from .shared import whole
-    from .sides import known, load
-    with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
+    from .shared import changed, whole
+    with np.load(here/"worn.npz") as z: d = {k: z[k] for k in ("acts", "does", "limbs", "p", "n", "skin", "bind")}; inked = z["seen"]["own"][:, 0].copy()      # of how it is seen, which is most of a figure, only what is needed
     if d["acts"].dtype != ACT:                                            # kept before looks had a colour of their own
         old = d["acts"]; d["acts"] = np.zeros(len(old), ACT)
         for k in old.dtype.names: d["acts"][k] = old[k]
@@ -363,7 +368,7 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
         q = d["acts"][a:a+many]; a += many
         if name.endswith((HIGH, LOW, "_lid")): rows[name] = np.zeros((len(P), 6), "f4"); rows[name][q["at"]] = np.c_[q["go"], q["light"], q["hue"]]/FINE
         else: rows[name] = q
-    on = np.flatnonzero(np.any([(np.abs(v) > 0).any(1) for v in rows.values() if v.dtype != ACT], 0)); on = on[on < len(P)]; drawn_on = np.isin(on, np.concatenate([np.zeros(0, int), *lips.lids])); skin = on[(d["seen"]["own"][on].reshape(len(on), -1, 4)[:, 0, 0] != -127) | drawn_on]; drawn_on = np.isin(skin, on[drawn_on]); by_eye = np.zeros(len(skin), bool); most = np.full(len(skin), 1.6); solid = np.clip(d["seen"]["own"][skin[drawn_on], 0, 2]/127, 0, 1)
+    on = np.flatnonzero(np.any([(np.abs(v) > 0).any(1) for v in rows.values() if v.dtype != ACT], 0)); on = on[on < len(P)]; drawn_on = np.isin(on, np.concatenate([np.zeros(0, int), *lips.lids])); skin = on[(inked[on, 0] != -127) | drawn_on]; drawn_on = np.isin(skin, on[drawn_on]); by_eye = np.zeros(len(skin), bool); most = np.full(len(skin), 1.6); solid = np.clip(inked[skin[drawn_on], 2]/127, 0, 1)
     for q in limbs:
         if q.get("as") == "lid": far_ = np.linalg.norm(P[skin]-np.array(q["joints"][0]), axis=1)/q["radii"][0]; by_eye |= far_ < 1.25; most = np.minimum(most, .7+.9*smooth(1.25, 1.8, far_))
     def free(k):
@@ -385,9 +390,9 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             if v.dtype != ACT: i = np.flatnonzero((np.abs(v[:, :3]).max(1) > .004) | (np.abs(v[:, 3:]).max(1) > .01)); q = np.zeros(len(i), ACT); q["at"], q["go"], q["light"], q["hue"] = i, np.round(v[i, :3]*FINE), np.round(v[i, 3]*FINE), np.round(v[i, 4:]*FINE); v = q
             out.append(v); names.append((name, len(v)))
         d["acts"] = np.concatenate(out); does["rows"] = names; d["does"] = json.dumps(does)
-        with whole(here/"worn.npz") as file: np.savez(file, **d)
+        with whole(here/"worn.npz") as file: changed(here/"worn.npz", file, {k: d[k] for k in ("acts", "does")})
     for r in range(rounds+1):
-        figure = load(here, known(here.name)); laid = Over(here, here.name, figure); front = does["front"]; view = laid.views[front]; size = float(np.exp(view.v[3])); tall, wide = laid.size[laid.names.index(front)][::-1]; share = smooth(*does["parts"], view(P[skin])[:, 1]); drawn = laid.drawn([front]*len(words), feel=words); off = {}; add = {k: np.zeros((len(skin), 3), "f4") for k in rows}
+        figure = load(here.name); laid = Over(here, here.name, figure); front = does["front"]; view = laid.views[front]; size = float(np.exp(view.v[3])); tall, wide = laid.size[laid.names.index(front)][::-1]; share = smooth(*does["parts"], view(P[skin])[:, 1]); drawn = laid.drawn([front]*len(words), feel=words); off = {}; add = {k: np.zeros((len(skin), 3), "f4") for k in rows}
         def seen(p):
             """Where the skin shows in the picture, and how far each place of it lies behind what is in front there."""
             u = view(p); deep = (p-view.mid) @ view.turn[1]; i = np.clip(u.astype(int), 0, [wide-1, tall-1]); front_ = np.full((tall, wide), np.inf, "f4"); np.minimum.at(front_, (i[:, 1], i[:, 0]), deep); return u[skin], deep[skin]+maximum_filter(-front_, 5)[i[skin, 1], i[skin, 0]]

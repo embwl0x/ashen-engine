@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 from itertools import count
-from shutil import copyfileobj
 from tempfile import NamedTemporaryFile, SpooledTemporaryFile, TemporaryDirectory
 from zipfile import ZipFile, is_zipfile
 
@@ -20,6 +19,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from . import shared
 from .bones import told
 from .cloth import Cloth, between
 from .crew import hands, once
@@ -291,15 +291,7 @@ def regrade(source, target):
         changed = grade(d, float(z["height"]))
     changed.update(settled(dict(d, **changed)))
     with NamedTemporaryFile(dir=Path(target).parent) as file:
-        with ZipFile(source) as old, ZipFile(file, "w") as new:
-            for name in old.namelist():
-                with new.open(name, "w") as out:
-                    if name.startswith("cloth.") and name[6:-4] in changed: np.save(out, changed[name[6:-4]])
-                    else:
-                        with old.open(name) as part: copyfileobj(part, out)
-            for k in sorted(changed.keys()-d.keys()):
-                with new.open(f"cloth.{k}.npy", "w") as out: np.save(out, changed[k])
-        file.flush()
+        shared.changed(source, file, {f"cloth.{k}": q for k, q in changed.items()}); file.flush()
         os.link(file.name, target)
 
 
