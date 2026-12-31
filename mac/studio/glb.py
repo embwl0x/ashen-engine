@@ -204,9 +204,7 @@ class Stage:
             for n, w, t, v in c.tracks:
                 if (n, w) not in undo: continue
                 k, reverse = undo[n, w]
-                if w == "size":
-                    times = np.union1d(t, np.linspace(t[0], t[-1], min(3600, int(np.ceil((t[-1]-t[0])*30)))+1))
-                    t, v = times, sampled(t, v, times)
+                if w == "size": t, v = finer(t, v)
                 rows.append((k, w, t, reverse(np.asarray(v, float))))
             if rows: out.clips.append(Clip(c.name, c.seconds, rows, c.loop, c.speed))
         return out
@@ -230,6 +228,17 @@ def sampled(t, v, times):
     t, v = np.asarray(t, float), np.asarray(v, float); flat = v.reshape(len(v), -1)
     if flat.shape[1] == 4 and len(flat) > 1: flat = flat*np.cumprod(np.r_[1, np.where((flat[1:]*flat[:-1]).sum(1) < 0, -1, 1)])[:, None]
     out = np.stack([np.interp(times, t, flat[:, k]) for k in range(flat.shape[1])], 1); return out if flat.shape[1] != 4 else out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+
+
+def finer(t, v):
+    """A track of sizes with keys enough that one over it, going straight from key to key, still undoes it."""
+    at = np.asarray(t, float); room = len(at)+3600
+    while len(at) < room:
+        mid = (at[1:]+at[:-1])/2; s = sampled(t, v, at); one = np.divide(1., s, out=np.zeros_like(s), where=s != 0)
+        off = np.abs(sampled(t, v, mid)*(one[1:]+one[:-1])/2-1).max(1); more = np.flatnonzero((off > 1e-3) & (at[1:]-at[:-1] > 1e-3))
+        if not len(more): break
+        at = np.sort(np.r_[at, mid[more[np.argsort(-off[more])][:room-len(at)]]])
+    return at, sampled(t, v, at)
 
 
 def srgb(v): v = np.clip(v, 0, 1); return np.where(v <= .0031308, 12.92*v, 1.055*np.maximum(v, 1e-9)**(1/2.4)-.055)
