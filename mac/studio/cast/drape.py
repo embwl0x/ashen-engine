@@ -852,7 +852,7 @@ def fitting(panels,v,weave,body,visible,back=None):
             skin = bone<0
             bone[skin] = main[-1-bone[skin]]
             covers = [(here,at[side==arm],room[side==arm]) for at,side,room in above for arm in np.unique(limb)
-                      if (side==arm).sum()>=NEAR and len(here := np.flatnonzero(limb==arm))]
+                      if (side==arm).sum()>=NEAR+4 and len(here := np.flatnonzero(limb==arm))]
             on = patch(x,n,bone,body.points,body.normals,main,body.triangles)
             snug = partial(covered,on,covers,visible,edge[0].astype("f4") if edge else None)
         own,_,lie,close = trimmed(parts,v,weave,cut)
@@ -898,10 +898,17 @@ def covered(on,covers,visible,edge,x,p,out,body):
         off = x[here]-over
         clear = -dot(off,there)
         # It covers only where it lies. A front that flew open leaves the shirt as it falls, though the side of it is still near.
+        # Those around can have their middle in the opening, so how far it is to the side is asked of each by itself.
         aside = np.linalg.norm(off+clear[:,None]*there,axis=1)
-        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(aside-.03)/.03)).clip(0,1)
-        own = (share*far[i]).sum(1)-aside
-        rims.append((p[at[i]],there,(1+own/.015).clip(0,1)*lies))
+        each = x[here,None]-p[at[i]]
+        alone = np.linalg.norm(each-dot(each,there[:,None])[:,:,None]*there[:,None],axis=2).min(1)
+        lies = 1-np.maximum.reduce(((clear-.005)/.02,(-clear-.04)/.02,(alone-.03)/.03)).clip(0,1)
+        reach = (share*far[i]).sum(1)
+        own = reach-aside
+        # The rim looks at a few more, and those fade out, as each of them can move it by itself.
+        away,j = trees[-1].query(np.hstack((x[here],.03*there)),NEAR+4,workers=many)
+        keep = ((away[:,-1:]-away)/(away[:,-1:]-away[:,NEAR-1:NEAR]).clip(1e-9)).clip(0,1)
+        rims.append((p[at[j]],there,(1+(reach-alone)/.015).clip(0,1)*lies,keep))
         own *= lies
         room[here] = np.maximum(room[here],own)
         under.append(here[own>0])
@@ -928,8 +935,8 @@ def covered(on,covers,visible,edge,x,p,out,body):
         # Where a sleeve has sunk into the arm, go below it.
         ease[here] = np.minimum(ease[here],np.minimum(.5*gap,gap-.0005))
     x[some] += amount[some,None]*(y+ease[:,None]*up-x[some])
-    for (here,*_),(over,there,much) in zip(covers,rims):
-        high = dot(x[here,None]-over,there[:,None]).max(1)+.003
+    for (here,*_),(over,there,much,keep) in zip(covers,rims):
+        high = (keep*(dot(x[here,None]-over,there[:,None])+.003)).max(1)
         x[here] -= (much*high.clip(0,.04))[:,None]*there
     return amount
 
@@ -965,7 +972,7 @@ def trimmed(parts,v,weave,cut=None):
             grid = p[:,here].reshape(-1,*piece.shape)
             x[:,here] = (dx:=np.gradient(grid,axis=2)).reshape(len(p),-1,3)
             normal = np.cross(dx,np.gradient(grid,axis=1)).reshape(len(p),-1,3)
-            up[:,here] = normal if (normal*n[:,here]).sum()>0 else -normal
+            up[:,here] = np.where((normal*n[:,here]).sum((1,2))>0,1,-1)[:,None,None]*normal
         up = norm(close(norm(up)))
         x = norm(x-(x*up).sum(-1,keepdims=True)*up)
         return np.stack((x,np.cross(up,x),up),-2)
