@@ -42,7 +42,8 @@ def proxy(mesh):
 
 def takes(item, card):
     """Whether `card` may bend this part: hair by itself or a large part with faces, near enough that float32 keeps it."""
-    from studio.bones import Bent
+    from studio.bones import MARK as LEANS, Bent
+    from studio.curtain import ending
     from studio.flatten import finishes
     from .deform import sculpted
     mesh = item.mesh
@@ -51,6 +52,11 @@ def takes(item, card):
     if finishes(mesh):
         return False                                    # several materials in one part are inked on the processor
     rest = mesh.rest
+    # hair.glsl does not bend these: points moved ahead of the bones, pictured light, a join of arms and trunk, a lean
+    # to the side a camera sees, rows of a curtain behind the bones, and a finish that a shot chose for a part.
+    if (getattr(mesh, "amounts", ()) or getattr(mesh, "lit", False) or getattr(rest, "join", None) is not None
+            or getattr(item, "finish_mask", 0) or mesh.bones[-1, 0, 0] == LEANS or ending(mesh.bones) is not None):
+        return False
     alive = getattr(rest, "alive", 0)
     if getattr(rest, "paint", None) is not None or getattr(item.material, "matter", 0):
         return False

@@ -1,4 +1,5 @@
 """Hair and what has faces, bent on the card, must look as bent the usual way, and give the same every time."""
+from copy import copy
 import os
 import unittest
 from unittest import mock
@@ -195,6 +196,79 @@ class CardHair(Sculpted):
             self.rows(card, self.stage())
         self.assertLessEqual(card._card.held, held+(held-first), "old shapes do not stay on the card")
 
+    def one_posed_so(self, change):
+        """The sculpture as ever but for the part under test, which `change` poses in a way of its own."""
+        stage = self.stage()
+        item = next(o for o in stage.scene.objects if o.mesh.rest is self.made.meshes[self.moved()])
+        item.mesh = copy(item.mesh)
+        change(item.mesh)
+        return stage, item
+
+    def stays_here(self, change):
+        """The card leaves such a part alone, and it comes out as without the card."""
+        from ashen_core import cardhair
+        usual, card = self.renderer(False), self.renderer(True)
+        plain = self.rows(usual, self.stage())[0]
+        stage, item = self.one_posed_so(change)
+        self.assertFalse(cardhair.takes(item, card._card))
+        expected = self.rows(usual, stage)
+        self.assertFalse(np.array_equal(expected[0], plain), "what is asked of the part does not reach its rows")
+        with mock.patch.object(cardhair.CardHair, "run", autospec=True, side_effect=cardhair.CardHair.run) as used:
+            got = self.rows(card, self.one_posed_so(change)[0])
+        for call in used.call_args_list:
+            self.assertNotIn(self.moved(), [name for name, mesh in self.made.meshes.items()
+                                            if any(job["mesh"].card[0] is mesh for job in call.args[1])])
+        self.close(expected, got)
+
+    def test_a_curtain_of_long_hair_behind_the_bones_stays_on_this_side(self):
+        from studio.curtain import DOWN, MARK, WAYS
+        rows = -(-2*WAYS*DOWN//5)
+        curtain = np.zeros((rows+1, 18, 4), "f4")
+        curtain[1:, :15].reshape(-1, 3, 4)[:, 0, 3] = .02            # every lock hangs 2 cm to the side
+        curtain[0, 0] = 0, 0, 100, 1
+        curtain[0, 1, 1:3] = WAYS, DOWN
+        curtain[0, 2, :3], curtain[0, 3, :3] = -100, 100
+        curtain[-1, 16] = MARK, rows+1, 0, 0
+
+        def change(mesh):
+            mesh.bones = np.concatenate((mesh.bones, curtain))
+
+        self.stays_here(change)
+
+    def test_a_lean_to_the_side_a_camera_sees_stays_on_this_side(self):
+        from studio.bones import MARK
+        lean = np.zeros((2, 18, 4), "f4")
+        lean[0].reshape(-1)[:24] = np.tile(np.float32([.02, 0, 0]), 8)      # all places round the part shift alike
+        lean[1].reshape(-1)[:9] = MARK, 2, 2, 2, -1000, -1000, -1000, 1/2000, 1
+
+        def change(mesh):
+            mesh.bones = np.concatenate((mesh.bones, lean))
+
+        self.stays_here(change)
+
+    def test_points_moved_ahead_of_the_bones_stay_on_this_side(self):
+        def change(mesh):
+            rest = copy(mesh.rest)
+            rest.looks = np.zeros(len(rest.positions), [("at", "u4"), ("p", "f4", 3)])
+            rest.looks["at"], rest.looks["p"] = np.arange(len(rest.positions)), (.02, 0, 0)
+            mesh.rest, mesh.amounts = rest, ((0, len(rest.looks), 1.),)
+
+        self.stays_here(change)
+
+    def test_arms_joined_to_a_trunk_stay_on_this_side(self):
+        walls = np.zeros(40, "f4")
+        walls[8:16] = 0, 0, 0, 1000, 0, 0, 0, 1000           # both joints reach all of the part
+        walls[16:24] = 0, 0, .02, 0, 0, 0, .02, 0            # and lift it 2 cm each
+
+        def change(mesh):
+            rest = copy(mesh.rest)
+            rest.join = walls.tobytes(), np.ones(len(rest.positions), "u1")
+            mesh.rest = rest
+            mesh.bones = mesh.bones.copy()
+            mesh.bones[0, 13, 2] = 1                                        # how far the arms are lifted
+
+        self.stays_here(change)
+
     def test_the_picture_is_the_same(self):
         pictures = []
         for on in (False, True):
@@ -273,6 +347,32 @@ class CardFaces(CardHair):
         _, meshes = self.jobs(self.renderer(True), self.stage())
         kinds = sorted(getattr(mesh, "alive", 0) for mesh in meshes)
         self.assertEqual(kinds, [0, 12])                                            # the strap and the collar of cloth
+
+    def test_what_the_card_cannot_bend_stays_on_this_side(self):
+        from ashen_core.cardhair import takes
+        from studio.bones import MARK as LEANS
+        from studio.curtain import MARK as CURTAIN
+        card = self.renderer(True)._card
+        item = next(o for o in self.stage().scene.objects if o.mesh.rest is self.made.meshes["collar"])
+        self.assertTrue(takes(item, card))
+        for name, value in (("amounts", ((0, 1, .5),)), ("lit", True)):
+            posed = copy(item)
+            posed.mesh = copy(item.mesh)
+            setattr(posed.mesh, name, value)
+            self.assertFalse(takes(posed, card), name)
+        painted = copy(item)
+        painted.finish_mask = 1
+        self.assertFalse(takes(painted, card))
+        for at, mark in (((0, 0), LEANS), ((16, 0), CURTAIN)):
+            more = np.zeros((1, 18, 4), "f4")
+            more[(0, *at)] = mark
+            more[0, 16, 1] = 1
+            posed = copy(item)
+            posed.mesh = copy(item.mesh)
+            posed.mesh.bones = np.concatenate((item.mesh.bones, more))
+            self.assertFalse(takes(posed, card), mark)
+        with mock.patch.object(item.mesh.rest, "join", (b"", b""), create=True):
+            self.assertFalse(takes(item, card))
 
     def test_the_hair_of_this_sculpture_hangs_and_swings(self):
         collar = self.made.meshes["collar"]
