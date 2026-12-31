@@ -1,0 +1,321 @@
+"""Ray tracing: what it adds to the picture, and what it must leave as it is.
+
+The classes on Traced need SlangPy, a Vulkan loader and ray queries, and are skipped without them. No test
+fetches anything: draw one shot with --lighting paths first. A software Vulkan such as lavapipe will do."""
+import os
+import subprocess
+import unittest
+import warnings
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
+
+SIZE = 192, 128
+
+
+def stage(camera=((0, -3, 1.4), (0, 0, .3), 40), **light):
+    from studio.direct import Stage
+    made = Stage(0, 1)
+    made.camera(*camera)
+    way = light.pop("way", (-.5, -.4, .75))
+    made.light(way, **dict(dict(power=1, ambient=.5, fog=0, horizon=(.55, .6, .7), zenith=(.2, .33, .6)), **light))
+    return made
+
+
+def ball_on_floor(glass=False, **light):
+    made = stage(**light)
+    made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+    made.add("sphere", "#808080", (0, 0, .5), .5, roughness=.6)
+    if glass:
+        made.add("sphere", "#ffffff", (.8, -.5, .3), .3, roughness=.05, transmission=1)
+    return made
+
+
+def rendered(made, paths=0, size=SIZE, **look):
+    """The picture, what the device says, and the share of the sun each dot saw, top row first, if rays found it."""
+    from ashen_core import Renderer
+    look = dict(dict(lighting="raster", subframes=4, bloom=0, detail=0, exposure=0), **look)
+    with Renderer(*size, 1024, 1, paths=paths, **look) as renderer:
+        image = renderer.render(made.scene, made.view).astype(int)[..., :3]
+        seen = None
+        if renderer._along and renderer._along.picture:
+            seen = np.frombuffer(renderer._along.picture.read(), "f4").reshape(size[::-1])[::-1].copy()
+        return image, dict(renderer.device), seen
+
+
+class WithoutRays(unittest.TestCase):
+    """What must hold on any machine, with or without ray tracing."""
+
+    def test_the_count_of_paths_is_checked(self):
+        from ashen_core import Renderer
+        for paths in (1, 16385, 2.5, -4):
+            with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, "paths"):
+                Renderer(16, 16, paths=paths)
+
+    def test_the_shutter_stands_in_the_middle_of_each_share_of_paths(self):
+        from ashen_core.renderer import _path_range, shutter_moment
+        shares = [_path_range(10, 4, i) for i in range(4)]
+        self.assertEqual(shares, [(3, 0), (3, 3), (2, 6), (2, 8)])
+        self.assertAlmostEqual(shutter_moment(10, 4, 0), .15)
+        self.assertAlmostEqual(shutter_moment(10, 4, 3), .9)
+        self.assertAlmostEqual(shutter_moment(0, 4, 1), .375)
+
+    def test_lighting_paths_keeps_the_quality_to_fall_back_on(self):
+        from studio.quality import resolve
+        from studio.schema import Problem
+        plan, settings = resolve(dict(quality="high", lighting="paths"), "preview", "draft", 320, 180, 1, 24)
+        self.assertEqual((plan["lighting"], settings["lighting"], settings["paths"], settings["samples"]),
+                         ("paths", "gi", 128, 1))
+        self.assertEqual(settings["subframes"], 12)
+        plan, settings = resolve(dict(lighting="paths", paths=3), "preview", "draft", 320, 180, 1, 24)
+        self.assertEqual((settings["lighting"], settings["subframes"]), ("raster", 3))
+        for wrong in (dict(paths=64), dict(lighting="paths", paths=1), dict(lighting="paths", samples=4)):
+            with self.subTest(wrong=wrong), self.assertRaises(Problem):
+                resolve(wrong, "preview", "draft", 320, 180, 1, 24)
+
+    def test_without_slangpy_the_renderer_says_why_and_draws_as_before(self):
+        import ashen_core.paths
+        before, _, _ = rendered(ball_on_floor())
+        with mock.patch.object(ashen_core.paths, "_device", None), \
+             mock.patch.object(ashen_core.paths, "_slangpy", side_effect=RuntimeError("SlangPy is not installed")), \
+             self.assertWarnsRegex(UserWarning, "SlangPy is not installed"):
+            after, device, _ = rendered(ball_on_floor(), 16)
+        self.assertIn("SlangPy", device["paths"])
+        np.testing.assert_array_equal(before, after)
+
+    def test_without_rays_nothing_of_them_is_loaded(self):
+        import ashen_core.paths
+        with mock.patch.object(ashen_core.paths, "_slangpy", side_effect=AssertionError("loaded unasked")):
+            _, device, _ = rendered(ball_on_floor())
+        self.assertNotIn("paths", device)
+
+    def test_a_shadow_with_holes_is_left_to_the_maps(self):
+        from ashen_core.paths.engine import holes
+        solid = np.array([True, False])
+        self.assertFalse(holes(SimpleNamespace(caster_paint=None, solid=solid)))
+        self.assertFalse(holes(SimpleNamespace(caster_paint=np.array([-1, 0]), solid=solid)))
+        self.assertTrue(holes(SimpleNamespace(caster_paint=np.array([0, -1]), solid=solid)))
+
+
+class Fetching(unittest.TestCase):
+    """The download, without downloading."""
+
+    def test_the_lock_pins_every_package_by_hash(self):
+        from ashen_core.paths import LOCK
+        text = LOCK.read_text().replace("\\\n", " ")
+        pins = [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        self.assertEqual([pin.split()[0] for pin in pins], ["slangpy==0.43.1", "typing-extensions==4.16.0"])
+        for pin in pins:
+            self.assertIn("--hash=sha256:", pin)
+
+    def test_it_is_asked_of_uv_by_hash_and_put_in_place_whole(self):
+        import tempfile
+        from pathlib import Path
+        import ashen_core.paths as paths
+        with tempfile.TemporaryDirectory() as temporary:
+            there, asked = Path(temporary, "build", "paths-test"), []
+            def uv(words, **how):
+                asked.append(words)
+                if "--offline" in words:
+                    return subprocess.CompletedProcess(words, 1, "", "not in the cache")
+                Path(words[words.index("--target") + 1], "slangpy").mkdir(parents=True)
+                return subprocess.CompletedProcess(words, 0, "", "")
+            with mock.patch.object(paths, "folder", lambda: there), mock.patch.object(paths, "possible", lambda: True), \
+                 mock.patch.object(paths.platform, "libc_ver", lambda: ("glibc", "2.39")), \
+                 mock.patch.object(paths.platform, "machine", lambda: "x86_64"), \
+                 mock.patch.object(paths.subprocess, "run", uv):
+                self.assertEqual(paths.fetch(), there)
+                self.assertEqual(paths.fetch(), there)       # here now, so nothing more is asked
+            self.assertEqual(len(asked), 2)
+            for word in ("--require-hashes", "--no-deps", "--only-binary", str(paths.LOCK)):
+                self.assertIn(word, asked[-1])
+            self.assertEqual(sorted(p.name for p in there.parent.iterdir()), ["paths-test", "paths.wanted"])
+
+    def test_a_download_that_fails_says_why_and_leaves_nothing(self):
+        import tempfile
+        from pathlib import Path
+        import ashen_core.paths as paths
+        with tempfile.TemporaryDirectory() as temporary:
+            there = Path(temporary, "build", "paths-test")
+            def uv(words, **how):
+                return subprocess.CompletedProcess(words, 1, "", "Hash mismatch for slangpy")
+            with mock.patch.object(paths, "folder", lambda: there), mock.patch.object(paths, "possible", lambda: True), \
+                 mock.patch.object(paths.platform, "libc_ver", lambda: ("glibc", "2.39")), \
+                 mock.patch.object(paths.platform, "machine", lambda: "x86_64"), \
+                 mock.patch.object(paths.subprocess, "run", uv), self.assertRaisesRegex(RuntimeError, "Hash mismatch"):
+                paths.fetch()
+            self.assertEqual([p.name for p in there.parent.iterdir()], ["paths.wanted"])
+            with mock.patch.object(paths, "folder", lambda: there), mock.patch.object(paths, "possible", lambda: True), \
+                 mock.patch.object(paths.platform, "libc_ver", lambda: ("glibc", "2.28")), \
+                 self.assertRaisesRegex(RuntimeError, "2.34"):
+                paths.fetch()
+
+
+class Traced(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from ashen_core.paths import availability, installed, possible
+        if not (installed() and possible()):
+            raise unittest.SkipTest("SlangPy or the Vulkan loader is not here")
+        usable, why = availability()
+        if not usable:
+            raise unittest.SkipTest(f"Ray tracing cannot run here: {why}")
+
+
+class Structures(Traced):
+    def test_a_scene_the_card_could_not_walk_is_refused(self):
+        from ashen_core.paths.tracer import Tracer
+        points = np.array(((0, 0, 0, 0), (1, 0, 0, 0), (0, 1, 0, 0)), "f4")
+        colours, triangles = np.ones((3, 4), "f4"), np.array(((0, 1, 2),))
+        tracer = Tracer()
+        for wrong in ((points, colours, triangles + 1), (points * np.nan, colours, triangles),
+                      (points, colours, triangles[:0]), (points, colours, triangles, 2)):
+            with self.subTest(wrong=len(wrong)), self.assertRaises(ValueError):
+                tracer.scene(*wrong)
+        tracer.scene(points, colours, triangles, 0)        # nothing of it casts
+        tracer.close()
+
+
+class InTheEngine(Traced):
+    def test_the_sky_stays_and_the_surfaces_change(self):
+        made = ball_on_floor()
+        before, _, _ = rendered(made, lighting="gi", gi_samples=2)
+        after, device, _ = rendered(made, 32, lighting="gi", gi_samples=2)
+        self.assertEqual((device["paths"], device["lighting_method"]), (32, "paths"))
+        sky = np.zeros(before.shape[:2], bool)
+        sky[:before.shape[0] // 16] = True
+        self.assertLess(float(np.abs(after - before)[sky].mean()), 1)
+        self.assertGreater(float(np.abs(after - before).mean()), .5)
+
+    def test_an_open_floor_is_as_bright_as_without_rays(self):
+        made = stage(((0, -3, 1.4), (0, 0, 0), 30), horizon=(.5, .5, .5), zenith=(.5, .5, .5))
+        made.add("box", "#8c8478", (0, 0, -.05), (20, 20, .1), roughness=.8)
+        before, _, _ = rendered(made)
+        after, _, _ = rendered(made, 32)
+        self.assertLess(abs(float(np.median(after)) - float(np.median(before))), 4)
+
+    def test_a_mirror_shows_what_stands_behind_the_camera(self):
+        made = stage(((0, -3, .8), (0, 0, .6), 40))
+        made.add("box", "#8c8478", (0, 0, -.05), (20, 20, .1), roughness=.8)
+        made.add("sphere", "#f2f2f2", (0, 0, .6), .6, metallic=1, roughness=.04)
+        made.add("box", "#ff1000", (0, -5, 1.2), (4, .2, 2.4), roughness=.9)
+        red = lambda image: int(((image[..., 0] > 60) & (image[..., 0] > 2 * image[..., 2])).sum())
+        before, _, _ = rendered(made, lighting="gi", gi_samples=2)
+        after, _, _ = rendered(made, 32, lighting="gi", gi_samples=2)
+        print(f"\n  red dots of the box in the ball, without {red(before)}, with rays {red(after)}", flush=True)
+        self.assertGreater(red(after), red(before) + 60)
+
+    def test_a_wide_sun_throws_a_soft_shadow(self):
+        shares = []
+        for softness in (.01, 8):
+            _, _, seen = rendered(ball_on_floor(softness=softness), 64)
+            shares.append(float(((seen > .15) & (seen < .85)).mean()))
+        self.assertGreater(shares[1], max(.005, 4 * shares[0]), f"half lit dots {shares}")
+
+    def test_a_lamp_is_not_shaded_by_its_bulb_and_what_throws_no_shadow_throws_none(self):
+        made = stage(((0, -3, 1.6), (0, 0, 0), 40), power=0)
+        made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+        made.add("sphere", "#ffd9a0", (0, 0, 1.5), .15, emission=4, shadow=False)
+        made.add("sphere", "#808080", (.6, 0, .9), .2, shadow=False)
+        made.lamp((0, 0, 1.5), "#ffd9a0", 4, radius=.1)
+        _, _, seen = rendered(made, 32)
+        self.assertGreater(float((seen > .99).mean()), .999)
+
+    def test_the_colour_that_glass_lets_through_stays(self):
+        def made(tint):
+            one = stage(((0, -3, 2.2), (0, 0, 0), 40), way=(0, -.6, .8), ambient=.1)
+            one.add("box", "#c8c8c8", (0, 0, -.05), (8, 8, .1), roughness=.9)
+            one.add("box", tint, (0, .2, .9), (.9, .9, .04), roughness=.05, transmission=1)
+            return one
+        under = []
+        for paths in (0, 32):
+            image, _, _ = rendered(made("#ff4040"), paths, size=(96, 64))
+            floor_ = image[19:24, 42:54].mean((0, 1))        # the shadow of the pane, beside the pane itself
+            self.assertGreater(floor_[0], 1.25 * floor_[2], f"paths={paths}")
+            under.append(floor_)
+        self.assertLess(float(np.abs(under[1] - under[0]).max()), 6, f"without and with rays {under}")
+
+    def test_glass_is_drawn_and_no_longer_falls_back(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            _, device, _ = rendered(ball_on_floor(glass=True), 16)
+        self.assertEqual(device["paths"], 16)
+
+    def test_shared_memory_and_copies_give_the_same_picture(self):
+        first, device, _ = rendered(ball_on_floor(), 16)
+        with mock.patch.dict(os.environ, {"ASHEN_PATHS_SHARE": "0"}):
+            second, copied, _ = rendered(ball_on_floor(), 16)
+        self.assertTrue(copied["paths_handover"].startswith("copied"))
+        np.testing.assert_array_equal(first, second)
+        print(f"\n  handed over by {device['paths_handover']}", flush=True)
+
+    def test_a_person_is_drawn_as_without_rays_and_it_is_said(self):
+        made = ball_on_floor()
+        made.person((.9, 0, 0))
+        for look in (dict(lighting="gi", gi_samples=2), dict(lighting="raster")):
+            with self.subTest(**look):
+                before, _, _ = rendered(made, **look)
+                with self.assertWarnsRegex(UserWarning, "people"):
+                    after, device, _ = rendered(made, 16, **look)
+                self.assertTrue(device["paths"].startswith("not used"))
+                off = float(np.abs(after - before).mean())
+                print(f"\n  person with {look['lighting']}, mean difference {off:.3f}", flush=True)
+                self.assertEqual(off, 0)
+
+    def test_a_moving_exposure_of_a_person_is_drawn_as_without_rays(self):
+        from ashen_core import Renderer
+        made = ball_on_floor()
+        made.person((.9, 0, 0))
+        pictures = []
+        for paths in (16, 0):
+            with Renderer(*SIZE, 1024, 1, lighting="raster", subframes=4, paths=paths) as renderer:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    pictures.append(renderer.expose([(made.scene, made.view)] * 4, 1 / 30))
+        np.testing.assert_array_equal(*pictures)
+
+    def test_scenes_that_rays_pass_by_are_said(self):
+        for shadow, said in ((True, "crowds"), (False, "no surface")):
+            made = stage()
+            made.add("sphere", "#808080", (0, 0, .5), .5, shadow=shadow, traced=False)
+            with self.subTest(said), self.assertWarnsRegex(UserWarning, said):
+                _, device, _ = rendered(made, 16)
+            self.assertTrue(device["paths"].startswith("not used"))
+
+    def test_a_move_hook_leaves_the_whole_shot_without_rays(self):
+        from studio.direct import shader
+        source = shader({"MOVE": "at += float3(0, 0, .1f);"})
+        before, _, _ = rendered(ball_on_floor(), source=source)
+        with self.assertWarnsRegex(UserWarning, "MOVE"):
+            after, _, _ = rendered(ball_on_floor(), 16, source=source)
+        np.testing.assert_array_equal(before, after)
+
+    def test_a_moving_thing_is_followed_at_every_moment(self):
+        """The structures are built anew for each pose of a shutter while earlier work may still be running."""
+        from ashen_core import Renderer
+        def pose(x):
+            made = ball_on_floor()
+            made.add("sphere", "#c04040", (x, -.4, .3), .2)
+            return made.scene, made.view
+        with Renderer(96, 64, 512, 1, lighting="raster", subframes=4, bloom=0, paths=8) as renderer:
+            image = renderer.submit((pose(x) for x in (-.6, -.3, 0, .3)), 0)()
+            self.assertEqual(renderer.device["paths"], 8)
+        self.assertGreater(float(image[..., :3].mean()), 20)
+
+    def test_a_wet_floor_still_mirrors_what_stands_on_it(self):
+        def made(reflection):
+            one = stage(((0, -3, 1.0), (0, 0, .3), 40), way=(0, -.3, .95), horizon=(.5, .5, .5), zenith=(.5, .5, .5))
+            one.scene.reflection_z = 0.
+            one.add("box", "#101010", (0, 0, -.1), (8, 8, .1), roughness=.3, reflection=reflection)
+            one.add("sphere", "#ff2000", (0, 0, .4), .4, roughness=.6)
+            return one
+        red = lambda image: float(np.quantile((image[..., 0] - image[..., 2])[image.shape[0] * 3 // 4:], .98))
+        for paths in (0, 32):
+            dry, _, _ = rendered(made(0), paths)
+            wet, _, _ = rendered(made(1), paths)
+            self.assertGreater(red(wet), 1.5 * red(dry) + 10, f"paths={paths}")
+
+
+if __name__ == "__main__":
+    unittest.main()

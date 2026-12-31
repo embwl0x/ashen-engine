@@ -1169,7 +1169,10 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
         if "lighting" in backend.options:
             parser.add_argument("--lighting", metavar="{"+",".join(backend.options["lighting"]["enum"])+"}",
                                 help=backend.options["lighting"].get("description"))
-            parser.add_argument("--paths", help=argparse.SUPPRESS)
+            if "paths" in backend.options:
+                parser.add_argument("--paths", type=int, help=backend.options["paths"].get("description"))
+            else:
+                parser.add_argument("--paths", help=argparse.SUPPRESS)
         if "gi_samples" in backend.options:
             parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         if "exposure" in backend.options:
