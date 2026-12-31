@@ -60,6 +60,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in Anny by NAVER LABS Europe.
+The hands of figures from pictures (mac/studio/graft.npz) were sculpted in code for Ashen and come from no other mesh.
 
 The two formulas for how light scatters in the down of a face (downLight in
 linux/core.glsl) follow tuyIsik and tuyFaz in src/cizici/yuzey.wgsl of nobody
