@@ -286,7 +286,7 @@ class Mover:
             if self.kinds.get(l.on) == "shoulder":
                 b = self.f.limbs[self.f.named[l.on]]; under = R[self.f.start[self.f.up[self.f.named[l.on]]]+self.f.grown[self.f.named[l.on]]]; C = W[own+"_collar"] @ W["chest"].T @ under; new[l.on] = under.T @ C; base = C; place = R[self.f.start[self.f.named[l.on]]] @ b.joints[0]+T[self.f.start[self.f.named[l.on]]]; root = place+C @ (j[0]-b.joints[0])
             else: c = self.f.start[self.f.up[i]]+self.f.grown[i]; root = R[c] @ j[0]+T[c]
-            root = root+go; joint, elbow, wrist = (at[own+k] for k in ("_arm", "_forearm", "_hand")); to = wrist-joint; bones = np.diff(j, axis=0); size = np.linalg.norm(bones, axis=1); turned = lambda R0, d, way: spin(between(R0 @ d, way)) @ R0; hung = lambda d: spin(between(-UP, d)).T
+            root = root+go; joint, elbow, wrist = (at[own+k] for k in ("_arm", "_forearm", "_hand")); to = wrist-joint; bones = np.diff(j, axis=0); bones[np.linalg.norm(bones, axis=1) < 1e-6] = -1e-4*UP; size = np.linalg.norm(bones, axis=1); turned = lambda R0, d, way: spin(between(R0 @ d, way)) @ R0; hung = lambda d: spin(between(-UP, d)).T
             far = root+to*size[:2].sum()/(np.linalg.norm(elbow-joint)+np.linalg.norm(wrist-elbow)); far = far+(wrist-far)*(1-walking)*(len(self.walkers) == 2)*q["soon"][int(own == "right")]      # only a hand that has something to do goes to the very spot. One that hangs keeps the bend of its elbow
 
             if q.get("recorded"): far = root+to
@@ -566,9 +566,9 @@ class Mover:
             elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); skated.append((a, b, item))
             elif name in LIMBS: told.append(item)
             else: asked.append((name, a, b, own, item.get("by")))
-        alone = bool(life) and not told and len(self.walkers) == 2 and len(self.arms) == 2 and not slides and not asked      # nobody told it what to do with itself
+        alone = life > 0 and not told and len(self.walkers) == 2 and len(self.arms) == 2 and not slides and not asked      # nobody told it what to do with itself
         if alone and life < 1:                                           # only half alive it is halfway between a statue and somebody
-            still, awake = (self.moved(do, t, heading, v, put) for v in (0., 1.)); read = lambda q, k: (lambda m: m if np.ndim(m) == 2 else rotate(*m).astype(float))(q[0].get(k, I)); mix = lambda a, b: np.asarray(a)+(np.asarray(b)-a)*life
+            still, awake = (self.moved(items, t, heading, v, put) for v in (0., 1.)); read = lambda q, k: (lambda m: m if np.ndim(m) == 2 else rotate(*m).astype(float))(q[0].get(k, I)); mix = lambda a, b: np.asarray(a)+(np.asarray(b)-a)*life
             return {k: read(still, k) @ part(read(still, k).T @ read(awake, k), life) for k in {**still[0], **awake[0]}}, *(mix(a, b) for a, b in zip(still[1:], awake[1:]))
         skated.sort(key=lambda q: max(0, q[0]))                          # one goes over into the next, however they are listed
         for *_, item in skated: rolls = rolling(rolls, item)
