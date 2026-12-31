@@ -491,23 +491,24 @@ class InTheEngine(Traced):
                 image = renderer.expose([(made.scene, made.view) for made in order], 1 / 30)
                 self.assertGreater(float(image[..., :3].mean()), 20)
 
-    def test_a_person_under_a_natural_sky_is_followed_only_when_it_is_clear(self):
-        from ashen_core import Renderer
-        for clouds, said in ((0, None), (.6, "clouded")):
-            made = person_on_floor()
-            made.light(time=16.5, clouds=clouds)
-            found = Renderer.shot_reason([(0, made.scene)])
-            with self.subTest(clouds=clouds), warnings.catch_warnings(record=True) as heard:
-                warnings.simplefilter("always")
-                before, _, _ = rendered(made, **CLOSE)
-                after, device, _ = rendered(made, 16, **CLOSE)
-                if said:
-                    self.assertIn(said, found[1])
-                    self.assertIn(found[1], device["paths"])
-                    np.testing.assert_array_equal(before, after)
-                else:
-                    self.assertIsNone(found)
-                    self.assertEqual(device["paths"], 16)
+    def test_clouds_and_water_take_the_sun_from_a_path_lit_person(self):
+        """Paths light a figure by the sun that reaches its place, which the sky says for every place."""
+        light = {}
+        for x, clouds, water in ((0, 0, 0), (0, .6, 0), (900, .6, 0), (0, 0, 3)):
+            made = stage(((x, -1.9, 1.5), (x, 0, 1.3), 35))
+            made.light(time=12, clouds=clouds, water=water or None)
+            made.add("box", "#8c8478", (x, 0, -.05), (8, 8, .1), roughness=.8)
+            made.sculpt(SCULPTED, (x, 0, 0))
+            kinds, lit = surfaces(made)
+            light[x, clouds, water] = lit[kinds == CLOTH].mean(0)
+            from ashen_core import Renderer
+            self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+        shaded = float(light[900, .6, 0].sum() / light[0, .6, 0].sum())
+        blue = [float(light[0, 0, water][2] / light[0, 0, water][0]) for water in (0, 3)]
+        print(f"\n  the shirt under a cloud {shaded:.2f} of that in the sun, blue over red {blue[0]:.2f} dry "
+              f"and {blue[1]:.2f} under water", flush=True)
+        self.assertLess(shaded, .85)
+        self.assertGreater(blue[1], 1.15 * blue[0])
 
     def test_a_person_that_paths_cannot_follow_is_drawn_as_without_rays(self):
         from ashen_core import Renderer

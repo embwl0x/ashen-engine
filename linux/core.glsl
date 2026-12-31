@@ -2863,7 +2863,13 @@ void main() {
         gPlace = vec4(vCameraPoint, kind_);
         gPaint = vec4(saturate(base), rough_);
         gWays = vec4(foldedWay(normal_), foldedWay(facet));
-        gRound = vec4(foldedWay(round_), 0.0, 0.0);
+        // What of the sun's light under a natural sky reaches this place: clouds shade it and water above takes of
+        // it, by how deep it lies. Paths light the whole dot and what it passes on with that.
+        vec3 spot = vCameraPoint + view.cameraOrigin.xyz;
+        float deep = view.sky.z > 0.0 ? max(view.sky.z - spot.z, 0.0) : 0.0;
+        float sunOn = view.daylight.x > 0.0 && view.lamp.w <= 0.0 && view.beam.g > 0.0 ?
+                      coreBeam(spot).g / (view.beam.g * exp(-.055 * deep)) : 1.0;
+        gRound = vec4(foldedWay(round_), sunOn, deep);
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1
         if (!mouth) gShares = vec4(tracedGlow.rg, mirror_, tracedGlow.b);  // skin is no metal and not thin
