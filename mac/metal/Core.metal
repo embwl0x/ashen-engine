@@ -64,22 +64,29 @@ struct CorePaint {
 
 // A figure that wears pictures taken all round it. Seen from where a picture was taken it is that picture,
 // and in between the nearest two share it.
-constant int coreWornMost = 52, coreWornSteps = 12; // even, or the numbers after the pictures lie elsewhere than Core.mm has them
+constant int coreWornSteps = 12;
 constant float coreGlow = 2.4f; // how many centimetres in from an outline its light reaches, in steps that are finest at its edge
-struct CoreSeen {            // where a vertex lies on one picture
+struct CoreSpot {            // where a vertex lies on one of the pictures it wears
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
+    ushort which;            // which picture it is. A vertex names them in order, and all that the triangles round it wear
+};
+struct CoreSeen {            // what a vertex wears: any number of pictures, and only those are kept for it
+    packed_ushort2 at;       // the vertex over which the hem of a veil lies, or whether a raised arm moves its colour
+    uint first;              // its spots begin here
+    packed_char4 turn;       // how its light goes with the side it is seen from
+    ushort many, grade;      // how many spots, and how much it is skin that a raised arm pulls out, of 15
     packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow or, below 0, how much slimmer it is than a forearm, 127 for eight times, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
 };
 #if ASHEN_WORN || ASHEN_RELIGHT
-#define CoreWornPicture texture2d<float>
+struct CoreWornPicture { texture2d<float> of; };
 #else
-#define CoreWornPicture ulong
+struct CoreWornPicture { ulong of; };
 #endif
 struct CoreWorn {
-    CoreWornPicture picture[coreWornMost]; // colour, and the distance to the outline
-    float4 from[coreWornMost];             // the side it was taken from in degrees, pixels in a centimetre, width, height
-    float4 even[(coreWornMost+3)*coreWornSteps]; // what takes the light along the outline away, every fifth of a centimetre. After those of the last one, what stays of a colour near the outline and the light that comes to it
+    const device CoreWornPicture *picture; // colour, and the distance to the outline
+    const device float4 *from;             // the side it was taken from in degrees, pixels in a centimetre, width, height
+    const device float4 *even;             // what takes the light along the outline away, every fifth of a centimetre. After those of the last one, what stays of a colour near the outline and the light that comes to it
     int4 count;                            // how many there are, whether they agree on the light along the outline, millionths of a metre in a centimetre of theirs, and in thousandths how much of their detail wearing them loses
 };
 struct CoreBind;
@@ -88,12 +95,13 @@ struct CoreCloth { packed_float4 tone; half up, fold; float light; packed_float2
 struct CoreWear {            // one mesh in one pose
     const device CoreWorn *set;
     const device CoreSeen *seen;
+    const device CoreSpot *spots;
     const device CoreBind *bind;   // which bones have turned it since the pictures were taken, or null
     const device CoreBone *bones;
     const device CoreCloth *tone;  // or null
     uint stands, sheer;      // rays can meet figures in either light, with or without thin cloth
     float4 middle[2];        // of the head and of the trunk, and in w how much its limbs have moved
-    int4 kind;               // first knot of a gown or -1, whether it has the features of a face, pictures in the set, the ones for raised arms last, and how far red, green and blue go along where its light goes with the side, 64 for all the way, eight bits each
+    int4 kind;               // first knot of a gown or -1, whether it has the features of a face, one number that is free, and how far red, green and blue go along where its light goes with the side, 64 for all the way, eight bits each
 };
 
 // One blow and what it left, in metres along the axes of the thing it hit. studio.marks works them out.
@@ -1446,7 +1454,7 @@ inline float coreThreshold(float2 pixel) {
 #if ASHEN_SHEER
 // Keep the cloth apart from its fade: even where it disappears it is not the solid figure.
 inline float2 coreSheer(const device CoreWear &wear, uint i) {
-    const float2 cloth = max(float2(char4(wear.seen[i*uint(wear.kind.z)].own).zy),0.f);
+    const float2 cloth = max(float2(char4(wear.seen[i].own).zy),0.f);
     return float2(cloth.x,127.f-cloth.y)/127.f;
 }
 
@@ -1731,10 +1739,29 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
 #if ASHEN_WORN || ASHEN_RELIGHT
 constant float coreWornLit = 1.6f; // LIT in around.py
 struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, slim, sheer, glow; bool own; };
+
+// The pictures that all three corners of a triangle name, in order. What one of them wears the other two name as well.
+struct CoreSpots {
+    const device CoreSpot *spots; uint3 now, end; int which;
+    CoreSpots(const device CoreWear &wear, uint3 corner) : spots(wear.spots), which(-1) {
+        for (int c=0; c<3; ++c) { const device CoreSeen &q = wear.seen[corner[c]]; now[c] = q.first; end[c] = q.first+uint(q.many); }
+        --now;
+    }
+    const device CoreSpot &at(int c) const thread { return spots[now[c]]; }
+    bool next() thread {
+        ++now;
+        while (all(now < end)) {
+            const uint3 k(spots[now.x].which,spots[now.y].which,spots[now.z].which); const uint most = max3(k.x,k.y,k.z);
+            if (all(k == most)) { which = int(most); return true; }
+            now += uint3(k < most);
+        }
+        return false;
+    }
+};
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where) {
     const device CoreWear &wear = *o.wear;
     const device CoreWorn &set = *wear.set;
-    const uint3 corner = uint3(o.corners[3*facet],o.corners[3*facet+1],o.corners[3*facet+2])*uint(wear.kind.z);
+    const uint3 corner = uint3(o.corners[3*facet],o.corners[3*facet+1],o.corners[3*facet+2]);
     const device CoreSeen *mine[3] = {wear.seen+corner.x,wear.seen+corner.y,wear.seen+corner.z};
     CoreWornAt out = {};
     out.which = int4(-1);
@@ -1747,14 +1774,15 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     for (int c=0; c<3; ++c) out.glow += where[c]*exp2(float(char4(mine[c]->own).w)/32.f);
     const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
     if (raised > 0.f) for (int c=0; c<3; ++c) { // skin that a raised arm pulls out of the armpit
-        const int grade = (mine[c][0].seen&1)|(mine[c][1].seen&1)<<1|(mine[c][2].seen&1)<<2|(mine[c][3].seen&1)<<3;
-        out.plain += where[c]*float(grade)/15.f*(ushort2(mine[c][0].at).x&1 ? (raised-up)/.99f : up/100.f);
+        out.plain += where[c]*float(mine[c]->grade)/15.f*(ushort2(mine[c]->at).x&1 ? (raised-up)/.99f : up/100.f);
     }
     // One coat: every spot keeps the same few pictures from wherever it is seen.
-    for (int k=0; k<set.count.x; ++k) {
-        if (!(mine[0][k].share|mine[1][k].share|mine[2][k].share)) continue;
+    CoreSpots each_(wear,corner);
+    while (each_.next()) {
+        const int k = each_.which; if (k >= set.count.x) break; // those for raised arms come last
+        if (!(each_.at(0).share|each_.at(1).share|each_.at(2).share)) continue;
         float2 spot = 0.f; float much = 0.f, seen = 0.f;
-        for (int c=0; c<3; ++c) { seen += where[c]*float(mine[c][k].seen)/255.f*coreWornLit; spot += where[c]*float2(ushort2(mine[c][k].at)); much += where[c]*float(mine[c][k].share)/255.f; }
+        for (int c=0; c<3; ++c) { const device CoreSpot &q = each_.at(c); seen += where[c]*float(q.seen)/255.f*coreWornLit; spot += where[c]*float2(ushort2(q.at)); much += where[c]*float(q.share)/255.f; }
         int least = 0; for (int j=1; j<4; ++j) if (out.share[j] < out.share[least]) least = j;
         if (much > out.share[least]) { out.which[least] = k; out.share[least] = much; out.seen[least] = seen; out.at[least] = (spot/65535.f*2.f-.5f)*set.from[k].zw; }
     }
@@ -1806,7 +1834,7 @@ WHOLE inline float3 coreSwing(bool stands, const device CoreObject &o, uint face
     float4 much = 0.f; float3 from = 0.f;
     for (int c=0; c<3; ++c) {
         const uint corner = o.corners[3*facet+uint(c)];
-        much += where[c]*float4(char4(wear.seen[corner*uint(wear.kind.z)+1u].own))/127.f;
+        much += where[c]*float4(char4(wear.seen[corner].turn))/127.f;
         if (!wear.bind) { from += where[c]*eye; continue; }
         const CoreBind b = wear.bind[corner];
         for (int k=0; k<4; ++k) if (b.weight[k]) { const float4 q = wear.bones[b.bone[k]].turn; from += where[c]*float(b.weight[k])/65535.f*coreTurn(float4(-q.xyz,q.w),eye); }
@@ -1831,12 +1859,14 @@ WHOLE inline float4 coreRaised(bool stands, const device CoreObject &o, uint fac
     for (int c=0; c<3; ++c) { const CoreCloth q = coreTaken(o,corner[c],moment); cloth += where[c]*float4(q.tone); up += where[c]*q.up; }
     cloth.w = saturate(cloth.w);
     float4 wide = 0.f; float3 close_ = 0.f;
-    if (up > 0.f) for (int k=set.count.x; k<wear.kind.z; ++k) {
+    CoreSpots each_(wear,corner);
+    if (up > 0.f) while (each_.next()) {
+        const int k = each_.which; if (k < set.count.x) continue;
         float2 spot = 0.f; float much = 0.f;
-        for (int c=0; c<3; ++c) { const device CoreSeen &q = wear.seen[corner[c]*uint(wear.kind.z)+uint(k)]; much += where[c]*float(q.share)/255.f; spot += where[c]*float2(ushort2(q.at)); }
+        for (int c=0; c<3; ++c) { const device CoreSpot &q = each_.at(c); much += where[c]*float(q.share)/255.f; spot += where[c]*float2(ushort2(q.at)); }
         if (much <= 0.f) continue;
-        const float2 at = spot/65535.f*2.f-.5f; const float fine = set.from[k].y; const float3 dot_ = set.picture[k].sample(smooth,at,level(log2(max(1.f,each*fine)))).rgb; sum += much*float4(dot_,1.f);
-        if (stands) { wide += much*float4(set.picture[k].sample(smooth,at,level(log2(max(1.f,16.f*fine)))).rgb,dot(dot_,float3(1.f))); close_ += much*set.picture[k].sample(smooth,at,level(log2(max(1.f,4.f*fine)))).rgb; }
+        const float2 at = spot/65535.f*2.f-.5f; const float fine = set.from[k].y; const float3 dot_ = set.picture[k].of.sample(smooth,at,level(log2(max(1.f,each*fine)))).rgb; sum += much*float4(dot_,1.f);
+        if (stands) { wide += much*float4(set.picture[k].of.sample(smooth,at,level(log2(max(1.f,16.f*fine)))).rgb,dot(dot_,float3(1.f))); close_ += much*set.picture[k].of.sample(smooth,at,level(log2(max(1.f,4.f*fine)))).rgb; }
     }
     const float w = up*saturate(sum.w); lamp = stands ? w*coreLamp(sum.rgb/max(sum.w,1e-3f),wide,close_) : 0.f;
     const float both = 1.f-(1.f-cloth.w)*(1.f-w);
@@ -1853,23 +1883,23 @@ WHOLE inline float3 coreWorn(bool stands, const CoreWornAt in, const device Core
     float4 wide = 0.f; float3 close_ = 0.f;
     for (int j=0; j<4; ++j) {
         if (in.which[j] < 0) continue;
-        const int k = in.which[j]; const float4 from = set.from[k], dot_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,each*from.y)))); // two facets side by side may keep different pictures, so the step between them says nothing
+        const int k = in.which[j]; const float4 from = set.from[k], dot_ = set.picture[k].of.sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,each*from.y)))); // two facets side by side may keep different pictures, so the step between them says nothing
         float edge = dot_.a*2.f-1.f; edge = edge*abs(edge)*2.6f*from.y;
         const float deep = clamp(edge/from.y*5.f-.5f,0.f,float(coreWornSteps-1)); const int low = min(int(deep),coreWornSteps-2);
         const float3 even = mix(set.even[k*coreWornSteps+low].xyz,set.even[k*coreWornSteps+low+1].xyz,deep-float(low));
         float crisp = 1.f;
         if (set.count.w > 0) { // a fold is as dark beside the cloth round it as its picture has it
-            const float3 about = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,2.f*from.y)))).rgb;
+            const float3 about = set.picture[k].of.sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,2.f*from.y)))).rgb;
             crisp = pow(clamp((dot(dot_.rgb,float3(1.f))+.02f)/(dot(about,float3(1.f))+.02f),.3f,3.f),float(set.count.w)*1e-3f);
         }
         sum += in.share[j]*float4(dot_.rgb*even*in.seen[j]*crisp,1.f);
         if (stands) { // what is round it, as far as a hand and as two fingers
-            wide += in.share[j]*float4(set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,16.f*from.y)))).rgb,0.f)+float4(0.f,0.f,0.f,in.share[j]*dot(dot_.rgb,float3(1.f)));
-            close_ += in.share[j]*set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,4.f*from.y)))).rgb;
+            wide += in.share[j]*float4(set.picture[k].of.sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,16.f*from.y)))).rgb,0.f)+float4(0.f,0.f,0.f,in.share[j]*dot(dot_.rgb,float3(1.f)));
+            close_ += in.share[j]*set.picture[k].of.sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,4.f*from.y)))).rgb;
         }
         if (set.count.y) { // whether it is a light strand or the dark between two
             brink += in.share[j]*(1.f-smoothstep(1.f,2.6f,edge/from.y)); // where its own light along the outline was taken off, a picture tells how light a spot is and no longer its color
-            const float3 round_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,.35f*from.y)))).rgb;
+            const float3 round_ = set.picture[k].of.sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,.35f*from.y)))).rgb;
             fine += in.share[j]*dot(dot_.rgb,float3(1.f)); broad += in.share[j]*dot(round_,float3(1.f));
         }
         rim += in.share[j]/sqrt(clamp(mix(set.even[k*coreWornSteps+near].xyz,set.even[k*coreWornSteps+near+1].xyz,round-float(near)),.38f,1.f));
@@ -7711,7 +7741,7 @@ inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,acce
 // A figure for its outline. Open lips are closed by a veil, or light would run along them as if there were nothing behind.
 inline float4 coreStanding(const device CoreObject &o, uint i, constant CoreView &view) {
     if (o.wear) {
-        const device CoreSeen &seen = o.wear->seen[i*uint(o.wear->kind.z)];
+        const device CoreSeen &seen = o.wear->seen[i];
         if (char4(seen.own).z < 0) i = uint(ushort2(seen.at).x)|uint(ushort2(seen.at).y)<<16;
     }
     const float s = coreMoment(o,view); float3 at = corePoint(o,i);
@@ -7723,7 +7753,7 @@ vertex float4 coreCovered(uint i [[vertex_id]], uint id [[instance_id]], const d
 // The same figure without its thin cloth, which hides nothing.
 vertex float4 coreUncovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
     const device CoreObject &o = objects[id];
-    return o.wear && char4(o.wear->seen[i*uint(o.wear->kind.z)].own).z > 0 ? float4(NAN) : coreStanding(o,i,view);
+    return o.wear && char4(o.wear->seen[i].own).z > 0 ? float4(NAN) : coreStanding(o,i,view);
 }
 
 // How far every dot of a figure lies from its outline, in metres. First the outline of all of it, then that of a part with more of it well behind.

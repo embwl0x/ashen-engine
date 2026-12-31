@@ -85,6 +85,19 @@ def again(path, to):
     except OSError: shutil.copy2(path, to)
 
 
+def changed(source, target, parts):
+    """The arrays in the file `source` written to `target`, some of them new. The others go through without being held."""
+    from zipfile import ZipFile
+
+    import numpy as np
+    with ZipFile(source) as old, ZipFile(target, "w") as new:
+        for name in old.namelist():
+            if name[:-4] in parts: continue
+            with old.open(name) as a, new.open(name, "w", force_zip64=True) as b: shutil.copyfileobj(a, b, 1 << 20)
+        for k, q in parts.items():
+            with new.open(k+".npy", "w", force_zip64=True) as b: np.save(b, q)
+
+
 def read(path):
     """JSON that Ashen can make again. What is missing or broken counts as empty."""
     try:
