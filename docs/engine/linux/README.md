@@ -18,7 +18,7 @@ Setup fetches Python and locked packages including FFmpeg. Check the device, `fi
 - [Models](../../../LINUX.md#import-a-model) · `./run.sh agent bring FILE.glb`. [Sculpting](../../../SCULPTING.md) · `./run.sh agent sculpt NAME --start traveler`.
 - [Other ideas](../../../FEATURES.md) · [Linux limits](../../../LINUX.md#what-differs-from-the-mac) · [Optional CUDA](../../../gpu/README.md)
 
-Linux, CUDA, places from pictures and speech by [nirzaf](https://github.com/nirzaf). Movie colour and X11 support by [qxp1X](https://github.com/qxp1X). Sculpting and stroke colour by [ptyll](https://github.com/ptyll).
+Linux, CUDA, places from pictures and speech by [nirzaf](https://github.com/nirzaf). Movie colour, X11 support and figures from pictures by [qxp1X](https://github.com/qxp1X). Sculpting, stroke colour, real fabrics and lifelike looks by [ptyll](https://github.com/ptyll).
 
 The original Bridge flight needs terrain and textures from the [full repository](https://github.com/embwl0x/ashen-engine).
 

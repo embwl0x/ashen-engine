@@ -76,6 +76,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Walk, turn, sit, stand or carry weight | [Routes](CHARACTERS.md#direct-a-route) · [Windwalk](MOVEMENT.md) | `render arrival --footsteps` |
 | Motion capture or text to motion | [Recorded moves](CHARACTERS.md#recorded-moves) · [Motion files](CONNECT.md#motion-files) | `bring FILE.bvh` or `describe mocap` |
 | Reach, grip, drink or lift together | [Deeds](CHARACTERS.md#deeds) · [Interval](examples/interval.py) · [Carrier](examples/carrier.request.json) | `describe verb drink` or `inspect pickup --at 1.45` |
+| Welcome, reach, stretch, curtsy, crouch or look back | [Deeds](CHARACTERS.md#deeds) of a person · [Moves](PICTURES.md#use-it-in-a-scene) of a figure or sculpture | `s.person(do=["welcome", "hand on hip"])` or `s.bring("fox", do="hand_on_hip")` |
 | Time a dance to music | [Deeds](CHARACTERS.md#deeds) · [In time with music](PICTURES.md#in-time-with-music) | `describe person.do.bpm` |
 | Fingers and wrist | [Inspect a hand](CHARACTERS.md#inspect-a-hand) | `call < examples/gesture.request.json` |
 | Companions and crowds | [Crowds](CHARACTERS.md#crowds) · [Pavement](examples/pavement.json) · [Folk](examples/folk.json) | `board crowd` |
@@ -91,12 +92,12 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Copies and motion paths | [Groups](STUDIO.md#copies-and-groups) · [Ways](STUDIO.md#ways-to-move) | `read halo` |
 | Impact dust and sound, plus dents, scratches and chips on Mac | [What is hit](DYNAMICS.md#what-is-hit-remembers-it) · [Strike](examples/strike.json) | `describe blow` |
 | Drop, build, shatter or splash | [Dynamics](DYNAMICS.md) · [Shallows](examples/shallows.json) | `render beacon --impacts` |
-| Wind, cloth and swarms | [Folds, moving bodies and elastic hems](STUDIO.md#swarms-and-cloth) · [Standard](examples/standard.py) · [Meadow](examples/meadow.py) | `describe studio.cloth` |
+| Wind, cloth and swarms | [Folds, moving bodies and elastic hems](STUDIO.md#swarms-and-cloth) · [Standard](examples/standard.py) · [Meadow](examples/meadow.py) | `describe studio.cloth` or `describe studio.fabrics` |
 | Titles, signs, pictures and playing screens | [Text](STUDIO.md#letters-and-pictures) · [Titles](FILMS.md#titles) | `describe s.text,s.picture,s.title` |
 | New meshes or shader effects | [Python](STUDIO.md#python-shots) · [Custom Metal](STUDIO.md#custom-metal) · [Astra](ASTRA.md) | `describe s.mesh` |
 | Hear traffic, crowds, surf and falls from the camera | [Sound](SOUND.md). Use `--soundtrack auto` to include music. | `render metropolis --soundtrack effects` |
 | Music, cues, recordings or a new mix | [Theme](examples/ashen_theme.json) · [Rescore](SOUND.md#add-recordings-or-revise-a-movie) | `sound 8 --mix @examples/ashen_theme.json` or `score MOVIE --soundtrack auto` |
-| Direct a film before it exists | [Say what you want to see](MAC.md#direct-a-film-that-is-not-there-yet) in the Mac app and watch rough pictures follow | `listen`, `say "The street is wet now."` |
+| Direct a film before it exists | [Say what you want to see](MAC.md#direct-a-film-that-is-not-there-yet) in the Mac app and watch rough pictures follow | `listen`, `say --to ID "The street is wet now."` |
 | A change from the [Mac app](MAC.md#open-a-film-and-change-it) | Run `./run.sh show PATH` to open it. [Locate the edit](STUDIO.md#what-they-pointed-at) with `change` or `only_this`. | `listen`, `point TAKE .68 .45`, `describe HAND` |
 | Land things on their sound | [Three stones](examples/landing.py) · [One list for both](SOUND.md#land-on-the-sound) | `./run.sh shot examples/landing.py render` |
 | Compare a new version, or keep its sound | [Side by side](STUDIO.md#compare-two-versions) · [The same sound](SOUND.md#add-recordings-or-revise-a-movie) | `watch NEW --beside EARLIER` or `score NEW --keep-sound EARLIER` |
