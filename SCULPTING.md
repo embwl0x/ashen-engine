@@ -357,6 +357,8 @@ On a ray tracing Mac try `--quality cinema --subframes 16` for skin, eyes and ha
 
 Hair, ponytails, loose curls and hanging cloth move by themselves. They hang straight down when the head tilts, trail when the sculpture runs, turns or is moved by a track, swing back when it stops and stay outside the body. Long hair swings slowly and short hair fast. There is nothing to turn on.
 
+Long hair hangs like a curtain round the head. It follows a turn late, swings past, opens into locks and comes to rest on the shoulders and back. A ponytail or braid swings as one rope. [People and crowds](CHARACTERS.md#hair) have the same hair. In a Python shot it also feels a `heading` or a place that changes with `t`.
+
 Wind comes from the light and reaches everything in the scene. Give it in metres per second as `[x, y]`. 2 is a breeze, 5 lifts long hair and 10 is a storm. A track makes a gust:
 
 ```json
@@ -366,7 +368,7 @@ Wind comes from the light and reaches everything in the scene. Give it in metres
 
 For a separate layer of cloth try `s.sculpt("dragon", do="fly", wear="cape")`. See [a silk cape in the wind](examples/mantle.py).
 
-In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and only its loose curls move. Strands don't push each other apart, and cloth swings from where it is held without folding.
+In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and only its loose curls move. Hair is held up by the body and not by things beside it, such as a chair or another person. Strands don't push each other apart, and cloth swings from where it is held without folding.
 
 ## Open it somewhere else
 

@@ -1097,7 +1097,7 @@ class Stage:
         A strap with press=0.5 sinks half a cm into the layer below. See describe wear pack.
         Fit a lens pair, brim or cord as in describe wear shades, cap and bag. Grip curls the hand around the prop.
         A step of .68 is 68 cm. Try rhythm=1.1, mood=.6 in who, or together=2 on the crowd.
-        Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Light wind stirs the hair and hems.
+        Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Long hair swings after a turn and blows in the wind, which stirs hems too.
         Omit who and cast for street clothes.
         Try cast=[0,6,17] for a bag, phone and backpack. Mix 0 to 23, person settings and sculpture or model names.
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
