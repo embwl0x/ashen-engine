@@ -11,7 +11,7 @@ import zlib
 
 import numpy as np
 
-from .found import Broken, Drawn, Form, Found, clip, held, turn
+from .found import MOTION_KEYS, Broken, Drawn, Form, Found, clip, held, turn
 from .paint import straight, told
 
 MAGIC = b"Kaydara FBX Binary  \x00"
@@ -844,7 +844,7 @@ def form(file, geo, at, channels):
 
 
 def read(data, path, *, motion=False):
-    file = File(data, 64 << 20 if motion else None)
+    file = File(data, 36*MOTION_KEYS if motion else None)      # unpacked, a key is its time, its value and at most its own way of going on
     header = file.root.get("FBXHeaderExtension")
     other = header.get("OtherFlags") if header is not None else None
     second = 141120000 if file.version >= 8000 and (other is None or other.value("TCDefinition") != 127) else TICKS
@@ -862,7 +862,7 @@ def read(data, path, *, motion=False):
             name = c.name.split(".")[-1]
             names.append(name if name not in names else c.name)
             amounts.append(c.real("DeformPercent"))
-    moves = clips(file, models, channels, second, path.stem, 2000000 if motion else None)
+    moves = clips(file, models, channels, second, path.stem, MOTION_KEYS if motion else None)
     first = 9*len(models)+len(channels)
     animated = {k-first for c in moves for k in c["channel"] if k >= first}
     visible = np.array([m.real("Visibility", 1.) for m in models])
