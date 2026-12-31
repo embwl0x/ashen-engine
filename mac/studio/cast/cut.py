@@ -507,9 +507,9 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         along = np.where(main=="upperarm"+suffix,(points-arm)@norm(elbow-arm),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
         inside = reach*sleeve/56-along
-        # A raised arm slides out of its sleeve as far as the elbow holds it.
+        # A sleeve can ride up or slide off anywhere along the arm, so all of it stays. The fit tucks it under the cloth that covers it.
         if sleeve:
-            show |= side&arms&(inside<.45*sleeve*scale)
+            show |= side&arms
             under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
@@ -657,6 +657,10 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         deep = 2*r/many*np.sqrt((girth/(2*np.pi*r)-1).clip(0,1.5))*(flare>0)
         return p+norm(way)*deep[:,None,None]*np.cos(np.linspace(0,2*np.pi*many,p.shape[1]))[None,:,None]
 
+    def room(q,reach):
+        """The least a tube may measure round the body and what is worn on it, and still be put on."""
+        return reach.mean(1)*2*np.pi+(4 if cloth(q).get("stretch",0)<.4 and not q.get("pressed") else 2)*scale
+
     def wrap(q,path,mask,length,opening=0,part=None):
         """A tube of cloth around a path. The width is what the tape says plus the ease, and never much less than above."""
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
@@ -665,13 +669,14 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         center,x,y,reach = tape(l)
         center = center+np.minimum(0,l)[:,None]*np.cross(x,y)
         drop = np.linspace(1,0,len(l))
+        least = room(q,reach)
         hang = q.get("hang",.55)-.13*q.get("wet",0)
         reach = np.maximum(reach,hang*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
         ease = (q.get("ease",1.05)*(1-.4*q.get("wet",0))+cloth(q).get("thickness",.14))*scale
         flare = q.get("flare",0)*scale*drop**1.3
         reach = reach+(ease+.4*flare)[:,None]
         girth = (reach.mean(1)+.6*flare)*2*np.pi
-        if "size" in q: girth = np.minimum(girth,q["size"])
+        if "size" in q: girth = np.maximum(np.minimum(girth,q["size"]),least)
         columns = 2*round(max(6,girth.max())/(2*PITCH))+1
         if len(l)*columns*48>=2**31: raise Problem("wear","Cloth exceeds a 2 GB buffer. Split at a seam or shorten length")
         u = np.linspace(0,1,columns)
@@ -749,6 +754,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         heights = np.linspace(hem,low+rise,max(4,round((low+rise-hem)/PITCH)+1))
         center,x,y,reach = tape(heights)
         drop = np.linspace(1,0,len(heights))
+        least = room(q,reach)
         # It falls straight past the waist, and a cut has no bumps.
         reach = np.maximum(reach,q.get("hang",.96)*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
         wider = np.maximum.reduce([np.roll(np.pad(reach,((9,9),(0,0)),mode="edge"),k,0)[9:-9] for k in range(-9,10,3)])
@@ -758,7 +764,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         reach = reach+ease+.4*flare[:,None]
         if q.get("belt"): reach -= (ease-.4)*np.exp(-((heights-waist)/(3*scale))**2)[:,None]
         girth = (reach.mean(1)+.6*flare)*2*np.pi
-        if "size" in q: girth *= q["size"]/girth[-1]
+        # A size too small for the body is let out where the body needs it, and kept everywhere it fits.
+        if "size" in q: girth = np.maximum(girth*q["size"]/girth[-1],least)
         half = max(16,round(girth.max()/(2*PITCH)))
         columns = 2*half+1
         u = np.linspace(0,1,columns)

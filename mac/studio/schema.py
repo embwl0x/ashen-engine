@@ -923,7 +923,7 @@ CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wr
     sew=record(dict.fromkeys(("top","bottom","left","right"),WORD))))
 GARMENT = {"anyOf":[WORD,record({
     "pins":CLOTH_PANEL["properties"]["pins"],
-    "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer."},
+    "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer. Where the body is larger, the cloth is cut to go round it."},
     "wet":{**UNIT,"description":"Water held in cloth from dry to soaked. Adds weight, darkens the dye and softens the folds."},
     "press":{**CM,"description":"Makes a panel with a path a strap, pulled snug over whatever is worn there, and says how many cm it sinks into that. Try 0.5."},
     "gathers":{**several(UNIT),"description":"Where spare thread folds, in fractions down from the top. Try [0.5,0.9] for the knee and ankle."},
