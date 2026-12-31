@@ -1224,7 +1224,9 @@ class Solid:
         """Press the surface in, or raise it, where the pictures put what they show deeper or higher than the outlines alone."""
         tree = cKDTree(home); before = [(grid, F.copy()) for grid, F in (self.body, *([self.top] if self.top else []))]
         for grid, F in [self.body, *([self.top] if self.top else [])]:
-            i = np.flatnonzero(np.abs(F.ravel()) < 2.5); d, j = tree.query(grid.at[i], 24, distance_upper_bound=4., workers=hands()); ok = np.isfinite(d); j = np.where(ok, j, 0); w = np.where(ok, much[j]*np.exp(-(d/1.1)**2), 0); s = (w*out[j]).sum(1)/(w.sum(1)+.6); add = np.zeros(F.size, "f4"); add[i] = s; F -= gaussian_filter(add.reshape(F.shape), .6/grid.h)*(np.abs(F) < 2.5)
+            i = np.flatnonzero(np.abs(F.ravel()) < 2.5); add = np.zeros(F.size, "f4")
+            for i in np.array_split(i, len(i)//(1 << 17)+1): d, j = tree.query(grid.at[i], 24, distance_upper_bound=4., workers=hands()); ok = np.isfinite(d); j = np.where(ok, j, 0); w = np.where(ok, much[j]*np.exp(-(d/1.1)**2), 0); add[i] = (w*out[j]).sum(1)/(w.sum(1)+.6)      # some at a time, for there are millions
+            F -= gaussian_filter(add.reshape(F.shape), .6/grid.h)*(np.abs(F) < 2.5)
         # a neck glows along its edge, which looks like depth, and no arm or hair hides where it ends. Its outline has the last word
         was = lambda p: before[0][0].sample(before[0][1], p) if len(before) < 2 else np.where(p[:, 2] > self.low+2, before[1][0].sample(before[1][1], p), before[0][0].sample(before[0][1], p)); T = np.arange(-24, 24.1, .4)
         def bare(k):
