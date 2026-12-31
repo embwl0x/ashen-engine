@@ -166,7 +166,9 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
     some = np.flatnonzero(face > .35); some = some[::max(1, len(some)//5000)]; A = np.stack([(view(p[some]+v[some])-u[some]).ravel()/size for v in step], 1); smile = [i for i, w in enumerate(words) if w.startswith("mouthSmile")]; low, most = np.zeros(len(words)), np.array([.5 if "Puff" in w else 1. for w in words]); low[smile] = -rest-1e-6; hold = .12*np.sqrt(np.mean(A**2, 0).max()*len(A))*np.eye(len(words))
     covered = see(gaussian_filter(hidden.astype("f4"), .08*size)[..., None], u)[:, 0]; sure = smooth(.1, .4, face); firm = np.flatnonzero(sure > .9); far, near = cKDTree(p[firm]).query(p, 12, workers=hands()); g = 1/(far+.05); near = firm[near]; g *= np.exp(-(far/2.5)**2)/g.sum(1, keepdims=True)      # what turns away from the lens goes along with what lies beside it
     shut_ = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; by = np.exp(-((u[:, 1]-seam(u[:, 0]))/(.45*size))**2)*np.exp(-(shut_/.3)**2); x = np.linspace(*seam.ends[:, 0], 40); line = np.stack((x, seam(x)), 1)
-    lips_ = part(a, "lips"); about = smooth(1.6, .5, np.linalg.norm(np.maximum(np.abs(u-(lips_.min(0)+lips_.max(0))/2)-np.ptp(lips_, axis=0)/2, 0), axis=1)/size); by_ = np.flatnonzero(about > 0); few = by_[::max(1, len(by_)//2500)]; G = np.exp(-((u[by_, None]-u[few][None])**2).sum(2)/(2*(.6*size)**2))*(np.maximum(1-np.abs(up[by_, None]-up[few][None]), 0)**2+.02); G /= G.sum(1, keepdims=True)
+    lips_ = part(a, "lips"); about = smooth(1.6, .5, np.linalg.norm(np.maximum(np.abs(u-(lips_.min(0)+lips_.max(0))/2)-np.ptp(lips_, axis=0)/2, 0), axis=1)/size); by_ = np.flatnonzero(about > 0); few = by_[::max(1, len(by_)//2500)]; G = np.empty((len(by_), len(few)), "f4")
+    def shares(i): g = np.exp(-((u[by_[i], None]-u[few][None])**2).sum(2)/(2*(.6*size)**2))*(np.maximum(1-np.abs(up[by_[i], None]-up[few][None]), 0)**2+.02); G[i] = g/g.sum(1, keepdims=True)
+    in_parts(shares, len(by_))
     know = np.maximum(see(told(rgb, size)[..., None], u)[:, 0], smooth(.5, .15, cKDTree(np.concatenate([part(a, q) for q in ("contour", "lips", "nose", "crest")])).query(u)[0]/size)); ok = np.flatnonzero(face > .2); ok = ok[::max(1, len(ok)//4000)]; far_, by2 = cKDTree(np.c_[u[ok]/size, 1.5*up[ok]]).query(np.c_[u/size, 1.5*up], 160, workers=hands()); by2 = ok[by2]; g2 = np.exp(-(far_/.7)**2)*know[by2]; g2 /= g2.sum(1, keepdims=True)+3.; pull = np.repeat(np.sqrt(know[some])+.15, 2)
     def along(x): out = x.copy(); out[by_] = G @ x[few]; return out      # nobody sees how far skin slides along a lip, so that much goes evenly
     def one(word):
@@ -261,6 +263,11 @@ def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05, deep=.55, br
     return c+home, v-home, f, see(light_(im), px), smooth(.1, .9, hem).ravel()
 
 
+def in_parts(one, many, most=2048):
+    """Fill a large table some rows at a time, for what lies between is many times as large as the table."""
+    for a in range(0, many, most): one(slice(a, min(a+most, many)))
+
+
 class Lips:
     """The lips of a figure held against those of a picture, by the marks both show. `rim` and `low` are the two sides of the line between them, among the places `p` of the skin."""
 
@@ -268,7 +275,9 @@ class Lips:
         self.rim, self.low, self.p, self.up, self.a, self.size, self.n, self.view = rim, low, p, up, a, size, n, view; self.ray = eye-p; self.ray /= np.linalg.norm(self.ray, axis=1, keepdims=True); x = p[rim, 0]; self.end = np.minimum(x-x.min(), x.max()-x); e = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[rim], axis=0), axis=1))]; reach = np.clip(.45*np.minimum(e, e[-1]-e), .02, .4); g = np.exp(-((e[:, None]-e[None])/reach[:, None])**2/2)*np.gradient(e); o = e[None]-e[:, None]; m0, m1, m2 = (np.sum(g*o**k, 1)[:, None] for k in range(3)); self.line = g*(m2-m1*o)/(m0*m2-m1*m1+1e-12)      # the edge of a lip is one curve, and tighter towards its ends
         off = np.abs(u[:, 1]-seam(u[:, 0]))/size; beside = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; self.by = np.flatnonzero((off < .5) & (beside < .4)); self.to = cKDTree(p[rim][:, :1]).query(p[self.by][:, :1])[1]; self.much = np.exp(-(off[self.by]/.2)**2-(beside[self.by]/.15)**2)[:, None]
         lips, mouth = part(a, "lips"), part(a, "mouth"); w = np.ptp(lips[:, 0]); end = np.minimum(np.abs(lips[:, 0]-lips[:, 0].min()), np.abs(lips[:, 0]-lips[:, 0].max())) < .06*w; first = int(np.flatnonzero(eyes_part("lips"))[0]), int(np.flatnonzero(eyes_part("mouth"))[0]); high = lips[:, 1] < seam(lips[:, 0]); self.sides = [np.r_[first[0]+np.flatnonzero(end | (high == f)), first[1]+(np.arange(3) if f else np.arange(3, 6))] for f in (True, False)]; self.u = u
-        far = np.linalg.norm(np.maximum(np.abs(u-(lips.min(0)+lips.max(0))/2)-np.ptp(lips, axis=0)/2, 0), axis=1)/size; self.round = np.flatnonzero(far < 2.6); self.flat = smooth(2.6, 1.2, far[self.round])[:, None]; self.few = self.round[np.unique(np.c_[np.round(p[self.round]/.21), up[self.round] > .5].astype(int), axis=0, return_index=True)[1]]; v, w_ = p[self.round], p[self.few]; g = np.exp(-((v[:, None].astype("f4")-w_[None].astype("f4"))**2).sum(2)/(2*.8**2))*(np.maximum(1-np.abs(up[self.round, None]-up[self.few][None]), 0)**2+.02).astype("f4"); self.wide = g/g.sum(1, keepdims=True); g = g**3; self.close = g/g.sum(1, keepdims=True); ahead = self.ray[self.round].mean(0); deep = v @ ahead; self.stands = (deep-self.wide @ (w_ @ ahead))*self.flat[:, 0]
+        far = np.linalg.norm(np.maximum(np.abs(u-(lips.min(0)+lips.max(0))/2)-np.ptp(lips, axis=0)/2, 0), axis=1)/size; self.round = np.flatnonzero(far < 2.6); self.flat = smooth(2.6, 1.2, far[self.round])[:, None]; self.few = self.round[np.unique(np.c_[np.round(p[self.round]/.21), up[self.round] > .5].astype(int), axis=0, return_index=True)[1]]; v, w_ = p[self.round], p[self.few]
+        def shares(i): g = np.exp(-((v[i, None].astype("f4")-w_[None].astype("f4"))**2).sum(2)/(2*.8**2))*(np.maximum(1-np.abs(up[self.round[i], None]-up[self.few][None]), 0)**2+.02).astype("f4"); h = g**3; g /= g.sum(1, keepdims=True); h /= h.sum(1, keepdims=True); self.wide[i], self.close[i] = g, h
+        self.wide, self.close = np.empty((2, len(v), len(w_)), "f4"); in_parts(shares, len(v)); ahead = self.ray[self.round].mean(0); deep = v @ ahead; self.stands = (deep-self.wide @ (w_ @ ahead))*self.flat[:, 0]
         o = np.argsort(lips[:, 0]); under = lips[o][lips[o, 1] >= seam(lips[o, 0])-.02*size]; under = under[np.argsort(under[:, 0])]; q = u[self.few]; ends = lips[:, 0].min(), lips[:, 0].max(); past = lambda q: np.hypot(np.maximum(np.maximum(ends[0]-q[:, 0], q[:, 0]-ends[1]), 0), np.maximum(q[:, 1]-np.interp(q[:, 0], under[:, 0], under[:, 1]), 0))/size
         jaw = part(a, "contour"); held = (past(q) < .1) | (up[self.few] > .02) | (far[self.few] > 2.4) | (cKDTree(jaw).query(q)[0] < .35*size) | ((self.ray*n)[self.few].sum(1) < .35); d, i = cKDTree(w_).query(w_, 10); m = len(w_); W = np.zeros((m, m)); np.add.at(W, (np.repeat(np.arange(m), 9), i[:, 1:].ravel()), 1/(d[:, 1:].ravel()+.05)); W = W+W.T; K = np.diag(W.sum(1)+1e-6)-W; K[held] = np.eye(m)[held]; self.held = held; self.solve = np.linalg.inv(K)[:, held].astype("f4"); d, i = cKDTree(w_).query(v, 16); g = np.exp(-(d/.2)**2)+1e-6; self.from_ = i, (g/g.sum(1, keepdims=True))[..., None]; self.free = (smooth(.05, .4, past(u[self.round]))*(1-up[self.round])*smooth(.35, .5, (self.ray*n)[self.round].sum(1)))[:, None]
 
@@ -338,7 +347,9 @@ def broadly(p, n, at, view, mark):
 def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
     """Every look put right by what is seen: the figure is drawn with it from where the picture was taken and held against that picture, and its skin gets that light."""
     import json
+    from gc import collect
 
+    from .figures import worn
     from .muscles import ACT, FINE, HIGH, LOW
     from .overlay import Laid as Over
     from .shared import whole
@@ -420,4 +431,4 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
         for v in rows.values():                                                # the inside of a lip has the light of its edge
             if v.dtype != ACT:
                 for i, j in lips.behind: n = len(lips.rim)+2; q = v[lips.at[np.maximum(j, 0)], 3:]*(j >= 0)[:, None]; v[i, 3:] = gaussian_filter1d(q.reshape(-1, n, 3), .03*n, axis=1, mode="nearest").reshape(-1, 3) if len(q) % n == 0 else q
-        keep()
+        keep(); del figure, laid, drawn; worn.__wrapped__.cache_clear(); collect()      # nobody asks for this one again, and it and what moves it hold each other

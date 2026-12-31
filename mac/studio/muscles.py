@@ -226,6 +226,7 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
             tell("lips", off_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
             return word, SimpleNamespace(high=share*v_, low=(1-share)*v_, light=light_, share=share[:, 0], lids=lids, picture=im, marks=b_, line=line_, does=sum(q*moves[w] for q, w in zip(a, words)))
         shown_ = dict(together(learnt, list(taught(files, drawn, mark, seam, view, v, still[at], up, step, words, smiled(b, moves, laid, view, seam), hidden, eye, seen_, tell).items())))
+        lips.wide = lips.close = lips.solve = lips.from_ = None      # the look of each is known, and these are the largest there is
         for word, q in shown_.items(): moves[word+HIGH], moves[word+LOW] = 0*q.does, q.does
         step = np.concatenate((step, *[np.stack((q.high, q.low)) for q in shown_.values()])); lights = np.concatenate((lights, *[np.stack((q.light*q.share, q.light*(1-q.share))) for q in shown_.values()])); words = [*words, *[w+e for w in shown_ for e in (HIGH, LOW)]]
     return finished(d, limbs, SimpleNamespace(shown=shown_, seen=seen_, marks=mark, lips=lips, name=name, parts=parts_, skin=skin, rim=np.r_[tips[0], rim, tips[1]], low=np.r_[tips[0], low, tips[1]], near=near, step=step, lights=lights, words=words, view=view, seam=seam, laid=laid, coat=j, rgb=rgb, tone=tone, head=(b, t, moves), eye=eye, rest=smiled(b, moves, laid, view, seam)), tell)
@@ -513,8 +514,9 @@ def set_face(here, height, tell=lambda *a: None, files=None):
             else: touch.renumber(here, d["key"], to)
         if not made[2]: return True
         from .looks import settled
-        settled(here, made[2], made[3], tell)
-        with np.load(here/"worn.npz") as z: new.update(acts=z["acts"], does=z["does"])
+        shown, lips = made[2:]; made = True; d = worn = was = before = kept = coats = hair = new = q = None      # all of it is written, and a figure is large
+        settled(here, shown, lips, tell)
+        with np.load(here/"worn.npz") as z: new = {k: z[k] for k in z.files}
     new["does"] = json.dumps({**(json.loads(str(new["does"])) if made else {}), "of": of})
     with whole(here/"worn.npz") as file: np.savez(file, **new)
     return bool(made)
