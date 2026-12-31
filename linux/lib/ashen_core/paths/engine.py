@@ -161,6 +161,8 @@ class Along:
         self.sampler = None         # reads the pictures as they are while they are packed
         self.pixels = self.packer = None    # the buffer of OpenGL the picture is packed in for that, and what packs it
         self.picture = None         # of the share of the sun each dot sees
+        self.middle = np.zeros(3)   # of the pose, in the world
+        self.probe = None           # the view and the one dot that the shade of the clouds is read with
 
     @property
     def total(self):
@@ -178,6 +180,8 @@ class Along:
         """Read the rows of a pose before they leave the processor."""
         self.why = geometry_reason(self.renderer, geometry)
         self.scene = None if self.why else rows(geometry)
+        if not self.why:
+            self.middle = geometry.vertices[::max(1, len(geometry.vertices) // 4096), :3].mean(0).astype(float)
         self.shaded = not self.why and not holes(geometry)
         self.picture = None         # the picture the sun's shadows are read from in the surface shader
 
@@ -223,6 +227,29 @@ class Along:
             self.scene = None       # the card has it, and the rows are large
         self.tracer.target(*self.renderer._size)
 
+    def _cloud(self, main):
+        """What the clouds of a natural sky leave of the sun about the middle of the pose. Their shade changes over
+        hundreds of metres, so one place stands for all that the picture does not show."""
+        r = self.renderer
+        if not (main[-1, 0] > 0 and main[18, 0] > 0 and "sunhere.frag" in r._parts):
+            return 1.0
+        if self.probe is None:
+            program = r._program("sunhere", "screen.vert", "sunhere.frag")
+            r.vaos["sunhere"] = r._keep(r.ctx.vertex_array(program, []))
+            dot = r._keep(r.ctx.texture((1, 1), 1, dtype="f4"))
+            self.probe = r._keep(r.ctx.buffer(reserve=main.nbytes)), r._keep(r.ctx.framebuffer([dot]))
+        view, target = self.probe
+        view.write(main.tobytes())
+        view.bind_to_uniform_block(0)       # a buffer of its own: the passes after this one still read theirs
+        before = r.ctx.fbo
+        target.use()
+        r.programs["sunhere"]["place"].value = tuple(self.middle)
+        r.vaos["sunhere"].render(vertices=3)
+        share = float(np.frombuffer(target.read(components=1, dtype="f4"), "f4")[0])
+        before.use()
+        r.view_buffer.bind_to_uniform_block(0)
+        return share
+
     def _values(self, main, i, total):
         """The members of Params in rays.slang for one subframe."""
         from ..renderer import AT, _path_range
@@ -233,7 +260,9 @@ class Along:
                     radius=float(main[21, 3]), first=first, rays=rays, mirrored=min(rays, 16),
                     soft=float(np.radians(max(self.soft, .01))),
                     # The rows of a natural sky end the view: light off the ground, the sun, the dome.
-                    natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3])
+                    natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3],
+                    cloud=self._cloud(main), water=float(main[-12, 2]), seconds=float(main[16, 3]),
+                    world=main[AT.origin, :3])
 
     def shadows(self, main, i, total):
         """With the surfaces of a subframe drawn once: leave at SHADE_UNIT the share of the sun or the round lamp

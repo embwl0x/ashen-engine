@@ -241,7 +241,7 @@ Not everything is traced yet:
 - Code that drives `Renderer` itself decides pose by pose. `Renderer.shot_reason(moments)` answers for a whole shot from pairs of a time and a scene.
 - Rays pass through glass, smoke and pictures of light, which are drawn as before. The coloured shadow of glass stays.
 - Where a surface has holes cut by its picture, the pose keeps the shadow maps, and rays see such a part whole.
-- What a ray finds off screen is the plain colour of its part, with its own light. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
+- What a ray finds off screen is the plain colour of its part, with its own light. Under a natural sky the sun on it is that of the middle of the shot where a cloud shades it, and that of its depth and the waves under water. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
 - Water keeps its mirrored view and its glint. Where a ray meets water that the picture does not show, it takes the sky or the ground, as High does. A mirror low over water, as the sphere of `orrery`, shows the water without what the water mirrors, so its lower half is darker than in the Mac's traced picture. In the mirrored view and behind glass the shadows come from the maps.
 
 Where OpenGL and Vulkan can share memory on the card, pictures pass without leaving it. Elsewhere they are copied through the processor. `ASHEN_PATHS_SHARE=0` asks for copies.

@@ -294,6 +294,27 @@ class InTheEngine(Traced):
         ball = rendered(night(((0, -1.2, 1.2), (0, 0, .7), 30), True), 32, **look)[0][78:90, 40:56].mean()
         self.assertLess(float(ball), 1.6 * float(floor))
 
+    def test_a_mirror_shows_what_stands_behind_the_camera_in_the_sun_it_gets(self):
+        """A cloud shades what the picture does not show too, and water above takes the red of its sun."""
+        from studio.direct import Stage
+        red = []
+        for clouds, water in ((0, None), (.6, None), (0, 3)):
+            made = Stage(0, 1)
+            made.light(time=12, clouds=clouds, water=water)
+            x = 900                                             # where this sky keeps a cloud before the sun
+            made.camera((x, -1.6, 1), (x, 0, .7), 40)
+            made.add("box", "#8a8278", (x, -3, -.05), (14, 14, .1), roughness=.9)
+            made.add("box", "#d02018", (x, -5, .02), (8, 4, .04), roughness=.9)
+            made.add("sphere", "#f4f4f4", (x, .2, .7), .7, metallic=1, roughness=.03)
+            picture = rendered(made, 16, size=(160, 90), lighting="gi", gi_samples=2, exposure=.3)[0]
+            mirrored = (picture[..., 0] > 30) & (picture[..., 0] > 1.35 * picture[..., 1])
+            self.assertGreater(int(mirrored.sum()), 20)
+            red.append(float(((picture[mirrored, 0] / 255) ** 2.2).mean()))
+        print(f"\n  a red rug in the ball: under a cloud {red[1] / red[0]:.2f} of its red in the sun, "
+              f"under water {red[2] / red[0]:.2f}", flush=True)
+        self.assertLess(red[1], .85 * red[0])
+        self.assertLess(red[2], .93 * red[0])
+
     def test_a_wide_sun_throws_a_soft_shadow(self):
         shares = []
         for softness in (.01, 8):

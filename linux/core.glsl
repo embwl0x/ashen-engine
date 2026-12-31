@@ -3291,6 +3291,12 @@ void main() {
     fragColor.rgb = max(drawn.rgb + texelFetch(materialMap, g, 0).rgb * (spread - here.rgb), vec3(0.0));
 }
 
+//// sunhere.frag
+// What the clouds of a natural sky leave of the sun at one place, for rays (paths/engine.py).
+uniform vec3 place;
+out float fragColor;
+void main() { fragColor = coreCloudShade(place); }
+
 //// compose.frag
 // Puts the screen-space light together, then fog and the planar water mirror.
 out vec4 fragColor;

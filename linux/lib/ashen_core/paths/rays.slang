@@ -31,6 +31,10 @@ struct Params {
     float3 ground;      // light off the ground,
     float3 up;          // light of the dome above,
     float3 beam;        // and the sun through the air
+    float cloud;        // what its clouds leave of the sun about the place of the shot
+    float water;        // the height of the water that the shot is under, zero for none
+    float seconds;      // which its waves have run
+    float3 world;       // the origin of the camera in the world
 };
 uniform Params u;
 
@@ -106,6 +110,18 @@ bool clear(float3 from, float3 dir, float far) {
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
 
+// What of a natural sky's sun reaches a place: clouds shade it, and water above takes of it and gathers it in
+// waves, as coreWaterBeam of core.glsl has it. What the picture shows has this already.
+float3 sunThere(float3 p) {
+    if (u.natural == 0u) return float3(1.0);
+    const float3 at = p + u.world;
+    if (u.water <= 0.0 || at.z >= u.water) return float3(u.cloud);
+    const float deep = u.water - at.z, t = u.seconds;
+    const float2 q = at.xy + deep * u.sun.xy + 0.17 * t;
+    const float a = sin(4.0 * q.x + sin(5.0 * q.y - t)) + sin(3.7 * q.y + 1.7 * sin(q.x * 3.0 + t));
+    return u.cloud * exp(-deep * float3(0.21, 0.055, 0.032)) * (0.64 + 2.2 * exp(-18.0 * a * a));
+}
+
 // The sun and the lamps on a place the picture does not show. One lamp is asked, for all of them.
 float3 lit(float3 p, float3 n, float pick) {
     float3 sum = float3(0.0);
@@ -117,6 +133,8 @@ float3 lit(float3 p, float3 n, float pick) {
         way = to * rsqrt(max(d2, 1e-10));
         energy /= max(0.01, d2 + u.radius * u.radius);
         far = max(0.0, sqrt(d2) - u.radius);
+    } else {
+        energy *= sunThere(p);
     }
     const float facing = dot(n, way);
     if (facing > 0.0 && any(energy > 0.0) && clear(p, way, far)) sum += energy * facing;
@@ -179,7 +197,7 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
     const float4 colour = w.x * colours[i.x] + w.y * colours[i.y] + w.z * colours[i.z];
     const float3 sky = lerp(float3(0.50, 0.43, 0.39), float3(0.81, 0.94, 1.13), 0.5 + 0.5 * n.z);
     if (u.natural != 0u) {
-        const float3 down = 0.17 * (u.up + u.beam * saturate(u.sun.z));
+        const float3 down = 0.17 * (u.up + u.beam * sunThere(q) * saturate(u.sun.z));
         f.around = colour.rgb * (1.0 - max(metal, 0.0)) *
                    (u.ground * (0.5 - 0.5 * n.z) + lerp(down, u.up, 0.5 + 0.5 * n.z) * (u.ambient / 0.39));
     } else {
