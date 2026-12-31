@@ -1246,6 +1246,7 @@ struct CoreRenderer {
     // Pictures taken all round a figure, 8-bit RGBA with the distance to the outline in the last.
     Worn *addWorn(const uint8_t *const *pixels, const unsigned *sizes, int count, const float *from, const float *even, const int *rings) {
         if (count < 1) throw std::runtime_error("A figure needs a picture to wear");
+        if (count > UINT16_MAX) throw std::runtime_error("A figure can wear at most 65535 pictures at once");      // CoreSpot counts them in 16 bits
         auto worn = std::make_unique<Worn>();
         const size_t froms = sizeof(WornRecord), evens = froms + 16*count, each = 16*wornSteps*(count + (rings[1] ? 3 : 0)), ids = evens + each;
         worn->record = [device newBufferWithLength:ids + sizeof(MTLResourceID)*count options:MTLResourceStorageModeShared];
@@ -2441,7 +2442,8 @@ struct CoreRenderer {
             if (!completed(one)) {
                 NSString *why = one.error.localizedDescription;
                 std::string said = why.UTF8String ?: "Core Metal command failed";
-                if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) throw Stopped{1,said};
+                // An address fault too: seen twice, both times with several films on the chip at once. If it is ours it comes back.
+                if (one.error.code == MTLCommandBufferErrorPageFault || [why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) throw Stopped{1,said};
                 if (one.error.code == MTLCommandBufferErrorTimeout) throw Stopped{2,said};
                 broken = true;
                 throw std::runtime_error(said);
