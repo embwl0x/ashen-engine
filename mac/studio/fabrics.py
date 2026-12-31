@@ -72,7 +72,9 @@ def fabric(name, points, faces, *, fixed=None, warp=(0, 0, 1)):
     mean = float(mass.mean())
     freedom = mean/mass
     if fixed is not None:
-        freedom = np.where(np.asarray(fixed, bool), 0., freedom)
+        held = np.asarray(fixed, bool)
+        if held.ndim and held.size != len(p): raise Problem("cloth.fixed", f"Say for each of the {len(p)} points whether it follows its pin")
+        freedom = np.where(held.ravel(), 0., freedom)
 
     up = np.asarray(warp, np.float64)/np.linalg.norm(warp)
     edges = np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]))
