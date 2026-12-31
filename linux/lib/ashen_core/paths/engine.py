@@ -231,7 +231,9 @@ class Along:
                     shift=main[AT.origin, :3].astype(float) - self.origin, sun=main[13, :3],
                     power=float(main[13, 3]), light=main[14, :3], ambient=float(main[14, 3]), area=main[AT.area, :3],
                     radius=float(main[21, 3]), first=first, rays=rays, mirrored=min(rays, 16),
-                    soft=float(np.radians(max(self.soft, .01))))
+                    soft=float(np.radians(max(self.soft, .01))),
+                    # The rows of a natural sky end the view: light off the ground, the sun, the dome.
+                    natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3])
 
     def shadows(self, main, i, total):
         """With the surfaces of a subframe drawn once: leave at SHADE_UNIT the share of the sun or the round lamp

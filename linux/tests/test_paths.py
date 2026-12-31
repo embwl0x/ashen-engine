@@ -278,6 +278,22 @@ class InTheEngine(Traced):
         print(f"\n  red dots of the box in the ball, without {red(before)}, with rays {red(after)}", flush=True)
         self.assertGreater(red(after), red(before) + 60)
 
+    def test_a_mirror_shows_the_ground_by_night_no_lighter_than_it_is(self):
+        # A ray that finds the floor off the picture lights it as the natural sky lights the floor that is drawn.
+        from studio.direct import Stage
+        def night(camera, ball):
+            made = Stage(0, 1)
+            made.camera(*camera)
+            made.light(time=23)
+            made.add("box", "#c8c4bc", (0, 0, -.05), (30, 30, .1), roughness=.9)
+            if ball:
+                made.add("sphere", "#ffffff", (0, 0, .7), .7, metallic=1, roughness=.02)
+            return made
+        look = dict(size=(96, 96), subframes=2)
+        floor = rendered(night(((0, -2.5, 2.5), (0, -2.4, 0), 30), False), **look)[0][40:56, 40:56].mean()
+        ball = rendered(night(((0, -1.2, 1.2), (0, 0, .7), 30), True), 32, **look)[0][78:90, 40:56].mean()
+        self.assertLess(float(ball), 1.6 * float(floor))
+
     def test_a_wide_sun_throws_a_soft_shadow(self):
         shares = []
         for softness in (.01, 8):

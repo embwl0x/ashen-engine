@@ -27,6 +27,10 @@ struct Params {
     float radius;       // of it, zero for the sun
     uint lamps, row, mirrored;
     float soft;         // half the width of the sun in the sky, radians
+    uint natural;       // the sky is that of a place and time, and lights surfaces as core.glsl has it then:
+    float3 ground;      // light off the ground,
+    float3 up;          // light of the dome above,
+    float3 beam;        // and the sun through the air
 };
 uniform Params u;
 
@@ -174,7 +178,13 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
     if (metal < 0.0) { f.metal = -1.0; return f; }
     const float4 colour = w.x * colours[i.x] + w.y * colours[i.y] + w.z * colours[i.z];
     const float3 sky = lerp(float3(0.50, 0.43, 0.39), float3(0.81, 0.94, 1.13), 0.5 + 0.5 * n.z);
-    f.around = colour.rgb * u.ambient * sky;
+    if (u.natural != 0u) {
+        const float3 down = 0.17 * (u.up + u.beam * saturate(u.sun.z));
+        f.around = colour.rgb * (1.0 - max(metal, 0.0)) *
+                   (u.ground * (0.5 - 0.5 * n.z) + lerp(down, u.up, 0.5 + 0.5 * n.z) * (u.ambient / 0.39));
+    } else {
+        f.around = colour.rgb * u.ambient * sky;
+    }
     f.colour = f.around + colour.rgb * (lit(q + n * (0.001 + 0.001 * met.distance), n, pick) + colour.w);
     f.base = saturate(colour.rgb * (1.0 - metal));
     return f;
