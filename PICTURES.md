@@ -164,6 +164,8 @@ Name each picture by its side, in degrees.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
+**Safe to stop.** A figure changes all at once, when everything is done. Until then your shots use the one you had. It also stays as it was when you stop the run, the disk is full or a new picture does not work.
+
 ### Several pictures on Linux
 
 A Mac finds the person, the joints and the face with Apple's Vision. Linux has no Vision, so the pictures have to show more clearly what is what.

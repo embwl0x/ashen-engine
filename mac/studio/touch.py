@@ -265,12 +265,6 @@ def record(here, code):
             if str(z["key"]) == code: return {k: z[k] for k in z.files}
 
 
-def adds(here, had, reading, new):
-    """Whether all that is new or gone are pictures worn over the others, so a finished figure stays as it is under them."""
-    plain = lambda r: {**{k: v for k, v in r.items() if k not in ("looks", "folder", "from")}, "without": [n for n in r.get("without", ()) if n not in over], "around": {n: a for n, a in r["around"].items() if n not in over}}
-    over = {*inside(here, had["around"]), *inside(here, reading["around"])}; return {*new} <= over and plain(had) == plain(reading)
-
-
 def again(name, here, reading, laid):
     """A place that was looked at in one picture, ready to be drawn again, or None for a look at more than that."""
     if (at := getattr(laid, "looked", None)) is None or not reading or unable(): return None

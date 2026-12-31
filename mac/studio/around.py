@@ -2527,9 +2527,11 @@ def elbowed(d, k):
     for l in limbs:
         if "arm" not in l["name"] or len(l["joints"]) < 3 or l.get("as") in ("finger", "ulna"): continue
         a, e, h = np.array(l["joints"][:3], float); u, v = ((q/np.linalg.norm(q)) for q in (e-a, h-e)); along = (u+v)/np.linalg.norm(u+v); side = np.sign(e[0]-mid) or 1; turn = v-u; inward = turn if np.linalg.norm(turn) > .1 else -across(along)[0]; inward = inward-along*(inward @ along); inward /= np.linalg.norm(inward)
-        i = sleeve[((p[sleeve, 0]-mid)*side > 0) & (np.linalg.norm(p[sleeve]-e, axis=1) < 11)]; x, y = (p[i]-e) @ along, (p[i]-e) @ inward; ring = np.abs(x) < 1; low, high = np.percentile(y[ring], [2, 98]); r = (high-low)/2; outer = 1-smooth(low+.15*r, high-.6*r, y)
+        i = sleeve[((p[sleeve, 0]-mid)*side > 0) & (np.linalg.norm(p[sleeve]-e, axis=1) < 11)]; x, y = (p[i]-e) @ along, (p[i]-e) @ inward; ring = np.abs(x) < 1; low, high = np.percentile(y[ring], [2, 98]) if ring.any() else (0, 0); r = (high-low)/2; above, below = x < -.8*r, x > .8*r
+        if not (r > 0 and above.any() and below.any()): continue           # a sleeve with a gap there has nothing to go round the elbow
+        outer = 1-smooth(low+.15*r, high-.6*r, y)
         # The two bones that share the elbow are the two that hold most of it on either side.
-        most = lambda q: np.bincount(b["bone"][i[q]].ravel(), W[i[q]].ravel()).argmax(); up, down = most(x < -.8*r), most(x > .8*r); one, two = b["bone"][i] == up, b["bone"][i] == down; both = (W[i]*(one | two)).sum(1); t = (W[i]*two).sum(1)/np.maximum(both, 1); ok = one.any(1) & two.any(1)
+        most = lambda q: np.bincount(b["bone"][i[q]].ravel(), W[i[q]].ravel()).argmax(); up, down = most(above), most(below); one, two = b["bone"][i] == up, b["bone"][i] == down; both = (W[i]*(one | two)).sum(1); t = (W[i]*two).sum(1)/np.maximum(both, 1); ok = one.any(1) & two.any(1)
         to = t+(smooth(.24, .76, t)-t)*outer; first = lambda q: q & (np.cumsum(q, 1) == 1); w = np.where(one | two, 0, W[i])+first(one)*((1-to)*both)[:, None]+first(two)*(to*both)[:, None]; W[i[ok]] = np.where(both[ok, None] > 0, w[ok], W[i[ok]])
         b["middle"][i] += ((.3*r*k*np.exp(-(x/(.7*r))**2)*outer)[:, None]*inward).astype(b["middle"].dtype)
     W = np.rint(W).astype(int); W[np.arange(len(W)), W.argmax(1)] += d["bind"]["weight"].astype(int).sum(1)-W.sum(1); b["weight"] = W; d["bind"] = b

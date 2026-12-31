@@ -170,7 +170,7 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
     know = np.maximum(see(told(rgb, size)[..., None], u)[:, 0], smooth(.5, .15, cKDTree(np.concatenate([part(a, q) for q in ("contour", "lips", "nose", "crest")])).query(u)[0]/size)); ok = np.flatnonzero(face > .2); ok = ok[::max(1, len(ok)//4000)]; far_, by2 = cKDTree(np.c_[u[ok]/size, 1.5*up[ok]]).query(np.c_[u/size, 1.5*up], 160, workers=hands()); by2 = ok[by2]; g2 = np.exp(-(far_/.7)**2)*know[by2]; g2 /= g2.sum(1, keepdims=True)+3.; pull = np.repeat(np.sqrt(know[some])+.15, 2)
     def along(x): out = x.copy(); out[by_] = G @ x[few]; return out      # nobody sees how far skin slides along a lip, so that much goes evenly
     def one(word):
-        im = Image.open(files[word]).convert("RGB"); at = eyes.head_of(im); b = None if at is None else eyes.face(im, *at)
+        im = Image.open(files[word]).convert("RGB"); b = eyes.marked(im)
         if b is None: return None
         im, b, off, _ = framed(np.asarray(im, "f4")/255, b, rgb, a); f = flow(rgb, im, a, b, seam, hidden, size); go = f(u, up)/size
         gap = (f(line, np.zeros(40))-f(line, np.ones(40)))/size; ends_ = np.minimum(np.arange(40), np.arange(40)[::-1])/39*(x[-1]-x[0])/size; open_ = np.interp(u[:, 0], x, gaussian_filter(smooth(.05, .12, gap[:, 1])*(gap[:, 1].max() > .14), 1.)*smooth(0, .3, ends_)); whole = f(u, np.full(len(u), .5))/size; k = (by*(1-open_))[:, None]; go = go*(1-k)+whole*k      # lips that stay closed go as one

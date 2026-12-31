@@ -51,15 +51,16 @@ def told(p, n, picture, of, skip, firm=None):
     view, own, drawn, photo, shown = picture; close = own[-3:].any(0).mean() > .12; s = float(np.exp(view.v[3])); at, far, _ = lean.outline(own, drawn, view, p, n, .12 if close else .2); at = at[~skip[at] & (of[at] > .02)]
     spots, off, sure = lean.matched(photo, shown, own, drawn, view, p, close); keep = ~skip[spots] & (of[spots] > .02); spots, off, sure = spots[keep], off[keep], sure[keep]
     if firm is not None: i = lean.spotted(p, n, view, firm[0]); spots, off, sure = np.r_[spots, i], np.r_[off, firm[1]-firm[0]], np.r_[sure, np.full(len(i), max(.12*sure.sum()/len(i), 1.))]
-    gy, gx = np.gradient(far); return dict(view=view, s=s, at=at, at_p=p[at], far=far, slope=(gx, gy), spots=spots, off=off/s, sure=sure)
+    u = view(p[at]); look = lambda f: map_coordinates(f, (u[:, 1]-.5, u[:, 0]-.5), order=1, mode="nearest"); gy, gx = np.gradient(far)      # only what the outline of the figure meets is kept: whole, those of forty pictures take gigabytes
+    return dict(view=view, s=s, at=at, far=look(far), slope=np.stack((look(gx), look(gy)), 1), spots=spots, off=off/s, sure=sure)
 
 
 def solved(field, p, pictures, of, soft=1., still=.004, rounds=5):
     """The one change of the solid all of these agree on, and how far each camera has to go for it. `of` is how much every point goes by each picture."""
     N, K = field.d[..., 0].size, len(pictures); names = list(pictures); parts = []; D = field.tied()
     for k, name in enumerate(names):
-        q = pictures[name]; view, s, at = q["view"], q["s"], q["at"]; u = view(p[at]); look = lambda f: map_coordinates(f, (u[:, 1]-.5, u[:, 0]-.5), order=1, mode="nearest")
-        Jp, Jv = view.slope(p[at]); g = np.stack([look(f) for f in q["slope"]], 1); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True)*s, 1e-9); r = look(q["far"]); S = field.shares(p[at]); w = of[name][at]*300/max(len(at), 100)
+        q = pictures[name]; view, s, at = q["view"], q["s"], q["at"]
+        Jp, Jv = view.slope(p[at]); g = q["slope"]/np.maximum(np.linalg.norm(q["slope"], axis=1, keepdims=True)*s, 1e-9); r = q["far"]; S = field.shares(p[at]); w = of[name][at]*300/max(len(at), 100)
         a = np.einsum("ni,nij->nj", g, Jp); parts.append((hstack([S.multiply(a[:, [j]]) for j in range(3)]).tocsr(), np.einsum("ni,nij->nj", g, Jv), -r, w, k))
         i = q["spots"]
         if len(i):
@@ -84,7 +85,7 @@ def apart(told, of):
     """How far a figure is from all of its pictures, in centimetres: its outlines and what is painted on it. None where no picture shows enough of its outline."""
     some = {n: q for n, q in told.items() if len(q["at"]) > 200 and of[n][q["at"]].sum() > 1}
     if not some: return None
-    line = [np.average(np.minimum(np.abs(map_coordinates(q["far"], (u[:, 1]-.5, u[:, 0]-.5), order=1, mode="nearest")), 2.5), weights=of[n][q["at"]]) for n, q in some.items() for u in [q["view"](q["at_p"])]]
+    line = [np.average(np.minimum(np.abs(q["far"]), 2.5), weights=of[n][q["at"]]) for n, q in some.items()]
     inner = [np.average(np.minimum(np.linalg.norm(q["off"], axis=1), 2.5), weights=q["sure"]*of[n][q["spots"]]) for n, q in told.items() if len(q["spots"]) > 40 and (q["sure"]*of[n][q["spots"]]).sum() > 1e-6]; return float(np.mean(line)+np.mean(inner or [0]))
 
 
