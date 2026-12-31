@@ -39,6 +39,11 @@ def cropped(image, mid, wide, tile=880):
     k = tile/wide; lo = np.asarray(mid)-wide/2; return image.transform((tile, tile), Image.AFFINE, (1/k, 0, lo[0], 0, 1/k, lo[1]), Image.BICUBIC), lambda p: np.asarray(p, float)/k+lo
 
 
+def marked(image):
+    """The marks of the biggest face in a picture, or None where nothing finds one."""
+    at = head_of(image); return None if at is None else face(image, *at)
+
+
 def face(image, mid, wide, looks=6):
     """The marks of a face, looked at several times from slightly different distances. Pixels of the picture, or None."""
     from .place import notice

@@ -7,7 +7,8 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 
 The engine drafts the joints, measures how wide each limb is and works out what is in
 front. An agent only says where a joint is when the draft has it wrong."""
-from contextlib import suppress
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache, partial, reduce
 import json
 from pathlib import Path
@@ -15,7 +16,6 @@ import re
 import shlex
 from shutil import rmtree
 import sys
-from zipfile import is_zipfile
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -27,10 +27,11 @@ from .crew import each, hands
 from .once import reads
 from .pictures import kept, opened
 from .schema import Problem
-from .shared import alone, font, local, put, read, said, slug
+from .shared import alone, anew, font, found, local, put, read, said, slug, turn
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/figures", ROOT/"examples/figures"
+ASKED = "asked.json"                              # what was said of a figure while a question about it is open
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 MOST = 1400                                       # pixels along the longer side of a working copy
 HERE = sys.platform == "linux"                    # what was tried on Linux only. A Mac reads and draws a picture as before
@@ -372,10 +373,40 @@ def views(name, figure, moves):
 
 
 # ---- the one command ----------------------------------------------------------------------
+changed = ContextVar("changed", default=(None, None))      # the figure that is being changed here, and the copy that is worked on
+
+
+@contextmanager
+def changing(name):
+    """Change a figure as one. Whoever asks for it by its name in here gets the copy that is worked on, and everybody else the one that was there."""
+    with anew(HOME/name) as new:
+        mine = changed.set((name, new))
+        try: yield new
+        except Problem as exc: exc.args = str(exc).replace(str(new), str(HOME/name)),; raise
+        finally: changed.reset(mine)
+
+
+def home(name):
+    one, new = changed.get(); return new if one == name else found(HOME/name)
+
+
+def made(name): return any((HOME/name/n).is_file() for n in ("worn.npz", "built.json"))
+
+
+def noted(name, text):
+    """What somebody has said of a figure is kept when it cannot be done, so nobody has to say it again. One that is there stays as it is beside it."""
+    (HOME/name).mkdir(parents=True, exist_ok=True); put(HOME/name/(ASKED if made(name) else "reading.json"), text)
+
+
+def waits(name, here):
+    """A question comes before this change can be made. A figure that nobody has made yet has all of it already."""
+    if made(name): noted(name, (here/"reading.json").read_bytes()); rmtree(here)
+
+
 def folder(name):
     if not re.fullmatch(NAME, name): raise Problem("figure", "Name figures with small letters, numbers, - and _")
-    for home in (HOME, SHIPPED):
-        if (home/name/"reading.json").is_file(): return home/name
+    for here in (home(name), SHIPPED/name):
+        if (here/"reading.json").is_file(): return here
     raise Problem("figure", f"No figure called {name}. Bring one in with ./run.sh agent bring PICTURE. Here now: "+(", ".join(names()) or "none"))
 
 
@@ -384,17 +415,20 @@ def names():
 
 
 def load(name, hands=False):
-    """A figure by its name, ready for a scene."""
+    """A figure by its name, ready for a scene. It opens as it was made. Only one that nobody has made yet is made for that."""
     folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
-        if "around" in reading: mended(here)
-        if "around" in reading and HERE:
-            from .sides import built_here
-            if not built_here(here): raise Problem("figure", f"{name} was made from several pictures and was not built here. OpenGL would draw what a Mac built wrong. Build it here with ./run.sh agent bring {name}, or export it on the Mac with ./run.sh agent export {name} and bring that file in")
-        if "around" in reading: return worn(str(here), stamp(here, reading["around"]), hands)
-        if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], hinges=hinged(reading, saved), **files(here)))
-        return build(here, reading, *measure(reading, picture(here)))
+        if "around" not in reading:
+            if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], hinges=hinged(reading, saved), **files(here)))
+            return build(here, reading, *measure(reading, picture(here)))
+        from .sides import built_here, complete
+        if built_here(here): return worn(str(here), stamp(here, reading["around"]), hands)
+    if HERE: raise Problem("figure", f"{name} was made from several pictures and was not built here. OpenGL would draw what a Mac built wrong. Build it here with ./run.sh agent bring {name}, or export it on the Mac with ./run.sh agent export {name} and bring that file in")
+    if len(reading["around"]) < 4 or not all(a is not None and (here/"around"/n).is_file() for n, a in reading["around"].items()): raise Problem("figure", f"{name} is not finished. Go on with ./run.sh agent bring {name}")
+    with changing(name) as here:
+        if not built_here(here): complete(here, name, reading)         # another run may have made it meanwhile
+    return load(name, hands)
 
 
 def stamp(here, pictures):
@@ -406,14 +440,8 @@ def stamp(here, pictures):
 @reads
 @lru_cache(maxsize=4)
 def worn(here, _, hands=False):
-    from .sides import load
-    here = Path(here); reading = said(here/"reading.json")
-    return load(here, reading, perform=True, hands=hands)
-
-
-def mended(here):
-    """A coat that was cut off while it was written goes, so it is made again."""
-    if (here/"worn.npz").is_file() and not is_zipfile(here/"worn.npz"): (here/"worn.npz").unlink()
+    from .sides import as_made
+    here = Path(here); return as_made(here, said(here/"reading.json"), hands)
 
 
 def files(here): return {"picture": str(here/"picture.png"), "cut": str(here/"cut.png")}
@@ -426,7 +454,7 @@ def hinged(reading, saved):
 
 def build(here, reading, full, mask):
     file = here/"built.json"; hinges = hinged(reading, read(file))
-    file.unlink(missing_ok=True); put(here/"cut.png", Image.fromarray((mask*255).round().astype("u1"))); put(file, json.dumps({"from": reading, "full": full, "hinges": hinges})); return bring(dict(full, hinges=hinges, **files(here)))
+    put(here/"cut.png", Image.fromarray((mask*255).round().astype("u1"))); put(file, json.dumps({"from": reading, "full": full, "hinges": hinges})); return bring(dict(full, hinges=hinges, **files(here)))
 
 
 def picture(here):
@@ -451,15 +479,9 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         from .sides import advance, called
         while True:
             name = called(path) if path.is_dir() else source
-            with alone(local(HOME/name), patience):
+            with turn(local(HOME/name), patience):
                 if path.is_dir() and name != called(path): continue      # another folder of that name may have come first
-                own = HOME/name/"reading.json"; was = own.read_text() if own.is_file() else None; known = (HOME/name).exists(); mended(HOME/name)
-                try: return advance(source, name, change, height, way, ask, near=near)
-                except Exception:                                     # as with one picture, new ones that cannot be read leave what was here, or nothing. What somebody has set stays, and so does a figure that is built
-                    if HERE and not change:
-                        if was: put(own, was)
-                        elif not known and not (HOME/name/"worn.npz").is_file(): rmtree(HOME/name, ignore_errors=True)
-                    raise
+                return advance(source, name, change, height, way, ask, near=near)
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
     whole = im = None
@@ -468,63 +490,66 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         except Exception: raise Problem("picture", f"{path.name} is not a picture Ashen can read. Use PNG, JPEG or WebP") from None
         im = whole.copy(); im.thumbnail((MOST, MOST), Image.LANCZOS)
     elif name not in places.names() and not (here/"picture.png").is_file(): folder(name)
-    with alone(here, patience), alone(places.HOME/name, patience):    # another picture of the same name waits, and then gets the next
+    with turn(here, patience), alone(places.HOME/name, patience):    # another picture of the same name waits, and then gets the next
         free = lambda: (kept((HOME, SHIPPED), name, im), kept((places.HOME, places.SHIPPED), name, places.fitted(whole))) if fresh else (name, name)
         while True:
             one, room = free()
-            with alone(local(HOME/one), patience), alone(local(places.HOME/room), patience):
+            with turn(local(HOME/one), patience), alone(local(places.HOME/room), patience):
                 if (one, room) != free(): continue                    # a picture called fox-2.png may have come first
-                known = (HOME/one/"reading.json").is_file()
-                try: return step(one, room, whole, im, change, kind, height, way, near, ask)
-                except Exception:                                     # a new picture that cannot be read leaves nothing here
-                    if HERE and fresh and not known and not (HOME/one/"reading.json").is_file():
-                        (HOME/one/"picture.png").unlink(missing_ok=True)
-                        with suppress(OSError): (HOME/one).rmdir()
-                    raise
+                return step(one, room, whole, im, change, kind, height, way, near, ask)
 
 
 def step(name, room, whole, im, change, kind, height, way, near, ask):
     """The step itself, while nobody else works on this name."""
     from . import places
     fresh = whole is not None; here = HOME/name; say = lambda **q: ask("bring", picture=name, **q)
-    own = here/"reading.json"; known = [p.stat().st_mtime if p.is_file() else 0 for p in (places.HOME/room/"reading.json", own)]
+    own = here/(ASKED if (here/ASKED).is_file() else "reading.json"); known = [p.stat().st_mtime if p.is_file() else 0 for p in (places.HOME/room/"reading.json", own)]
     if kind == "place" or not kind and (known[0] > known[1] if any(known) else not places.plain(np.asarray(whole, float)/255) if fresh else name in places.names()):     # what it was before, and a new picture says so itself
         if not fresh and not (places.HOME/name/"picture.png").is_file() and name not in places.names() and (here/"picture.png").is_file(): fresh, whole = True, Image.open(here/"picture.png")
         if height: raise Problem("height", "A place takes its scale from set eye, the metres from the floor to the camera")
         return places.advance(room, change, way, ask, whole if fresh else None, near)
     if near is not None: raise Problem("near", "Only a place, a sculpture and a figure from several pictures have a closer look")
-    if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [put(here/k, (shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
-    if fresh and not own.is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); put(here/"picture.png", im)
-    rgba, file = picture(here), here/"reading.json"; new = not file.is_file() or kind and said(file).get("kind") != kind
     if kind and kind not in KINDS: raise Problem("kind", "Choose "+", ".join(KINDS))
-    reading = draft(rgba, kind) if new else said(file)
-    if height: reading["height"] = height
-    for part, q in (change or {}).items():
-        if part == "background":
-            if q is None: reading.pop("background", None); continue
-            if not isinstance(q, list) or not all(isinstance(c, list) and len(c) == 2 and all(isinstance(v, (int, float)) for v in c) for c in q): raise Problem("set.background", "Give points of the picture that are not the figure, such as [[x, y]]")
-            reading["background"] = reading.get("background", [])+q
-        elif q is None: reading["parts"].pop(part, None)
-        elif isinstance(q, dict) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {k: v for k, v in {**reading["parts"][part], **q}.items() if v is not None}
-        elif isinstance(q, list) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {**reading["parts"][part], "points": q}
-        else: reading["parts"][part] = q
-    try: full, mask = measure(reading, rgba)
-    except ValueError as exc:
-        if not HERE or not new or change or isinstance(exc, Problem): raise          # who sent points can put them right
-        raise Problem("picture", "Ashen cannot tell the figure from its background. Pass a picture with a plain or transparent background") from None
-    write(file, reading); points = {n: q if isinstance(q, list) else q.get("points", q) for n, q in reading["parts"].items()}; sheet = here/"sheet.png"
+    with changing(name) as here:
+        file = here/"reading.json"; asked = here/ASKED
+        if not fresh and not file.is_file(): shipped = SHIPPED/name; [put(here/k, (shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
+        if fresh and not file.is_file(): stands_out(np.asarray(im, float)/255); put(here/"picture.png", im)
+        if asked.is_file(): asked.replace(file)
+        rgba = picture(here); new = not file.is_file() or kind and said(file).get("kind") != kind
+        reading = draft(rgba, kind) if new else said(file)
+        if height: reading["height"] = height
+        for part, q in (change or {}).items():
+            if part == "background":
+                if q is None: reading.pop("background", None); continue
+                if not isinstance(q, list) or not all(isinstance(c, list) and len(c) == 2 and all(isinstance(v, (int, float)) for v in c) for c in q): raise Problem("set.background", "Give points of the picture that are not the figure, such as [[x, y]]")
+                reading["background"] = reading.get("background", [])+q
+            elif q is None: reading["parts"].pop(part, None)
+            elif isinstance(q, dict) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {k: v for k, v in {**reading["parts"][part], **q}.items() if v is not None}
+            elif isinstance(q, list) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {**reading["parts"][part], "points": q}
+            else: reading["parts"][part] = q
+        try: full, mask = measure(reading, rgba)
+        except ValueError as exc:
+            if not HERE or not new or change or isinstance(exc, Problem): raise          # who sent points can put them right
+            raise Problem("picture", "Ashen cannot tell the figure from its background. Pass a picture with a plain or transparent background") from None
+        write(file, reading); wrong = not new and checks(reading, full, mask)
+        if new or wrong: waits(name, here)
+        else:
+            try: build(here, reading, full, mask)
+            except Exception:
+                if change and (HOME/name/"picture.png").is_file(): noted(name, file.read_bytes())
+                raise
+    points = {n: q if isinstance(q, list) else q.get("points", q) for n, q in reading["parts"].items()}; sheet = HOME/name/"sheet.png"
     tall = int(np.ptp(np.where(mask.max(1) > .5)[0])) if mask.max() > .5 else 0; soft = f" The figure is only {tall} pixels tall in this picture, so it will look soft up close. A larger picture makes it sharper." if tall < 400 else ""
     answer = dict(figure=name, look=str(sheet), kind=reading["kind"], points=points); example = next((n for n in points if n != "body"), "body")
     if new:
         put(sheet, chart(rgba, mask, full["parts"], 1100)); other = " or ".join(k for k in KINDS if k != reading["kind"])
         return dict(step="1 of 3: check the joints", do=f"Look at the sheet. Every numbered dot is a joint the engine placed on this {reading['kind']}, and the ruler gives pixels. For each part that sits wrong, send its points again with `change`, null to remove it. Rename any extra_ part to what it is. When the dots are right, run `next`.{soft}",
                     change=say(set={example: points[example]}), other_kind=f"Not a {reading['kind']}? Run this again with {'--kind' if way == 'cli' else 'kind'} {other}, or place for a whole scene a camera flies through", next=say(), ready=False, **answer)
-    wrong = checks(reading, full, mask)
     if wrong:
         put(sheet, chart(rgba, mask, full["parts"], 1100)); fix = {}; [fix.update(q["set"]) for q in wrong]
         spots = [q["spot"] for q in wrong if "spot" in q]; ground = dict(not_the_figure=say(set={"background": spots})) if spots else {}
         return dict(step="2 of 3: put these right", do="; ".join(q["say"] for q in wrong[:4])+". Look at the sheet, then run `next` for the engine's own fix or send better points with `change`."+(" If an uncovered spot is background, run `not_the_figure` instead." if spots else ""), change=say(set={example: points[example]}), **ground, next=say(set=fix), ready=False, **answer)
-    figure = build(here, reading, full, mask); can = figure.mover.can(); liked = [m for m in ("wave", "walk", "hop", "dance", "look", "sway", "turn") if m in can][:4]
+    figure = load(name); can = figure.mover.can(); liked = [m for m in ("wave", "walk", "hop", "dance", "look", "sway", "turn") if m in can][:4]
     try: sides, moving = views(name, figure, liked)
     except Exception as exc:
         short, card = isinstance(exc, MemoryError), re.search(ROOM, str(exc))
