@@ -802,7 +802,7 @@ class Renderer:
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
-        self._along, self._told = None, set()                              # ray tracing
+        self._along, self._ray_warned = None, set()                            # ray tracing
         self._again = self._without = None          # what makes, and then is, a renderer of the same shot without rays
         self._uploads = ExitStack()
         self._blocks = {}
@@ -1061,8 +1061,8 @@ class Renderer:
         return self._without
 
     def _say_no_paths(self, why, drawn):
-        if why not in self._told:
-            self._told.add(why)
+        if why not in self._ray_warned:
+            self._ray_warned.add(why)
             warnings.warn(f"Ray tracing is not used: {why}. The picture is drawn {drawn}.", stacklevel=2)
         self._device["paths"] = f"not used: {why}"
 
