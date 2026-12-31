@@ -32,6 +32,7 @@ FEW = 15                                          # a figure is asked for half a
 FAST = 5                                          # metres a second
 WIDTH = 18                                        # rows of four numbers, as wide as a bone: they lie behind the bones of a figure
 MARK = 8888.
+MANY = 4096       # points of hair the curtain takes along at a time
 
 
 def smooth(a, b, x): x = np.clip((np.asarray(x, float)-a)/(b-a), 0, 1); return x*x*(3-2*x)
@@ -376,13 +377,17 @@ def gripped(rows, rest, own, much):
     """The turn and shift the curtain gives each point of hair that rests at `rest`. Where head and chest took the point
     does not enter into them, so those of one pose serve its points and its ways alike."""
     x0, y0, top, scale = rows[0, 0]; ways, down = rows[0, 1, 1:3].astype(int); cells = rows[1:, :15].reshape(-1, 3, 4)
-    a = np.arctan2(rest[:, 0]-x0, rest[:, 1]-y0)*np.float32(ways/(2*np.pi)); d = (top-rest[:, 2])*scale; M = 0; own, much = (np.broadcast_to(np.asarray(v, "f4"), len(rest)) for v in (own, much))
-    near = [np.rint(v).astype(int) for v in (a, d)]; share = [np.stack((.5*(.5-f)**2, .75-f*f, .5*(.5+f)**2)) for f in (v-i for v, i in zip((a, d), near))]
-    for i in range(3):
-        for j in range(3):
-            cell = (near[0]+i-1) % ways*down+np.clip(near[1]+j-1, 0, down-1); w = share[0][i]*share[1][j]*much
-            M = M+(w*(1-own))[:, None, None]*cells[cell]+(w*own)[:, None, None]*cells[cell+ways*down]
-    return M
+    own, much = (np.broadcast_to(np.asarray(v, "f4"), len(rest)) for v in (own, much)); taken = np.empty((len(rest), 3, 4))
+    for first in range(0, len(rest), MANY):      # a few thousand points at a time, so that what is worked on stays in the cache
+        some = slice(first, first+MANY); q = rest[some]
+        a = np.arctan2(q[:, 0]-x0, q[:, 1]-y0)*np.float32(ways/(2*np.pi)); d = (top-q[:, 2])*scale; M = 0
+        near = [np.rint(v).astype(int) for v in (a, d)]; share = [np.stack((.5*(.5-f)**2, .75-f*f, .5*(.5+f)**2)) for f in (v-i for v, i in zip((a, d), near))]
+        for i in range(3):
+            for j in range(3):
+                cell = (near[0]+i-1) % ways*down+np.clip(near[1]+j-1, 0, down-1); w = share[0][i]*share[1][j]*much[some]
+                M = M+(w*(1-own[some]))[:, None, None]*cells[cell]+(w*own[some])[:, None, None]*cells[cell+ways*down]
+        taken[some] = M
+    return taken
 
 
 def moved(rows, rest, own, much, at, n=None, M=None):
