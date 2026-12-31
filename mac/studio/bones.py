@@ -116,14 +116,16 @@ class Skeleton:
 
     def bare(self, skin=True):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s._solid = self.solid if skin else None; s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms")})
+        if "soled" in self.__dict__: self.mover                             # the soles are read off the body here
+        s = Skeleton(); s._solid = self.solid if skin else None; s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms", "hand_triangles", "risen", "ulnas", "whole_arms", "_soles")})
         if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
         return s
 
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
         if "skinned" in self.__dict__ or "_making" in self.__dict__: self.solid                      # the skin stays here, and what came of it goes along
-        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "_seen", "_making", "skinned", "long")}
+        if "soled" in self.__dict__: self.mover                             # and so do the soles
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets", "_ways", "_seen", "_making", "skinned", "soled", "long")}
 
     def depth(self, i):
         d = 0
@@ -202,6 +204,13 @@ class Skeleton:
             rng = np.random.default_rng(int(sha256(l.name.encode()).hexdigest()[:8], 16)); a, b = rng.uniform(0, 6.28, 2); size = (.5 if not l.on else 1.6)*much
             out[l.name+".*"] = rotate(*size*np.array([np.sin(1.9*t+a), .5*np.sin(1.1*t+b), .8*np.sin(.8*t+a+b)])).astype(float)
         return out
+
+    def soles(self, legs):
+        """The points of the shoes that `legs` stand on, by the name of the leg, when the sculpture asked for rigid soles. Found once and kept."""
+        if "_soles" not in self.__dict__:
+            if getattr(self, "soled", None) is None: return {}
+            self._soles = self.soled(legs)
+        return self._soles
 
     @property
     def mover(self):

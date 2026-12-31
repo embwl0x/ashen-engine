@@ -33,6 +33,7 @@ from .capture import revised
 from .once import reads
 from .pictures import opened
 from .schema import MADE, Problem, validate
+from .steps import rim
 from .threads import batches, together
 from . import face as features, head
 from .sculpt import Figure, indices, rotate
@@ -774,6 +775,7 @@ class Sculpture:
         self.lift, self.bones, self.last = float(lift[2]), None, (None, None)
         self.living = float(any(q.get("as") == "head" for q in bones.values()))
         if bones: self.bones = rig.skeleton(bones, .01, self.lift, stance, palms); self.bones.skinned = self.skinned
+        if bones and doc.get("rigid_soles"): self.bones.soled = self.soled
         self.shapes = shapes_.Shapes(self)
 
     def bonded(self, key, count):
@@ -794,6 +796,20 @@ class Sculpture:
             m = np.flatnonzero(got[n]["loose"] <= 0); m = m[::max(1, len(m)//60000)]; b = got[n][m]
             if len(m): out.append((f.placed(f.raw[m]), f.normals[m], b["bone"], b["weight"]))
         return tuple(np.concatenate(q) for q in zip(*out))
+
+    def soled(self, legs):
+        """What the legs of `set: {"rigid_soles": true}` stand on: of all that the bones of each foot hold, the points that can touch
+        the floor as it rolls. Read once, from the sculpture at rest."""
+        got, out = self.bonded(self.key, self.bones.start[-1]), {}
+        for leg in legs:
+            if not leg.foot: continue
+            i = self.bones.named[leg.name]; first, end = self.bones.start[i]+leg.ankle, self.bones.start[i+1]; found = []
+            for n, f in self.meshes.items():
+                if self.doc["parts"].get(n, {}).get("grow"): continue
+                b = got[n]; most = b["bone"][np.arange(len(b)), b["weight"].argmax(1)]; at = np.flatnonzero((most >= first) & (most < end) & ((b["loose"] <= 0) | (b["fall"] <= 0)))
+                if len(at): found.append(f.placed(f.raw[at]))
+            if found: out[leg.name] = rim(np.concatenate(found), leg.side)
+        return out
 
     def hung(self):
         """Tell every part which bones move its points, and find the few points that show how far it reaches."""
@@ -1179,8 +1195,8 @@ def merge(doc, change):
             sizes = match_.PARTS if n == "proportions" else match_.GIRTHS; fits = lambda k, v: k in sizes and np.shape(v) == (() if n == "proportions" else (sizes[k],)) and bool((np.abs(np.asarray(v, float)-1.1) <= .8).all())
             if q is not None and (not isinstance(q, dict) or not all(v is None or fits(k, v) for k, v in q.items())): raise Problem("set."+n, "Sizes from 0.3 to 1.9, 1 as it is: "+(", ".join(sizes) if n == "proportions" else ", ".join(f"{k} takes {v} numbers" for k, v in sizes.items())+", from its root to its tip"))
             new = {k: v for k, v in {**(doc.get(n) or {}), **q}.items() if v is not None} if q else {}; doc.pop(n, None); doc.update({n: new} if new else {}); continue
-        if n in ("measures", "floats", "elbows", "bones", "pose", "push"):
-            if n in ("floats", "elbows"): doc[n] = bool(q); continue
+        if n in ("measures", "floats", "elbows", "rigid_soles", "bones", "pose", "push"):
+            if n in ("floats", "elbows", "rigid_soles"): doc[n] = bool(q); continue
             if n in ("bones", "pose"):
                 if q is None or q is False and n == "bones": doc.pop(n, None); doc.update({n: False} if q is False else {}); continue
                 if not isinstance(q, dict): raise Problem("set."+n, "Give an object such as "+("{\"tail\": [[0, 10, 30], [0, 30, 20]]}. null takes a bone away" if n == "bones" else "{\"left_arm\": [0, 0, 20]}, in degrees"))
