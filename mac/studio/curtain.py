@@ -21,19 +21,13 @@ RATE, LONG, LEAD, OVER = 60, 120, 120, 24         # looks a second, how many of 
 SHORT = .07                                       # metres. What hangs less than that stays as it is
 ROPE = .06                                        # metres. Strings with nothing beside them that are together no wider than that are one tail, plait or tendril
 THICK = .012                                      # metres from the middle of a lock to its side
-FULL, SOFT, AIM = .85, .5, 1.0
 LATE = .08                                        # seconds. Some locks are where the others were that long ago
 STEPS = 16
-BEND = .008                                       # how hard a lock is to bend, m^4/s^2. Pulled at sideways it leaves the head in a bow, as many metres long as the root of this over that pull
+BEND = .015                                       # how hard a lock is to bend, m^4/s^2. It leaves the head in a bow, as many metres long as the root of this over what pulls at it
 RUB = .2                                          # seconds. Hairs rub on each other as a lock bends, so it does not swing for long
-TIE, COMB, CALM = 100, 8, 1                       # how much strings beside each other go along and how much each goes back to where it was combed, 1/s^2, and how fast its swinging dies away, 1/s
+TIE, COMB, CALM = 100, 8, 1.5                     # how much strings beside each other go along and how much each goes back to where it was combed, 1/s^2, and how fast its swinging dies away, 1/s
 FULL, SOFT = .85, .5                              # how much of the room between two strings is hair, and how much of what is missing it takes back in a look
-LATE = .08                                        # seconds. Some locks are where the others were that long ago
-STEPS = 16
-TIE = 100.
-COMB = 8.
-BEND = .008                                        # how hard a lock is to bend, m^4/s^2. A lock bends over as many metres as the root of that over what pulls at it
-RUB = .2                                         # seconds. Hairs rub against each other as a lock bends, which ends its swinging
+AIRY = .8                                         # how much thicker a lock gets that flies far from where it was combed, for air comes in
 FEW = 15                                          # a figure is asked for half as many looks, that many at a time
 FAST = 5                                          # metres a second
 WIDTH = 18                                        # rows of four numbers, as wide as a bone: they lie behind the bones of a figure
@@ -361,6 +355,7 @@ def table(c, x, base):
     u, v = (d/np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-9) for d in (p[w, hi]-p[w, np.minimum(lo, DOWN-1)] for p in (base, x)))
     # The least turn that takes one way to the other.
     m, cos = np.cross(u, v), (u*v).sum(2); K = np.zeros((WAYS, DOWN, 3, 3)); K[..., 0, 1], K[..., 0, 2], K[..., 1, 2] = -m[..., 2], m[..., 1], -m[..., 0]; K -= K.swapaxes(2, 3); A = K+K @ K/np.maximum(1+cos, .05)[..., None, None]
+    air = AIRY*smooth(.04, .3, np.linalg.norm(x-base, axis=2)); air[c["ropes"]] = 0; A = A+air[..., None, None]*((A+np.eye(3)) @ (np.eye(3)-u[..., None]*u[..., None, :]))
     return (c["spread"] @ np.concatenate((A, (x-base-np.einsum("wdij,wdj->wdi", A, base))[..., None]), 3).reshape(WAYS*DOWN, 12)).reshape(WAYS, DOWN, 3, 4)
 
 
