@@ -825,9 +825,10 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height,bound)
         close(p,n)
         drawn = once(drape.fitting,cut,v,weave,b,bodyids) if layers else ()
-        for (own,lie),take in zip(drawn,reversed(layers)):
-            film = take(weave)
-            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],p,n,frames)
+        for (own,lie,press),take in zip(drawn,reversed(layers)):
+            film,amount = take(weave),None
+            if press: film,amount = press(film,p,n,frames)
+            p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]],amount)
         if panels:
             t = drape.lining(p,n,t,panels,b,bodyids,height,whole=not actions)
         if not shared: return t
