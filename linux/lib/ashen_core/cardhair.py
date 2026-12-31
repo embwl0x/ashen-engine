@@ -90,6 +90,8 @@ def proxy(mesh, card=None):
     """A posed mesh that stays at rest on this side. The card bends it while the rows are laid out."""
     from studio.flatten import once_for
     rest, formed, changes = mesh.rest, None, None
+    # What moves points before the bones do, such as an elbow: each run of rows in `looks` and how much of it.
+    acts = [(much, (rows := mesh.rest.looks[start:start+size])["at"], rows["p"]) for start, size, much in getattr(mesh, "amounts", ())]
     if card is not None and (base := mixable(mesh.rest, card)) is not None:
         rest, formed = base, rest       # the card adds its shapes to the part as it was made
     rest.positions, rest.normals        # a shaped part makes them on first use: on itself, so that every pose shares them
@@ -106,6 +108,7 @@ def proxy(mesh, card=None):
         # The rows are laid out by which points lack a side, and a shape can give one to a point of the part at rest.
         if len(lacking := once_for(rest.normals, _lacking)) and len(turned := _turned(lacking, changes)):
             out.__dict__["normals"] = card.sided(rest.normals, turned)
+    out.acts = acts
     out.card = rest, np.ascontiguousarray(mesh.bones, "f4"), mesh.bind
     return out
 
@@ -122,9 +125,11 @@ def takes(item, card):
     if finishes(mesh):
         return False                                    # several materials in one part are inked on the processor
     rest = mesh.rest
-    # hair.glsl does not bend these: points moved ahead of the bones, pictured light, a join of arms and trunk, a lean
-    # to the side a camera sees, rows of a curtain behind the bones, and a finish that a shot chose for a part.
-    if (getattr(mesh, "amounts", ()) or getattr(mesh, "lit", False) or getattr(rest, "join", None) is not None
+    # hair.glsl does not bend these: pictured light, a join of arms and trunk, a lean to the side a camera sees, rows of a
+    # curtain behind the bones, and a finish that a shot chose for a part. Points moved ahead of the bones it adds to parts
+    # with faces; hair that has them stays here.
+    if (getattr(mesh, "amounts", ()) and (not card.mix or getattr(rest, "alive", 0) == 11)
+            or getattr(mesh, "lit", False) or getattr(rest, "join", None) is not None
             or getattr(item, "finish_mask", 0) or mesh.bones[-1, 0, 0] == LEANS or ending(mesh.bones) is not None):
         return False
     if (base := mixable(rest, card)) is not None:
@@ -162,7 +167,7 @@ class CardHair:
         build = lambda define: ctx.compute_shader(f"{version}\n#define {define}\n{rest}")
         self.program = ctx.compute_shader(source)
         self.bend, self.rows = (build("BEND_POINTS"), build("FACE_ROWS")) if self.faces else (None, None)
-        self.mix = build("MIX") if self.shapes else None
+        self.mix = build("MIX") if self.shapes or self.faces else None
         self.pick = build("PICK") if self.skin else None
         self.limit = ctx.info.get("GL_MAX_SHADER_STORAGE_BLOCK_SIZE", 16 << 20)      # what OpenGL 4.3 guarantees
         self.piece = max(64, min(PIECE, self.limit//LOOK.itemsize//64*64))
@@ -316,6 +321,27 @@ class CardHair:
         self._over(self.mix, points)
         return mixed, toned
 
+    def _acted(self, name, rest, looks, acts, points):
+        """The points of a part moved as its `amounts` say, as bent() in deform.py does before the bones take them. The
+        part at rest stays as it was, for the faces measure how far they stretch from it."""
+        shapes = []
+        for much, at, push in acts:
+            if len(at):
+                told = self._print(at), self._print(push), None, None
+                shapes.append((much, len(at), self._kept(self._change, (at, push, None, None), points, told=told)))
+        moved = self._buffer(("acted", *name), points*MOVING.itemsize)
+        for slot, buffer in ((0, rest), (7, looks), (5, moved), (3, self._buffer(("untoned", *name), points*LOOK.itemsize))):
+            buffer.bind_to_storage_buffer(slot)
+        self.mix["turn_of"].value = 0
+        self._over(self.mix, points)
+        self.mix["turn_of"].value = 1
+        self.mix["pushes"].value, self.mix["tilts"].value, self.mix["tints"].value = True, False, False
+        for much, count, buffer in shapes:
+            buffer.bind_to_storage_buffer(6)
+            self.mix["much"].value = float(np.float32(much))
+            self._over(self.mix, count)
+        return moved
+
     def _pieces(self, rows_of, corners, first):
         """What `rows_of` gives for the point of each row, in pieces on the card."""
         points = np.asarray(corners) if first is None else np.asarray(corners)[first]
@@ -468,7 +494,8 @@ class CardHair:
                 sizes = [n for n, _ in content]
             else:
                 bent = self._buffer(("bent", j), points*24)
-                rest.bind_to_storage_buffer(0)
+                acts = vars(mesh).get("acts")
+                (self._acted((id(mesh.corners), points), rest, looks, acts, points) if acts else rest).bind_to_storage_buffer(0)
                 looks.bind_to_storage_buffer(7)
                 bent.bind_to_storage_buffer(5)
                 self.bend["bone_count"].value = len(job["bones"])
@@ -480,6 +507,7 @@ class CardHair:
                 if eyes := job.get("eyes"):
                     job["near"] = {id(eye): self._picked(j, k, job, eye, bent) for k, eye in enumerate(eyes)}
                     self.ctx.memory_barrier(moderngl.BUFFER_UPDATE_BARRIER_BIT)
+                rest.bind_to_storage_buffer(0)
                 program = self.rows
                 program["starts_at"].value, program["met_at"].value, program["firsts_at"].value = offsets[1:]
                 program["shared_open"].value = job["opened"]
@@ -507,7 +535,7 @@ class CardHair:
         self.ctx.memory_barrier(BARRIERS)
         _sent()
         self.started = list(jobs), wide, groups
-        self.used = 3*len(jobs)+sum(len(vars(job["mesh"]).get("mixes") or ())+len(job.get("near", ())) for job in jobs)     # kept for this pose, at most
+        self.used = 3*len(jobs)+sum(len(vars(job["mesh"]).get("mixes") or ())+len(vars(job["mesh"]).get("acts") or ())+len(job.get("near", ())) for job in jobs)     # kept for this pose, at most
 
     def put(self, jobs, wide, vertices, still):
         """Copy what run made into the rows of the buffers that are drawn."""

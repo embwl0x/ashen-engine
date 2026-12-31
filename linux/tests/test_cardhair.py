@@ -378,6 +378,9 @@ class CardFaces(CardHair):
     def moved(self):
         return "collar"
 
+    # What has faces the card moves ahead of the bones itself, see test_points_moved_before_the_bones_are_moved_on_the_card.
+    test_points_moved_ahead_of_the_bones_stay_on_this_side = None
+
     def jobs(self, r, stage):
         from ashen_core import cardhair
         with mock.patch.object(cardhair.CardHair, "run", autospec=True, side_effect=cardhair.CardHair.run) as used:
@@ -412,11 +415,15 @@ class CardFaces(CardHair):
         card = self.renderer(True)._card
         item = next(o for o in self.stage().scene.objects if o.mesh.rest is self.made.meshes["collar"])
         self.assertTrue(takes(item, card))
-        for name, value in (("amounts", ((0, 1, .5),)), ("lit", True)):
-            posed = copy(item)
-            posed.mesh = copy(item.mesh)
-            setattr(posed.mesh, name, value)
-            self.assertFalse(takes(posed, card), name)
+        posed = copy(item)
+        posed.mesh = copy(item.mesh)
+        posed.mesh.lit = True
+        self.assertFalse(takes(posed, card), "lit")
+        fur = next(o for o in self.stage().scene.objects if o.mesh.rest is self.made.meshes["fur"])
+        with mock.patch.object(card, "hair", True):
+            self.assertTrue(takes(fur, card))
+            fur.mesh.amounts = ((0, 1, .5),)
+            self.assertFalse(takes(fur, card), "hair moved before the bones")
         painted = copy(item)
         painted.finish_mask = 1
         self.assertFalse(takes(painted, card))
@@ -500,6 +507,56 @@ class CardFaces(CardHair):
         vars(plain).pop("positions", None)
         self.rows(self.renderer(True), stage)
         self.assertIn("positions", vars(plain))
+
+    def test_points_moved_before_the_bones_are_moved_on_the_card(self):
+        """An elbow or a hand moves points by its `amounts` before the bones take them. The card moves them too, and
+        measures the stretch of the faces from the part at rest, as the usual way does."""
+        from ashen_core import cardhair
+        from studio.muscles import CHANGE
+        from studio.shapes import Formed
+        base, rng = self.made.meshes["collar"], np.random.default_rng(13)
+        count = len(base.positions)
+
+        def run(share):
+            rows = np.zeros(int(count*share), CHANGE)
+            rows["at"] = np.sort(rng.choice(count, len(rows), replace=False))
+            rows["p"] = (rng.random((len(rows), 3))-.5)*.01
+            return rows
+
+        first, second = run(.4), run(.2)
+        looks = np.concatenate((first, second))
+        amounts = [(0, len(first), .8), (len(first), len(second), -1.3)]
+        tilted = (.7, first["at"], first["p"].copy(), first["p"]*40, None)
+
+        def put(mesh):
+            self.made.meshes["collar"] = mesh
+            self.made.last = (None, None)
+
+        def stage(moved):
+            out = self.stage()
+            for item in out.scene.objects:
+                if moved and item.mesh.rest.corners is base.corners:
+                    item.mesh.rest.looks, item.mesh.amounts = looks, moved
+            return out
+
+        self.addCleanup(put, base)
+        usual, card = self.renderer(False), self.renderer(True, shapes=True)
+        for formed in (False, True):
+            for moved in (amounts, [(0, len(first), -.3)], amounts):
+                put(Formed(base, [tilted]) if formed else base)
+                plain = self.rows(usual, stage([]))[0]
+                expected = self.rows(usual, stage(moved))
+                self.assertFalse(np.array_equal(plain, expected[0]))
+                got, meshes = self.jobs(card, stage(moved))
+                self.assertTrue(any(vars(mesh).get("acts") for mesh in meshes), "bent on this side")
+                rows, other = expected[0], got[0]
+                self.assertEqual(got[3], expected[3])
+                self.assertLessEqual(np.abs(other[:, :3]-rows[:, :3]).max(), 2e-5)
+                self.assertLessEqual(np.abs(other[:, 3:6]-rows[:, 3:6]).max(), 2e-3)
+                np.testing.assert_allclose(got[1], expected[1], rtol=0, atol=2e-5)
+                np.testing.assert_allclose(got[2], expected[2], rtol=0, atol=2e-5)
+            with mock.patch.object(cardhair.CardHair, "_acted", autospec=True, side_effect=AssertionError("moved for nothing")):
+                self.rows(card, stage([]))
 
     def test_skin_can_be_bent_on_the_card(self):
         """With ASHEN_CARD_SKIN the card bends large skin too. It measures how far the lips are open, keeps the place of
