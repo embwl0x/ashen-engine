@@ -14,9 +14,9 @@ def asking(value):
     return mock.patch.dict(os.environ, {"ASHEN_SKIN_LIGHT": str(value)})
 
 
-def strip(x0, x1, lean=0., n=81, color=None, alive=9, finish=(0, 0, -9), z=0.):
+def strip(x0, x1, lean=0., n=81, color=None, alive=9, finish=(0, 0, -9), z=0., half=.04):
     """A flat piece that looks up, lit as if it leant `lean` degrees from the sun over it."""
-    x, y = np.meshgrid(np.linspace(x0, x1, n), np.linspace(-.04, .04, n), indexing="ij")
+    x, y = np.meshgrid(np.linspace(x0, x1, n), np.linspace(-half, half, n), indexing="ij")
     points = np.column_stack((x.ravel(), y.ravel(), np.full(n * n, z)))
     k = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()[:, None]
     normal = (np.sin(np.radians(lean)), 0, np.cos(np.radians(lean)))
@@ -67,7 +67,27 @@ def spread(value, distance=.3, size=320, dark_is="one piece"):
     return out
 
 
+def beside(beyond, value=1):
+    """Light of slanted skin half a millimetre beyond the line, when what lies more than a millimetre beyond it
+    is the same skin or somebody else's. Nothing else differs, and without the setting nor does the picture."""
+    def sewn(*pieces):
+        start = np.cumsum([0] + [len(p.positions) for p in pieces])
+        return patch(9, np.vstack([p.positions for p in pieces]),
+                     np.concatenate([p.corners + at for p, at in zip(pieces, start)]),
+                     np.vstack([p.normals for p in pieces]))
+    lit, near, far = strip(-.04, 0.), strip(0., .001, 60.), strip(.001, .04, 60.)
+    parts = {"skin": sewn(lit, near, far)} if beyond == "the same skin" else {"skin": sewn(lit, near), "other": far}
+    return shoot(parts, value)[80:240, 161:164].mean((0, 1))
+
+
 class Asked(unittest.TestCase):
+    def test_a_place_at_an_edge_is_not_handed_the_light_of_what_is_missing(self):
+        # As in the corner of an eye. What is not found beside it must count as the place itself, not leave all
+        # the weight to the lit skin that is found.
+        same = beside("the same skin")
+        self.assertGreater(same[0] - beside("the same skin", 0)[0], 5.)          # light does arrive from beside
+        np.testing.assert_allclose(beside("somebody else"), same, atol=1.)
+
     def test_the_edge_of_light_spreads_red_the_furthest(self):
         sharp = spread(0)
         self.assertLess(max(sharp), .5)
