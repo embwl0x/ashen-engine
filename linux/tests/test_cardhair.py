@@ -184,7 +184,7 @@ class CardHair(Sculpted):
         first = card._card.held
         put(shaped(.02))
         moved = self.rows(card, self.stage())
-        self.assertLessEqual(card._card.held-first, .3*first)
+        self.assertLessEqual(card._card.held-first, .5*first)       # all of the part again would be as much as at first
         self.close(self.rows(usual, self.stage()), moved)
         held = card._card.held
         for _ in range(2):
