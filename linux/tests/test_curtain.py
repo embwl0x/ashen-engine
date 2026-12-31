@@ -6,8 +6,8 @@ from unittest import mock
 import numpy as np
 
 
-def figure_hair():
-    """A few hairs of eight points round a head, and a curtain that swings them."""
+def figure_hair(curtained=True, under=None):
+    """A few hairs of eight points round a head, and a curtain that swings them, over `under` if it gives a map of a body."""
     from studio import curtain, hair
     rng = np.random.default_rng(3)
     n, each = 40, 8
@@ -27,7 +27,7 @@ def figure_hair():
     pose[:3, :3] = .05*rng.normal(size=(3, 3))
     pose[3, 3] = hair.EAR
     pose[4, 3] = each
-    return hair.Worn(hairs, pose, None, rows)
+    return hair.Worn(hairs, pose, under, rows if curtained else None)
 
 
 class Curtain(unittest.TestCase):
@@ -45,6 +45,20 @@ class Curtain(unittest.TestCase):
             d = way+(way @ worn.pose[:3, :3].T)*worn.weight
             d = curtain.moved(rows, h.positions, own, much, h.positions, d)[1]
             np.testing.assert_allclose(turned, d/np.linalg.norm(d, axis=1, keepdims=True), atol=1e-6)
+
+    def test_hair_rises_on_a_body_the_same_in_blocks_of_any_size(self):
+        from studio import hair
+        cells = np.random.default_rng(4).normal(0, 9, 2*2*64*64)
+        body = np.concatenate(([-30, -30, 1, 0, 64, 64, 0, 0], cells)).astype("f4")
+        for curtained in (False, True):
+            got = []
+            for many in (1 << 30, 7):
+                with mock.patch.object(hair, "MANY", many):
+                    worn = figure_hair(curtained, lambda: body)
+                    got.append((worn.positions, worn.normals))
+            self.assertTrue((got[0][0] != figure_hair(curtained).positions).any())
+            for whole, parts in zip(*got):
+                np.testing.assert_array_equal(whole, parts)
 
 
 if __name__ == "__main__":
