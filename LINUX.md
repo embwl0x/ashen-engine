@@ -222,7 +222,7 @@ Off unless asked for. `--lighting paths` adds Vulkan ray queries to the screen p
 
 - **Shadows of the sun and the area light.** Rays find how much of the disc each dot sees, so a wide `softness` gives a smooth penumbra and not one copy per subframe. The other lamps keep their shadow maps.
 - **Reflections**, also of what is off screen, hidden or behind the camera.
-- **Ambient occlusion and one bounce of light**, from the whole scene.
+- **Light from all around**, from the whole scene and over all its bounces, in place of ambient occlusion and the one bounce of `gi`. The first surface a ray meets keeps the sky light it is drawn with, as in the Mac's traced picture.
 
 ```sh
 ./run.sh shot examples/observatory.py preview --lighting paths --size 1280x720
@@ -241,7 +241,7 @@ Not everything is traced yet:
 - Rays pass through glass, smoke and pictures of light, which are drawn as before. The coloured shadow of glass stays.
 - Where a surface has holes cut by its picture, the pose keeps the shadow maps, and rays see such a part whole.
 - What a ray finds off screen is the plain colour of its part, with its own light. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
-- Water keeps its mirrored view and its glint. Where a ray meets water that the picture does not show, it takes the sky or the ground, as High does. In the mirrored view and behind glass the shadows come from the maps.
+- Water keeps its mirrored view and its glint. Where a ray meets water that the picture does not show, it takes the sky or the ground, as High does. A mirror low over water, as the sphere of `orrery`, shows the water without what the water mirrors, so its lower half is darker than in the Mac's traced picture. In the mirrored view and behind glass the shadows come from the maps.
 
 Where OpenGL and Vulkan can share memory on the card, pictures pass without leaving it. Elsewhere they are copied through the processor. `ASHEN_PATHS_SHARE=0` asks for copies.
 
