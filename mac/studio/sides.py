@@ -4,6 +4,7 @@
 
 The names say which side each picture shows, such as `front.jpg`, `right-90.jpg` or `back_left_135.png`. Ashen works out
 the rest, says which side it has not seen and hands over the words to have that picture drawn."""
+from gc import collect
 from contextlib import suppress
 from copy import deepcopy
 from hashlib import sha256
@@ -422,13 +423,14 @@ def complete(here, name, reading, tell=lambda *a: None, before=()):
         if new: raise Problem("picture", f"This face knows {', '.join(gone)}, but not from a picture that is still here, and would lose {'it' if len(gone) == 1 else 'them'} by learning {', '.join(new)}. Put {', '.join(f'look-{w}'.replace('_', '-') for w in gone)} back in the folder too")
         face = False
     touch.dated(here, before)
-    if body or face: figure = load(here, reading, tell)
+    if body or face: figure = load(here, reading, tell); height = figure.saved_height
     if body: fitted(here, name, figure, lambda **q: q)
+    figure = None; collect()      # it is large, and it and what moves it hold each other
     plain = lambda: load(here, {**reading, "around": {n: a for n, a in reading["around"].items() if n not in touch.inside(here, reading["around"])}}, perform=True)      # without its sleeves and spots, which are laid on it anew
     touch.sleeve(here, name, plain, key(here, reading), names(), tell)
     if body or "raised" in need: touch.lift(here, name, load(here, reading, perform=True), key(here, reading), names(), tell)
-    if body: sight.set_eyes(here, figure.saved_height, tell)
-    if body or face: muscles.set_face(here, figure.saved_height, tell)
+    if body: sight.set_eyes(here, height, tell)
+    if body or face: muscles.set_face(here, height, tell)
     if lost := [w for w in looks if w not in learned(here) and (w in knew or not body)]: raise Problem("picture", f"The face of this figure cannot learn {unlearned(lost)}")
     if new and not body and "face" in lacks(here, reading): raise Problem("picture", f"This face was made before Ashen kept what it learned from, so it cannot learn {', '.join(new)}. Take {'that picture' if len(new) == 1 else 'those pictures'} out again, or bring a copy of the folder under another name to make the figure anew")
     if body or "hair" in lacks(here, reading): mane.grow(here, reading.get("hair"), tell)

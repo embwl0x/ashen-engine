@@ -274,6 +274,11 @@ def in_parts(one, many, most=2048):
     for a in range(0, many, most): one(slice(a, min(a+most, many)))
 
 
+def over(table, x, most=2048):
+    """`table @ x`, some rows at a time: a finer `x` would have the whole table copied as fine as itself."""
+    return np.concatenate([table[a:a+most] @ x for a in range(0, len(table), most)])
+
+
 class Lips:
     """The lips of a figure held against those of a picture, by the marks both show. `rim` and `low` are the two sides of the line between them, among the places `p` of the skin."""
 
@@ -283,14 +288,14 @@ class Lips:
         lips, mouth = part(a, "lips"), part(a, "mouth"); w = np.ptp(lips[:, 0]); end = np.minimum(np.abs(lips[:, 0]-lips[:, 0].min()), np.abs(lips[:, 0]-lips[:, 0].max())) < .06*w; first = int(np.flatnonzero(eyes_part("lips"))[0]), int(np.flatnonzero(eyes_part("mouth"))[0]); high = lips[:, 1] < seam(lips[:, 0]); self.sides = [np.r_[first[0]+np.flatnonzero(end | (high == f)), first[1]+(np.arange(3) if f else np.arange(3, 6))] for f in (True, False)]; self.u = u
         far = np.linalg.norm(np.maximum(np.abs(u-(lips.min(0)+lips.max(0))/2)-np.ptp(lips, axis=0)/2, 0), axis=1)/size; self.round = np.flatnonzero(far < 2.6); self.flat = smooth(2.6, 1.2, far[self.round])[:, None]; self.few = self.round[np.unique(np.c_[np.round(p[self.round]/.21), up[self.round] > .5].astype(int), axis=0, return_index=True)[1]]; v, w_ = p[self.round], p[self.few]
         def shares(i): g = np.exp(-((v[i, None].astype("f4")-w_[None].astype("f4"))**2).sum(2)/(2*.8**2))*(np.maximum(1-np.abs(up[self.round[i], None]-up[self.few][None]), 0)**2+.02).astype("f4"); h = g**3; g /= g.sum(1, keepdims=True); h /= h.sum(1, keepdims=True); self.wide[i], self.close[i] = g, h
-        self.wide, self.close = np.empty((2, len(v), len(w_)), "f4"); in_parts(shares, len(v)); ahead = self.ray[self.round].mean(0); deep = v @ ahead; self.stands = (deep-self.wide @ (w_ @ ahead))*self.flat[:, 0]
+        self.wide, self.close = np.empty((2, len(v), len(w_)), "f4"); in_parts(shares, len(v)); ahead = self.ray[self.round].mean(0); deep = v @ ahead; self.stands = (deep-over(self.wide, w_ @ ahead))*self.flat[:, 0]
         o = np.argsort(lips[:, 0]); under = lips[o][lips[o, 1] >= seam(lips[o, 0])-.02*size]; under = under[np.argsort(under[:, 0])]; q = u[self.few]; ends = lips[:, 0].min(), lips[:, 0].max(); past = lambda q: np.hypot(np.maximum(np.maximum(ends[0]-q[:, 0], q[:, 0]-ends[1]), 0), np.maximum(q[:, 1]-np.interp(q[:, 0], under[:, 0], under[:, 1]), 0))/size
         jaw = part(a, "contour"); held = (past(q) < .1) | (up[self.few] > .02) | (far[self.few] > 2.4) | (cKDTree(jaw).query(q)[0] < .35*size) | ((self.ray*n)[self.few].sum(1) < .35); d, i = cKDTree(w_).query(w_, 10); m = len(w_); W = np.zeros((m, m)); np.add.at(W, (np.repeat(np.arange(m), 9), i[:, 1:].ravel()), 1/(d[:, 1:].ravel()+.05)); W = W+W.T; K = np.diag(W.sum(1)+1e-6)-W; K[held] = np.eye(m)[held]; self.held = held; self.solve = np.linalg.inv(K)[:, held].astype("f4"); d, i = cKDTree(w_).query(v, 16); g = np.exp(-(d/.2)**2)+1e-6; self.from_ = i, (g/g.sum(1, keepdims=True))[..., None]; self.free = (smooth(.05, .4, past(u[self.round]))*(1-up[self.round])*smooth(.35, .5, (self.ray*n)[self.round].sum(1)))[:, None]
 
     def even(self, step):
         """How deep skin goes no picture from the front tells, so round the mouth it goes back as one."""
         step = step.copy(); full = self.solve @ step[self.few][self.held]; i, g = self.from_; step[self.round] += ((full[i]*g).sum(1)-step[self.round])*self.free      # and between the lip and the edge of the jaw it stretches the same everywhere
-        deep = (step*self.ray).sum(1); step[self.round] += self.ray[self.round]*(self.wide @ deep[self.few]-deep[self.round])[:, None]*self.flat
+        deep = (step*self.ray).sum(1); step[self.round] += self.ray[self.round]*(over(self.wide, deep[self.few])-deep[self.round])[:, None]*self.flat
         z = self.p[self.few, 2]; to = z+step[self.few, 2]; W = self.close; m = W @ z; thin = np.clip((W @ (z*to)-m*(W @ to))/(W @ (z*z)-m*m+1e-4), .25, 1); step[self.round] -= self.ray[self.round]*(self.stands*(1-thin**4))[:, None]; return step      # and what is squeezed lies flatter, or a lip becomes a shelf
 
     def shut(self, step, b, line):
