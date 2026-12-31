@@ -141,6 +141,42 @@ def ready(c, bodies, bone):
     return dict(c, bodies=b, bone=np.asarray(bone, int), push=push, hang=hang.astype(float))
 
 
+TRUNK = "head", "neck_01", "spine_03", "spine_02", "spine_01", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "pelvis", "lowerarm_l", "lowerarm_r"
+
+
+def laid(c, b, place):
+    """The curtain of a measured person b with the body it may lie on, seen as the hair is grown: `place` has where that is and how large."""
+    names = list(b.joints); seat = lambda x: (np.asarray(x)-place[:3])/place[3]
+    p, j, most = seat(b.points), {k: seat(v) for k, v in b.joints.items()}, b.weights.argmax(1)
+    ends = np.array([[0, .012, 1.49], [0, .005, 1.62]]); parts = [rounds(*ends, (.07, .075), (.07, .08), 0)]
+    trunk = p[np.isin(most, [i for i, n in enumerate(names) if n.startswith(("spine", "neck", "clavicle", "pelvis"))])]
+
+    def cut(z):
+        """The middle of the trunk at a height, and how far it reaches from there to the side and to the front, with what is worn on it."""
+        far = abs(trunk[:, 2]-z); q = trunk[far <= max(.02, np.partition(far, 11)[11])]; lo, hi = np.quantile(q, .03, 0), np.quantile(q, .97, 0)
+        return np.r_[(lo[:2]+hi[:2])/2, z], (hi-lo)[0]/2+.012, (hi-lo)[1]/2+.012
+    neck, low, hip = j["neck_01"][2], j["spine_01"][2], .5*(j["pelvis"][2]+j["thigh_l"][2])
+    levels = [hip-.12, hip, low, .5*(low+j["spine_03"][2]), j["spine_03"][2], .55*neck+.45*j["spine_03"][2], j["clavicle_l"][2]-.02]
+    for (a, x, y), (e, u, v), n in zip(map(cut, levels[:-1]), map(cut, levels[1:]), (9, 9, 4, 3, 2, 2)): parts.append(rounds(a, e, (x, u), (y, v), n))
+    a, x, y = cut(neck+.03); parts.append(rounds(a, j["head"]*[1, 0, 1]+[0, a[1], 0], (x, x), (y, y), 1))
+    for k, side in enumerate(("_l", "_r")):
+        a, e = j["neck_01"]*[1, 1, 0]+[0, 0, j["upperarm"+side][2]], j["upperarm"+side]; q = p[(abs(p[:, 0]-(a+e)[0]/2) < .02) & (p[:, 2] > e[2]-.05) & (p[:, 2] < neck+.06)]
+        r = np.clip(.5*np.ptp(np.quantile(q[:, 1], [.05, .95])) if len(q) > 3 else .05, .03, .06); lift = (np.quantile(q[:, 2], .97) if len(q) > 3 else e[2]+r)+.012-r-e[2]
+        parts.append(rounds(a+[0, 0, lift], e+[0, 0, min(lift, .02)], (r, r), (r, r), 5+k))
+        for limb, to, n in (("upperarm", "lowerarm", 7), ("lowerarm", "hand", 10)):
+            a, e = j[limb+side], j[to+side]; q = p[most == names.index(limb+side)]
+            if len(q) < 4: continue
+            u = (e-a)/np.linalg.norm(e-a); r = np.quantile(np.linalg.norm(np.cross(q-a, u), axis=1), .8)+.012; parts.append(rounds(a, e, (r, r), (r, r), n+k))
+    return dict(ready(c, *map(np.concatenate, zip(*parts))), names=[names.index(n) for n in TRUNK], scale=float(place[3]), root=place[:3]/place[3])
+
+
+def stood(c, M, turn=None, place=0.):
+    """Where the bones of a measured person that carry hair or touch it are, in the measure the hair was grown in."""
+    M = np.asarray(M)[..., c["names"], :, :]; R, T = M[..., :3], M[..., :3] @ c["root"]+M[..., 3]/c["scale"]
+    if turn is not None: R, T = turn @ R, T @ turn.T+np.asarray(place)/c["scale"]
+    return np.concatenate((R, T[..., None]), -1)
+
+
 def carried(c, x, M, turn=False):
     """Where bones alone take the knots, or only which way with `turn`. M is a place and a turn for each bone, (..., bones, 3, 4)."""
     out = np.einsum("wdb,...bij,wdj->...wdi", c["hold"], M[..., :3], x)
@@ -187,12 +223,46 @@ def stretch(c, M, N, wind, first):
     return out.reshape(len(x), WAYS, DOWN, 3)+at
 
 
-def flown(c, k, sample):
-    """One stretch, as the hair lies seen from the head. sample(looks) gives M, N and the wind at those looks, all from 0 up."""
+def flown(c, k, sample, off=False):
+    """One stretch, as the hair lies seen from the head. sample(looks) gives M, N and the wind at those looks, all from 0 up. With `off` only how far it is `apart`."""
     first = k*LONG-LEAD; looks = np.arange(max(0, first), (k+1)*LONG+OVER+2); M, N, wind = sample(looks)
     if first < 0: both = before(np.concatenate((M, N), 1), -first); M, N, wind = np.concatenate((both[:, :M.shape[1]], M)), np.concatenate((both[:, M.shape[1]:], N)), np.concatenate((np.repeat(wind[:1], -first, 0), wind))
-    x = stretch(c, M, N, wind, first)[LEAD-3:]; H = M[LEAD-3:, 0]
-    return np.einsum("fji,fwdj->fwdi", H[..., :3], x-H[:, None, None, :, 3]).astype("f4")
+    M, x = M[LEAD-3:], stretch(c, M, N, wind, first)[LEAD-3:]; x = seen(x, M); return apart(c, x, M) if off else x.astype("f4")
+
+
+def seen(x, M):
+    """Strings as the head has them before it."""
+    return np.einsum("fji,fwdj->fwdi", M[:, 0, :, :3], x-M[:, 0, None, None, :, 3])
+
+
+def apart(c, x, M):
+    """How far strings, seen from the head, are from where head and chest alone take them. That holds as well when the head looks elsewhere."""
+    H = M[:, 0]; R = np.einsum("fji,fbjk->fbik", H[:, :, :3], M[..., :3]); T = np.einsum("fji,fbj->fbi", H[:, :, :3], M[..., 3]-H[:, None, :, 3])
+    return (x-carried(c, c["hang"], np.concatenate((R, T[..., None]), 3))).astype("f4")
+
+
+def between_turns(M, x, closed=False):
+    """Where bones are at moments x, counted in the poses M of an even row. A closed one begins again where it ends."""
+    x = np.asarray(x, float); i = np.floor(x).astype(int); u = (x-i)[:, None, None, None]; at = lambda k: M[(i+k) % len(M) if closed else np.clip(i+k, 0, len(M)-1)]
+    a, b, d, e = map(at, (-1, 0, 1, 2)); out = b+.5*u*(d-a+u*(2*a-5*b+4*d-e+u*(3*(b-d)+e-a)))
+    U, _, V = np.linalg.svd(out[..., :3]); out[..., :3] = U @ V; return out
+
+
+def looped(c, M, period, go, wind):
+    """What hair does in a move that goes round for ever, however long it did so already: how far it is `apart` at even moments of
+    some rounds, and their seconds. M has the bones at even moments of one round, `go` is the way in a second."""
+    wind = np.asarray(wind, float); long = period*(max(1, int(np.ceil(4/period))) if wind.any() else 1); looks = np.arange(-LEAD, int(np.ceil(long*RATE))+OVER+3)/RATE
+    N = between_turns(np.asarray(M, float), looks/period*len(M), True); N[..., 3] += looks[:, None, None]*np.asarray(go); H = N[:, [0, 2]]
+    x = apart(c, seen(stretch(c, H, N, np.broadcast_to(wind, (len(looks), 3)), -LEAD), H), H); n = int(np.ceil(long*RATE/2)); t = np.arange(n)*long/n
+
+    def at(t): i = t*RATE+LEAD; k = np.floor(i).astype(int); u = (i-k)[:, None, None, None]; return x[k]*(1-u)+x[k+1]*u
+    # The end goes over into the beginning.
+    u = smooth(0, OVER/RATE, t)[:, None, None, None]; first = t < OVER/RATE; out = at(t); out[first] = at(t[first]+long)*(1-u[first])+out[first]*u[first]; return out.astype("f4"), long
+
+
+def gone(c, off, was, pose):
+    """The curtain for a head, and a chest as it sees it, from how far the strings are `apart` now and were a moment ago."""
+    base = c["hang"]+c["hold"][..., 1:]*(c["hang"] @ pose[:3, :3].T+pose[:3, 3]); return told(c, base+off, base+was, base)
 
 
 def hangs(t, run):

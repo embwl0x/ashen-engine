@@ -767,11 +767,13 @@ def comb(w,m,j):
         # The two turns of this box enclose every blend, without reading the strands again.
         lo,hi = f.positions.min(0),f.positions.max(0)
         f.box = np.where(np.arange(8)[:,None]&[1,2,4],lo,hi)
-        if hasattr(f,"begin"):
+        if hasattr(f,"begin") or hasattr(f,"fall"):
             from .curtain import strung
-            p,u = f.positions[::2],f.surface[::2,3]
+            # A few of the many hairs seen from close by tell it as well. From far away it is one piece, and all of it swings at once.
+            begin,some = (f.begin,slice(None,2*len(f.begin),2 if j else 14)) if hasattr(f,"begin") else (np.full(len(f.fall),EAR),slice(None))
+            p,u = f.positions[some],(f.fall[:,0] if hasattr(f,"fall") else f.surface[:,3])[some]
             chest = hanging(p[:,2:],u[:,None])
-            f.curtain = strung(p,f.begin,(0,.02),free(u),np.column_stack((1-chest,chest)))
+            f.curtain = strung(p,begin[::1 if j else 7],(0,.02),free(u),np.column_stack((1-chest,chest)))
     return f
 
 
@@ -934,7 +936,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
             past = np.clip((np.arange(K)-start)/(K-1-start),0,1)
             u[tail] = np.maximum(u[tail],.95*past.repeat(2,1))
             begin[tail] = np.where(past>0,.01*lines[tail,start[:,0],2].mean(),0)
-        if j==1: f.begin = begin.ravel()
+        f.begin = begin.ravel()
     f.surface[:,5] = finish
     f.out,f.streak = bulk.out(q).astype("f4"),np.concatenate([combs(p,o) for p in (path if isinstance(path,tuple) else (path,))]).repeat(2,0).astype("f4")
     return f
