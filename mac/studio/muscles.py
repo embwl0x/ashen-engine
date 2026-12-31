@@ -266,15 +266,23 @@ def rounded(skin, d, limbs, tone, paint, shown=(), view=None, seen_=None, paint_
     return out
 
 
-def before_teeth(m, skin, teeth, size, tell):
-    """In a look the lower lip lies before the teeth and never goes back into them, whatever one picture from the front lets it do: it comes forward with the skin below it until it is as thick as a stretched lip. `teeth` are the upper ones as they lie in this head."""
-    place = np.full(skin.many, -1); place[m.near] = np.arange(len(m.near)); i = place[m.low]; line = lambda a: float(teeth[np.abs(teeth[:, 0]-a) < .25*size, 1].min(initial=np.inf))
-    for word in m.shown:
-        go = m.step[m.words.index(word+HIGH)]+m.step[m.words.index(word+LOW)]; q = skin.p[m.near]+go; r = skin.p[m.low]+np.where(i[:, None] >= 0, go[np.maximum(i, 0)], 0); o = np.argsort(r[:, 0]); x = np.linspace(r[:, 0].min(), r[:, 0].max(), 61); z = np.interp(x, r[o, 0], r[o, 2])
-        front = np.array([q[(np.abs(q[:, 0]-a) < .12*size) & (q[:, 2] < c+.02*size) & (q[:, 2] > c-.9*size), 1].min(initial=np.inf) for a, c in zip(x, z)]); row_ = np.array([line(a) for a in x]); ok = np.isfinite(front) & np.isfinite(row_)
-        lack = gaussian_filter1d(np.where(ok, np.maximum(np.where(ok, front, 0)-np.where(ok, row_, 0)+.6*size, 0), 0)*smooth(0, .7*size, np.minimum(x-x[0], x[-1]-x)), 3)
+def before_teeth(m, skin, teeth, back, size, tell):
+    """In a look the lower lip lies before the teeth and never goes back into them, whatever one picture from the front lets it do: it comes forward with the skin below it until it is as thick as this lip is when stretched. `teeth` are the upper ones as they lie in this head. A mouth open further than they reach leaves them, and there the lip goes `back` as far as the jaw takes the lower ones in each look."""
+    from .looks import bite
+    place = np.full(skin.many, -1); place[m.near] = np.arange(len(m.near)); i = place[m.low]; k = np.exp(m.view.v[3]); line = lambda a: float(teeth[np.abs(teeth[:, 0]-a) < .25*size, 1].min(initial=np.inf))
+    def fronts(go):      # along the edge of the lip: across, how high it is, and how far forward the lip comes below it
+        q = skin.p[m.near]+go; r = skin.p[m.low]+np.where(i[:, None] >= 0, go[np.maximum(i, 0)], 0); o = np.argsort(r[:, 0]); x = np.linspace(r[:, 0].min(), r[:, 0].max(), 61); z = np.interp(x, r[o, 0], r[o, 2])
+        return q, x, z, np.array([q[(np.abs(q[:, 0]-a) < .12*size) & (q[:, 2] < c+.02*size) & (q[:, 2] > c-.9*size), 1].min(initial=np.inf) for a, c in zip(x, z)])
+    _, x0, _, front0 = fronts(np.zeros((len(m.near), 3))); thick = np.array([line(a) for a in x0])-front0; ok = np.isfinite(thick); mid = np.abs(x0-x0.mean()) < .8*size
+    if not (ok & mid).any(): return
+    thick = .6*max(float(np.median(thick[ok & mid])), 0)
+    for word, look in m.shown.items():
+        q, x, z, front = fronts(m.step[m.words.index(word+HIGH)]+m.step[m.words.index(word+LOW)]); row_ = np.array([line(a) for a in x]); ok = np.isfinite(front) & np.isfinite(row_)
+        if not ok.any(): continue
+        e = bite(look.picture, look.marks, k); lip = part(look.marks, "mouth")[3:]; lip = lip[np.argsort(lip[:, 0])]; free = smooth(.1, .4, float(np.median(np.interp(e[:, 0], *lip.T)-e[:, 1]))/k) if len(e) > 5 else 1.
+        lack = gaussian_filter1d(np.where(ok, np.maximum(np.where(ok, front, 0)-np.where(ok, row_, 0)-free*max(back[word], 0)+thick, 0), 0)*smooth(0, .7*size, np.minimum(x-x[0], x[-1]-x)), 3); tell("lip", word, "thick", round(thick, 2), "free", round(float(free), 2), "back", round(back[word], 2), lack[::10].round(2).tolist())
         if lack.max() < .02*size: continue
-        front = np.interp(x, x[ok], front[ok]); down = np.interp(q[:, 0], x, z)-q[:, 2]; m.step[m.words.index(word+LOW)][:, 1] -= np.interp(q[:, 0], x, lack)*smooth(3*size, .9*size, down)*smooth(-.2*size, -.02*size, down)*smooth(3*size, size, q[:, 1]-np.interp(q[:, 0], x, front)); tell("lip", word, lack[::10].round(2).tolist())
+        front = np.interp(x, x[ok], front[ok]); down = np.interp(q[:, 0], x, z)-q[:, 2]; m.step[m.words.index(word+LOW)][:, 1] -= np.interp(q[:, 0], x, lack)*smooth(3*size, .9*size, down)*smooth(-.2*size, -.02*size, down)*smooth(3*size, size, q[:, 1]-np.interp(q[:, 0], x, front))
 
 
 def finished(d, limbs, m, tell):
@@ -299,7 +307,8 @@ def finished(d, limbs, m, tell):
         a, b_, c_ = (p[f[:, i]] for i in range(3)); n = np.cross(b_-a, c_-a); n = unit(np.stack([np.bincount(f.ravel(), np.repeat(n[:, i], 3), len(p)) for i in range(3)], 1)); w = np.zeros(len(p), d["bind"].dtype); w["bone"][:, 0] = head if bone is None else bone; w["weight"][:, 0] = 65535; w["middle"] = (p if middle is None else np.tile(middle, (len(p), 1)))*d["_height"]/170; parts.append((p, n, f, c(n) if callable(c) else c, np.repeat(blank, len(p), 0), w)); acts.append([at+np.arange(len(p)), step, np.zeros(step.shape[:2], "f4") if light_ is None else light_]); at += len(p)
     follow = []; where = np.full(skin.many, -1); where[m.near] = np.arange(len(m.near)); size = np.cbrt(S.prod())
     out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=hands())[1], 1], .9, axis=1)      # where the skin lies in front of a place
-    q = c1+(b[TEETH:BALLS]-c0) @ J.T; before_teeth(m, skin, (q+[0, max(0, float(np.max(reach(q)+.2*size-q[:, 1]))), 0])[moves["jawOpen"][TEETH:BALLS, 2] > -.02], size, tell)
+    q = c1+(b[TEETH:BALLS]-c0) @ J.T; high = moves["jawOpen"][TEETH:BALLS, 2] > -.02; ahead_ = ~high & (b[TEETH:BALLS, 1] < b[TEETH:BALLS][~high, 1].min()+.6)
+    before_teeth(m, skin, (q+[0, max(0, float(np.max(reach(q)+.2*size-q[:, 1]))), 0])[high], {w: float(np.mean((moves[w+HIGH]+moves[w+LOW])[TEETH:BALLS][ahead_] @ J.T, 0)[1]) for w in m.shown}, size, tell)
     pull = [np.where(where[e][None, :, None] >= 0, m.step[:, np.maximum(where[e], 0)], 0) for e in (m.rim, m.low)]; back_ = (pull[0]+pull[1])/2
     for edge, up in ((m.rim, 1), (m.low, -1)):                           # the lips go on inward, and round the teeth to where above and below meet, so that nobody looks through into a cheek
         q = skin.p[edge]; i = where[edge]; step = np.where(i[None, :, None] >= 0, m.step[:, np.maximum(i, 0)], 0); s = np.minimum(np.arange(len(q)), np.arange(len(q))[::-1])/len(q); thin = smooth(0, .12, s)[:, None]; inw = -body["n"][edge].astype(float)*[1, 1, 0]; inw = unit(gaussian_filter1d(unit(inw), .02*len(q), axis=0, mode="nearest")+[0, .3, 0]); rows = [q]+[q+size*(a*inw*(.6+.4*thin)+[0, 0, up*h]*(.25+.75*thin)) for a, h in WALL]; mid = np.mean(skin.p[np.concatenate((m.rim, m.low)), 0]); rows += [np.stack((mid+(q[:, 0]-mid)*wide_, q[:, 1].min()+(q[:, 1]-q[:, 1].min())*.6+size*a, q[:, 2]+size*h*up*thin[:, 0]*(1 if up > 0 else .6)-size*(h < 0)*up*.2), 1) for a, h, wide_ in POCKET]; n = len(q); many = len(rows); f = np.concatenate([np.stack((a, b_, c_), 1) for r in range(many-1) for i0 in [r*n+np.arange(n-1)] for a, b_, c_ in ((i0, i0+1, i0+n+1), (i0, i0+n+1, i0+n))]); f = f if up < 0 else f[:, ::-1]; near_ = shade(q, -.1*up)
