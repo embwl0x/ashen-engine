@@ -17,7 +17,7 @@ MOST = 400                                   # letters that can be read under a 
 HOW = ("Answer the person who directs you in the Ashen app. One short line, it stands under the picture. "
        "Without --to it goes to the talk you took on last.")
 NEXT = ("Somebody directs you live, and there may be no film yet. Run ./run.sh agent listen in the background again right now, so that you hear them while you draw. "
-        "Answer at once with ./run.sh agent say \"one short line\", then let them see something within seconds: keep one editable scene in takes/direct/{id}/ and draw it rough, "
+        "Answer at once with ./run.sh agent say --to {id} \"one short line\", and answer the same way from then on, then let them see something within seconds: keep one editable scene in takes/direct/{id}/ and draw it rough, "
         "./run.sh shot FILE preview --at SECONDS --size 960x540 --quality standard, or render --size 960x540 --fps 24 --quality standard when it has to move. Those take seconds, any other setting can take a minute. The app shows each picture as it comes. "
         "Begin with the place, who is in it and where the camera stands. Change what they ask for, keep the rest, and never let them wait for a better picture. "
         "Choose what they leave open, and ask back only with say. When a note has roll, draw it for real, look at it as you would at any film, and say when it is there.")

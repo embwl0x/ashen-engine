@@ -51,7 +51,8 @@ OPTIONS = {
     "surfaces": {**array(SURFACE,1,64),"description":"Timed changes of floor material for footstep cues, including repeats. Start with at=0."},
     "room": {**choice(*ROOMS),"description":"Reflections on generated music, speech and effects. Default dry."},
     "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice, or eSpeak NG on Linux."},
-    "duck": {**number(0,1),"description":"How much to lower generated music under dialogue and clips. Default 0.72."},
+    "duck": {**number(0,1),"description":"How much to lower generated music during dialogue. Default 0.72."},
+    "duck_clips": {**number(0,1),"description":"How much to lower generated music under clips, as much as they are heard. Default 0."},
     "music": {**number(0,2),"description":"Level of the generated music. Default 1."},
     "effects": {**number(0,2),"description":"Level of the generated effects. Default 1."}, "sound_seed": SEED,
 }
@@ -235,8 +236,10 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
         if len(data)>1 and not none:
             raise Problem("soundtrack","Remove the audio options or choose effects")
         return None
-    if "duck" in data and not data.get("dialogue") and not data.get("clips"):
-        raise Problem("duck","Include dialogue or a clip for the music to make room for")
+    if "duck" in data and not data.get("dialogue"):
+        raise Problem("duck","Include dialogue to lower the music during a phrase")
+    if "duck_clips" in data and not data.get("clips"):
+        raise Problem("duck_clips","Include a clip for the music to make room for")
     for i,line in enumerate(data.get("dialogue",[])):
         if line["at"]>=seconds:
             raise Problem(f"dialogue.{i}.at",f"Start this line before {seconds:g} seconds")
@@ -369,8 +372,9 @@ def arrange(spec, cuts=None, parts=None):
     events = score.compose(settings,seed,length,spec["score_cuts"]) if settings and spec.get("music",1) else []
     music = movements(total,settings,seed,spec.get("music",1),fx,written,events,spec["soundtrack"]=="astra")
     dialogue = spec.get("dialogue",[])
-    if spec.get("music",1) and (dialogue or spec.get("clips")) and (events or written or spec["soundtrack"]=="astra") and spec.get("duck",.72):
-        music = duck(music,dialogue,spec.get("duck",.72),clear(spec) if spec.get("clips") else None)
+    under = spec.get("duck_clips",0) if spec.get("music",1) and (events or written or spec["soundtrack"]=="astra") else 0
+    if dialogue or under:
+        music = duck(music,dialogue,spec.get("duck",.72),under*clear(spec) if under else None)
     if parts is not None:
         music = noting(music,parts["music"])
     blocks = layer(music,cues,fx,seed,total) if cues else music
@@ -532,9 +536,10 @@ def resolved(spec):
 
 def cues(movie):
     """The sounds that were timed for a movie, as its receipt has them."""
-    try: receipt = json.loads(Path(movie).with_name("receipt.json").read_text())
-    except (OSError, ValueError): return []
-    spec = receipt.get("sound") or (receipt.get("plan") or {}).get("sound") if Path(movie).stem in ("film", "scored") else None      # of a score, or of a render
+    try:
+        receipt = json.loads(Path(movie).with_name("receipt.json").read_text())
+        spec = receipt.get("sound") or (receipt.get("plan") or {}).get("sound") if Path(movie).stem in ("film", "scored") else None      # of a score, or of a render
+    except (OSError, ValueError, AttributeError): return []      # it may be anybody's file of that name
     return resolved(spec) if isinstance(spec, dict) else []
 
 

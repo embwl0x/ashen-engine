@@ -1118,11 +1118,10 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     out.has(clips)
     if format == "usdz":
         if stage.cuts: out.say("A .usdz takes the cameras but leaves out the cuts between them. A .glb keeps the cuts.")
-        folded = usd.shape_meshes(stage)
-        can = {k: c for k, c in clips.items() if usd.played(stage, c, folded)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
+        can = {k: c for k, c in clips.items() if usd.played(stage, c)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
         if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
         elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
-        if any(what == "shapes" and stage.nodes[i].mesh not in folded for c in stage.clips for i, what, *_ in c.tracks): out.say("A .usdz from here leaves out shapes on meshes without a skeleton. A .glb has them.")
+        if any(what == "shapes" and not usd.folded(stage, i) for c in stage.clips for i, what, *_ in c.tracks): out.say("A .usdz from here leaves out shapes on meshes without a skeleton. A .glb has them.")
     stands = format in shell.KINDS and not adapter; stood = [clips[move]] if move in clips else [] if len(clips) > 1 else [*clips.values()]
     if stands: out.say(f"A .{format} holds surfaces that keep still, as they stand {f'halfway through {move}' if move in clips else 'at the start'}. Bones, moves, lamps, cameras and the sky stay here. A .glb has them.")
     # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
@@ -1138,7 +1137,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
             song = new.with_suffix(".wav") if stage.sounds and (chosen == "scene" or chosen == "world") else None
             if song: song.write_bytes(glb.wave(stage.sounds[-1]))
             if format == "glb": size = glb.write(stage, new)
-            elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say, folded)
+            elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say)
             elif stands: shell.write(stage, new, format, stood, clips[move].seconds/2 if move in clips else 0, beside, out.say); size = new.stat().st_size
             else:
                 if adapter:

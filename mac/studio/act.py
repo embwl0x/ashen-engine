@@ -61,7 +61,7 @@ VERBS = {
     "help":dict(transport=False,hand="both",route=[dict(walk=-1.5)]),
 }
 VERBS.update({k.replace("_"," "):v|(dict(seconds=doing.LAST.get(k,8)) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
-for verb,names in {"walk":("approach",),"look":("watch",),"take":("catch","grab","pick up"),"hand over":("give","hand"),
+for verb,names in {"walk":("approach",),"look":("watch",),"take":("catch","grab"),"hand over":("give","hand"),
                    "put back":("set down","put down"),"sit":("sit down",)}.items():
     VERBS.update(dict.fromkeys(names,VERBS[verb]))
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
@@ -82,8 +82,13 @@ def amount(m): return finite(float(NUMBERS.get(m[1],m[1])),"person.do")
 
 
 def stretch(run,height):
-    """How far somebody goes who was told no distance. A run of one step is none."""
+    """How far somebody goes who was told no distance. A run of one step is none, so it goes further where there is time."""
     return height*(6 if run else 1)
+
+
+def going(route,far):
+    """A route with its walk that far, the way it went."""
+    return [dict(q,walk=float(np.copysign(far,q["walk"]))) if "walk" in q else q for q in route]
 
 
 def measured(verb,words,height):
@@ -104,7 +109,9 @@ def measured(verb,words,height):
     if words and not m: return
     distance = amount(m)*(.01 if m[2]=="cm" else 1) if m else stretch(verb=="run",height)
     route = [dict(turn=TURNS[way])] if way in TURNS else []
-    return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
+    route.append(dict(walk=-distance if way.startswith("back") else distance))
+    # `untold` keeps the route of a run whose length nobody gave, to be settled when its time is known.
+    return dict(route=route,**({} if m or verb!="run" else dict(untold=route)))
 
 
 def typo(a,b):
@@ -116,6 +123,13 @@ def typo(a,b):
 
 
 def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
+    row = worded(word,verbs,notice,height,props)
+    # "pick up" alone is a movement of the hand. With something to pick up it is "take".
+    if "thing" in row and row.get("beats") is VERBS["pick up"]["beats"]: row = verbs["take"]|{k:v for k,v in row.items() if k!="beats"}
+    return row
+
+
+def worded(word,verbs,notice,height,props):
     q = dict(like=word) if isinstance(word,str) else word.copy()
     name = q.pop("like","").strip()
     if not name and (isinstance(word,str) or "like" in word): raise ValueError("Give a deed such as wave or wait 1 s")
@@ -1332,9 +1346,11 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     if "rig" in settings:
         from .body import creature
         rows = deeds(settings,props,notice=notice)
-        for row in rows:
+        for i,row in enumerate(rows):
             if "beats" in row: row["beats"] = contacts(row["beats"],props,True)
             elif "contacts" in row: row.update(contacts([row],props,True)[0])
+            # A run of untold length goes one height, not six, where a time is set that it has to leave room for.
+            if (untold:=row.pop("untold",None)) and untold==row.get("route") and any("by" in q for q in rows[i:]): row["route"] = going(untold,1.75)
             if route:=row.pop("route",None):
                 if len(route)!=1 or "walk" not in route[0] or "travel" in row:
                     raise ValueError("Give an animal one straight walk per deed, such as walk 3 m or walk back 2 m")
@@ -1384,27 +1400,52 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         strain = age+.64*row.get("tired",0)
         speed /= 1+.24*row.get("impaired",0)+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         return waits+(total-waits)*np.sqrt(size)/speed
+    def lasts(row,kg):
+        """What a deed takes at its own pace, a run of untold length going one height."""
+        route = list(row.get("route",()))
+        if route and route==row.get("untold"): route = going(route,h)
+        if "approach" in row: route.append(dict(walk=h))
+        _,_,path = journey(row,route,kg)
+        total,waits,*_ = timing(row,path,row.get("beats"))
+        return duration(row,total,waits,kg)
     def deadlines(kg):
-        # Count back from each by. Before a change of load or an unknown distance keep the old timing.
-        limits,latest = {},None
+        # Count back from each by, and from the second a recorded move starts. Before a change of load or an unknown distance keep the old timing.
+        # `limits` is when a short gesture has to be over. `room` is when a run has to be: earlier, so what has the by keeps its own time.
+        limits,room,latest,spare = {},{},None,None
         first = next((j for j,q in enumerate(rows) if "thing" in q),len(rows))
         for j in reversed(range(len(rows))):
             q = rows[j]
+            unknown = q.keys() & {"thing","flight","release","rungs"} or q.get("speed",1)<=0
             if "by" in q:
                 waits = sum(step.get("wait",0) for step in q.get("route",()))
                 latest = q["by"]-max(waits,q.get("release",0))
+                room[j],spare = q["by"],-np.inf if unknown else q["by"]-lasts(q,kg)
             elif latest is not None:
                 if "seconds" not in q and q.get("play") in SHORT: limits[j] = latest
+                room[j] = spare
                 inherited = q.get("sitting") and j>first
-                if latest<=0 or inherited or q.keys() & {"thing","flight","release","rungs"} or q.get("speed",1)<=0:
-                    latest = -np.inf
-                    continue
-                route = list(q.get("route",()))
-                if "approach" in q: route.append(dict(walk=stretch(q.get("run") and "thing" not in q,h)))
-                _,_,path = journey(q,route,kg)
-                total,waits,*_ = timing(q,path,q.get("beats"))
-                latest -= duration(q,total,waits,kg)
-        return limits
+                if latest<=0 or inherited or unknown:
+                    latest = spare = -np.inf
+                else:
+                    own = lasts(q,kg)
+                    latest,spare = latest-own,spare-own
+            if "at" in q.get("_take",{}): latest = spare = q["_take"]["at"]
+        return limits,room
+    def reach(row,make,start,i,kg):
+        """How far a run of untold length goes: six times its height, or as far as its own time and what comes after leave it, and
+        never less than the one height that always fitted. `make` gives its route for a distance."""
+        if ("limits",kg) not in book: book["limits",kg] = deadlines(kg)
+        time = book["limits",kg][1].get(i,np.inf)-start
+        if "seconds" in row: time = min(time,duration(row,row["seconds"],0,kg))
+        def fits(far):
+            path = journey(row,make(far),kg)[2]
+            return duration(row,path.starts[-1],sum(m.seconds for m in path.moves if m.kind=="wait"),kg)<=time+1e-6
+        near,far = h,stretch(True,h)
+        if fits(far): return far
+        for _ in range(16):
+            mid = (near+far)/2
+            near,far = (mid,far) if fits(mid) else (near,mid)
+        return near
     starts,initial_heading = [0.],heading
     def is_person(name):
         return name in props.people if hasattr(props,"people") else name in props and hasattr(props[name],"actor")
@@ -1471,7 +1512,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         # Stand just in front of the seat, with the back behind the hips.
         sitting = row.get("sitting") or not person and i+1<len(rows) and rows[i+1].get("sitting")
         if "approach" in row or row.get("sitting") and name and np.linalg.norm((P+M@spec["seat"]-place)[:2])>.31*h:
-            distance,finish = stretch(row.get("run") and not (person or name),h),0
+            distance,finish = h,0
+            untold = row.get("run") and "approach" in row and not (person or name)
             if person or name and ("approach" not in row or row.get("thing")):
                 # At departure neither walker has taken a step. Only ask about earlier starts.
                 if root and person and start==t: return facing,place
@@ -1484,8 +1526,11 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 turn = (angle-heading+180)%360-180
                 finish = (np.degrees(np.arctan2(M[1,0],M[0,0]))-angle+180)%360-180 if sitting else 0
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
+            if untold: distance = reach(row,lambda far:[*route,dict(walk=far)],start,i,kg)
             if distance>.001: route = [*route,dict(walk=distance)]
             if abs(finish)>.01: route.append(dict(turn=finish))
+        if route and row.get("untold")==route:                  # a run to the side or back
+            route = going(route,reach(row,partial(going,route),start,i,kg))
         if held and "approach" in row and not sitting:
             name,grip = held.name,held
             obj = props[name]
@@ -1534,7 +1579,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         if word in SHORT and "seconds" not in row and "by" not in row:
             if ("limits",kg) not in book: book["limits",kg] = deadlines(kg)
             full = approach+VERBS[word]["seconds"]
-            if start+duration(row,full,waits,kg)<book["limits",kg].get(i,np.inf): total = full
+            if start+duration(row,full,waits,kg)<book["limits",kg][0].get(i,np.inf): total = full
         end = row.get("by",start+duration(row,total,waits,kg))
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         if i+1<len(rows):

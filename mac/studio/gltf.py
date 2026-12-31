@@ -12,7 +12,7 @@ from urllib.parse import unquote_to_bytes
 
 import numpy as np
 
-from .found import Broken, Drawn, Form, Found, beside, careful, clip, held, upright
+from .found import MOTION_KEYS, Broken, Drawn, Form, Found, beside, careful, clip, held, upright
 
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
@@ -144,10 +144,10 @@ class File:
                 raise Broken(CLOSED["EXT_meshopt_compression"] if "meshopt" in str(self.root.get("extensionsUsed")) else "The file is damaged: some of its numbers are missing")
             return self.packed
         data = self.link(one["uri"], "file")
-        if hasattr(self, "budget"):
+        if hasattr(self, "room"):
             from .once import hangs, stamp
-            self.budget -= len(data) if isinstance(data, bytes) else hangs(stamp,data)[0]
-            if self.budget < 0: raise Broken("Keep motion buffers under 96 MB")
+            self.room -= len(data) if isinstance(data, bytes) else hangs(stamp,data)[0]
+            if self.room < 0: raise Broken("Keep motion buffers under 96 MB")
         return memoryview(data if isinstance(data, bytes) else data.read_bytes())
 
     def view(self, k):
@@ -396,11 +396,9 @@ def moves(file, nodes, begin, weights, stem):
             else:
                 continue
             sampler = a["samplers"][whole(c["sampler"])]
-            if hasattr(file, "budget"):
-                for key in ("input", "output"):
-                    acc = file.one("accessors", whole(sampler[key]))
-                    file.budget -= whole(acc["count"])*WIDE[acc["type"]]*40
-                if file.budget < 0: raise Broken("Too many animation keys for a motion file")
+            if hasattr(file, "keys"):          # every channel keeps its own, also where many share the times
+                file.keys -= whole(file.one("accessors", whole(sampler["input"]))["count"])*len(where)
+                if file.keys < 0: raise Broken("Too many animation keys for a motion file")
             t, v, mode, slopes = curves(file, sampler, len(where))
             if path == "weights":
                 v, slopes = v*100, slopes*100
@@ -414,7 +412,7 @@ def moves(file, nodes, begin, weights, stem):
                 sign[1:] = np.cumprod(np.where(np.linalg.norm(v[:-1]/2+wide*slopes[:-1, 0]+v[1:]/2-wide*slopes[:-1, 1], axis=1) < 1e-6, -1, 1))
                 v, slopes = v*sign[:, None], slopes*np.stack((sign, np.append(sign[1:], 1)), 1)[..., None]
             mode = np.broadcast_to(mode, len(t))
-            rows += [(ch, 0, (t, v[:, k], mode, slopes[:, 0, k], slopes[:, 1, k], np.full((len(t), 2), 1/3))) for k, ch in enumerate(where)]
+            rows += [(ch, 0, (t, v[:, k], mode, slopes[:, 0, k], slopes[:, 1, k], np.broadcast_to(1/3, (len(t), 2)))) for k, ch in enumerate(where)]
         if rows:
             out.append(clip(name, named, stem, out, 0, max(k[0][-1] for _, _, k in rows), [(1., False)], rows))      # glTF counts from 0, and what starts later waits
     return out, notes
@@ -597,7 +595,7 @@ def read(data, path, *, motion=False):
     nodes, meshes, scenes = file.all("nodes"), file.all("meshes"), file.all("scenes")
     n, notes = len(nodes), []
     if motion:
-        file.budget = 96 << 20
+        file.room, file.keys = 96 << 20, MOTION_KEYS
         if n > 512: raise Broken("Keep at most 512 nodes in a motion file")
     if not n or not meshes and not motion:
         raise Broken("There is nothing to see in this file: it has no shapes")

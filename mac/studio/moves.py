@@ -9,6 +9,7 @@ import json
 import sys
 from threading import Lock, local
 from types import SimpleNamespace
+from typing import NamedTuple
 from weakref import WeakSet
 import zlib
 
@@ -105,6 +106,18 @@ def steered(do, pose):
         do[0]["_steer"] = turns
         return do, way[0]
     return do+turns, way[0]
+
+
+def steers(items):
+    """The turns that poses give a sequence while its moves play, each as (from, to, degrees)."""
+    return [(q["from"],q["to"],q["by"]) for item in items if isinstance(item,dict) for q in item.get("_steer",())]
+
+
+class Clock(NamedTuple):
+    """How a scene turns a figure, told by a clock that starts later than its own. It is the same key for the same two."""
+    own: object
+    start: float
+    def __call__(self, t): return self.own(self.start+t)
 
 
 def timed(item, t):
@@ -250,8 +263,8 @@ class Mover:
     def landings(self, do, seconds, heading=None):
         """When a dance or a hop puts a foot down, on which side, how hard and where. Steps on the way are for `footfalls`."""
         if len(self.walkers) != 2: return []
-        self.at(do, seconds, heading); path = self.latest.path; body, seed, _ = self.built; out = []
-        for key, (said, gone) in path.__dict__.get("told", {}).items():
+        self.at(do, seconds, heading); path, said = self.latest.path, self.latest.said; body, seed, _ = self.built; out = []      # what `sole` asks below changes both
+        if said is not None:
             busy = self.busy(path, [*path.walks, *path.slides])
             for c in doing.laid(body, said, seed, doing.until(seconds)).contacts:
                 if c["part"] in doing.weight.FEET and 0 < c["begin"] < seconds and self.stepping(busy, c["begin"]) < .5: side = 1 if c["part"] == "left" else -1; out.append((float(c["begin"]), side, c["strength"]*min(1, max(.3, self.long/.88)), self.sole(do, c["begin"], heading, side)))
@@ -261,7 +274,7 @@ class Mover:
         """The pose of weight.py at time t, seen from where the body stands and faces, in this figure's own directions."""
         body, seed, Q = self.built; end = doing.until(t); told = path.__dict__.setdefault("told", {}); key = repr((asked, busy, end)); around = next((q["move"] for q in asked if q.get("around")), None)
         if key not in told: told[key] = self.plays(asked, path, busy, end) if not around else (doing.written(doing.rounds(around, seed)[2]), [])
-        said, gone = told[key]; laid = doing.laid(body, said, seed, 0. if around else end, self.lasts(around)); q = laid.at(t); q["soon"] = laid.soon(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
+        said, gone = told[key]; self.latest.said = said; laid = doing.laid(body, said, seed, 0. if around else end, self.lasts(around)); q = laid.at(t); q["soon"] = laid.soon(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
 
     def takes(self, turn, q, walking):
         """The trunk, the neck and the head turn as those of q. While it walks the hips stay with the legs."""
@@ -446,27 +459,59 @@ class Mover:
                     turn.update(self.curl(k, float(much), float(spread)))
         return turn
 
-    def recorded(self, item, u):
+    def stood(self, leg, own, q):
+        """A foot that was put somewhere: `at` is under its ankle, `toes` and `sole` are ways it points and faces. Without `at` it stays under q.
+        Gives where the ankle goes and how foot and toes turn."""
+        foot = facing(self.ahead, -UP, own.get("toes", self.ahead), own.get("sole", (0, 0, -1)))
+        return (self.place(own["at"]) if "at" in own else np.array([*q[:2], 0.]))+foot @ (UP*leg.rest[2]), foot, foot @ spin(self.side*-own.get("bend", 0))
+
+    def kneed(self, leg, own, hip, ankle, foot, toes):
+        """How a leg is turned that reaches such a foot."""
+        tip, top = foot @ self.ahead, foot @ UP; knee = np.array(own["knee"], float) if "knee" in own else tip*np.hypot(*tip[:2])-top*tip[2]
+        return leg.bend(hip, ankle, facing(-UP, self.ahead, ankle-hip, knee))+[foot, *[toes]*(leg.foot-1)][:leg.foot]
+
+    def room(self, leg, hip, body, ankle):
+        """How high the hips may be for a leg to reach its ankle."""
+        return ankle[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-ankle)[:2]**2), (.3*leg.reach[0])**2))-hip[2]
+
+    def recorded(self, item, u, put={}):
         sizes, _, Q = self.built
         q = capture.pose(item, sizes, u)
         xy, face = q["home"]
         q["turn"] = {k:Q @ R @ Q.T for k,R in q["turn"].items()}
         q["at"] = {k:self.middle_of+Q @ v for k,v in q["at"].items()}
-        turn = {}
+        turn, W = {}, q["turn"]
         self.takes(turn,q,0.)
         body = self.rides(turn,q,np.zeros(3),0.,0.)
         R,T = self.f.turns(turn)
+        legs = []                            # each leg as the recording has it, and where that leaves its ankle
         for leg in self.walkers:
             i = self.f.named[leg.name]
             parent = self.f.start[self.f.up[i]]+self.f.grown[i]
-            before = R[parent]
             side = "left" if self.sided(leg.name)>0 else "right"
-            W = q["turn"]
+            hip = R[parent] @ leg.joints[0]+T[parent]+body
             if leg.ankle == 2:
                 rows = [W[side+k] @ doing.align(b,-UP) for k,b in zip(("_thigh","_shin"),leg.bones)]
             else:
-                rows = leg.bend(before @ leg.joints[0]+T[parent]+body,q["at"][side+"_foot"],W[side+"_thigh"])
-            if leg.foot:
+                rows = leg.bend(hip,q["at"][side+"_foot"],W[side+"_thigh"])
+            legs.append((leg,parent,side,rows,hip+sum(r @ b for r,b in zip(rows,leg.bones))))
+        placed = {leg.name:self.stood(leg,put[leg.name],ankle) for leg,_,_,_,ankle in legs if leg.name in put}
+        mine = put.get(self.trunk,{})
+        if placed or mine:                   # a foot nobody moved stays where it was, and the hips come down as far as a leg needs
+            turn[self.trunk] = rotate(*mine.get("turn",(0,0,0))).astype(float) @ turn.get(self.trunk,I)
+            body = body+self.place(mine.get("move",(0,0,0)))
+            R,T = self.f.turns(turn)
+            if legs:
+                room = min(self.room(leg,R[k] @ leg.joints[0]+T[k],body,placed[leg.name][0] if leg.name in placed else ankle) for leg,k,_,_,ankle in legs)
+                k = .004*self.long; body[2] -= k*np.logaddexp(0,min(500.,(body[2]-room)/k))
+        for leg,parent,side,rows,ankle in legs:
+            before = R[parent]
+            hip = before @ leg.joints[0]+T[parent]+body
+            if leg.name in placed:
+                rows = self.kneed(leg,put[leg.name],hip,*placed[leg.name])
+            elif placed or mine:
+                rows = leg.bend(hip,ankle,W[side+"_thigh"])
+            if leg.foot and leg.name not in placed:
                 # A foot in a picture may point across the page even when the body faces us.
                 flat = (leg.joints[-1]-leg.rest)*[1,1,0]
                 rest = doing.align(flat,self.ahead) if np.linalg.norm(flat)>.01*leg.long else I
@@ -491,31 +536,40 @@ class Mover:
         travel = spin(-UP*face) @ (Q @ [*xy,0]+self.middle_of)-self.middle_of
         return turn,body+travel,face,travel,np.ones(2)
 
+    def timed_from(self, a, b, item, steering, heading):
+        """An ordinary move of a sequence, from a to b of the shot: its moves on a clock that starts with it, and the scene's turn told by that clock."""
+        own = {**item,"from":0.,"to":b-a,**({"beat":item["beat"]-a} if "beat" in item else {})}
+        turns = [{"move":"turn","from":max(0,x-a),"to":y-a,"by":by*(1-ease(x,y,a))} for x,y,by in steering if x<b and y>a]
+        return [own,*turns], Clock(heading,a) if heading and a else heading
+
     def sequence(self, rows, t, heading, life, put):
-        # Carry the path of every completed move, including turns, into the next.
-        place, angle, previous, busy = np.zeros(3), 0., None, np.zeros(2)
-        steering = [(q["from"],q["to"],q["by"]) for _,_,item in rows for q in item.get("_steer",())]
+        # One rule for recorded and ordinary moves. Ground once covered stays where it lies in the scene's world, however the scene turns
+        # the figure later. What a figure does on the spot turns with it. Every move has a clock of its own and is told the scene's time.
+        ground, angle, previous, busy = np.zeros(3), 0., None, np.zeros(2)
+        turned = heading(t) if heading else 0.
+        steering = steers(item for _,_,item in rows)
+        def seen(turn, stand, face, covered): return turn, spin(-UP*(face+turned)) @ covered+stand, face
         for a,b,item in rows:
-            at = np.clip(t-a,0,b-a)
+            at = max(t-a,0)                       # the last move goes on past its end, so a foot it left in the air comes down
+            if capture.recorded(item) or b<rows[-1][1]: at = min(at,b-a)
             had = busy
             if capture.recorded(item):
-                turn,go,face,travel,busy = self.recorded(item,at/(b-a))
+                turn,go,face,travel,busy = self.recorded(item,at/(b-a),put or {})
                 face += sum(by*(ease(x,y,a+at)-ease(x,y,a)) for x,y,by in steering)
             else:
-                turns = [{"move":"turn","from":max(0,x-a),"to":y-a,"by":by*(1-ease(x,y,a))}
-                         for x,y,by in steering if x<b and y>a]
-                turn,go,face,travel,busy = self.moved([{**item,"from":0.,"to":b-a},*turns],at,heading,life,put)
+                do,own = self.timed_from(a,b,item,steering,heading)
+                turn,go,face,travel,busy = self.moved(do,at,own,life,put)
                 busy = np.array(busy)
-            angle += face
-            now = turn,spin(-UP*angle) @ place+go,angle
-            place += spin(UP*angle) @ travel
+            face += angle
+            now = turn, go-travel, face, ground+spin(UP*(face+(heading(a+at) if heading else 0.))) @ travel
             if t<b:
                 if previous and at<.35:
-                    u = at/min(.35,b-a)
-                    now,busy = self.blend(previous,now,u),had+(busy-had)*ease(0,1,u)
+                    u = min(at/min(.35,b-a),1)
+                    pose = self.blend(seen(*previous),seen(*now),u,straight=True)
+                    return *pose, spin(-UP*(pose[2]+turned)) @ (previous[3]+(now[3]-previous[3])*ease(0,1,u)), had+(busy-had)*ease(0,1,u)
                 break
-            previous = now
-        return *now,now[1]*[1,1,0],busy
+            previous, angle, ground = now, face, now[3]
+        return *seen(*now), spin(-UP*(now[2]+turned)) @ now[3], busy
 
     def again(self, do, t, heading=None, life=0.):
         """What `moved` gives where no joint is put in a place, kept for the moments looked back on. A pose that only turns
@@ -543,10 +597,20 @@ class Mover:
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
         return self.moved(do, t, heading, life, put)[:3]
 
+    def meant(self, put):
+        """Refuses what a pose asks of a part that cannot do it."""
+        known = {self.trunk, *self.arms, *self.legs}
+        knows = lambda n: ("move", "turn") if n == self.trunk else ("at", "fingers", "palm", "elbow", "grip") if n in self.arms else ("at", "toes", "sole", "knee", "bend"); odd = [f"{n} {k}" for n, q in put.items() if n in known for k in q if k not in knows(n)]
+        if odd: n = odd[0].split()[0]; raise ValueError(f"{odd[0].split()[1]!r} means nothing for {n}. It takes {', '.join(knows(n))}")
+        lost = next((f"{k} of {n}" for n, q in put.items() for k in ("fingers", "palm", "elbow", "toes", "sole", "knee") if k in q and not np.any(q[k])), None)
+        if lost: raise ValueError(f"{lost} is a direction such as [0, -1, 0]. [0, 0, 0] points nowhere")
+        if set(put)-known: raise ValueError(f"Only {', '.join(sorted(known))} can be put somewhere, not {', '.join(sorted(set(put)-known))}. Give other joints three turns in degrees")
+
     def moved(self, do, t, heading=None, life=0., put=None):
         """The pose, with the ground covered and how busy each hand is."""
         walks, faces, asked, slides, skated, told, turn, high, rolls, core, on = [], [], [], [], [], [], {}, 0., None, None, 1.
         items = listed(do)
+        if put: self.meant(put)
         if any(map(capture.recorded,items)): return self.sequence(capture.timeline(items),t,heading,life,put)
         for item in items:
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
@@ -577,7 +641,7 @@ class Mover:
         if path is None or self.walkers and end+path.ahead > path.until:
             path = Path(self, walks, faces, heading, slides)
             if self.walkers: path.lay(end)
-        self.paths[key] = self.latest.path = path      # nobody reads a path while it is being laid
+        self.paths[key] = self.latest.path = path; self.latest.said = None      # nobody reads a path while it is being laid
         for old in list(self.paths)[:-64]: self.paths.pop(old, None)
         face = float(path.face(t))
         if self.walkers: go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
@@ -603,12 +667,7 @@ class Mover:
             q, move, up = self.step(name, t if a < -1e8 else np.clip(t, a, b)-a, w, a > -1e8 and b < 1e8, by); shift, high = shift+move, max(high, up)
             for k in [k for k in turn if k.split(".")[0] in (*self.eyes, *self.lids) and k in q]: turn[k] = part(turn[k], 1-w)      # a lid that is given something to do leaves what it was doing
             for k, m in q.items(): add(turn, k, m)
-        put = put or {}; mine = put.get(self.trunk, {}); went = np.zeros(3); known = {self.trunk, *self.arms, *self.legs}
-        knows = lambda n: ("move", "turn") if n == self.trunk else ("at", "fingers", "palm", "elbow", "grip") if n in self.arms else ("at", "toes", "sole", "knee", "bend"); odd = [f"{n} {k}" for n, q in put.items() if n in known for k in q if k not in knows(n)]
-        if odd: n = odd[0].split()[0]; raise ValueError(f"{odd[0].split()[1]!r} means nothing for {n}. It takes {', '.join(knows(n))}")
-        lost = next((f"{k} of {n}" for n, q in put.items() for k in ("fingers", "palm", "elbow", "toes", "sole", "knee") if k in q and not np.any(q[k])), None)
-        if lost: raise ValueError(f"{lost} is a direction such as [0, -1, 0]. [0, 0, 0] points nowhere")
-        if set(put)-known: raise ValueError(f"Only {', '.join(sorted(known))} can be put somewhere, not {', '.join(sorted(set(put)-known))}. Give other joints three turns in degrees")
+        put = put or {}; mine = put.get(self.trunk, {}); went = np.zeros(3)
         hips = hips @ rotate(*mine.get("turn", (0, 0, 0))).astype(float); turn[self.trunk] = hips @ turn.get(self.trunk, I); size = self.long if self.walkers else self.f.height*.5; body = (self.right*shift[0]+self.ahead*shift[1]+UP*(shift[2]+high))*size
         if core: self.takes(turn, core, on); body, high = self.rides(turn, core, body, high*size, on), high+max(0., min(core["at"][s+"_foot"][2] for s in ("left", "right"))-self.leg_low)/size
         if "move" in mine: body += self.place(mine["move"])
@@ -636,9 +695,10 @@ class Mover:
         else: feet = .5*(q["at"]["left_foot"]+q["at"]["right_foot"]); own = (q["at"]["pelvis"]-feet)*[GENTLE, GENTLE, 1]; own[2] = min(own[2]-self.leg, 0.)*GENTLE+max(0., feet[2]-self.leg_low)
         return body*walking+(own+UP*high)*(1-walking)
 
-    def blend(self, one, two, u, before=None, after=None, gap=None):
+    def blend(self, one, two, u, before=None, after=None, gap=None, straight=False):
         """Between two poses. The eyes and head go first, then the trunk, and an arm unrolls from its shoulder to its fingers, the second a moment after the first. Feet
-        that go somewhere else step there, one after the other, and the legs follow. `before` and `after` are the poses on either side, each with how long
+        that go somewhere else step there, one after the other, and the legs follow. With `straight` the bodies go from one spot to the other in a line,
+        whichever way each faces, and do not swing round where it began. `before` and `after` are the poses on either side, each with how long
         the way there takes beside this one. It goes through a pose that has them in a bow, as fast as both ways allow, and does not stop there."""
         s = self.f; late = {"eye": 0, "head": 0, "neck": .02, "body": .03, "shoulder": .05, "arm": .06, "finger": .15}; ends = [(q, g, f, *s.turns(q)) for q, g, f in (one, two)]; turn = {}
         # Poses no more than a frame of film apart are samples of one motion: with ASHEN_STEADY_BLEND=1 go straight from one to
@@ -652,7 +712,8 @@ class Mover:
             if before and name not in self.legs: on = spin(leave*through(read(before[0], k).T @ A, way, before[1], True)) @ on
             if after and name not in self.legs: on = on @ spin(come*through(way, B.T @ read(after[0], k), after[1], False))
             turn[k] = A @ on
-        w = share("body"); body = np.asarray(one[1])+(np.asarray(two[1])-one[1])*w; face = one[2]+(two[2]-one[2])*w
+        w = share("body"); face = one[2]+(two[2]-one[2])*w
+        here, there_ = (spin(UP*(f-face)) @ g if straight else np.asarray(g) for _, g, f in (one, two)); body = here+(there_-here)*w
         if not self.walkers: return turn, body, face
         R, T = s.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs}); feet = []
         for n, leg in enumerate(self.walkers):
@@ -690,10 +751,10 @@ class Mover:
                 side = "left" if self.sided(leg.name) > 0 else "right"; h = core["out"][int(side == "right")]; there = core["at"][side+"_foot"]; level = spin(-UP*h); q, yaw = q*walking+there*(1-walking), yaw*walking+h*(1-walking); foot, toes = (a @ part(a.T @ level @ core["turn"][side+k], 1-walking) for a, k in ((foot, "_foot"), (toes, "_toes")))
             own = put.get(leg.name)
             if own:                                                      # a foot that was put somewhere: `at` is under its ankle, `toes` and `sole` are ways it points and faces
-                foot = facing(self.ahead, -UP, own.get("toes", self.ahead), own.get("sole", (0, 0, -1))); q = (self.place(own["at"]) if "at" in own else np.array([*q[:2], 0.]))+foot @ (UP*leg.rest[2]); feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], q, own, foot, foot @ spin(self.side*-own.get("bend", 0)))); continue
+                ankle, foot, toes = self.stood(leg, own, q); feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], ankle, own, foot, toes)); continue
             if high and leg.size: foot = foot @ spin(-self.side*min(38, high/self.long*170))
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], q, yaw, foot, toes))
-        room = lambda: [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]
+        room = lambda: [self.room(leg, hip, body, q) for leg, _, hip, q, *_ in feet]
         if all(leg.stiff for leg in self.walkers): body[2] = max(room())
         else:
             w, quick, speed, full, every = path.read(t, path.go, path.quick, path.haste, path.full, path.every); w = w*walking; gait = self.goes(speed, quick)
@@ -710,6 +771,6 @@ class Mover:
                 k = .004*self.long; short = hip[2]+body[2]-q[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2)); feet[i] = leg, before, hip, q+UP*free*k*np.logaddexp(0, min(500., short/k+2)), yaw, foot, toes
             k = (.004 if not self.straight else .0002+.0038*min(1., go))*self.long; body[2] -= k*np.logaddexp(0, min(500., (body[2]-min(room()))/k))
         for leg, before, hip, q, yaw, foot, toes in feet:
-            if isinstance(yaw, dict): down = q-hip-body; tip, top = foot @ self.ahead, foot @ UP; knee = np.array(yaw["knee"], float) if "knee" in yaw else tip*np.hypot(*tip[:2])-top*tip[2]; own = facing(-UP, self.ahead, down, knee); rows = leg.bend(hip+body, q, own)+[foot, *[toes]*(leg.foot-1)][:leg.foot]
+            if isinstance(yaw, dict): rows = self.kneed(leg, yaw, hip+body, q, foot, toes)
             else: rows = leg.bend(hip+body, q, spin(UP*yaw*.75))+[spin(UP*yaw) @ r for r in (foot, *[toes]*(leg.foot-1))][:leg.foot]
             for k, r in enumerate(rows): turn[leg.name+(f".{k}" if k else "")] = before.T @ r; before = r
