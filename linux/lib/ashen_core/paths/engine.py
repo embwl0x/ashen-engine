@@ -37,10 +37,11 @@ void main() {
     if (at.x >= size.x || at.y >= size.y) return;
     vec4 a = texelFetch(first_, at, 0), b = texelFetch(second_, at, 0);
     // Light and depth. Normal and roughness. Colour and metalness. Sky light and whether compose.frag asks for a
-    // mirror: a is the metalness, b.r the share of a guess and b.a, below zero, the weight of a whole mirror.
+    // mirror: a is the metalness, b.r the share of a guess and b.a, below zero, the weight of a whole mirror. Far below
+    // zero it is skin under ASHEN_SKIN_LIGHT, whose numbers mean something else and which mirrors nothing by them.
     dots[kind * size.x * size.y + at.y * size.x + at.x] =
         kind == 0 ? vec4(a.rgb, b.r) : kind == 1 || kind == 2 ? a :
-        vec4(a.rgb, max(b.a > 0.0 ? texelFetch(third_, at, 0).a : b.r, -b.a));
+        vec4(a.rgb, b.a < -1.5 ? 0.0 : max(b.a > 0.0 ? texelFetch(third_, at, 0).a : b.r, -b.a));
 }
 """ % (*PACK_UNITS, PACK_BINDING)
 

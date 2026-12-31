@@ -413,6 +413,31 @@ class InTheEngine(Traced):
               flush=True)
         self.assertGreater(redness[0], 1.1 * redness[1])
 
+    def test_light_spreads_under_path_lit_skin_once(self):
+        """Paths scatter the light of a sculpture's skin themselves, so ASHEN_SKIN_LIGHT must not add to theirs."""
+        from ashen_core import Renderer
+        made = person_on_floor(camera=((0, -.8, 1.05), (0, 0, 1.0), 26))     # its lowest point stands on the floor
+        pictures = {}
+        for paths in (0, 16):
+            for asked in ("", "1"):
+                with mock.patch.dict(os.environ, {"ASHEN_SKIN_LIGHT": asked}), \
+                     Renderer(*CLOSE["size"], 1024, 1, lighting="gi", gi_samples=4, subframes=4, bloom=0, paths=paths,
+                              lifelike=True) as renderer:
+                    pictures[paths, asked] = renderer.render(made.scene, made.view).astype(int)[..., :3]
+                    self.assertEqual("ASHEN_SKIN_LIGHT" in renderer.device.get("looks", {}), bool(asked))
+                    if paths:
+                        kinds = renderer._along.figures.textures[1].read()
+        # The dots of skin with skin all round them, top row first.
+        skin = np.rint(np.frombuffer(kinds, "f4").reshape(*CLOSE["size"][::-1], 4)[::-1, :, 3]) == SKIN
+        for step in ((1, 0), (-1, 0), (1, 1), (-1, 1)):
+            skin &= np.roll(skin, *step)
+        self.assertGreater(int(skin.sum()), 500)
+        spread = [float(np.abs(pictures[paths, "1"] - pictures[paths, ""])[skin].mean()) for paths in (0, 16)]
+        print(f"\n  what ASHEN_SKIN_LIGHT changes on skin, without and with paths {spread[0]:.2f} and {spread[1]:.2f}",
+              flush=True)
+        self.assertGreater(spread[0], 1)
+        self.assertLess(spread[1], .05)
+
     def test_a_dressed_person_is_lit_by_rays_as_other_things(self):
         made = person_on_floor(sculpted=False)
         kinds, _ = surfaces(made)

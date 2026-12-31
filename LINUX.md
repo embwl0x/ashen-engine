@@ -55,7 +55,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_THREE_POSES_MIB=2048` | The most card memory the nine poses may take. A frame that would need more, or more than the card says is free, is posed in full |
 | `ASHEN_PEACH_FUZZ=0.1` | With [`--lifelike`](#quality) the fine down of a face catches the light, up to 0.2 |
 | `ASHEN_SOFT_FILTER=0.5` | With `--lifelike` edges and thin strands come out softer, from 0.35 to 1 pixel |
-| `ASHEN_SKIN_LIGHT=1` | With `--lifelike` and High quality, light spreads under the skin of sculptures, as far in millimeters as on a Mac with rays. From 0.25 to 4 scales that distance |
+| `ASHEN_SKIN_LIGHT=1` | With `--lifelike` and High quality, light spreads under the skin of sculptures, as far in millimeters as on a Mac with rays. From 0.25 to 4 scales that distance. With `--lighting paths` the paths scatter that light themselves and this setting changes nothing on the skin |
 | `ASHEN_CARD_HAIR=1` | Bend and lay out the hair of sculptures on the card with compute shaders (OpenGL 4.3). Off by default. With this and the next setting the pictures differ only by rounding |
 | `ASHEN_CARD_FACES=1` | The same for large parts of sculptures with faces, such as thick hair or clothes |
 | `ASHEN_CARD_SKIN=1` | With `ASHEN_CARD_FACES=1` large skin goes to the card as well. The lips are measured there, and the skin around the eyes comes back, for the lids are found on the processor. Eyes stay on the processor |
