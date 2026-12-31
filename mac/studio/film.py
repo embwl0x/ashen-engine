@@ -1510,7 +1510,7 @@ def noticed(film):
         found += [dict(f, id=f"{s['name']} {f['id']}", at=round(when(f["at"]), 3), shot=s["name"],
                        what=f"In {s['name']}, {f['what']}") for f in note.get("found", [])]
     frames = (checks for p in film.timeline for checks in (read(p.file.with_suffix(".json")).get("titles") or [()]*p.frames))
-    found.extend(advice(frames, film.fps))
+    found.extend(advice(((i, words) for i, words in enumerate(frames) if words), film.fps))
     return found, declared
 
 

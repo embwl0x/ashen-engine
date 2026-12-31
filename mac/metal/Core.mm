@@ -89,6 +89,7 @@ constexpr NSUInteger recordFloats = 36;
 constexpr MTLPixelFormat factFormats[] = {MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Unorm, MTLPixelFormatRGBA16Snorm, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA8Unorm};
 // Someone in a crowd whose steps are all in one mesh, one after another.
 inline bool walks(const Object &o) { return o.finish[2] == -21.f && o.finish[0] < 0; }
+inline bool water(const Object &o) { return o.finish[3] > 2.5f && o.turn[7] <= 0; } // pathWater in Core.metal
 inline bool sways(const Object &o) { return o.finish[2] == -22.f && (o.data[0] != 0 || o.data[1] != 0); }
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 36, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
@@ -180,11 +181,16 @@ struct Mesh {
             low = simd_min(low,at); high = simd_max(high,at);
         }
     }
-    // A sheet has no second interface. Test the points used by the triangles, before placement.
+    // A sheet has no second interface. Test the points used by the triangles once. Whoever asks at the same moment finds the same.
+    mutable std::atomic<int8_t> sheet{-1};
     bool pane() const {
         const auto &m = shared();
-        const auto p = static_cast<const float *>(m.memory.data.contents);
-        const auto c = corners ? reinterpret_cast<const uint32_t *>(p + m.cornerOffset/sizeof(float)) : nullptr;
+        if (m.sheet<0) m.sheet = m.flat();
+        return m.sheet;
+    }
+    bool flat() const {
+        const auto p = static_cast<const float *>(memory.data.contents);
+        const auto c = corners ? reinterpret_cast<const uint32_t *>(p + cornerOffset/sizeof(float)) : nullptr;
         auto point = [&](NSUInteger i) {
             const auto q = p + 3*(c ? c[i] : i);
             return simd_double3{q[0],q[1],q[2]};
@@ -1016,6 +1022,13 @@ struct CoreRenderer {
 
     Mesh *addMesh(const float *points, const float *normals, const float *extra, const uint32_t *corners,
                   NSUInteger detail, NSUInteger count, NSUInteger indices) {
+        std::atomic<bool> inside{true};     // whatever follows a corner here or on the GPU trusts it
+        spread(indices, 1 << 20, [&](size_t, size_t a, size_t b) {
+            uint32_t most = 0;
+            for (size_t i = a; i < b; ++i) most = std::max(most, corners[i]);
+            if (b > a && most >= count) inside = false;
+        });
+        if (!inside) throw std::runtime_error("Triangle outside the mesh. Check the vertex indices.");
         auto mesh = std::make_unique<Mesh>();
         mesh->count = count;
         mesh->detail = detail;
@@ -1049,10 +1062,7 @@ struct CoreRenderer {
         auto index = static_cast<const uint32_t *>(rest->memory.data.contents)+rest->cornerOffset/4;
         auto list = static_cast<uint32_t *>(rest->facing.contents);
         std::fill_n(list,n+1,0u);
-        for (NSUInteger i=0;i<m;++i) {
-            if (index[i]>=n) throw std::runtime_error("Skin triangle outside the mesh. Check the vertex indices.");
-            ++list[index[i]];
-        }
+        for (NSUInteger i=0;i<m;++i) ++list[index[i]];
         list[0] += n+1;
         for (NSUInteger i=1;i<=n;++i) list[i] += list[i-1];
         for (NSUInteger i=m;i--;) list[--list[index[i]]] = i/3;
@@ -1816,7 +1826,7 @@ struct CoreRenderer {
                 o.name = names[i % count];
                 if (flags & Paths) {
                     if (sways(o)) o.breeze = time;
-                    else if (clears(o.albedo[3]) && m.pane()) o.breeze = -1;
+                    else if (clears(o.albedo[3]) && !water(o) && m.pane()) o.breeze = -1;
                     o.emission = o.turn[7];
                     o.triangles = (m.corners ?: m.count)/3;
                 }
