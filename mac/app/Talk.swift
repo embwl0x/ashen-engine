@@ -295,9 +295,12 @@ struct Director: View {
         .frame(width: face.wide)
         .animation(.easeInOut(duration: 0.22), value: talk.lines)
         .animation(.easeInOut(duration: 0.22), value: talk.whole)
-        .onAppear { DispatchQueue.main.async { typing = true } }
-        .onChange(of: talk.asks) { _ in DispatchQueue.main.async { typing = true } }
+        .onAppear(perform: type)
+        .onChange(of: talk.asks) { _ in type() }
     }
+
+    /// The keyboard goes to the line, behind the words that stand there already.
+    private func type() { DispatchQueue.main.async { if !typing { typing = true; DispatchQueue.main.async(execute: face.typing) } } }
 
     @ViewBuilder private var last: some View {
         if talk.isNew {
