@@ -710,6 +710,12 @@ def agreed(pictures, views, first, tracks, sure, rounds=25, hold=(12., 1., 1., .
     return views, {k: float(np.mean(e)) for k, e in err.items()}, X
 
 
+def kept_in(body, low, p, slack=1.5):
+    """How far places lie outside what all the pictures hold together. The close ones show a head in more detail, so up there they may reach a little further than that. But beside it, past their borders, only
+    the whole pictures see, and what those show as backdrop is empty: two sides alone would make a slab of it, as far out as an arm is held."""
+    return body(p)-slack-1.5*smooth(low+5, low+11, p[:, 2])
+
+
 def twin(k, pictures):
     """The picture that one without arms was drawn over: the same size, from the same side."""
     me = pictures[k]; near = [n for n, q in pictures.items() if not q.bare and not q.close and (q.wide, q.tall) == (me.wide, me.tall) and abs(turned(q.side-me.side)) < 25]
@@ -734,7 +740,7 @@ def around(pictures, tell=lambda *a: None, needed=()):
     named = {k: by_name(k) for k in pictures}; wide = max(np.ptp(np.flatnonzero((q.mask > .5).any(0)))/size[k] for k, q in whole.items())*.62; coarse = Grid([-wide, -wide, -3], [wide, wide, TALL+6], 1.)
     true = exact({k: q for k, q in whole.items() if not q.bare}, named, coarse, tell) or {}; held = dict(true)
     if true and close:
-        F = coarse.held(whole, true); up = coarse.skin(F); near = up[up[:, 2] > low]; g = Grid([*(near.min(0)[:2]-3), low-2], near.max(0)+4, .5); held.update(exact(close, named, g, tell, low+4, coarse.sample(F.reshape(coarse.n), g.at)-1.5-99*smooth(low+5, low+11, g.at[:, 2]), up) or {})
+        F = coarse.held(whole, true); up = coarse.skin(F); near = up[up[:, 2] > low]; g = Grid([*(near.min(0)[:2]-3), low-2], near.max(0)+4, .5); held.update(exact(close, named, g, tell, low+4, kept_in(partial(coarse.sample, F.reshape(coarse.n)), low, g.at), up) or {})
     # where no name does, the face says best where they were taken from
     def look(k):
         q = pictures[k]
@@ -786,7 +792,7 @@ def around(pictures, tell=lambda *a: None, needed=()):
         off, known = fitted(whole, views, sure, coarse, tell, limit=deep, laid=joints is not None); known = eased(whole, views, sure, coarse, known, wide=30., tall=16.); err, known, tracks = settled(whole, views, sure, coarse, known, tell, deep); known = eased(whole, views, sure, coarse, known, wide=30., tall=16.)
     known = covered(whole, views, coarse, known, None, 7, tell=tell); body = coarse.both(list(known.values())); body = body if deep is None else np.maximum(body, deep); out = dict(guess=guess, alone=alone, joints=joints, views=views, off=err, face=face, marks={k: full[k] for k in sure}, body=(coarse, body), top=None, tracks=tracks)
     if close:
-        cloud = coarse.skin(body); base = low if joints is None else max(low, joints["neck_1_joint"][2]-10); up = cloud[cloud[:, 2] > low]; fine = Grid([*(up.min(0)[:2]-3), low-2], up.max(0)+4, .5); limit = coarse.sample(body.reshape(coarse.n), fine.at)-1.5-99*smooth(base+5, base+11, fine.at[:, 2]);
+        cloud = coarse.skin(body); base = low if joints is None else max(low, joints["neck_1_joint"][2]-10); up = cloud[cloud[:, 2] > low]; fine = Grid([*(up.min(0)[:2]-3), low-2], up.max(0)+4, .5); limit = kept_in(partial(coarse.sample, body.reshape(coarse.n)), base, fine.at);
         if all(k in held for k in close): more, known, others = follow(close, fine, limit)
         else:
             known = placed(close, views, sure, fine, cloud, tell, low+4, limit); odd = [k for k, q in close.items() if q.odd and k not in needed]
@@ -801,7 +807,7 @@ def around(pictures, tell=lambda *a: None, needed=()):
         tracks += others
         # all of them hold one body between them, and the close ones the head in more detail
         every = covered(pictures, views, coarse, learn(coarse, pictures), None, {k: base+4 if k in close else 7 for k in pictures}, tell=tell); body = coarse.both(list(every.values())); out["body"] = coarse, body
-        limit = coarse.sample(body.reshape(coarse.n), fine.at)-1.5-99*smooth(base+5, base+11, fine.at[:, 2]); known = covered(close, views, fine, learn(fine, close), limit, base+4, tell=tell); known = jaw(close, views, fine, known, face, joints, tell); err.update(more); out.update(top=(fine, fine.both(list(known.values()))), low=base)
+        limit = kept_in(partial(coarse.sample, body.reshape(coarse.n)), base, fine.at); known = covered(close, views, fine, learn(fine, close), limit, base+4, tell=tell); known = jaw(close, views, fine, known, face, joints, tell); err.update(more); out.update(top=(fine, np.maximum(fine.both(list(known.values())), limit)), low=base)
     for k, o in twins.items():                                         # one without its arms was drawn over another: same camera, and it says nothing of the arms
         q, n = every_[k], pictures[o]; views[k], q.shift, q.give, q.floor = views[o], n.shift, n.give, n.floor; q.solid = solid(q, views[k])
         if joints and q.give is not None: q.give = q.give*handless(q, views[k], np.array(joints["root"], float))
@@ -1079,7 +1085,7 @@ class Solid:
         views, (coarse, body) = found["views"], found["body"]; self.low = found.get("low"); whole = [k for k in pictures if not pictures[k].close]; close = [k for k in pictures if pictures[k].close]; cloud = coarse.skin(body)
         self.body = self.close_to(Grid(cloud.min(0)-2, cloud.max(0)+2, .6), lambda p: coarse.sample(body.reshape(coarse.n), p), 3., list(pictures), pictures, views, .8, found.get("guess"), person=found["face"] is not None); self.top = None
         if close:
-            fine, F = found["top"]; up = fine.skin(F); limit = lambda p: self.body[0].sample(self.body[1], p)-1.-99*smooth(self.low+5, self.low+11, p[:, 2])
+            fine, F = found["top"]; up = fine.skin(F); limit = lambda p: kept_in(partial(self.body[0].sample, self.body[1]), self.low, p, 1.)
             some = {k: turned(side_now(views[k])) for k in close}; hold = {min(some, key=lambda k: abs(turned(some[k]-a))) for a in (0, 90, 180, -90)}; own = {k: pictures[k].give for k in close}      # the four it wears most keep their outlines to the letter, the others trim what lies between
             for k in hold: pictures[k].give = None
             for k in close:                                                # from the front and the back loose strands beside the jaw are hair, not a wider face
