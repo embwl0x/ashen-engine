@@ -22,7 +22,8 @@ from PIL import Image, ImageDraw, ImageOps
 
 from . import around, eyes, kit, lean, mane, muscles, overlay, sight, touch
 from . import plainly
-from .around import WORDS, Around, Limb, side_of, tip_of, turned
+from .around import LIT, SEEN, WORDS, Around, Limb, side_of, tip_of, turned
+from .bones import BIND
 from .models import HERE, INSIDE, moved
 from .pictures import opened
 from .schema import Problem
@@ -261,9 +262,24 @@ def fitted(here, name, figure, say):
     return out
 
 
+def of_old(z):
+    """What the first releases kept, as this one reads it. Their file stays as it is."""
+    if "fall" in z["bind"].dtype.names: return z
+    d = {k: z[k] for k in z}; bind = d["bind"]; d["bind"] = np.zeros(len(bind), BIND)
+    for k in bind.dtype.names: d["bind"][k] = bind[k]
+    if "slide" not in d["seen"].dtype.names: return d
+    # The very first wore other pictures from every side, and strands that showed only beside the picture they were cut from.
+    # Here each point keeps the pictures that show it best, and close ones only as far as they reach.
+    n, near, start = int(d["skin"]), int(d["rings"][1]), d["start"]; seen = d["seen"][:n]; x, y = np.moveaxis((seen["at"][:, :near]/65535*2-.5)*start[:near, 2:], 2, 0)
+    rim = np.clip(np.minimum(np.minimum(x, start[:near, 2]-x)/70, (start[:near, 3]-y)/(9*start[:near, 1])), 0, 1)**2
+    much = seen["see"]/255*(seen["face"]/255)**16; much[:, :near] *= rim/(1.025-rim); much[much < .02*much.max(1, keepdims=True)] = 0
+    new = np.zeros(seen.shape, SEEN); new["at"] = seen["at"]; new["see"] = round(255/LIT); new["face"] = np.round(255*much/np.maximum(much.sum(1, keepdims=True), 1e-9)); new["own"][(seen["slide"][:, 0, 0] == -127) | ~much.any(1), :2] = -127
+    d.update({k: d[k][:n] for k in ("p", "n", "colour", "bind")}, seen=new, f=d["f"][(d["f"] < n).all(1)], rings=np.array([len(start), 0, 0, 0])); return d
+
+
 def kept(here, z, reading, *, hands=False):
     # Each hand has 16-bit indices. Reserve its rows without opening either sculpt.
-    z = mane.worn(here, z, 2*65536 if hands else 0)
+    z = mane.worn(here, of_old(z), 2*65536 if hands else 0)
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["whole_arms"] = "whole_arms" in z and bool(z["whole_arms"]); out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     coats = touch.sleeved(here, out, together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-[0-9][0-9].png"))), str(z["key"]), reading["around"])
     figure = Around(dict(out=out, hands=hands, coats=coats, bind=z["bind"], odd=json.loads(str(z["odd"])) if "odd" in z else [], height=float(z["height"]) if "height" in z else None, **(dict(by_hand=bool(z["by_hand"])) if "by_hand" in z else {}), **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
