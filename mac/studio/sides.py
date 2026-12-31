@@ -290,7 +290,7 @@ def of_old(z):
     n, near, start = int(d["skin"]), int(d["rings"][1]), d["start"]; seen = d["seen"][:n]; x, y = np.moveaxis((seen["at"][:, :near]/65535*2-.5)*start[:near, 2:], 2, 0)
     rim = np.clip(np.minimum(np.minimum(x, start[:near, 2]-x)/70, (start[:near, 3]-y)/(9*start[:near, 1])), 0, 1)**2
     much = seen["see"]/255*(seen["face"]/255)**16; much[:, :near] *= rim/(1.025-rim); much[much < .02*much.max(1, keepdims=True)] = 0
-    new = np.zeros(seen.shape, SEEN); new["at"] = seen["at"]; new["see"] = round(255/LIT); new["face"] = np.round(255*much/np.maximum(much.sum(1, keepdims=True), 1e-9)); new["own"][(seen["slide"][:, 0, 0] == -127) | ~much.any(1), :2] = -127
+    new = np.zeros(seen.shape, SEEN); new["at"] = seen["at"]; new["see"] = round(255/LIT); new["see"][:, :4] &= 254; new["face"] = np.round(255*much/np.maximum(much.sum(1, keepdims=True), 1e-9)); new["own"][(seen["slide"][:, 0, 0] == -127) | ~much.any(1), :2] = -127
     d.update({k: d[k][:n] for k in ("p", "n", "colour", "bind")}, seen=new, f=d["f"][(d["f"] < n).all(1)], rings=np.array([len(start), 0, 0, 0])); return d
 
 
