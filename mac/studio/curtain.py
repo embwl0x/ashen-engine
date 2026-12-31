@@ -7,10 +7,14 @@ alone would take it. A hair looks up its place in that table by where it is at r
 from pictures all read the same one. Standing still in calm air the table is empty."""
 from __future__ import annotations
 
+from functools import partial
+import json
+
 import numpy as np
 
 from .cloth import Cloth, between
 from .crew import once
+from .once import whole
 
 WAYS, DOWN = 24, 14                               # strings round the head, and knots down each
 RATE, LONG, LEAD, OVER = 60, 120, 120, 24         # looks a second, how many of them one stretch has, how many it begins early, and how many it takes to come over from the one before
@@ -215,9 +219,10 @@ def told(c, x, was, base):
 
 
 def packed(c, now, ago):
-    """Both tables as the GPU reads them, coreFlow in Core.metal: five knots in the width of a bone, whose last row stays empty."""
+    """Both tables as the GPU reads them, coreFlow in Core.metal: five knots in the width of a bone. Its last rows stay empty, for
+    behind the bones of a figure this must not look like one, and at the very end they say how much of it there is."""
     cells = np.concatenate((now, ago)).reshape(-1, 12); rows = -(-len(cells)//5); out = np.zeros((rows+1, WIDTH, 4), "f4"); full = np.zeros((rows*5, 12), "f4"); full[:len(cells)] = cells
-    out[1:, :15] = full.reshape(rows, 15, 4); out[0, 0] = *c["axis"], c["top"], 1/c["step"]; out[0, 1] = MARK, WAYS, DOWN, rows+1; return out
+    out[1:, :15] = full.reshape(rows, 15, 4); out[0, 0] = *c["axis"], c["top"], 1/c["step"]; out[0, 1, 1:3] = WAYS, DOWN; out[-1, 16] = MARK, rows+1, c.get("only", -1)+1, 0; return out
 
 
 def moved(rows, rest, own, much, at, n=None):
@@ -236,3 +241,77 @@ def moved(rows, rest, own, much, at, n=None):
 def strayed(rows):
     """The corners of a box round all the hair the curtain has taken along."""
     lo, hi = rows[0, 2, :3]-.12, rows[0, 3, :3]+.12; return np.where(np.arange(8)[:, None] & [1, 2, 4], lo, hi)
+
+
+def ending(bones):
+    """The rows of a curtain behind the bones of a figure, if there are any."""
+    if bones[-1, 16, 0] == MARK: return bones[-int(bones[-1, 16, 1]):]
+
+
+def stand(s, do, pose, life, heading, k):
+    R, T = s.standing(k/(RATE//2), do, pose, life, heading, again=True); return np.concatenate((R, T[:, :, None]), 2)
+
+
+def swings(s, c, k, do, pose, life, heading, ways):
+    """One stretch of a sculpture's or a figure's hair. `ways` has where the scene carries it and the wind, for each look a figure is asked for."""
+    from .crew import each
+    first = max(0, k*LONG-LEAD)//2; carry, air = ways
+    M = np.stack(each(partial(stand, s, do, pose, life, heading), range(first, first+len(air))))[:, c["names"]]
+    M = np.concatenate((np.einsum("fij,fbjk->fbik", carry[:, :, :3], M[..., :3]), (np.einsum("fij,fbj->fbi", carry[:, :, :3], M[..., 3])+carry[:, None, :, 3])[..., None]), 3)
+    M, air = doubled(M), np.repeat(np.einsum("fij,fj->fi", carry[:, :, :3], air), 2, 0); n = c["hold"].shape[2]
+
+    def sample(looks): i = looks-2*first; return M[i][:, :n], M[i], air[i]
+    return flown(c, k, sample)
+
+
+class Hair:
+    """The long hair of one sculpture or one figure, and what it does in a scene. `only` is the bone that has to hold it, where more
+    than hair may hang."""
+
+    def __init__(self, c, skeleton): self.c, self.s, self.runs = c, skeleton, {}
+
+    @classmethod
+    def of(cls, s, p, bind, only=None, over=None):
+        """Its curtain, from its points at rest and what they hang on. None if none of it is long. `over` is how thick what lies between it and each bone is."""
+        some = np.flatnonzero((bind["loose"] > .02) & (bind["fall"] > 0) & (True if only is None else ((bind["bone"] == only)*bind["weight"].astype(int)).sum(1) > 32767)); some = some[::max(1, len(some)//200000)]
+        if len(some) < 40: return
+        p, bind = p[some].astype(float), bind[some]; w = bind["weight"]/65535; much = np.zeros(s.start[-1]); np.add.at(much, bind["bone"], w); high = p[:, 2] >= np.quantile(p[:, 2], .9); top = np.zeros(len(much)); np.add.at(top, bind["bone"][high], w[high])
+        head = int(top.argmax()); own = np.flatnonzero(much > .003*len(p)); own = np.r_[head, own[own != head]]; hold = np.zeros((len(p), len(much))); np.add.at(hold, (np.arange(len(p))[:, None], bind["bone"]), w)
+        a, r = s.round[head], s.round; c = strung(p, p[:, 2]+bind["fall"], (a[0, :2]+a[1, :2])/2, smooth(0, .2, bind["loose"]), hold[:, own])
+        if c is None: return
+        # All of the body that is not far below its ends may hold it up.
+        low = c["rest"][c["alive"], c["last"][c["alive"]], 2].min()-.1; body = np.flatnonzero((s.flat > 0) & (r[:, :, 2].max(1) > low)); thick = r[..., 3]+(0 if over is None else np.asarray(over)[:, None])
+        parts = [rounds(*r[b, :, :3].astype(float), thick[b], thick[b]/s.flat[b], len(own)+i) for i, b in enumerate(body)]; c = ready(c, *map(np.concatenate, zip(*parts)))
+        return cls(dict(c, names=np.r_[own, body], own=own, only=-1 if only is None else only), s)
+
+    def __getstate__(self): return dict(vars(self), runs={})
+
+    def bare(self): s = self.s.bare(); s.__dict__.pop("drape", None); return s
+
+    def rows(self, t, R, T, do, pose, life, heading, wind, carry):
+        """The table at a time, and how far all that hangs from each bone of it is from where that bone would have it. `carry` tells where the scene has the figure at any time."""
+        from .drape import unscaled
+        carry = getattr(carry, "scene", carry); goes = carry and carry.moves; air = None if carry or wind is None else tuple(np.asarray(wind, float).round(3)); key = json.dumps([do, pose, life]), heading, carry, air
+        runs = self.runs.pop(key, None) or {}; self.runs[key] = runs
+        if len(self.runs) > 4: del self.runs[next(iter(self.runs))]
+
+        def ways(k):
+            times = np.arange(max(0, k*LONG-LEAD)//2, ((k+1)*LONG+OVER+2)//2+2)/(RATE//2); C, blows = np.zeros((len(times), 3, 4)), np.zeros((len(times), 3))
+            for i, u in enumerate(times):
+                C[i, :, :3] = np.eye(3)
+                if goes: a, b = carry(u); A, S = unscaled(np.asarray(a, float)); C[i] = np.c_[A, np.asarray(b)/np.linalg.det(S)**(1/3)]
+                blows[i] = carry.wind(u) if carry else air or 0.
+            return C, blows
+
+        def run(k):
+            if k not in runs:
+                runs[k] = whole(swings, self.bare(), self.c, k, do, pose, life, heading, ways(k), local=once)
+                for old in [q for q in runs if q < k-2]: del runs[old]
+            return runs[k]
+        now = np.concatenate((R, T[:, :, None]), 2); head = now[self.c["own"][0]]; seen = lambda x: x @ head[:, :3].T+head[:, 3]; x, was = seen(hangs(t, run)), seen(hangs(max(0, t-LATE), run)); base = carried(self.c, self.c["hang"], now[self.c["own"]])
+        return told(self.c, x, was, base)
+
+    def behind(self, rows, bones):
+        """What another program gets of it: how far its lower half has gone, for each bone it hangs on, as `Skeleton.trailing` has it."""
+        c = self.c; cells = rows[1:, :15].reshape(-1, 3, 4)[:WAYS*DOWN].reshape(WAYS, DOWN, 3, 4); down = np.arange(DOWN); low = c["alive"][:, None] & (down <= c["last"][:, None]) & (2*down >= (c["first"]+c["last"])[:, None]); A = cells[low].mean(0)
+        late = A[:, :3] @ bones[c["own"], :3]; late[:, :, 3] += A[:, 3]; bones[c["own"], 4:13] = np.tile(late, (1, 3, 1))

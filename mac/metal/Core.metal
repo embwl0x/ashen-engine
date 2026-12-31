@@ -427,8 +427,8 @@ inline Step stepOf(float3 q) { return {dfdx(q),dfdy(q),1.f}; }
 inline Step apart(float3 q) { return {dfdx(q),dfdy(q),quad_all(!simd_is_helper_thread()) ? 1.f : 0.f}; }
 
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
-// and the air have it, and stays as long as it is.
-WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
+// and the air have it, and stays as long as it is. Long hair `flows`: the curtain has taken it along already.
+WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces, bool flows,
                      thread float3 &place, thread float3 &n) {
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     // The end of a long one answers the air a little later.
@@ -437,7 +437,7 @@ WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint2 rows,
     const float3 waves = coreStir(place-.6f*air.xyz*t,t*(1.f+.15f*speed),own);
     float3 wind = air.xyz*(1.f+.4f*waves.y)+(stir+.3f*speed)*waves;
     wind *= length(wind)/10.f*fall/(fall+.07f);  // near what holds it, it is stiff
-    const float3 way = normalize(mix(rest,float3(0,0,-1),b.loose)+b.loose*(lag/fall+wind)+float3(0,0,-1e-4f));
+    const float3 way = normalize((flows ? rest : mix(rest,float3(0,0,-1),b.loose))+b.loose*(lag/fall+wind)+float3(0,0,-1e-4f));
     float3 lean = fall*(way-rest), out = 0;
     // Blown against the body it lies down on it, and hardly slides.
     float room = 1e9f;
@@ -695,6 +695,10 @@ template <bool whole> WHOLE inline float3 coreJoined(float3 p, float3 rest, uint
 
 // After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
 // three numbers each, and last what the box is: lean.py.
+inline uint coreLeans(const device CoreBone *bones, uint count) {
+    const device float *box = (const device float *)(bones+count-1);
+    return count < 2 || box[0] != 7777.f ? 0 : uint(box[8])+1;
+}
 WHOLE inline float3 coreLean(const device CoreBone *bones, uint count, float3 p) {
     const device float *box = (const device float *)(bones+count-1);
     if (count < 2 || box[0] != 7777.f) return p;
@@ -751,7 +755,15 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
         const float3 out = place-float3(o.now[0].w,o.now[1].w,o.now[2].w), rest = o.now[0].xyz*out.x+o.now[1].xyz*out.y+o.now[2].xyz*out.z;
         place += coreTurn(o.turn,coreLean(bones,rows.x,rest)-rest);
     }
-    if (hangs) coreHang(b,bones,rows,p,q,air,stir,lag,faces,place,n);
+    if (hangs) {
+        // The curtain of long hair lies behind the bones, and its last row says so: curtain.py.
+        const uint many = rows.x-coreLeans(bones,rows.x); const float4 last = bones[many-1].round[1]; const bool curtain = last.x == 8888.f;
+        float held = curtain && last.z == 0.f; // a figure in one piece says which bone holds its hair, for more may hang from it
+        if (curtain && last.z > 0.f) for (int k = 0; k < 4; ++k) if (float(b.bone[k])+1.f == last.z) held += float(b.weight[k])/65535.f;
+        const bool flows = held > .5f;
+        if (flows) { lag = 0.f; air.xyz = 0.f; coreFlow((const device float4 *)(bones+many-uint(last.y)),p,own,smoothstep(0.f,.2f,b.loose),place,n); }
+        coreHang(b,bones,rows,p,q,air,stir,lag,faces,flows,place,n);
+    }
     if (does.x) {
         float4 tone = 0.f;
         if (tags[i]) place = join.bones.w ? coreJoined<true>(place,p,tags[i],join,grids,bones,tone) : coreJoined<false>(place,p,tags[i],join,grids,bones,tone);
