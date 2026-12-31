@@ -428,10 +428,11 @@ class Back:
                 if kind == "light": self.sunned(i)
                 if kind not in ("objects", "groups"): continue
                 when, rows = samples(i)
-                up = next((whose["groups."+link] for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str) and "groups."+link in whose), None)
-                held = next((k for k in self.held if key.startswith(k+".")), None); inside = None
-                if held:                                            # its group is gone there and still holds it here
-                    up, full = None, [shot.frames(p, float(s)).parent(key) for s, p in zip(when, rows)]; inside = np.stack([f.R[0] for f in full]), np.stack([f.T[0] for f in full])
+                link = next((link for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str) and "groups."+link in whose), None); up = whose.get(f"groups.{link}")
+                held = max((k for k in self.held if key.startswith(k+".")), key=len, default=None); inside = None
+                if held and not (link and link.startswith(held+".")):       # its group is gone there and still holds it here
+                    first = held+"."+key[len(held)+1:].partition(".")[0]; full = [shot.frames({**p, **p["local"]}, float(s)).parent(first) for s, p in zip(when, rows)]
+                    up, inside = None, (np.stack([f.R[0] for f in full]), np.stack([f.T[0] for f in full]))
                 self.placed(path, i, when, [p[kind][key] for p in rows], up, loose=path in loose, inside=inside)
                 if kind == "objects" and not self.quick: self.shaped(path, i, own)
             self.colored(now); self.landed(times, now)
