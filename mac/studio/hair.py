@@ -812,7 +812,7 @@ def breadth(many):
 WIDE = .13                                                                # cm, a pixel and a half where the hairs further away are seen nearest
 
 
-def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,count=None,width=None,seed=3,over=("skin",),j=0,trim=None,body=None,**h):
+def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,count=None,width=None,seed=3,over=("skin",),coat=None,j=0,trim=None,body=None,**h):
     """Hair on a head, near (j=0) as single hairs, further away (1) as fewer of the same, each for those around it, and from far (2, 3) as
     one closed body. What somebody drew by hand, as guides, sheets and locks, is taken as it is drawn."""
     o = np.asarray(o,float)
@@ -875,6 +875,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     elif grown and not width: broad = breadth((1/split).sum())*heavy
     path = under(path,trim,o)
     if clay: path = clear(clay,path,.035,over)
+    if coat: path = coat.lay(path-o)+o
     N,dice = len(path),chance(seed,"dye")
     # A hair shows its dye once, a head of hair many times over.
     dye = np.clip(np.asarray(color,float),.0005,.95)

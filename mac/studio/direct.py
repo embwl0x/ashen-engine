@@ -1,5 +1,6 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
+from bisect import bisect_left, insort
 from contextlib import contextmanager, redirect_stdout, suppress
 from copy import copy, deepcopy
 from functools import lru_cache, partial, partialmethod
@@ -1596,20 +1597,27 @@ class Script:
                 if not f: return a
                 b, there = felt(min((k+1)/10, end))[:2]
                 return a+(b-a)*f if here == there else a if here else b      # while it is there, only what it feels there
-            beats = [felt(k/10) for k in range(int(end*10)+1)]+[felt(end)]; stood = [q[2:] for q in beats if q[1]]
+            beats = [felt(k/10) for k in range(int(end*10)+1)]+[felt(end)]
+            stood = [(min(3*k, end*30), q[2:]) for k, q in enumerate(beats) if q[1]]
+            far = lambda q: max(np.abs(a-b).max() for a, b in zip(q, stood[0][1])) > 1e-6
+            moves = any(far(q) for _, q in stood)
+            # What shakes to and fro may be back at every beat, and what is only there for a moment comes and goes between two, so there
+            # is a look between them, too, not always at the same third.
+            for k in range(int(end*10)):
+                if moves: break
+                if (q := felt((u := 3*k+1+k%2)/30))[1]: insort(stood, (u, q[2:]), key=lambda q: q[0]); moves = far(q[2:])
 
             def seen(k):
                 """Where the shot has it at a thirtieth of a second. While it is away it stands where it was last, or will be first."""
                 if (q := felt(min(k/30, end)))[1]: return q[2:]
-                return min((abs(i-k/3), i) for i, q in enumerate(beats) if q[1])[1]
+                i = bisect_left(stood, k, key=lambda q: q[0]); near = stood[max(i-1, 0):i+1]
+                return min(near, key=lambda q: abs(q[0]-k))[1] if near else carry(0)      # so short a visit that no look met it
             def scene(t):
                 """The way of the shot with it, which its hair feels and a gown does not."""
-                k, f = divmod(round(min(max(t, 0), end)*30, 6), 1); a, b = (beats[q][2:] if isinstance(q, int) else q for q in (seen(k), seen(k+(f > 0))))
+                k, f = divmod(round(min(max(t, 0), end)*30, 6), 1); a, b = seen(k), seen(k+(f > 0))
                 if not f or np.linalg.norm(b[1]-a[1]) > 1: return a
                 (A, S), (B, _) = (unscaled(q[0]) for q in (a, b)); U, _, V = np.linalg.svd(A+(B-A)*f); return U @ V @ S, a[1]+(b[1]-a[1])*f
-            # What shakes to and fro may be back at every beat, so there is a look between them, too, not always at the same third.
-            between = (q for k in range(int(end*10)) if not isinstance(q := seen(3*k+1+k%2), int))
-            scene.moves, scene.wind = any(np.abs(q[0]-stood[0][0]).max() > 1e-6 or np.abs(q[1]-stood[0][1]).max() > 1e-6 for some in (stood, between) for q in some), wind
+            scene.moves, scene.wind = moves, wind
             carry.moves, carry.wind, carry.scene = False, wind, scene
             carry.calm = not any(q[0].any() for q in beats) and not scene.moves
             self.airs[key] = carry

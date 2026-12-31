@@ -405,6 +405,17 @@ def over(parts, n):
     return [host(parts, n), *(k for k, q in parts.items() if q.get("from") in ("shirt", "tank", "suit"))]
 
 
+def coats(parts, n):
+    """What else is worn that long hair comes down on, a jacket or a collar of any cut."""
+    p = parts[n]; long = p.get("grow") == "hair" and (coiffed(p).get("length", 8) > 12 or any(p.get(k) for k in ("guides", "locks", "drawn")))      # shorter hair does not reach it, and need not grow again with every change to it
+    return [k for k, q in parts.items() if long and solid(q) and "from" not in q and k != host(parts, n)]
+
+
+def coated(c, parts, n):
+    """How far out the clothes are that the hair of a part comes down on, or None where it only meets skin and shirts."""
+    if some := coats(parts, n): at = lambda k: c.raw(k, finest=.3)[0]-[0, 0, human.EYES]; return tress.lain(at(host(parts, n)), np.concatenate([at(k) for k in [*over(parts, n)[1:], *some]]))
+
+
 def prints(doc, parts, m, materials):
     """A name for each part as it is to be made. It changes with anything the part is made from: its own strokes and settings,
     those of every part it is worn on, grows on or wraps, and so on down. Whatever is kept goes by these."""
@@ -416,7 +427,7 @@ def prints(doc, parts, m, materials):
     def needs(n):
         p = parts[n]
         if p.get("grow") == "fur" or p.get("drawn") and not person(doc): return list(parts)      # it keeps clear of everything, or is laid on the largest
-        return [*(wraps(full[n]["strokes"]) if n in full else ()), *under(p), *(over(parts, n) if p.get("grow") == "hair" else [host(parts, n)] if "grow" in p else ())]
+        return [*(wraps(full[n]["strokes"]) if n in full else ()), *under(p), *((*over(parts, n), *coats(parts, n)) if p.get("grow") == "hair" else [host(parts, n)] if "grow" in p else ())]
     out = {}
     for n, p in parts.items():
         made = [n]
@@ -662,7 +673,7 @@ def shaped(text, n, sheets):
         elif p["grow"] == "beard": f = strands.beard(c, c.raw(on), ink, o, **pick)
         elif p["grow"] == "hair":
             if who: pick.update(roots,seed=who["seed"])
-            h = coiffed(p); f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **{**h, **pick, "length": h.get("length", 8)}, **({"width": p["width"]} if "width" in p else {}))
+            h = coiffed(p); f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), coat=coated(c, parts, n), sheets=sheets, **{**h, **pick, "length": h.get("length", 8)}, **({"width": p["width"]} if "width" in p else {}))
         else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(p.get("count", 600*p.get("volume", 1.))), "width": p.get("width", .0098)} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
         if f is None: raise Problem(f"set.{n}", f"Nothing came of {n}. Give it more, or take it away with null")
         q = flat(f)
@@ -802,8 +813,17 @@ class Sculpture:
         for n, f in self.meshes.items():                                  # long hair hangs in a curtain
             if self.doc["parts"].get(n, {}).get("grow") and got[n]["loose"].max(initial=0) > 0:
                 some = np.arange(0, len(f.raw), max(1, len(f.raw)//400000)); hair = Hair.of(self.bones, f.placed(f.raw[some]), f.tie(some), over=self.over.get(n), bound=any("patches" in q for q in haircut.ties(coiffed(self.doc["parts"][n]), 1)))
-                if hair: self.flows[n] = hair
+                if hair: self.flows[n] = hair; hair.worn = self.beneath(got, host(self.doc["parts"], n))
         self.hangs = any(b["loose"].max(initial=0) > 0 for n, b in got.items() if n not in self.flows)
+
+    def beneath(self, got, skin):
+        """What hair comes down on, as it lies at rest: a map of the trunk with all that is worn there, how high the eyes are, and the bone that carries most of it."""
+        many = self.bones.start[-1]; trunk = np.concatenate([np.arange(*self.bones.start[k:k+2]) for k, l in enumerate(self.bones.limbs) if l.kind in ("body", "shoulder")]); eyes = human.EYES+self.lift; P, most = {}, np.zeros(many)
+        for n, f in self.meshes.items():
+            if n not in got or not solid(self.doc["parts"].get(n, {})): continue
+            at = np.arange(0, len(f.raw), max(1, len(f.raw)//60000)); b = got[n][at]; own = b["bone"][np.arange(len(at)), b["weight"].argmax(1)]; p = 100*f.placed(f.raw[at])-[0, 0, eyes]; on = np.isin(own, trunk) & (b["loose"] <= 0)
+            P[n] = p, on; most += np.bincount(own[on & (p[:, 2] > -45)], minlength=many)
+        if skin in P and (map_ := tress.lain(P[skin][0], np.concatenate([p[on] for p, on in P.values()]))): return map_, .01*eyes, int(most.argmax())
 
     @property
     def loose(self):

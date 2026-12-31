@@ -420,6 +420,8 @@ class Hair:
     """The long hair of one sculpture or one figure, and what it does in a scene. `only` is the bone that has to hold it, where more
     than hair may hang."""
 
+    worn = None                                   # a map of what it comes down on, how high the eyes are there, and the bone that carries it
+
     def __init__(self, c, skeleton): self.c, self.s, self.runs = c, skeleton, {}
 
     @classmethod
@@ -462,7 +464,14 @@ class Hair:
                 for old in [q for q in runs if q < k-2]: del runs[old]
             return runs[k]
         now = np.concatenate((R, T[:, :, None]), 2); head = now[self.c["own"][0]]; seen = lambda x: x @ head[:, :3].T+head[:, 3]; x, was = seen(hangs(t, run)), seen(hangs(max(0, t-LATE), run)); base = carried(self.c, self.c["hang"], now[self.c["own"]])
+        if self.worn: x, was = self.laid(x, now), self.laid(was, now)
         return told(self.c, x, was, base)
+
+    def laid(self, x, now):
+        """The strings with none nearer to what is worn than it hung at rest. They swing against a body of round pieces, and a jacket or a collar has a shape of its own."""
+        ground, eyes, bone = self.worn; R, T = now[bone, :, :3], now[bone, :, 3]; see = lambda x: 100*(x.reshape(-1, 3)-[0, 0, eyes])
+        clear = np.minimum(ground.gap(see(self.c["hang"]))[0], 200*THICK)
+        h, side, much = ground.gap(see((x-T) @ R)); return x+(.01*side*much*np.maximum(clear-h, 0)*self.c["alive"].repeat(DOWN))[:, None].reshape(WAYS, DOWN, 1)*R[:, 1]
 
     def behind(self, rows, bones):
         """What another program gets of it: how far its lower half has gone, for each bone it hangs on, as `Skeleton.trailing` has it."""
