@@ -480,12 +480,24 @@ void bend(const Bind &b, const Bone *bones, const std::vector<Bone> &bodies, con
     if (tag) joined(*join, bones, p, tag, place);
 }
 
-// Which way the triangles around each point face, added up in their order so every run gives the same.
+// Which way the triangles around each point face, added up in their order so every run gives the same. Faces that lie
+// back to back have to add up to exactly nothing, or what rounding leaves of them turns the normal. So no product is
+// fused into a difference or a sum here, as gcc does on its own on aarch64 and clang within an expression. The cross
+// product is written out, so that the rule holds for it too, and the function is never put into one with another rule.
+#if defined(__clang__)
+__attribute__((noinline))
+#else
+__attribute__((noinline, optimize("fp-contract=off")))
+#endif
 std::vector<float> facing(const float *points, int64_t n, const uint32_t *corners, int64_t triangles) {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
     std::vector<float> sum(size_t(3*n), 0.f);
     for (int64_t i = 0; i < triangles; ++i) {
         const uint32_t *k = corners+3*i;
-        const V a = at(points+3*size_t(k[0])), face = simd_cross(at(points+3*size_t(k[1]))-a, at(points+3*size_t(k[2]))-a)*1e6f;
+        const V a = at(points+3*size_t(k[0])), u = at(points+3*size_t(k[1]))-a, v = at(points+3*size_t(k[2]))-a;
+        const V face = {(u.y*v.z-u.z*v.y)*1e6f, (u.z*v.x-u.x*v.z)*1e6f, (u.x*v.y-u.y*v.x)*1e6f};
         for (int c = 0; c < 3; ++c) for (int x = 0; x < 3; ++x) sum[3*size_t(k[c])+size_t(x)] += face[x];
     }
     return sum;
