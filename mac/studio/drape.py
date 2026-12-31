@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from itertools import count
 from shutil import copyfileobj
-from tempfile import NamedTemporaryFile, SpooledTemporaryFile
-from zipfile import ZipFile
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile, TemporaryDirectory
+from zipfile import ZipFile, is_zipfile
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
@@ -300,6 +301,34 @@ def regrade(source, target):
                 with new.open(f"cloth.{k}.npy", "w") as out: np.save(out, changed[k])
         file.flush()
         os.link(file.name, target)
+
+
+def dated(file):
+    """Whether the gown of a kept figure was woven before a gown had cloth enough to open."""
+    if not is_zipfile(file): return False
+    with ZipFile(file) as z: names = {*z.namelist()}
+    return "cloth.form.npy" in names and "cloth.full.npy" not in names
+
+
+def renewed(name):
+    """A copy of a finished figure in a gown of today, and the name it has. The figure itself stays as it is."""
+    from .figures import HOME
+    from .once import alone
+    from .schema import Problem
+    from .shared import copy, local
+    here = local(HOME/name); wrong = lambda why: Problem("set.gown", why)
+    if not (here/"reading.json").is_file() or not is_zipfile(here/"worn.npz") or (here/"undone").is_file(): raise wrong("Finish bringing in the figure first, then ask for its gown by the name of the figure")
+    if not dated(here/"worn.npz"): raise wrong("This figure has no gown of an older kind, so there is nothing to renew")
+    to = next(p for i in count(1) if not (p := HOME/f"{name}-gown{'' if i == 1 else f'-{i}'}").exists())
+    with alone(here, 30), TemporaryDirectory(dir=HOME, prefix=".gown-") as half:      # it has its name once it is whole
+        half = Path(half)/"it"; half.mkdir(); regrade(here/"worn.npz", half/"worn.npz")
+        for p in sorted(here.rglob("*")):
+            part = p.relative_to(here)
+            if p.is_symlink() or part.parts[0].startswith((".", "before")) or part.parts[0] in ("worn.npz", "aside"): continue
+            if p.is_dir(): (half/part).mkdir(exist_ok=True)
+            else: copy(p, half/part)
+        os.rename(half, to)
+    return to.name
 
 
 def soft(d, scale=1.):
