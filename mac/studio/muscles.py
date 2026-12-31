@@ -266,6 +266,17 @@ def rounded(skin, d, limbs, tone, paint, shown=(), view=None, seen_=None, paint_
     return out
 
 
+def before_teeth(m, skin, teeth, size, tell):
+    """In a look the lower lip lies before the teeth and never goes back into them, whatever one picture from the front lets it do: it comes forward with the skin below it until it is as thick as a stretched lip. `teeth` are the upper ones as they lie in this head."""
+    place = np.full(skin.many, -1); place[m.near] = np.arange(len(m.near)); i = place[m.low]; line = lambda a: float(teeth[np.abs(teeth[:, 0]-a) < .25*size, 1].min(initial=np.inf))
+    for word in m.shown:
+        go = m.step[m.words.index(word+HIGH)]+m.step[m.words.index(word+LOW)]; q = skin.p[m.near]+go; r = skin.p[m.low]+np.where(i[:, None] >= 0, go[np.maximum(i, 0)], 0); o = np.argsort(r[:, 0]); x = np.linspace(r[:, 0].min(), r[:, 0].max(), 61); z = np.interp(x, r[o, 0], r[o, 2])
+        front = np.array([q[(np.abs(q[:, 0]-a) < .12*size) & (q[:, 2] < c+.02*size) & (q[:, 2] > c-.9*size), 1].min(initial=np.inf) for a, c in zip(x, z)]); row_ = np.array([line(a) for a in x]); ok = np.isfinite(front) & np.isfinite(row_)
+        lack = gaussian_filter1d(np.where(ok, np.maximum(np.where(ok, front, 0)-np.where(ok, row_, 0)+.6*size, 0), 0)*smooth(0, .7*size, np.minimum(x-x[0], x[-1]-x)), 3)
+        if lack.max() < .02*size: continue
+        front = np.interp(x, x[ok], front[ok]); down = np.interp(q[:, 0], x, z)-q[:, 2]; m.step[m.words.index(word+LOW)][:, 1] -= np.interp(q[:, 0], x, lack)*smooth(3*size, .9*size, down)*smooth(-.2*size, -.02*size, down)*smooth(3*size, size, q[:, 1]-np.interp(q[:, 0], x, front)); tell("lip", word, lack[::10].round(2).tolist())
+
+
 def finished(d, limbs, m, tell):
     """The figure with its new lips and what lies behind them. Every muscle is kept as the points it moves."""
     from .sight import LIT, light, together_again
@@ -287,13 +298,18 @@ def finished(d, limbs, m, tell):
         nonlocal at
         a, b_, c_ = (p[f[:, i]] for i in range(3)); n = np.cross(b_-a, c_-a); n = unit(np.stack([np.bincount(f.ravel(), np.repeat(n[:, i], 3), len(p)) for i in range(3)], 1)); w = np.zeros(len(p), d["bind"].dtype); w["bone"][:, 0] = head if bone is None else bone; w["weight"][:, 0] = 65535; w["middle"] = (p if middle is None else np.tile(middle, (len(p), 1)))*d["_height"]/170; parts.append((p, n, f, c(n) if callable(c) else c, np.repeat(blank, len(p), 0), w)); acts.append([at+np.arange(len(p)), step, np.zeros(step.shape[:2], "f4") if light_ is None else light_]); at += len(p)
     follow = []; where = np.full(skin.many, -1); where[m.near] = np.arange(len(m.near)); size = np.cbrt(S.prod())
+    out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=hands())[1], 1], .9, axis=1)      # where the skin lies in front of a place
+    q = c1+(b[TEETH:BALLS]-c0) @ J.T; before_teeth(m, skin, (q+[0, max(0, float(np.max(reach(q)+.2*size-q[:, 1]))), 0])[moves["jawOpen"][TEETH:BALLS, 2] > -.02], size, tell)
     pull = [np.where(where[e][None, :, None] >= 0, m.step[:, np.maximum(where[e], 0)], 0) for e in (m.rim, m.low)]; back_ = (pull[0]+pull[1])/2
     for edge, up in ((m.rim, 1), (m.low, -1)):                           # the lips go on inward, and round the teeth to where above and below meet, so that nobody looks through into a cheek
         q = skin.p[edge]; i = where[edge]; step = np.where(i[None, :, None] >= 0, m.step[:, np.maximum(i, 0)], 0); s = np.minimum(np.arange(len(q)), np.arange(len(q))[::-1])/len(q); thin = smooth(0, .12, s)[:, None]; inw = -body["n"][edge].astype(float)*[1, 1, 0]; inw = unit(gaussian_filter1d(unit(inw), .02*len(q), axis=0, mode="nearest")+[0, .3, 0]); rows = [q]+[q+size*(a*inw*(.6+.4*thin)+[0, 0, up*h]*(.25+.75*thin)) for a, h in WALL]; mid = np.mean(skin.p[np.concatenate((m.rim, m.low)), 0]); rows += [np.stack((mid+(q[:, 0]-mid)*wide_, q[:, 1].min()+(q[:, 1]-q[:, 1].min())*.6+size*a, q[:, 2]+size*h*up*thin[:, 0]*(1 if up > 0 else .6)-size*(h < 0)*up*.2), 1) for a, h, wide_ in POCKET]; n = len(q); many = len(rows); f = np.concatenate([np.stack((a, b_, c_), 1) for r in range(many-1) for i0 in [r*n+np.arange(n-1)] for a, b_, c_ in ((i0, i0+1, i0+n+1), (i0, i0+n+1, i0+n))]); f = f if up < 0 else f[:, ::-1]; near_ = shade(q, -.1*up)
         follow.append((at+np.arange(n*many), np.tile(i, many))); add(np.concatenate(rows), f, np.concatenate([dark(near_, np.full(n, g)) for g in (1, .45, .16, .12, *np.geomspace(.11, .03, many-4))]), np.concatenate([step*(1-g)+back_*g for g in (*[0]*(many-3), .3, .7, 1)], 1))
+    n = len(m.rim); a = np.arange(many-1); g = a+many; pair = parts[-2:], [q[1].reshape(len(m.words), many, n, 3) for q in acts[-2:]]
+    for e, turn in ((0, 1), (n-1, -1)):                                  # at the corners of the mouth above and below are one, or a narrow mouth has a hole there
+        end = lambda j: np.concatenate([q[j].reshape(many, n, 3)[:, e] for q in pair[0]]); follow.append((at+np.arange(2*many), np.r_[np.full(many, where[m.rim[e]]), np.full(many, where[m.low[e]])]))
+        add(end(0), np.concatenate((np.stack((a, a+1, g+1), 1), np.stack((a, g+1, g), 1)))[:, ::turn], end(3), np.concatenate([q[:, :, e] for q in pair[1]], 1))
     n = len(m.rim); i = np.arange(n-1); veil = at; follow.append((at+np.arange(2*n), np.tile(where[m.rim], 2))); q = skin.p[m.rim]; move = np.where(where[m.rim][None, :, None] >= 0, m.step[:, np.maximum(where[m.rim], 0)], 0); add(np.concatenate((q, q)), np.concatenate((np.stack((i, i+1, i+n+1), 1), np.stack((i, i+n+1, i+n), 1))), np.tile(dark(lip, np.full(1, .1)), (2*n, 1)), np.tile(move, (1, 2, 1)))      # open lips are no outline: a veil without any width, which only the outline of the figure sees drawn down to the lower lip
     high = np.interp(b[:, 0], *_line(b)[:2]); deep = b[:, 1]-np.interp(b[:, 0], *_line(b)[::2])
-    out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=hands())[1], 1], .9, axis=1)      # where the skin lies in front of a place
     b, tooth = toothed(b, t); sit = lambda v: c1+(v-c0) @ J.T; hard = sit(b[TEETH:BALLS]); back = max(0, float(np.max(reach(hard)+.2*size-hard[:, 1])))      # teeth keep their form, and as one they stay behind the skin
     bites = {}
     # Each upper tooth ends on the line the pictures draw of the row, as low, as level and as round, is as wide as they draw it and has their colour.
@@ -325,11 +341,13 @@ def finished(d, limbs, m, tell):
         f = t[mine[t].all(1)]; use, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3); q = b[use]; low, down = smooth(0, .03, -moves["jawOpen"][use, 2])[:, None], lower(use); w_ = 1. if own else smooth(.3, 1.3, deep[use])[:, None]; put = lambda v: (sit(v)+[0, back, 0]+down+low*np.array([0, .12, -.28])*size+(own and full_ is not None)*(1-low)*np.array([0, .1, .22])*size)*w_+(0 if own else laid(v)*(1-w_)); home = put(q); p = home.copy()
         if at_[mine][0] < TEETH: p[:, 1] = np.maximum(p[:, 1], reach(p)+.4*size)
         go = np.stack([(put(q+moves[w][use])-home if np.abs(moves[w][use]).max() > 1e-4 else 0*p)-np.array([0, 0, fall.get(w, 0)])*(1-low)*w_ for w in m.words]).astype("f4")
-        # Where a muscle moves the skin, they stay behind it too: what is soft gives way place by place, teeth as one.
-        soft = at_[mine][0] < TEETH; had = 0 if soft else max(0, float(np.max(reach(p)+.3*size-p[:, 1])))
+        # Where a muscle moves the skin, they stay behind it too: what is soft gives way place by place, each row of teeth as one, and only to what lies in front of it.
+        soft = at_[mine][0] < TEETH; rows_ = () if soft else [q_ for q_ in (low[:, 0] < .5, low[:, 0] >= .5) if q_.any()]; had = [max(0, float(np.max(reach(p[q_])+.3*size-p[q_, 1]))) for q_ in rows_]
         def under(w):
             if max(np.abs(go[w]).max(), np.abs(m.step[w]).max()) < .02: return
-            moved_ = out_+m.step[w]; to_ = p+go[w]; i_ = cKDTree(moved_[:, ::2]).query(to_[:, ::2], 24)[1]; give = np.maximum(-np.quantile(-moved_[i_, 1], .9, axis=1)+.3*size-to_[:, 1], 0); go[w][:, 1] += give if soft else max(0, give.max()-had)
+            moved_ = out_+m.step[w]; to_ = p+go[w]; d_, i_ = cKDTree(moved_[:, ::2]).query(to_[:, ::2], 24); give = np.maximum(-np.quantile(-moved_[i_, 1], .9, axis=1)+.3*size-to_[:, 1], 0)
+            if soft: go[w][:, 1] += give
+            for q_, h_ in zip(rows_, had): go[w][q_, 1] += max(0, np.where(d_[q_, 0] < .12*size, give[q_], 0).max()-h_)
         together(under, list(range(len(m.words))))
         # What is soft lies behind the teeth in front of it, however far those went back.
         def past(q, w):
