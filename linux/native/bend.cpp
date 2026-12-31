@@ -1,6 +1,7 @@
 // Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreLean, coreHang,
-// coreFlow, coreJoined and coreFacing in mac/metal/Core.metal, which do the same on the GPU. Over the arms and the trunk of a figure
-// from pictures the Mac also lays one skin. Here they meet in a crease.
+// coreFlow, coreJoined, coreOneSkin and coreFacing in mac/metal/Core.metal, which do the same on the GPU. The Mac also colours
+// the cloth where an arm goes over into the trunk, and rounds the crease of a figure whose arms are not whole. Here these keep
+// the colour of their own pictures and meet in a crease.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -177,21 +178,156 @@ inline V drawn(V q, const Join &join, int a, V up) {
     return up*close+V{0, 0, (1.f-close)*smooth(.3f, 1.f, out)*along*(up.z+slack*(1.f-std::exp(-up.z/slack)))};
 }
 
+// The round top of a shoulder lies behind the joint, as the arm looks. It folds flat as the arm goes past level, or it would
+// hang out below a hand that reaches for the sky. This gives how much of its height is left.
+inline float dome(V way, Q d) {
+    const float along = simd_dot(xyz(d), way);
+    return 1.f-.72f*smooth(1.4f, 2.7f, 2.f*std::acos(std::min(std::sqrt(along*along+d.w*d.w), 1.f)));
+}
+
+// The turn of the trunk as the arm sees it.
+inline Q seen(Q b, Q c) {
+    Q d = quaternion(xyz(c)*b.w-xyz(b)*c.w-simd_cross(xyz(b), xyz(c)), b.x*c.x+b.y*c.y+b.z*c.z+b.w*c.w);
+    if (d.w < 0.f) d = {-d.x, -d.y, -d.z, -d.w};
+    return d;
+}
+
+// From the frame of a bone at rest into the pose, and back.
+inline V posed(const Bone &o, V v) { return {simd_dot(at(o.now[0]), v), simd_dot(at(o.now[1]), v), simd_dot(at(o.now[2]), v)}; }
+inline V unposed(const Bone &o, V v) { return at(o.now[0])*v.x+at(o.now[1])*v.y+at(o.now[2])*v.z; }
+inline V home(const Bone &o, V p) { return unposed(o, p-V{o.now[0][3], o.now[1][3], o.now[2][3]}); }
+
+// How far outside a shape a point lies. A shape is a box of such distances, `n` of them each way.
+inline float outside(const float *grid, const int32_t *n, V place) {
+    int i[3];
+    float f[3];
+    for (int k = 0; k < 3; ++k) {
+        const float a = std::min(std::max(0.f, place[k]), float(n[k])-1.001f);    // nought comes first, so what is no number stays inside
+        i[k] = int(a);
+        f[k] = a-float(i[k]);
+    }
+    const int y = n[2], x = n[1]*n[2];
+    const float *g = grid+i[0]*x+i[1]*y+i[2];
+    const float a = mixf(g[0], g[x], f[0]), b = mixf(g[1], g[x+1], f[0]), c = mixf(g[y], g[x+y], f[0]), d = mixf(g[y+1], g[x+y+1], f[0]);
+    return mixf(mixf(a, c, f[1]), mixf(b, d, f[1]), f[2]);
+}
+
+// Where a place `from_joint` from the joint was before the top of its shoulder folded and its cap turned.
+inline V unfolded(V from_joint, V way, float high, float left, Q back) {
+    return turned(back, from_joint-way*((1.f/left-1.f)*std::min(std::max(0.f, -simd_dot(from_joint, way)), left*high)));
+}
+
+// How far such a place is from the arm. Behind the joint the way out is as much shorter as the top is flatter.
+inline float armFar(const float *arm, const int32_t *n, V from, float step, V place, V way, float high, float left, Q back) {
+    const float down = -simd_dot(place, way), behind = std::max(0.f, down/std::max(simd_length(place), 1e-6f))*(1.f-smooth(left*high, high, down));
+    return outside(arm, n, from+unfolded(place, way, high, left, back)*step)*mixf(1.f, left, behind*behind);
+}
+
+// The nearer of two, without a kink where they are as near.
+inline float nearer(float a, float b, float soft) { const float h = std::max(soft-std::fabs(a-b), 0.f)/soft; return std::min(a, b)-.25f*soft*h*h; }
+
+// Three shells of even directions.
+struct Shells {
+    V way[96];
+    Shells() {
+        for (int k = 0; k < 96; ++k) {
+            const float z = 1.f-(2.f*float(k%32)+1.f)/32.f, turn = 2.39996f*float(k), flat = std::sqrt(1.f-z*z);
+            way[k] = {flat*std::cos(turn), flat*std::sin(turn), z};
+        }
+    }
+};
+
+// Over a raised arm and the trunk lies one skin, as tight as skin is: it rounds the rim where the arm hung before the
+// trunk and fills the corner under the arm. It is the middle, over the breadth of a hand's edge, of how far places are
+// from the nearer of the two. What only its own round adds to that is taken off, or the arm would grow thin.
+// A place that lay inside the other one stays as much below that skin, so the two never lie on each other.
+// This gives how a place moves. `here` and `gt` are where it was for the arm and in the box of the trunk.
+V oneSkin(const float *arm, const float *trunk, const int32_t *n, V from, V here, V along, float left, V gt,
+          const Bone &A, const Bone &R, Q turn, float step, float reach, float much, bool onTrunk) {
+    static const Shells shells;
+    const Q back = {-turn.x, -turn.y, -turn.z, turn.w};
+    if (!(much > 0.f)) return {0, 0, 0};
+    const float wide = .17f*reach*std::sqrt(much), first = onTrunk ? armFar(arm, n, from, step, here, along, .45f*reach, left, back) : outside(trunk, n, gt);
+    much = smooth(0.f, .35f, much)*smooth(-.3f*reach, -.16f*reach, first);
+    if (!(much > 0.f)) return {0, 0, 0};
+    V moved = {0, 0, 0}, arm_to[96], trunk_to[96];      // the same from every step, so turned by the bones once
+    for (int k = 0; k < 96; ++k) {
+        const V o = shells.way[k]*(.7f*float(k/32+1)*wide);
+        arm_to[k] = unposed(A, o);
+        trunk_to[k] = unposed(R, o)*step;
+    }
+    for (int go = 0; go < 3; ++go) {
+        const V oa = here+unposed(A, moved), ot = gt+unposed(R, moved)*step;
+        const float fa = armFar(arm, n, from, step, oa, along, .45f*reach, left, back), ft = outside(trunk, n, ot);
+        const float soft = .8f*wide;
+        float both = nearer(fa, ft, soft), a_ = fa, t_ = ft, sum = 1.f;
+        V slope = {0, 0, 0};
+        for (int k = 0; k < 96; ++k) {
+            const int shell = k/32;
+            const float far = .7f*float(shell+1), w = shell == 0 ? .6f : shell == 1 ? 1.f : .5f;
+            const V way = shells.way[k];
+            const float xa = armFar(arm, n, from, step, oa+arm_to[k], along, .45f*reach, left, back), xt = outside(trunk, n, ot+trunk_to[k]);
+            const float x = nearer(xa, xt, soft);
+            both += w*x; a_ += w*xa; t_ += w*xt; sum += w;
+            slope += way*(w*x)/far;
+        }
+        const float most = .025f*reach, own = mixf(std::min(std::max(a_/sum-fa, -most), most), std::min(std::max(t_/sum-ft, -most), most), smooth(-wide, wide, fa-ft));
+        const float below = .6f*std::min(std::max(0.f, -first), .3f*reach), length = simd_length(slope);
+        if (length < 1e-9f) break;
+        moved -= slope*(.9f*std::min(std::max(both/sum-own+below, -.12f*reach), .12f*reach))/length;
+    }
+    return moved*much;
+}
+
 // Python lifts an arm that goes up out of its joint. The trunk comes along, and the round top of the shoulder folds flat.
+// Over an arm that is whole and the trunk then lies one skin.
 void joined(const Join &join, const Bone *bones, V rest, int tag, V &place) {
     const bool whole = join.bones[3] != 0;
     const Bone &trunk = bones[join.bones[0]];
     if (tag == 1) for (int a = 0; a < 2; ++a) {
         const V up = at(join.lift[a])*bones[join.bones[a+1]].swell[2], go = whole ? drawn(rest, join, a, up) : up*nearJoint(rest, join.joint[a]);
-        place += V{simd_dot(at(trunk.now[0]), go), simd_dot(at(trunk.now[1]), go), simd_dot(at(trunk.now[2]), go)};
-    } else if (whole) {
-        const int a = tag-2;
-        const Q b = bones[join.bones[a+1]].turn, c = trunk.turn;
-        Q d = quaternion(xyz(c)*b.w-xyz(b)*c.w-simd_cross(xyz(b), xyz(c)), b.x*c.x+b.y*c.y+b.z*c.z+b.w*c.w);
-        if (d.w < 0.f) d = {-d.x, -d.y, -d.z, -d.w};
-        const V way = at(join.way[a]), from = rest-at(join.joint[a]), now = turned(cap(rest, join.joint[a], way, d), from);
-        const float along = simd_dot(xyz(d), way), flat = .72f*smooth(1.4f, 2.7f, 2.f*std::acos(std::min(std::sqrt(along*along+d.w*d.w), 1.f)));
-        place += turned(b, now-from+way*(flat*std::clamp(-simd_dot(now, way), 0.f, .45f*join.joint[a][3])));
+        place += posed(trunk, go);
+    }
+    if (!whole) return;
+    const float *grids = reinterpret_cast<const float *>(&join+1);
+    const int32_t *n = join.size;
+    const size_t many = size_t(n[0])*size_t(n[1])*size_t(n[2]);
+    for (int a = 0; a < 2; ++a) {
+        if (tag != 1 && tag != a+2) continue;
+        const Bone &arm = bones[join.bones[a+1]];
+        const Q d = seen(arm.turn, trunk.turn);
+        const V way = at(join.way[a]), joint = at(join.joint[a]);
+        const float reach = join.joint[a][3];
+        if (tag == a+2) {
+            const V from = rest-joint, now = turned(cap(rest, join.joint[a], way, d), from);
+            place += turned(arm.turn, now-from+way*((1.f-dome(way, d))*std::min(std::max(0.f, -simd_dot(now, way)), .45f*reach)));
+        }
+        const float raised = arm.swell[3];
+        if (!(raised > 0.f)) continue;
+        const float step = join.low[a][3];
+        const V low = at(join.low[a]), g0 = (rest-low)*step;
+        float deep = 1e9f;
+        for (int k = 0; k < 3; ++k) deep = std::min(deep, std::min(g0[k], float(n[k])-1.f-g0[k]));
+        const float belongs = smooth(0.f, 5.f, deep);                        // a hand on the hip brings the forearm up to the shoulder, and it is none of its cloth
+        if (!(belongs > 0.f)) continue;
+        const V bent = home(arm, place);
+        V qa = bent;
+        const float left = dome(way, d);
+        for (int t = 0; t < 4; ++t) {
+            const Q q = cap(qa, join.joint[a], way, d);
+            qa = joint+unfolded(bent-joint, way, .45f*reach, left, {-q.x, -q.y, -q.z, q.w});
+        }
+        const V up = at(join.lift[a])*arm.swell[2], high = home(trunk, place);
+        V qt = high;
+        for (int t = 0; t < 4; ++t) qt = high-drawn(qt, join, a, up);
+        const V ga = (qa-low)*step, gt = (qt-low)*step;
+        float edge = 1e9f;
+        for (int k = 0; k < 3; ++k) edge = std::min(edge, std::min(std::min(ga[k], float(n[k])-1.f-ga[k]), std::min(gt[k], float(n[k])-1.f-gt[k])));
+        const float inside = belongs*smooth(0.f, 5.f, edge);
+        if (!(inside > 0.f)) continue;
+        const float much = inside*raised*(1.f-smooth(.7f, 1.25f, simd_length(high-joint-up)/reach));
+        place += oneSkin(grids+2*size_t(a)*many, grids+(2*size_t(a)+1)*many, n, (joint-low)*step, bent-joint, way, left, gt,
+                         arm, trunk, cap(qa, join.joint[a], way, d), step, reach, much, tag == 1);
     }
 }
 
