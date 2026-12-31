@@ -22,6 +22,7 @@ SHORT = .07                                       # metres. What hangs less than
 THICK = .012                                      # metres from the middle of a lock to its side
 LATE = .08                                        # seconds. Some locks are where the others were that long ago
 STEPS = 16
+FAST = 5                                          # metres a second
 WIDTH = 18                                        # rows of four numbers, as wide as a bone: they lie behind the bones of a figure
 MARK = 8888.
 
@@ -119,7 +120,8 @@ def stirred(x, t, wind):
 
 def ticked(s, x, bodies, wind, push, t, go):
     """One look further. The air carries hair along, more the faster it blows, and hair rubs against hair."""
-    free = s.freedom > 0; v = s.v[free]; off = stirred(s.p[free], t, wind)-v; speed = np.linalg.norm(off, axis=1, keepdims=True)
+    # Nobody runs faster than FAST. Who does sits in or on something that keeps the rest of the air off him.
+    free = s.freedom > 0; v = s.v[free]; way = go[free].mean(0); off = stirred(s.p[free], t, wind)+way*max(0, 1-FAST/max(np.linalg.norm(way), 1e-9))-v; speed = np.linalg.norm(off, axis=1, keepdims=True)
     v = v+off*(1-np.exp(-(.35+.2*speed)/RATE)); v += (go[free]-v)*(1-np.exp(-.9/RATE)); s.v[free] = v+push[free]/RATE
     s.step(t, 1/RATE, pins=x, bodies=bodies, steps=STEPS)
 
@@ -190,11 +192,20 @@ def placed(b, bone, M):
 
 
 def before(M, many):
-    """Whoever moves when a scene begins was already on his way: as many looks before the first, at the pace and the turn he has there."""
-    a, b = M[0, 0], M[2, 0]; turn = b[:, :3] @ a[:, :3].T; yaw = np.arctan2(turn[1, 0]-turn[0, 1], turn[0, 0]+turn[1, 1])/2; go = (b[:, 3]-a[:, 3])*[.5, .5, 0]
-    if np.linalg.norm(go)*RATE > 40 or abs(yaw)*RATE > 40: yaw, go = 0., go*0
-    k = -np.arange(many, 0, -1); c, s, o = np.cos(k*yaw), np.sin(k*yaw), k*0; R = np.moveaxis(np.array([[c, -s, o], [s, c, o], [o, o, o+1]]), 2, 0)
-    out = R[:, None] @ M[:1]; out[..., 3] += (a[:, 3]-R @ a[:, 3]+k[:, None]*go)[:, None]; return out
+    """Whoever moves when a scene begins was already on his way: as many looks before the first, at the pace and the turn he has there.
+    Who only sets out then stood a moment earlier."""
+    def pace(i):
+        # A head looks round long before the body goes along, so what turns least tells.
+        turn = M[i+2, :, :, :3] @ M[i, :, :, :3].swapaxes(1, 2); yaw = np.arctan2(turn[:, 1, 0]-turn[:, 0, 1], turn[:, 0, 0]+turn[:, 1, 1])/2
+        return np.r_[yaw[np.abs(yaw).argmin()], (M[i+2, 0, :2, 3]-M[i, 0, :2, 3])/2, 0]
+    now, soon = pace(0), pace(6); k = -np.arange(many, 0, -1)
+    if np.linalg.norm(now[1:])*RATE > 40 or abs(now[0])*RATE > 40: now = now*0
+    def way(v, u):
+        gain = (np.linalg.norm(u)-np.linalg.norm(v))/max(np.linalg.norm(v), 1e-9)/6*smooth(.3, .6, np.linalg.norm(u-v)/max(np.linalg.norm(v), 1e-9)); gain = max(gain, 0)
+        share = np.maximum(0, 1+gain*np.arange(-many+.5, 0)); return -np.cumsum(share[::-1])[::-1, None]*v
+    yaw, go = way(now[:1], soon[:1])[:, 0], way(now[1:], soon[1:]); a = M[0, 0]
+    c, s, o = np.cos(yaw), np.sin(yaw), k*0.; R = np.moveaxis(np.array([[c, -s, o], [s, c, o], [o, o, o+1]]), 2, 0)
+    out = R[:, None] @ M[:1]; out[..., 3] += (a[:, 3]-R @ a[:, 3]+go)[:, None]; return out
 
 
 def jumps(M, rate):
