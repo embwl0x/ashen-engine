@@ -721,6 +721,16 @@ class Renderer:
         return [spans.popleft() for _ in range(len(spans))]
 
     supports_models, most = True, LIMIT
+    extra = {}                       # defines of a renderer that draws something else, see passes.py
+
+    @staticmethod
+    def passes(*size, **settings):
+        """A renderer for the depth and the things of a shot, see studio.passes."""
+        from .passes import Passes
+        return Passes(*size, **settings)
+
+    def _told(self, geometry, items, counts):
+        """Which items the parts of a geometry come from, for a renderer that asks."""
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
@@ -807,6 +817,7 @@ class Renderer:
             defines["ASHEN_LIFELIKE"] = True
             if "ASHEN_PEACH_FUZZ" in asked:                          # defines are whole numbers: thousandths
                 defines["ASHEN_PEACH_FUZZ"] = round(asked["ASHEN_PEACH_FUZZ"] * 1000)
+        defines.update(self.extra)
         programs = dict(PROGRAMS)
         if self._screen:
             programs.update(SCREEN)
@@ -1668,6 +1679,7 @@ class Renderer:
             geometry.matter &= ~geometry.land
         geometry.errors = _position_errors(items[:len(moving)], room, vertices, fill.orders)
         geometry.batches = batches
+        self._told(geometry, items, counts)
         geometry.bounds = (low, high) if casts.any() else None
         # Where the rows of each moving part that stands alone are, for a span to turn it by its matrix.
         where = np.cumsum([0, *counts[:len(moving)]])
