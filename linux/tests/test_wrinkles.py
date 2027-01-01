@@ -171,6 +171,12 @@ class Face(unittest.TestCase):
 
     def test_paths_show_them_as_the_maps_do(self):
         """Paths light the skin in a shader of their own kind. A fold turns the skin the same way for both."""
+        from ashen_core.paths import availability, installed, possible
+        if not (installed() and possible()):
+            self.skipTest("SlangPy or the Vulkan loader is not here")
+        usable, why = availability()
+        if not usable:
+            self.skipTest(f"Ray tracing cannot run here: {why}")
         face = {"smile": 1, "brow": 1}
         seen = []
         for options in (dict(lifelike=True, subframes=4), dict(lifelike=True, subframes=4, paths=64)):
