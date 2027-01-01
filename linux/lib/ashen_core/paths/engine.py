@@ -179,7 +179,6 @@ class Along:
         self.why = geometry_reason(self.renderer, geometry)
         self.scene = None if self.why else rows(geometry)
         self.shaded = not self.why and not holes(geometry)
-        self.picture = None         # the picture the sun's shadows are read from in the surface shader
 
     def _hand_over(self, kinds=LAYERS):
         """Pack what rays start from and put it where Vulkan reads it: self.hand holds it. `kinds` says how many
