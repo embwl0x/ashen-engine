@@ -794,6 +794,28 @@ class InTheEngine(Traced):
                 image = renderer.expose([(made.scene, made.view) for made in order], 1 / 30)
                 self.assertGreater(float(image[..., :3].mean()), 20)
 
+    def test_the_sun_stands_once_in_the_sky_that_paths_bounce_into(self):
+        # Paths ask the sun themselves. With a second one in the sky around, its light counted twice, and the
+        # few paths that ran into it stood out on a face as bright dots.
+        from ashen_core.paths.pathtracer import PathTracer
+        handed, real = [], PathTracer.sky
+        def kept(tracer, picture, shiny=None):
+            handed.append(picture[..., :3] @ (0.2126, 0.7152, 0.0722))
+            return real(tracer, picture, shiny)
+        def face(paths):
+            made = person_on_floor(camera=((0, -.9, 1.1), (0, 0, 1.04), 25))      # the head stands about a metre up
+            made.light(time=16, softness=4)
+            with mock.patch.object(PathTracer, "sky", kept):
+                return rendered(made, paths, size=(240, 240), subframes=8)[0].astype(float)
+        noisy, settled = face(64), face(1024)
+        off = float(np.sqrt(((noisy - settled)[40:200, 60:180] ** 2).mean()))
+        lit = [sky for sky in handed if sky.max() > 0]          # a tracer starts with an empty one
+        self.assertTrue(lit)
+        brightest = max(float(sky.max() / np.median(sky)) for sky in lit)
+        print(f"\n  the sky around, brightest over middle: {brightest:.0f}; a face, 64 paths against 1024: {off:.2f} of 255", flush=True)
+        self.assertLess(brightest, 30)
+        self.assertLess(off, 2.5)
+
     def test_clouds_and_water_take_the_sun_from_a_path_lit_person(self):
         """Paths light a figure by the sun that reaches its place, which the sky says for every place."""
         light = {}
