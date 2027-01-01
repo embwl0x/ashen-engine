@@ -359,7 +359,7 @@ vec3 onScreen(vec3 y) {
 // Translated from figureSurface in mac/metal/Core.metal. The surface keeps its
 // finished base colour in albedo for the light that arrives from all around.
 vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
-                   float lit, vec3 sun, float spread, vec3 local) {
+                   float lit, vec3 sun, float spread, vec3 local, vec3 fill) {
     float tone = -finish.z-9.0;
     if (abs(finish.z+10.0)<.45) finish.z += 6.0;
     if (abs(finish.z+9.0)<.5) finish = vec3((local.xz-.37*local.y)*1000.0,tone>.16 ? -2.0 : -1.0);
@@ -451,6 +451,8 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
     } else if (part == 7) {
         spec = vec3(0.0);
     }
+    // The outline of hair and cloth shows the light around, as in Core.metal. A studio keeps its own.
+    if (view.daylight.x > 0.0 && (part == 3 || part == 5 || part >= 13)) extra *= fill + .24 * sun * lit * saturate(.4 - nl);
     albedo = base;
     return lit * sun * (base * diffuse + spec * saturate(3.0 * nl)) + extra;
 }
@@ -661,9 +663,10 @@ int coreLevel(vec2 clip, float border, float coarse) {
     return 0;
 }
 
-float coreVisibility(vec4 lightClip, float dice) {
-    vec3 uv = lightClip.xyz / lightClip.w * .5 + .5;
-    vec3 plane = cross(dFdx(uv), dFdy(uv));
+// `flatClip` is the same place still on its triangle: the slope of the receiver is read off that one.
+float coreVisibility(vec4 lightClip, vec4 flatClip, float dice) {
+    vec3 uv = lightClip.xyz / lightClip.w * .5 + .5, onFlat = flatClip.xyz / flatClip.w * .5 + .5;
+    vec3 plane = cross(dFdx(onFlat), dFdy(onFlat));
     int dots = sunSide();
     float side = float(dots);
     // One map hands over to the next across a band, a different share of it in every sample.
@@ -1638,6 +1641,9 @@ out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook rai
 out float vHolds;
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
+#if ASHEN_PAINT
+out vec4 vRound; // the normal, and how far along it the corner lies
+#endif
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
 #if ASHEN_GROW
@@ -1743,6 +1749,8 @@ void main() {
     vFinish.z = mod(vFinish.z,1.0);
 #endif
 #if ASHEN_PAINT
+    vRound.xyz = normalize(facing + vec3(0, 0, 1e-20));
+    vRound.w = dot(vCameraPoint, vRound.xyz);
     vTriangle = uint(gl_VertexID) / 3u;
     vec3 uv = vec3(wrap, 1.0);
     vWrap = vec2(dot(paintUV[0], uv), dot(paintUV[1], uv));
@@ -1798,6 +1806,9 @@ flat in vec3 townX, townY;
 in float vLies;
 in float vHolds;
 centroid in vec4 vLightClip;
+#if ASHEN_PAINT
+in vec4 vRound;
+#endif
 layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside down
 #if ASHEN_SCREEN
 // Direct light goes to fragColor; the rest lets later passes add occlusion,
@@ -2152,17 +2163,41 @@ void main() {
         lightClip += view.sunMatrix * vec4(normalize(vNormal) * .0013, 0.0);
         lightClip.z -= .0014 * 2.0 / sunDeep();
     }
+    vec4 flatClip = lightClip;
 #if ASHEN_PAINT
+    vec3 rounded = normalize(vRound.xyz + vec3(0, 0, 1e-20));
+    vec3 flatly = normalize(cross(dFdx(vCameraPoint), dFdy(vCameraPoint)) + vec3(1e-20)); // the triangle's own
+    // Is there a rounded surface to look from? Not where the corners' normals point far apart, as on a box exported
+    // with averaged normals: there the triangle counts. Their mean must be long, and reach far enough along the way
+    // the triangle faces. The length holds the middle of a face whose uneven normals average to nearly straight,
+    // the reach holds its corners, where the length is 1 again.
+    float round_ = min(smoothstep(.65, .80, abs(dot(vRound.xyz, flatly))), smoothstep(.82, .92, length(vRound.xyz)));
+    vec3 risen = vec3(0.0); // from the flat triangle up to the rounded surface that its normals describe
     {
         // Look for the shadow from a little above the surface, as far as one dot of the shadow map reaches.
-        vec3 up = normalize(cross(dFdx(vCameraPoint), dFdy(vCameraPoint)) + vec3(1e-20));
+        vec3 up = flatly;
         float slant = dot(up, view.directionAndPower.xyz), side = float(sunSide());
         if (slant < 0.0) up = -up;
+        // On the side its normals face, a smooth shape looks from the rounded surface and not from the triangle,
+        // so that no corner of the mesh shades its own middle. With hard edges the two are the same.
+        if (round_ > 0.0 && dot(rounded, view.directionAndPower.xyz) > 0.0) {
+            // Only a triangle that barely faces the sun, or faces away, can be shaded by its own smooth shape. One that
+            // faces it looks from where it lies, so what stands close above it still shades it.
+            float turned = dot(flatly, view.directionAndPower.xyz) * (dot(flatly, rounded) < 0.0 ? -1.0 : 1.0);
+            float grazed = round_ * (1.0 - smoothstep(.05, .25, turned));
+            // Nor does it rise further than a few dots of the shadow map. A coarse shape needs no more, and under a
+            // low sun a flat slab whose averaged normals say that it bulges keeps its shadows.
+            float texel = sunAcross() / (side * view.level[coreLevel(lightClip.xy, 8.0 / side + .1, 0.0)].x);
+            risen = rounded * (grazed * clamp(vRound.w - dot(vCameraPoint, vRound.xyz), 0.0, 8.0 * texel));
+            lightClip += view.sunMatrix * vec4(risen, 0.0);
+            up = normalize(mix(up, rounded, grazed));
+            slant = dot(up, view.directionAndPower.xyz);
+        }
         float dot_ = sunAcross() / (side * view.level[coreLevel(lightClip.xy, 8.0 / side + .1, 0.0)].x);
         lightClip += view.sunMatrix * vec4(up * (1.6 * dot_ * sqrt(max(0.0, 1.0 - slant * slant))), 0.0);
     }
 #endif
-    float lit = coreVisibility(lightClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
+    float lit = coreVisibility(lightClip, flatClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
 #if defined(ASHEN_LIFELIKE) && (ASHEN_LIFE == 1 || ASHEN_LIFE == 3)
     if (!mouth) {
         lookToSun(lightClip, normalize(vNormal), vAlbedo);
@@ -2417,6 +2452,11 @@ void main() {
 #endif
     CoreEmitter emitter = coreEmitter(vCameraPoint);
     vec3 light = emitter.direction;
+#if ASHEN_PAINT
+    vec3 sunFrom = vCameraPoint + risen;
+#else
+    vec3 sunFrom = vCameraPoint;
+#endif
     float nl = max(dot(n, light), 0.0);
     float spread = emitter.spread;
     if (spread > 0.0) {
@@ -2427,7 +2467,7 @@ void main() {
             nl = edge * edge / (4.0 * spread);
         }
         lit = !unlit && facingLight > -max(.4, spread) ?
-              lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
+              lampSeen(64, sunFrom, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     } else if (!unlit && lit > 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
 #ifdef ASHEN_RAYS
     // A person keeps the shadows of the maps, which are smoothed over the face. A ray meets the flat triangles and
@@ -2442,8 +2482,9 @@ void main() {
     if (!unlit && spread <= 0.0 && lit > 0.0) lit *= natureVolumeShadow(p + n * .01, light);
 #endif
 #if ASHEN_PAINT
-    // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
-    lit *= smoothstep(0.0, .16, dot(facet, light));
+    // A face that turns from the light goes dark by itself. The rounded normal says when, so the edge of the
+    // shade does not step from triangle to triangle.
+    lit *= smoothstep(0.0, .16, dot(normalize(mix(facet, dot(rounded, facet) < 0.0 ? -rounded : rounded, round_)), light));
 #endif
     vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
     // Convolve narrow specular lobes with the local angular footprint.
@@ -2502,10 +2543,14 @@ void main() {
     // A floor that shows the mirrored view has the sky in it already.
     float sees = panelled > 0.0 && !figure && !pool ? 1.0 : share_;
     vec3 sheen = mirrored * around * sees;
+    vec3 fill = view.sunlightAndAmbient.w * sky, up = view.skyUp.rgb;
+    if (view.daylight.x>0.0) {
+        vec3 down = .17*(up+emitter.energy*saturate(view.directionAndPower.z));
+        fill = coreOther(n)+mix(down,up,.5+.5*n.z)*(view.sunlightAndAmbient.w/.39);
+    }
     if (view.daylight.x>0.0 && !figure) {
         vec3 diffuse = saturate(base)*(1.0-metalness)*(1.0-saturate(mirrored));
-        vec3 up = view.skyUp.rgb, down = .17*(up+emitter.energy*saturate(view.directionAndPower.z));
-        ambient = (coreOther(n)+mix(down,up,.5+.5*n.z)*(view.sunlightAndAmbient.w/.39))*diffuse*crease;
+        ambient = fill*diffuse*crease;
         direct = lit*emitter.energy*(nl*diffuse+coreGloss(n,v,light,wide,face));
         sheen = mirrored*around;
 #if ASHEN_GROW
@@ -2524,7 +2569,7 @@ void main() {
     if (mouth) {
         base = oralColor(base, crown, vFinish.y);
         direct = lit * emitter.energy * oralLight(base, crown, vFinish.y, n, v, light, spread);
-        ambient = (ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
+        ambient = fill * base * crease;
         sheen = vec3(0.0);
     }
 #if ASHEN_LIFE
@@ -2551,8 +2596,8 @@ void main() {
     }
 #else
     else if (figure) {
-        direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal);
-        ambient = view.sunlightAndAmbient.w * sky * base * crease;
+        direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal, fill);
+        ambient = fill * base * crease;
         sheen = vec3(0.0);
     }
 #endif
@@ -3303,6 +3348,7 @@ void main() {
 out vec4 fragColor;
 uniform sampler2D normalMap;
 uniform sampler2D materialMap;
+uniform sampler2D ambientMap;
 
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
@@ -3321,6 +3367,12 @@ void main() {
     float reach = min(distance * .25, 8.0);
     int rays = int(max(1.0, view.weather.z));
     vec3 sum = vec3(0.0);
+    // The flat colours of a natural sky stand for its horizon under the sun, orange all round at dusk. What a ray
+    // finds no surface for keeps the sky light the place is drawn with instead, as compose.frag takes .82 of it away.
+    vec4 material = texelFetch(materialMap, g, 0);
+    vec3 own = material.rgb * (1.0 - material.a), drawn = .82 * texelFetch(ambientMap, g, 0).rgb / max(own, vec3(.004));
+    // Metal and black say too little of it, and compose.frag smooths this over their neighbours.
+    if (view.daylight.x > 0.0) drawn = mix(.82 * coreDaylight(p, n, 0.0), drawn, smoothstep(.002, .005, own));
     for (int i = 0; i < 64; ++i) {
         if (i >= rays) break;
         float u1 = coreTraceHash(vec2(g), 11.0 + float(i)), u2 = coreTraceHash(vec2(g), 47.0 + float(i));
@@ -3330,7 +3382,7 @@ void main() {
         vec3 open = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(d.z), .58));
         // Metal sends light one way, so little of it comes from there.
         vec3 lit = hit.z > 0.0 ? coreLight(hit.xy, 2.0) * (1.0 - .82 * textureLod(materialMap, hit.xy, 0.0).a) : vec3(0.0);
-        sum += mix(coreLinear(open) * view.sunlightAndAmbient.w, lit, hit.z);
+        sum += mix(view.daylight.x > 0.0 ? drawn : coreLinear(open) * view.sunlightAndAmbient.w, lit, hit.z);
     }
     fragColor = vec4(sum / float(rays), 1.0);
 }
@@ -3415,6 +3467,12 @@ void main() {
     vec3 spread = mix(around, here.rgb, stays);
     fragColor.rgb = max(drawn.rgb + texelFetch(materialMap, g, 0).rgb * (spread - here.rgb), vec3(0.0));
 }
+
+//// sunhere.frag
+// What the clouds of a natural sky leave of the sun at one place, for rays (paths/engine.py).
+uniform vec3 place;
+out float fragColor;
+void main() { fragColor = coreCloudShade(place); }
 
 //// compose.frag
 // Puts the screen-space light together, then fog and the planar water mirror.

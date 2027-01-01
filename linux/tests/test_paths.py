@@ -347,6 +347,114 @@ class InTheEngine(Traced):
         ball = rendered(night(((0, -1.2, 1.2), (0, 0, .7), 30), True), 32, **look)[0][78:90, 40:56].mean()
         self.assertLess(float(ball), 1.6 * float(floor))
 
+    def test_a_mirror_shows_what_stands_behind_the_camera_in_the_sun_it_gets(self):
+        """A cloud shades what the picture does not show too, and water above takes the red of its sun."""
+        from studio.direct import Stage
+        red = []
+        for clouds, water in ((0, None), (.6, None), (0, 3)):
+            made = Stage(0, 1)
+            made.light(time=12, clouds=clouds, water=water)
+            x = 900                                             # where this sky keeps a cloud before the sun
+            made.camera((x, -1.6, 1), (x, 0, .7), 40)
+            made.add("box", "#8a8278", (x, -3, -.05), (14, 14, .1), roughness=.9)
+            made.add("box", "#d02018", (x, -5, .02), (8, 4, .04), roughness=.9)
+            made.add("sphere", "#f4f4f4", (x, .2, .7), .7, metallic=1, roughness=.03)
+            picture = rendered(made, 16, size=(160, 90), lighting="gi", gi_samples=2, exposure=.3)[0]
+            mirrored = (picture[..., 0] > 30) & (picture[..., 0] > 1.35 * picture[..., 1])
+            self.assertGreater(int(mirrored.sum()), 20)
+            red.append(float(((picture[mirrored, 0] / 255) ** 2.2).mean()))
+        print(f"\n  a red rug in the ball: under a cloud {red[1] / red[0]:.2f} of its red in the sun, "
+              f"under water {red[2] / red[0]:.2f}", flush=True)
+        self.assertLess(red[1], .85 * red[0])
+        self.assertLess(red[2], .93 * red[0])
+
+    def clouded(self):
+        """A place under a sky with clouds that stands still, its rows loaded once, and what is read of its shade."""
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.light(time=12, clouds=.6)
+        made.camera((0, -1.6, 1), (0, 0, .7), 40)
+        made.add("box", "#8a8278", (450, 0, -.05), (960, 60, .1), roughness=.9)
+        made.add("sphere", "#808080", (0, 0, .5), .4)
+        made.scene._static_token = object()
+        return made
+
+    def test_a_camera_that_moves_over_a_still_scene_gets_the_clouds_where_it_looks(self):
+        from ashen_core import Renderer
+        from ashen_core.paths import engine
+        made, read, loaded = self.clouded(), [], []
+        ask, gather = engine.Along._shade_at, engine.Along.gather
+
+        def told(along, main, place):
+            read.append(ask(along, main, place))
+            return read[-1]
+        def counted(along, geometry):
+            loaded.append(1)
+            gather(along, geometry)
+        with mock.patch.object(engine.Along, "_shade_at", told), mock.patch.object(engine.Along, "gather", counted), \
+             Renderer(96, 54, 512, 1, lighting="gi", gi_samples=2, subframes=4, paths=8) as renderer:
+            renderer.render(made.scene, made.view)
+            made.camera((900, -1.6, 1), (900, 0, .7), 40)      # where this sky keeps a cloud before the sun
+            renderer.render(made.scene, made.view)
+            self.assertEqual(len(read), 2)                      # once a picture while the camera stands
+            self.assertGreater(read[0], 2 * read[1], read)
+            views = []
+            for k in range(4):                                  # and in every subframe while it moves
+                made.camera((900 - 300 * k, -1.6, 1), (900 - 300 * k, 0, .7), 40)
+                views.append((made.scene, made.view))
+            renderer.expose(views, 0)
+            self.assertEqual(len(read), 6, read)
+        self.assertEqual(len(loaded), 1)
+
+    def test_clouds_that_change_over_a_still_scene_are_read_again(self):
+        from ashen_core import Renderer
+        from ashen_core.paths import engine
+        made, read, loaded = self.clouded(), [], []
+        made.camera((900, -1.6, 1), (900, 0, .7), 40)
+        ask, gather = engine.Along._shade_at, engine.Along.gather
+
+        def told(along, main, place):
+            read.append(ask(along, main, place))
+            return read[-1]
+        def counted(along, geometry):
+            loaded.append(1)
+            gather(along, geometry)
+        with mock.patch.object(engine.Along, "_shade_at", told), mock.patch.object(engine.Along, "gather", counted), \
+             Renderer(96, 54, 512, 1, lighting="gi", gi_samples=2, subframes=4, paths=8) as renderer:
+            renderer.render(made.scene, made.view)
+            made.light(time=12, clouds=.2)
+            renderer.render(made.scene, made.view)
+        self.assertEqual((len(read), len(loaded)), (2, 1), read)
+        self.assertGreater(read[1], 2 * read[0], read)
+
+    def test_the_clouds_are_read_once_a_pose_where_the_camera_looks(self):
+        from ashen_core import Renderer
+        from ashen_core.paths import engine
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.light(time=12, clouds=.6)
+        x = 900                                             # where this sky keeps a cloud before the sun
+        made.camera((x, -1.6, 1), (x, 0, .7), 40)
+        made.add("box", "#8a8278", (x / 2, 0, -.05), (x + 60, 60, .1), roughness=.9)
+        # Most of the points stand far from what is looked at, about the origin, where the sun is out.
+        for k in range(6):
+            made.add("sphere", "#808080", (k - 3, 0, .5), .4, name=f"far{k}")
+        read, ask = [], engine.Along._shade_at
+
+        def told(along, main, place):
+            read.append((np.round(place, 2).tolist(), ask(along, main, place), ask(along, main, np.zeros(3))))
+            return read[-1][1]
+        with mock.patch.object(engine.Along, "_shade_at", told), \
+             Renderer(96, 54, 512, 1, lighting="gi", gi_samples=2, subframes=4, paths=8) as renderer:
+            renderer.render(made.scene, made.view)
+            self.assertEqual(len(read), 1)
+            renderer.render(made.scene, made.view)
+            self.assertEqual(len(read), 2)
+        place, there, far = read[0]
+        print(f"\n  the sun left by clouds where the camera looks {there:.2f}, about the origin {far:.2f}", flush=True)
+        self.assertEqual(place, [x, 0, .7])
+        self.assertLess(there, .5 * far)
+
     def test_nothing_more_is_kept_on_the_card_from_one_pose_to_the_next(self):
         from ashen_core import Renderer
         made = ball_on_floor()

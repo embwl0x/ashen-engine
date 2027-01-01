@@ -244,7 +244,7 @@ Not everything is traced yet:
 - Crowds are followed. The Mac keeps all that a shot says `traced=False` out of its rays, what `s.crowd` places included. Here a part that throws a shadow is met by them whatever it says, or rays would lose the shadow.
 - Without people rays pass through glass, smoke and pictures of light, which are drawn as before. The coloured shadow of glass stays.
 - Where a surface has holes cut by its picture, the pose keeps the shadow maps, and rays see such a part whole.
-- What a ray finds off screen is the plain colour of its part, with its own light. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
+- What a ray finds off screen is the plain colour of its part, with its own light. Under a natural sky the sun on it is shaded as where the camera looks, no farther than 100 m, and under water it is that of its depth and the waves. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
 - Water keeps its mirrored view and its glint. Where a ray meets water that the picture does not show, it takes the sky or the ground, as High does. A mirror low over water, as the sphere of `orrery`, shows the water without what the water mirrors, so its lower half is darker than in the Mac's traced picture. In the mirrored view and behind glass the shadows come from the maps.
 
 Where OpenGL and Vulkan can share memory on the card, pictures pass without leaving it. Elsewhere they are copied through the processor. `ASHEN_PATHS_SHARE=0` asks for copies.
