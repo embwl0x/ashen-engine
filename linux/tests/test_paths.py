@@ -517,14 +517,17 @@ class InTheEngine(Traced):
         """What a red wall sends on colours the white shirt beside it. Only paths carry light to a sculpted person."""
         white = copy.deepcopy(SCULPTED)
         white["parts"]["shirt"]["color"] = "#d8d8d8"
+        self.redden(lambda made: made.sculpt(white, (0, 0, 0)), (("skin", SKIN, 200), ("cloth", CLOTH, 500), ("eyes", EYE, 4)))
+
+    def redden(self, person, parts):
         redness = []
         for wall in ("#e01010", "#d8d8d8"):
             made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35), way=(.6, -.5, .6), power=2)
             made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
             made.add("box", wall, (-.45, 0, .5), (.06, 1.2, 1.2), roughness=.9)
-            made.sculpt(white, (0, 0, 0))
+            person(made)
             kinds, light = surfaces(made)
-            for name, kind, least in (("skin", SKIN, 200), ("cloth", CLOTH, 500), ("eyes", EYE, 4)):
+            for name, kind, least in parts:
                 self.assertGreater(int((kinds == kind).sum()), least, name)
             red, _, blue = light[kinds == CLOTH].mean(0)
             redness.append(float(red / blue))
@@ -557,16 +560,32 @@ class InTheEngine(Traced):
         self.assertGreater(spread[0], 1)
         self.assertLess(spread[1], .05)
 
-    def test_a_dressed_person_is_lit_by_rays_as_other_things(self):
-        made = person_on_floor(sculpted=False)
-        kinds, _ = surfaces(made)
-        self.assertFalse(np.isin(kinds, (SKIN, EYE, CLOTH)).any())
-        before, _, _ = rendered(made, **CLOSE)
-        after, device, _ = rendered(made, 16, **CLOSE)
-        self.assertEqual(device["paths"], 16)
-        self.assertGreater(float(np.abs(after - before)[60:150, 140:180].mean()), 1)
-        # An open mouth too: it is open behind, so a path from it would find the sky.
+    def test_paths_light_the_skin_and_clothes_of_a_dressed_person(self):
+        self.redden(lambda made: made.person((0, 0, 0), color="#d8d8d8"), (("skin", SKIN, 200), ("cloth", CLOTH, 500)))
+        # The eyes keep the light they are drawn with, and so does an open mouth: it is open behind, so a path from it
+        # would find the sky.
         kinds, _ = surfaces(person_on_floor(sculpted=False, camera=((0, -.7, 1.6), (0, 0, 1.58), 24), mouth=[1, 0, 1, .3]))
+        self.assertGreater(int((kinds == SKIN).sum()), 5000)
+        self.assertFalse(np.isin(kinds, (EYE, MOUTH)).any())
+
+    def test_an_animal_of_the_kit_is_lit_by_rays_as_other_things(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        text = """DURATION = 1
+def build(s, t):
+    s.light(time=14)
+    s.person((0, 0, 0), rig="dog", heading=60)
+    s.camera((.4, -2, .8), (0, 0, .35), 40)
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder)/"dog.py").write_text(text)
+            plan, settings = resolve(dict(quality="high", subframes=2, lighting="paths", paths=16), "render", "full",
+                                     *CLOSE["size"], 24, 24)
+            with Drawing(Script(str(Path(folder)/"dog.py")), plan, settings, CLOSE["size"], "full") as drawing:
+                picture, = drawing.pictures([.5])
+                self.assertEqual(drawing.renderer.device["paths"], 16)
+                kinds = np.rint(np.frombuffer(drawing.renderer._along.figures.textures[1].read(), "f4").reshape(-1, 4)[:, 3])
         self.assertFalse(np.isin(kinds, (SKIN, EYE, CLOTH, MOUTH)).any())
 
     def test_the_face_of_a_person_keeps_the_shadows_of_the_maps(self):

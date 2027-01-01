@@ -1,4 +1,4 @@
-"""Light on sculpted people along real paths.
+"""Light on people along real paths.
 
 rays.slang takes the place of what a picture alone cannot know. Skin, eyes and cloth need more: light that goes under
 and through them and finds the lids, the lips and the folds. In a pose with a figure, OpenGL says what every surface
@@ -118,6 +118,12 @@ class Figures:
         painted = {}
         for k, life, own in laid.parts:
             paint = geometry.paints[geometry.paint[k]] if geometry.paint is not None and geometry.paint[k] >= 0 else None
+            if life == 0:
+                part = np.rint(-finish[own, 2])
+                skin = ((part == 1) | (part == 2)) & ~((finish[own, 0] < 0) & (np.abs(finish[own, 2] + 2.43) < .065))
+                for where, kind, rough, mirror in ((skin, SKIN_KIND, .48, .027), (part == 5, CLOTH, .85, .03)):
+                    at = own[where]
+                    kinds[at], colours[at, 3], others[at, 0], others[at, 2] = kind, rough, 0, mirror
             if life == 1:
                 x, z = finish[own, 0], finish[own, 2]
                 mouth = (x < 0) & ((np.abs(z + 9.43) < .065) | (np.abs(z + 2.43) < .065))
@@ -175,7 +181,8 @@ class Figures:
             corners = index[start:start + size] if index is not None else np.arange(start, start + size)
             corners = np.asarray(corners, "u4")
             life = int(kind_of[k])
-            mask = SEEN | (CASTS if casts[k] else 0) | (SKIN if life == 1 else 0)
+            dressed = np.rint(-geometry.vertices[corners, 11])
+            mask = SEEN | (CASTS if casts[k] else 0) | (SKIN if life == 1 or not life and ((dressed == 1) | (dressed == 2)).any() else 0)
             found.setdefault(mask, []).append((int(start), corners[:len(corners) // 3 * 3]))
             whole &= len(corners) % 3 == 0
             met.append((k, life, np.unique(corners)))
