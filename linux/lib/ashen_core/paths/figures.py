@@ -12,6 +12,7 @@ import moderngl as gl
 import numpy as np
 
 from . import interop
+from .engine import passed_by
 from .pathtracer import CASTS, CLOTH, EYE, MOUTH, SEEN, SKIN, SKIN_KIND, THING, PathTracer
 
 # Attachments of the G-buffer of one subframe and what each holds, as paths.slang reads them.
@@ -167,16 +168,17 @@ class Figures:
         for key, mask in geometry.life.items():
             kind_of[mask] = int(key.split()[0])
         casts = geometry.solid
+        passed = passed_by(geometry)
         shape = (rows, index is None, *(np.asarray(a).tobytes() for a in
-                                        (starts, sizes, geometry.untraced, geometry.glass, casts, kind_of)))
+                                        (starts, sizes, passed, geometry.glass, casts, kind_of)))
         laid = self.laid
         if laid is not None and laid.shape == shape and laid.holds(index):
             return laid
         self.laid = None                # the old triangles go before the new are made
         found, met, whole = {}, [], True
         for k, (start, size) in enumerate(zip(starts, sizes)):
-            # What rays pass by (traced=False, such as the bulb of a lamp) is seen, but no path meets it.
-            if size < 3 or geometry.untraced[k]:
+            # What rays pass by (such as the bulb of a lamp) is seen, but no path meets it.
+            if size < 3 or passed[k]:
                 continue
             corners = index[start:start + size] if index is not None else np.arange(start, start + size)
             corners = np.asarray(corners, "u4")

@@ -39,10 +39,10 @@ def stage(camera=((0, -3, 1.4), (0, 0, .3), 40), **light):
     return made
 
 
-def ball_on_floor(glass=False, **light):
+def ball_on_floor(glass=False, traced=True, **light):
     made = stage(**light)
     made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
-    made.add("sphere", "#808080", (0, 0, .5), .5, roughness=.6)
+    made.add("sphere", "#808080", (0, 0, .5), .5, roughness=.6, traced=traced)
     if glass:
         made.add("sphere", "#ffffff", (.8, -.5, .3), .3, roughness=.05, transmission=1)
     return made
@@ -77,7 +77,7 @@ def person_on_floor(person=True, glass=False, sculpted=True, camera=((0, -1.9, 1
 CLOSE = dict(size=(320, 180))
 
 
-# A shot that a ball which rays pass by comes into half way through, and one that rays can follow to its end.
+# A shot that a person beside glass comes into half way through, and one that rays can follow to its end.
 BALL = """DURATION = 1
 def build(s, t):
     s.light((-.5, -.4, .75), 2.5, horizon=(.55, .6, .7), zenith=(.2, .33, .6))
@@ -85,8 +85,9 @@ def build(s, t):
     s.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
     s.add("sphere", "#808080", (-.3, 0, .5), .4, roughness=.6)
 """
-CROWD = BALL + """    if t > .5:
-        s.add("sphere", "#808080", (.9, 0, .3), .3, traced=False)
+LATER = BALL + """    if t > .5:
+        s.person((1.2, 0, 0))
+        s.add("sphere", "#ffffff", (.9, -.3, 1.2), .2, roughness=.05, transmission=1)
 """
 
 
@@ -170,12 +171,13 @@ class WithoutRays(unittest.TestCase):
     def test_a_shot_is_asked_about_all_of_its_moments(self):
         from ashen_core import Renderer
         there = ball_on_floor()
-        there.add("sphere", "#808080", (.9, 0, .3), .3, traced=False)
+        there.person((1.2, 0, 0))
+        there.add("sphere", "#ffffff", (.9, -.3, 1.2), .2, roughness=.05, transmission=1)
         plain = ball_on_floor().scene
         self.assertIsNone(Renderer.shot_reason([(0, plain), (1, plain)]))
         time, why = Renderer.shot_reason([(0, plain), (.5, there.scene), (1, there.scene)])
         self.assertEqual(time, .5)
-        self.assertIn("crowds", why)
+        self.assertIn("beside glass", why)
 
     def test_a_shot_that_rays_cannot_finish_is_planned_as_without_them(self):
         from ashen_core import Renderer
@@ -185,12 +187,12 @@ class WithoutRays(unittest.TestCase):
             def planned(name, text, **args):
                 shot = scripted(folder, name, text)
                 return render.planned(shot, "preview", dict(size="draft", **args), "draft", (640, 360), 1, 60)
-            plain = planned("plain", CROWD)
+            plain = planned("plain", LATER)
             with redirect_stderr(io.StringIO()) as said:
-                walk = planned("walk", CROWD, lighting="paths", paths=16, at=.1)
+                walk = planned("walk", LATER, lighting="paths", paths=16, at=.1)
             self.assertEqual(said.getvalue().count("Ray tracing is not used"), 1)
             self.assertIn("first at 0.517 s", said.getvalue())
-            self.assertTrue(walk[0].pop("rays").startswith("not used: crowds"))
+            self.assertTrue(walk[0].pop("rays").startswith("not used: "))
             self.assertEqual(walk, plain)                       # the settings of its quality, subframes included
             self.assertEqual(planned("ball", BALL, lighting="paths")[0]["lighting"], "paths")
             with mock.patch.object(Renderer, "no_rays", return_value="no Vulkan here"), redirect_stderr(io.StringIO()):
@@ -202,7 +204,7 @@ class WithoutRays(unittest.TestCase):
         from studio import film
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(Renderer, "no_rays", return_value=None):
             folder = Path(folder).resolve()
-            (folder/"walk.py").write_text(CROWD)
+            (folder/"walk.py").write_text(LATER)
             (folder/"ball.py").write_text(BALL)
             doc = {"shots": [{"name": name, "scene": f"{name}.py"} for name in ("walk", "ball")], "sound": False,
                    "look": {"lighting": "paths", "paths": 16}, "size": "draft"}
@@ -879,12 +881,22 @@ def build(s, t):
                 np.testing.assert_array_equal(before, after)
 
     def test_scenes_that_rays_pass_by_are_said(self):
-        for shadow, said in ((True, "crowds"), (False, "no surface")):
-            made = stage()
-            made.add("sphere", "#808080", (0, 0, .5), .5, shadow=shadow, traced=False)
-            with self.subTest(said), self.assertWarnsRegex(UserWarning, said):
-                _, device, _ = rendered(made, 16)
-            self.assertTrue(device["paths"].startswith("not used"))
+        made = stage()
+        made.add("sphere", "#808080", (0, 0, .5), .5, shadow=False, traced=False)
+        with self.assertWarnsRegex(UserWarning, "no surface"):
+            _, device, _ = rendered(made, 16)
+        self.assertTrue(device["paths"].startswith("not used"))
+
+    def test_what_throws_a_shadow_is_met_by_rays(self):
+        # A crowd is placed traced=False. Passed by, its shadows on all that rays light would be gone.
+        from ashen_core import Renderer
+        made = ball_on_floor(traced=False)
+        self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+        _, device, seen = rendered(made, 16)
+        _, _, plain = rendered(ball_on_floor(), 16)
+        self.assertEqual((device["paths"], device["lighting_method"]), (16, "paths"))
+        self.assertGreater(int((seen < .5).sum()), 20)
+        np.testing.assert_allclose(seen, plain, atol=1e-3)
 
     def test_what_a_shot_is_asked_says_what_its_pose_would(self):
         from ashen_core import Renderer
