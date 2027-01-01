@@ -952,6 +952,23 @@ class InTheEngine(Traced):
         self.assertGreater(bright[1], .85 * bright[0])         # without the area light they had .6 of it
         self.assertLess(bright[1], 1.6 * bright[0])
 
+    def test_a_person_without_a_sun_is_lit_by_the_ambient_of_the_shot(self):
+        """A shot without a sun is lit by its ambient alone. Paths took the sky as bright as it shows, whatever the
+        ambient said, and a person in it stood out dark."""
+        made = stage(((.5, -3.0, 1.6), (0, 0, 1.0), 38), power=0, ambient=1.4)
+        made.add("box", "#8a847a", (0, 0, -.05), (8, 8, .1), roughness=.8)
+        made.person((0, 0, 0), color="#7a2c2c", seed=3)
+        _, paths, kinds = beside_high(made)
+        # High as a shot is drawn with it, with the shade of the screen passes, which the light from all around needs.
+        image, _, _ = rendered(made, size=(480, 270), lighting="gi")
+        high = (image / 255) ** 2.2 @ (.2126, .7152, .0722)
+        for name, kind in (("clothes", CLOTH), ("skin", SKIN)):
+            bright = [float(np.median(picture[kinds == kind])) for picture in (high, paths)]
+            print(f"\n  {name} without a sun, High and paths {bright[0]:.3f} and {bright[1]:.3f}", flush=True)
+            with self.subTest(name):
+                self.assertGreater(bright[1], .6 * bright[0])          # without the ambient they had a third of it
+                self.assertLess(bright[1], 1.35 * bright[0])
+
     def test_the_floor_draws_no_line_across_a_pupil(self):
         """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""
         high, paths, kinds = beside_high(eye_close_up(STUDIO, "left"), size=(480, 320))
