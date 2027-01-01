@@ -3200,7 +3200,9 @@ void main() {
     // The flat colours of a natural sky stand for its horizon under the sun, orange all round at dusk. What a ray
     // finds no surface for keeps the sky light the place is drawn with instead, as compose.frag takes .82 of it away.
     vec4 material = texelFetch(materialMap, g, 0);
-    vec3 drawn = .82 * texelFetch(ambientMap, g, 0).rgb / max(material.rgb * (1.0 - material.a), vec3(.004));
+    vec3 own = material.rgb * (1.0 - material.a), drawn = .82 * texelFetch(ambientMap, g, 0).rgb / max(own, vec3(.004));
+    // Metal and black say too little of it, and compose.frag smooths this over their neighbours.
+    if (view.daylight.x > 0.0) drawn = mix(.82 * coreDaylight(p, n, 0.0), drawn, smoothstep(.002, .005, own));
     for (int i = 0; i < 64; ++i) {
         if (i >= rays) break;
         float u1 = coreTraceHash(vec2(g), 11.0 + float(i)), u2 = coreTraceHash(vec2(g), 47.0 + float(i));

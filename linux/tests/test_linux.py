@@ -1664,6 +1664,24 @@ class ScreenLighting(unittest.TestCase):
                 wall.append(r.render(stage.scene, stage.view).astype(float)[24:40, 24:40, :3].mean((0, 1)))
         self.assertLess(float(np.abs(wall[1] - wall[0]).max()), 4, f"without and with bounce {wall}")
 
+    def test_bounce_leaves_no_dark_rim_around_black(self):
+        """compose.frag smooths the bounce over neighbours, so black must not say that no sky reaches it."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.light(time=17.8)
+        stage.camera((0, -3, 2), (0, 0, 2), 40)
+        stage.add("box", "#d8d4cc", (0, .1, 2), (4, .2, 3), roughness=.9)
+        stage.add("box", "#000000", (0, -.01, 2), (.5, .02, .5), roughness=.9)
+        drawn = []
+        for lighting in ("raster", "gi"):
+            with Renderer(192, 108, 512, 1, lighting=lighting, gi_samples=4, subframes=4, bloom=0) as r:
+                drawn.append(r.render(stage.scene, stage.view).astype(float)[..., :3])
+        rows, columns = np.nonzero(drawn[0][..., 0] < 60)
+        top, left, right = rows.min(), columns.min(), columns.max()
+        beside = (drawn[1] - drawn[0])[top - 3:top - 1, left:right].mean()
+        self.assertGreater(float(beside), -2.5, "the wall just above the black plate")
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")
