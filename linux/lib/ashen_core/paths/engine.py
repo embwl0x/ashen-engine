@@ -25,6 +25,8 @@ LAYERS = 4
 PACK_UNITS, PACK_BINDING = (11, 12, 13), 12
 # Where core.glsl reads what each dot sees of the sun. No other picture of a surface is bound there.
 SHADE_UNIT = 28
+# The shade of the clouds is asked where the camera looks, no farther than this in metres. It may aim at the horizon.
+AIM = 100.0
 PACK = """#version 430
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = %d) uniform sampler2D first_;
@@ -201,6 +203,9 @@ class Along:
         self.eye = np.zeros(3)
         self.figures = None         # paths on figures (figures.py), once a pose has one
         self.figured = False        # whether the loaded pose has
+        self.look = (0.0,) * 3, (0.0,) * 3      # the eye and the target of the camera, in the world
+        self.shade = None           # what clouds leave of the sun where it looks, once it is read
+        self.probe = None           # the view and the one dot that it is read with
 
     @property
     def total(self):
@@ -228,6 +233,13 @@ class Along:
             self.figures.gather(geometry)
         self.scene = None if self.why or self.figured else rows(geometry)
         self.shaded = not self.why and not holes(geometry)
+
+    def sees(self, camera, first):
+        """Where a subframe looks from and to. What clouds leave of the sun is asked again for each picture, whose
+        first subframe says so, and when the camera has moved: a pose may stay loaded over many of both."""
+        look = tuple(map(float, camera.eye)), tuple(map(float, camera.target))
+        if first or look != self.look:
+            self.look, self.shade = look, None
 
     def _hand_over(self, kinds=LAYERS):
         """Pack what rays start from and put it where Vulkan reads it: self.hand holds it. `kinds` says how many
@@ -275,6 +287,38 @@ class Along:
             self.scene = None       # the card has it, and the rows are large
         self.tracer.target(*self.renderer._size)
 
+    def _cloud(self, main):
+        """What the clouds of a natural sky leave of the sun where the camera looks. Their shade changes over
+        hundreds of metres, so one place stands for all that the picture does not show."""
+        r = self.renderer
+        if not (main[-1, 0] > 0 and main[18, 0] > 0 and "sunhere.frag" in r._parts):
+            return 1.0
+        if self.shade is None:
+            eye, target = (np.asarray(point, float) for point in self.look)
+            way = target - eye
+            self.shade = self._shade_at(main, eye + way * min(1.0, AIM / max(float(np.linalg.norm(way)), 1e-9)))
+        return self.shade
+
+    def _shade_at(self, main, place):
+        """What coreCloudShade says of a place, which the card is waited for."""
+        r = self.renderer
+        if self.probe is None:
+            program = r._program("sunhere", "screen.vert", "sunhere.frag")
+            r.vaos["sunhere"] = r._keep(r.ctx.vertex_array(program, []))
+            dot = r._keep(r.ctx.texture((1, 1), 1, dtype="f4"))
+            self.probe = r._keep(r.ctx.buffer(reserve=main.nbytes)), r._keep(r.ctx.framebuffer([dot]))
+        view, target = self.probe
+        view.write(main.tobytes())
+        view.bind_to_uniform_block(0)       # a buffer of its own: the passes after this one still read theirs
+        before = r.ctx.fbo
+        target.use()
+        r.programs["sunhere"]["place"].value = tuple(place)
+        r.vaos["sunhere"].render(vertices=3)
+        share = float(np.frombuffer(target.read(components=1, dtype="f4"), "f4")[0])
+        before.use()
+        r.view_buffer.bind_to_uniform_block(0)
+        return share
+
     def _values(self, main, i, total):
         """The members of Params in rays.slang for one subframe."""
         from ..renderer import AT, _path_range
@@ -285,7 +329,9 @@ class Along:
                     radius=float(main[21, 3]), first=first, rays=rays, mirrored=min(rays, 16),
                     soft=float(np.radians(max(self.soft, .01))),
                     # The rows of a natural sky end the view: light off the ground, the sun, the dome.
-                    natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3])
+                    natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3],
+                    cloud=self._cloud(main), water=float(main[-12, 2]), seconds=float(main[16, 3]),
+                    world=main[AT.origin, :3])
 
     def shadows(self, main, i, total):
         """With the surfaces of a subframe drawn once: leave at SHADE_UNIT the share of the sun or the round lamp
