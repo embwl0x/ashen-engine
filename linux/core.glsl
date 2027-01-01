@@ -2013,7 +2013,7 @@ vec4 cityGlass(vec3 q, vec3 v, mat3 axes, float turn, float px) {
     return vec4(mix(wall,air,smoothstep(-.3,.3,at.y-9.0-12.0*die)),.07+.85*pow(1.0-facing,5.0));
 }
 
-void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still) {
+void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still, inout vec4 lain) {
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
     vec3 q = vLocal;
@@ -2081,7 +2081,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     rough = .74;
     if (part==14) {
         base *= .45+.72*mottle+.23*grain+.18*coreGrain(q*17.0);
-        if (snow) base = mix(base,vec3(.74,.78,.86)*wear,snowfall);
+        if (snow) lain = vec4(vec3(.74,.78,.86)*wear, snowfall);
         return;
     }
     if (part==DOOR || part==LAID || part==COURSE) {
@@ -2133,7 +2133,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             still = dampness*saturate(max(pool,film*(.55+.9*stones)));
             mirrors = still*saturate(much/(.20+.79*pow(1.0-nv,2.0)));
         }
-        if (snow) base = mix(base, vec3(.59, .62, .66), snowfall*smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
+        if (snow) lain = vec4(vec3(.59, .62, .66), snowfall*smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
         return;
     }
     base *= wear;
@@ -2151,7 +2151,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         // Slabs come from many carts and are trodden for years. A roof is one sheet.
         base *= part == WALK ? .52+.27*mottle+.23*cityDie(floor(tile+.5))+.2*grain : .76+.25*mottle+.11*cityDie(floor(tile+.5));
         base *= 1.0-.52*(1.0-smoothstep(.004, .019+px*.24, min(joint.x, joint.y)))*(1.0-smoothstep(.03, .35, px));
-        if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), snowfall*smoothstep(.33, .68, n.z+.21*(mottle-.5)));
+        if (snow) lain = vec4(vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), snowfall*smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;
     }
     if (part == SIGN && seed < 0.0) {
@@ -2443,7 +2443,8 @@ void main() {
 #if ASHEN_CITY
     metalness = 0.0;
     float mirrors = vReflection, still = 0.0;      // how much of a road the water covers
-    citySurface(n, v, base, aglow, roughness, crease, mirrors, still);
+    vec4 lain = vec4(0);                           // snow, and how much of the surface it covers
+    citySurface(n, v, base, aglow, roughness, crease, mirrors, still, lain);
     bool road = (int(round(vFinish.z*128.0)) & 15) == 0;
     int masonry = int(round(abs(vData.w)*128.0));
     int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
@@ -2458,6 +2459,7 @@ void main() {
         metalness = skin.metal;
         aglow += skin.glow;
     }
+    base = mix(base, lain.rgb, lain.a);           // on the paint and the grain, not under them
     if (view.daylight.y<0.0) {
         aglow = vec3(0);
         float ruin = saturate(-view.daylight.y/58.0)*step(0.0,vData.w);
