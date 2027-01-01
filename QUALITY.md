@@ -40,6 +40,7 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] [Windwalk](examples/windwalk.json) and [Standard](examples/standard.py) · Extreme poses can break clearance. Strands intersect, flying hems can end in points and cloth can pass through itself. For a [sheet](STUDIO.md#swarms-and-cloth) with `apart`, start without crossings and check `left` after each step. Keep collision capsules in row order. Cross-platform simulation parity is unverified.
 - [ ] [Keyfall](examples/keyfall.json), [Beacon](examples/beacon.json) and [Shallows](examples/shallows.json) · The key keeps its orientation on a flat box. Fragments can intersect in flight and at rest. Water and smoke approximate motion.
 - [ ] Linux sculpture close-up · Compare a brow, backlit ear and fur in High. Shadows soften, less light comes through the ear and fewer tufts show. Without `--lifelike`, the eye and skin reflections omit nearby objects.
+- [ ] Linux folds of an expression (`wrinkles`) · At half length they barely show, and on a young face in a front light only a little. The lines at the outer eye corners are very faint. Lines follow fixed places of a face. Older faces and unusual heads are untried. The Mac draws without them.
 
 ### Pictures, models and export
 
@@ -107,6 +108,7 @@ These are earlier comparisons, at the settings and on the machines used then. Th
 - [x] Standard folded and settled after the gust at 2.2 s. A separate Mac check covered folds with `apart`. Shallows showed spray and bending reeds. The first key impact decoded within 0.1 ms of plan. Beacon broke with 12 impacts on Mac OpenGL.
 - [x] Compared multi-view outlines, facial marks, carried objects, close texture, raised arms and coats through turns and wind. Across 46 views mean outline error fell from 0.87 to 0.76 cm and face marks from 0.24 to 0.21 cm.
 - [x] Single-picture figures matched their outlines by 96%. Reviewed six reconstructed places. Compared FBX axes and units, rigged glTF and OBJ, STL and PLY imports.
+- [x] With `wrinkles`, resting faces of Sofia, Mei, Rafael, Amara and the traveler matched those without to the byte, with `ASHEN_SKIN_LIGHT` and without. Checked a smile, raised and drawn brows and half-shut lids in up to four lights, and a film of Rafael with light under the skin. Folds keep their depth and color under it.
 - [x] Reopened exported GLBs including a mid-walk pose. Checked ranges, alignment, weights and joints. USDZ samples passed `usdchecker --arkit`.
 
 ### Linux figures, geometry and models
