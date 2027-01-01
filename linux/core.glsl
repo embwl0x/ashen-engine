@@ -2685,10 +2685,47 @@ void main() {
         sheen *= crease;
 #endif
     }
+#ifdef ASHEN_MOUTH_LIGHT
+    // Where the renderer has worked out the light that gets into a mouth (_mouth_lighting), finish.x is
+    // -4 - .8 * direct on teeth and gums and -5 - .8 * direct on the tongue, and finish.y the share of the sky.
+    bool marked = mouth && vFinish.x < -3.99 && vFinish.x > -5.81;
+    bool tongue = marked && vFinish.x < -4.99;
+    float reach = marked ? saturate((-vFinish.x - (tongue ? 5.0 : 4.0)) * 1.25) : 1.0;
+    float oralSky = marked ? saturate(vFinish.y) : 1.0;
+    float wet = marked ? sqrt(oralSky) * (crown >= -.01 ? .17 : (tongue ? .66 : .31)) : vFinish.y;
+    if (mouth) {
+        base = oralColor(base, crown, marked ? 1.0 : vFinish.y);
+        float visibility = lit;
+        if (marked) {
+            // Does the sun reach the front of the mouth at all? Asked a few centimetres out from the surface and
+            // toward it, past the lips, whose own shadow the shares below stand for. A wall, a hat or the back
+            // of the head still shades the mouth there.
+            float outside = coreVisibility(lightClip + view.sunMatrix * vec4(.03 * n + .05 * light, 0.0), flatClip,
+                                           coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
+            // A front-lit tongue is within a shadow texel of the incisors. Near the axis of view, fade to what
+            // the posed lips say gets in.
+            if (tongue) visibility = mix(lit, outside, smoothstep(.4, .82, dot(v, light)));
+            // The slit above a crown leaves a shadow band a texel wide: a tooth takes a steady share instead.
+            else if (crown >= -.01) visibility = .695 * outside;
+        }
+        direct = visibility * reach * emitter.energy * oralLight(base, crown, wet, n, v, light, spread);
+        ambient = fill * base * crease * oralSky;
+        if (marked) {
+            // A small part of the light comes back from the walls, more where little comes in.
+            ambient += ambient * vec3(.09,.025,.018) * (1. - reach);
+            if (crown < -.01) {
+                // Only in deep shadow, and in the colour of the tissue itself.
+                float soft = view.sunlightAndAmbient.w * (.019 + .011 * oralSky + (tongue ? .009 : 0.));
+                float dark = soft / max(soft + 3. * (direct.r + ambient.r), 1e-6);
+                direct += soft * dark * base / max(.035, base.r);
+            }
+        }
+#else
     if (mouth) {
         base = oralColor(base, crown, vFinish.y);
         direct = lit * emitter.energy * oralLight(base, crown, vFinish.y, n, v, light, spread);
         ambient = fill * base * crease;
+#endif
         sheen = vec3(0.0);
     }
 #if ASHEN_LIFE
@@ -2769,7 +2806,11 @@ void main() {
             float d2 = dot(d, d), facingLamp = smoke ? 1.0 : dot(n, d) * inversesqrt(d2);
             vec3 e = lampLight(lamp, d * inversesqrt(d2), far2);
             if (mouth) {
+#ifdef ASHEN_MOUTH_LIGHT
+                e *= reach * oralLight(base, crown, wet, n, v, normalize(d), spread) / float(max(draws, looks));
+#else
                 e *= oralLight(base, crown, vFinish.y, n, v, normalize(d), spread) / float(max(draws, looks));
+#endif
             } else {
                 if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
                 float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
@@ -2958,7 +2999,11 @@ void main() {
         fragColor = vec4(direct + sheen + through, mask);
         gAmbient = vec4(ambient, length(eyeVector));
         gNormal = vec4(dot(n, facet) < 0.0 ? -n : n, figure ? 1.0 : water && coat > 0.0 ? 0.0 : clamp(roughness, 0.0, 1.0));
+#ifdef ASHEN_MOUTH_LIGHT
+        gMaterial = vec4(base * oralSky, metalness);
+#else
         gMaterial = vec4(base, metalness);
+#endif
 #if defined(ASHEN_LIFELIKE) && ASHEN_LIFE && ASHEN_LIFE != 2
         gMaterial.rgb *= vOpen; // light that bounced here has the same way in
 #endif

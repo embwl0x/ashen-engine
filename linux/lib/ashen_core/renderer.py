@@ -64,6 +64,7 @@ SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag
 LOOKING = "thickness", "trace", "ground", "looking"  # what a surface needs to look at the picture without it
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", "living", *LOOKING)}
 LOOKS["ASHEN_HAIR_COVERAGE"] = (.01, 1.)  # a look of this renderer alone: films and receipts note it like the others
+LOOKS["ASHEN_MOUTH_LIGHT"] = (1., 1.)    # another: posed light inside the mouths of sculptures
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 # Where CoreView keeps what follows the Metal rows it starts with. From `origin` on it is relative to the camera.
 AT = SimpleNamespace(room=22, level=23, lamps=29, shade=29 + 4 * LAMPS)
@@ -702,6 +703,39 @@ def _framebuffer_samples(ctx, target):
     return max(1, count.value)
 
 
+def _mouth_lighting(scene):
+    """The scene with each generated mouth told how much light gets into it in this pose. The numbers go into a
+    private copy of its surface, so that neither what is saved nor what the caller holds changes."""
+    from studio.bones import Bent, bent
+    from studio.faces import Mouth
+    out = copy(scene)
+    out.objects = list(scene.objects)
+    for i, item in enumerate(scene.objects):
+        mesh = item.mesh
+        if not isinstance(mesh, Bent):
+            continue
+        rest = mesh.rest
+        # What Mouth.inside makes, without and with teeth: its two last columns name the guides on the lips.
+        count = len(getattr(rest, "raw", ()))
+        if count not in (1002, 9052):
+            continue
+        finish = rest.surface
+        if tuple(finish[0, 3:5]) != (1-count, -count) or abs(finish[0, 5]+9.43) > .065:
+            continue
+        direct, diffuse, tooth = Mouth.light_access(bent(rest.positions, mesh.bind, mesh.bones))
+        private = copy(rest)
+        private.__dict__.pop("made", None)
+        private.base = getattr(rest, "base", rest)    # the same shape: its openness is not counted again each frame
+        private.surface = finish.copy()
+        private.surface[:, 3] = np.where(tooth >= 0, -4., -5.)-.8*direct
+        private.surface[:, 4] = diffuse
+        out.objects[i] = copy(item)
+        out.objects[i].mesh = copy(mesh)
+        out.objects[i].mesh.rest = private
+        out.objects[i].mesh.__dict__.pop("made", None)
+    return out
+
+
 def _baked(surface):
     """Whether a material made the surface. Only column 5 is read, which nothing repaints."""
     return bool(np.any(surface[:,5] < -32))
@@ -862,6 +896,11 @@ class Renderer:
             defines.update(ASHEN_LINEAR=True, ASHEN_SCREEN=True)
             if paths and not no_rays:
                 defines.update(ASHEN_RAYS=True)
+        if lifelike and "ASHEN_MOUTH_LIGHT" in asked:
+            if paths and not no_rays:
+                left_off("ASHEN_MOUTH_LIGHT", "It is not drawn with lighting=paths")
+            else:
+                defines["ASHEN_MOUTH_LIGHT"] = True
         if lifelike and "ASHEN_HAIR_COVERAGE" in asked:              # it works between the samples of the screen-space picture
             if paths and not no_rays:
                 left_off("ASHEN_HAIR_COVERAGE", "It is not drawn with lighting=paths")
@@ -1665,6 +1704,9 @@ class Renderer:
             scene = copy(scene)
             scene.objects = moving
         from .deform import Spread, fitted, pose_scene
+        if "ASHEN_MOUTH_LIGHT" in self._defines:
+            scene = _mouth_lighting(scene)
+            moving = scene.objects
         if any(hasattr(item.mesh, "seen") for item in moving):
             scene = fitted(scene)
         if self._lifelike:
@@ -1885,6 +1927,9 @@ class Renderer:
         Generated people of a crowd and everything else are drawn as ever."""
         if "ASHEN_HAIR_COVERAGE" in self._defines and any(str(name).split()[0] == "3" for name in life):
             self._taken["ASHEN_HAIR_COVERAGE"] = self._asked["ASHEN_HAIR_COVERAGE"]
+            self._device.update(looks=dict(self._taken))
+        if "ASHEN_MOUTH_LIGHT" in self._defines and any(str(name).split()[0] == "1" for name in life):
+            self._taken["ASHEN_MOUTH_LIGHT"] = self._asked["ASHEN_MOUTH_LIGHT"]
             self._device.update(looks=dict(self._taken))
         if any(str(name).split()[0] == "1" for name in life):
             for name in ("ASHEN_PEACH_FUZZ", "ASHEN_SKIN_LIGHT"):
