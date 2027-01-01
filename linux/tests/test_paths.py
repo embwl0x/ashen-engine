@@ -466,12 +466,13 @@ class InTheEngine(Traced):
         made.city(size=80, seed=8, people=0, traffic=0)
         made.person((0, 0, 0), seed=3)
         self.assertIn("people in a town", Renderer.shot_reason([(0, made.scene)])[1])
-        # So does water or weather about a person: paths show nothing of it on them yet.
-        for about in (lambda s: s.water('lake', 0.0), lambda s: s.weather('storm'), lambda s: s.world(time=13, snow=.9)):
+        # So does water, weather or what hangs in the air about a person: paths show nothing of it on them yet.
+        for about in (lambda s: s.water('lake', 0.0), lambda s: s.weather('storm'), lambda s: s.world(time=13, snow=.9),
+                      lambda s: s.volume('campfire', (2, 0, 0)), lambda s: s.volume('fog', (0, 0, 0))):
             made = Stage(0, 1)
             made.person((0, 0, 0), seed=3)
             about(made)
-            self.assertIn("wet streets", Renderer.shot_reason([(0, made.scene)])[1])
+            self.assertIn("wet streets, fire, smoke or fog", Renderer.shot_reason([(0, made.scene)])[1])
 
     def test_waves_and_rain_are_drawn_with_rays(self):
         from ashen_core.paths import engine
@@ -542,6 +543,47 @@ class InTheEngine(Traced):
 
         # Without rays the bed cannot be seen through the water at all.
         self.assertLess(int((drawn("#c01808") - drawn("#000000") > 6).sum()), 20)
+
+    def test_rays_beside_a_river_start_where_they_are(self):
+        from ashen_core.paths import engine
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        # A river on a bank above the floor, and a red box and a mirror ball on the floor beside its channel.
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -10, 6.5), (0, -4.8, .3), 36)\n"
+                "    s.light((1, -.4, .8), 2, ambient=.6)\n"
+                "    s.add('box', '#b0aca4', (0, 0, -.05), (40, 40, .1), roughness=.9)\n"
+                "    s.add('box', '#c01808', (-1, -4.8, .6), (1.2, 1.2, 1.2), roughness=.9)\n"
+                "    s.add('sphere', '#ffffff', (.7, -4.8, .7), .7, metallic=1, roughness=.02)\n"
+                "    s.water('river', {z}, width=6)\n")
+        kept, rows = [], engine.rows
+
+        def taken(geometry):
+            kept.append(rows(geometry))
+            return kept[-1]
+
+        def drawn(z):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(engine, "rows", taken):
+                path = Path(folder) / "bank.py"
+                path.write_text(shot.format(z=z))
+                plan, settings = resolve(dict(quality="high", subframes=4, lighting="paths", paths=48),
+                                         "render", "full", 480, 270, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (480, 270), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3]
+
+        above = drawn(3)
+        positions, _, triangles, casting, origin = kept[-1]
+        sheet = positions[triangles[casting:]][..., :3] + origin
+        self.assertAlmostEqual(float(np.ptp(sheet[..., 1])), 6, 3, "rays meet water in the channel alone")
+        below = drawn(-5)       # under the floor, where it lifts nothing
+        for name, part in (("the mirror ball", (slice(84, 158), slice(240, 316))),
+                           ("the floor under the box", (slice(149, 160), slice(150, 215)))):
+            away = float(np.abs(above - below)[part].mean())
+            print(f"\n  {name} beside a river above it: {away:.2f} levels from the same with the river below",
+                  flush=True)
+            self.assertLess(away, 2)
 
     def test_a_mirror_shows_the_waves_of_a_storm_under_rays_too(self):
         from studio.direct import Script

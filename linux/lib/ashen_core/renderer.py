@@ -1842,8 +1842,11 @@ class Renderer:
                 reach = float(np.abs(item.mesh.positions[:, :2]).max())
                 corners = np.array(((-reach, -reach, 0, 1), (reach, -reach, 0, 1), (reach, reach, 0, 1), (-reach, reach, 0, 1)))
                 sheets.append(corners @ np.asarray(item.records[0, :12], float).reshape(3, 4).T)
+        # How high the waves of a river are, which is only as wide as its channel. None for open water or none.
+        water = (getattr(scene, "_nature", None) or {}).get("water")
+        river = water["waves"] if water and water["chan"] else None
         geometry = SimpleNamespace(vertices=vertices, index=fill.index, extra=extra, strands=strands, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
-                                   smoky=smoky, waves=waves, sheets=sheets,
+                                   smoky=smoky, waves=waves, sheets=sheets, river=river,
                                    city=city, grow=grow, matter=np.repeat(made,counts) if matter else None,
                                    recipes=[m-32 for item,_ in items if (m := getattr(item.material,"matter",0))], local=local, data=data, nature=nat,
                                    outdoors=outdoors,

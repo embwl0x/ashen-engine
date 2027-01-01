@@ -57,7 +57,7 @@ BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
 ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
-LAND = "people with water, rain, snow or wet streets about them are not traced yet"
+LAND = "people with water, rain, snow, wet streets, fire, smoke or fog about them are not traced yet"
 AMONG = "people among plants outside a town are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
@@ -219,6 +219,30 @@ def _grown(positions, colours, vertices, grown):
     positions[bark, 3] = made[:, 4]
 
 
+def channel(sheets, swell):
+    """Where a river lies, as the middle and the half lengths of its sheets along and across them, and how far below
+    its level the trough of a wave can lie. The waves move water a little past the banks. Open water, which has no
+    swell here, is taken to lie everywhere."""
+    if swell is None or not sheets:
+        return None
+    corners = np.concatenate(sheets)[:, :2]
+    along = sheets[0][1, :2] - sheets[0][0, :2]
+    along = along / np.linalg.norm(along)
+    axes = np.array((along, (-along[1], along[0])))
+    spans = corners @ axes.T
+    low, high = spans.min(0), spans.max(0)
+    return axes, (low + high) / 2, (high - low) / 2 + 0.4 * swell + 0.01, swell + 0.35
+
+
+def bed(river, origin):
+    """The members of Params in rays.slang that say where rays start above water: along, across and trough."""
+    if river is None:
+        return dict(along=(0.0, 0.0, 0.0, 1.0), across=(0.0, 0.0, 0.0, 1.0), trough=1e30)
+    axes, middle, reach, trough = river
+    along, across = ((*axis, float(m - axis @ origin[:2]), float(r)) for axis, m, r in zip(axes, middle, reach))
+    return dict(along=along, across=across, trough=trough)
+
+
 def rows(geometry):
     """(positions and metal, colours and light of their own, triangles, how many of them cast) of what rays meet,
     about an origin, and that origin. The triangles that cast shadows come first."""
@@ -290,6 +314,7 @@ class Along:
         self.soft = .27             # the radius of the sun in degrees, as the shot says
         self.scene = None           # gathered rows of a pose, until they are on the card
         self.level = -1e30          # of the lowest water with waves in that pose, in the world
+        self.river = None           # where it lies, if it is a river
         self.origin = np.zeros(3)
         self.hand = None            # hands the picture of each subframe to Vulkan
         self.sampler = None         # reads the pictures as they are while they are packed
@@ -329,6 +354,7 @@ class Along:
             self.figures.gather(geometry)
         self.scene = None if self.why or self.figured else rows(geometry)
         self.level = min((float(sheet[:, 2].min()) for sheet in geometry.sheets), default=-1e30)
+        self.river = channel(geometry.sheets, geometry.river)
         self.shaded = not self.why and not holes(geometry)
 
     def sees(self, camera, first):
@@ -431,7 +457,8 @@ class Along:
                     natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3],
                     night=float(night), snow=float(main[AT.sun + 1, 3]),
                     cloud=self._cloud(main), water=float(main[-12, 2]), seconds=float(main[16, 3]),
-                    world=main[AT.origin, :3], level=self.level - float(main[AT.origin, 2]))
+                    world=main[AT.origin, :3], level=self.level - float(main[AT.origin, 2]),
+                    **bed(self.river, main[AT.origin, :3].astype(float)))
 
     def shadows(self, main, i, total):
         """With the surfaces of a subframe drawn once: leave at SHADE_UNIT the share of the sun or the round lamp

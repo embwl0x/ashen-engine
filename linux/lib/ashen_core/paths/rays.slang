@@ -38,6 +38,9 @@ struct Params {
     float3 world;       // the origin of the camera in the world
     float snow;         // how much lies, as climate.w of core.glsl
     float level;        // of the lowest water with waves, about the origin of the camera, far below all without any
+    float trough;       // how far below it the trough of a wave can lie
+    float4 along;       // where a river lies: a direction, its middle along it and half its length, about the camera,
+    float4 across;      // and the same across. Both hold every place for open water.
 };
 uniform Params u;
 
@@ -89,8 +92,12 @@ struct Met { bool found; float distance; uint triangle; float2 uv; };
 
 
 // A dot in the trough of a wave lies under the sheet that stands for the water. Rays start from the sheet there, or they
-// would see what the water hides.
-float3 atop(float3 at) { return u.eye.z > u.level ? float3(at.xy, max(at.z, u.level + 0.002)) : at; }
+// would see what the water hides. A river hides nothing beside its channel, nor what lies deeper than a trough.
+float3 atop(float3 at) {
+    const float2 off = abs(float2(dot(u.along.xy, at.xy) - u.along.z, dot(u.across.xy, at.xy) - u.across.z));
+    if (u.eye.z <= u.level || u.level - at.z > u.trough || off.x > u.along.w || off.y > u.across.w) return at;
+    return float3(at.xy, max(at.z, u.level + 0.002));
+}
 
 Met meet(float3 from, float3 dir, float far) {
     RayDesc ray;
