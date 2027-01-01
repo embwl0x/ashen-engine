@@ -305,7 +305,8 @@ void shadows(uint3 spot : SV_DispatchThreadID) {
     if (depth >= 1.0 || normal.w < 0.0) return;
     const float3 p = placeAt(float2(pixel) + 0.5, depth);
     const float3 n = normalize(normal.xyz);
-    const float3 from = p + n * (0.0002 + 0.001 * length(u.eye - p));
+    const float off = 0.0002 + 0.001 * length(u.eye - p);
+    const float3 from = p + n * off;
     const bool lamp = u.radius > 0.0;
     float3 way = u.sun;
     if (lamp) way = normalize(u.area - p);
@@ -328,7 +329,7 @@ void shadows(uint3 spot : SV_DispatchThreadID) {
             d = way * cosT + (x * cos(a) + y * sin(a)) * sinT;
         }
         // Where the surface itself turns away, the angle of the light has already said so.
-        if (dot(d, n) <= 0.0 || clear(from, d, far)) sum += 1.0;
+        if (clear(dot(d, n) > 0.0 ? from : p + d * off, d, far)) sum += 1.0;
     }
     shade[at] = sum / float(max(u.rays, 1u));
 }

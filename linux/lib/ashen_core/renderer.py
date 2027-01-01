@@ -87,6 +87,7 @@ PALETTE_ROWS, PALETTE_AT = 340, 3
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
 EYE_UNITS = dict(eyeMap=30, eyeFill=31)          # what stands before a face, for its eyes to mirror
+PLANT_UNITS = dict(plantMap=32, plantSlopes=33)  # the sun's maps of the plants alone, for dots that rays shade
 EYE_VIEW, EYE_SIDE = 130, 384                       # degrees across it, and dots
 FOUR = ((-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125))   # where four subframes look within a dot
 def sections(source, kind=()):
@@ -949,6 +950,7 @@ class Renderer:
             self._sun_resources = ExitStack()
             self._resources.callback(self._sun_resources.close)
             self.shadow_target = self.tint_target = None
+            self._planted, self._planted_drawn = None, False
             if self._reuse_sun:
                 # Keep valid sampler bindings until the first sunlit pose.
                 self._sun_dummy = self._keep(ctx.texture((2, 2), 1, bytes(4)))
@@ -2310,7 +2312,7 @@ class Renderer:
             width, height = self.shadow_target.size
             if count <= (width//side)*(height//side):
                 return
-            self._sunlit = self.shadow_target = self.tint_target = None
+            self._sunlit = self.shadow_target = self.tint_target = self._planted = None
             self.shadow = self.slopes = self._sun_dummy
             self._sun_resources.close()
             self.ctx.finish()
@@ -2398,6 +2400,8 @@ class Renderer:
                     self.shadow_target.clear(depth=1, viewport=ctx.viewport)
                 self._cast(geometry, geometry.solid, (within >> k & 1) > 0, projection, level, origin=origin)
                 fresh.append((tile, k))
+            self._draw_planted(geometry, [(tile, (within >> k & 1) > 0, levels[k]) for tile, k in enumerate(slots)
+                                          if levels[k][0]], projection, origin, bool(fresh))
             if geometry.tints.any():
                 self._tint_sun(geometry, [(tile, (within >> k & 1) > 0, levels[k]) for tile, k in fresh], projection, origin)
             self._light = light, levels, within
@@ -2408,6 +2412,33 @@ class Renderer:
             self._sun_view = light, packed
             self._sunlit = key
         return self._sun_view
+
+    def _draw_planted(self, geometry, tiles, projection, origin, fresh):
+        """The maps of the sun with nothing but plants in them. Rays pass plants by, so where rays say how much of
+        the sun a dot sees, these say what plants leave of that. The full maps hold the walls too, whose soft edges
+        rays draw themselves."""
+        if not (self._along and self._along.shaded and geometry.grow is not None):
+            self._planted_drawn = False
+            return
+        if self._planted is None:
+            with ExitStack() as pending:
+                depth = self._depth(self.shadow_target.size, resources=pending)
+                slopes = self.ctx.texture(self.shadow_target.size, 2, dtype="f2")
+                pending.callback(slopes.release)
+                slopes.filter = gl.NEAREST, gl.NEAREST
+                target = self.ctx.framebuffer([slopes], depth)
+                pending.callback(target.release)
+                self._sun_resources.enter_context(pending.pop_all())
+            self._planted, self._planted_drawn = (depth, slopes, target), False
+        if self._planted_drawn and not fresh:
+            return
+        ctx, side, target = self.ctx, self._shadow, self._planted[2]
+        target.use()
+        for tile, visible, level in tiles:
+            ctx.viewport = side*(tile % 3), side*(tile // 3), side, side
+            target.clear(0, 0, 0, 0, depth=1, viewport=ctx.viewport)
+            self._cast(geometry, geometry.solid & geometry.grow, visible, projection, level, origin=origin)
+        self._planted_drawn = True
 
     def _tint_sun(self, geometry, tiles, projection, origin):
         """What the sun's light keeps on its way through glass, in tiles laid out like its shadow maps at half the size."""
@@ -2775,15 +2806,21 @@ class Renderer:
         draw_view(self.color_target if sky_only else self.camera_target, self._size, main, mirrored, behind & ~apart)
         if self._along and not sky_only and self._along.shaded:
             # From what was just drawn, rays find how much of the sun each dot sees. The dots are drawn again,
-            # lit with that in place of the shadow maps. Glass and the mirrored view keep their maps.
+            # lit with that in place of the shadow maps, and with what plants, which rays pass by, leave of it.
+            # Glass and the mirrored view keep their maps.
             from .paths.engine import SHADE_UNIT
             self._along.shadows(main, i, total)
             lit_by_rays = [program for key, program in programs.items() if key.startswith("surface")]
             for program in lit_by_rays:
                 _set(program, "rayShade", SHADE_UNIT)
                 _set(program, "rayShaded", 1)
-                # Rays pass plants by, so the maps still say where their shadows fall.
                 _set(program, "rayKeepsMaps", int(geometry.grow is not None))
+                if geometry.grow is not None:
+                    for name_, unit in PLANT_UNITS.items():
+                        _set(program, name_, unit)
+            if geometry.grow is not None and self._planted:
+                for texture, unit in zip(self._planted, PLANT_UNITS.values()):
+                    texture.use(unit)
             draw_view(self.camera_target, self._size, main, mirrored, behind & ~apart)
             for program in lit_by_rays:
                 _set(program, "rayShaded", 0)

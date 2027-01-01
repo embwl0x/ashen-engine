@@ -347,6 +347,63 @@ class InTheEngine(Traced):
         print(f"\n  the shadow of a town's tree under rays is {kept:.2f} of that without", flush=True)
         self.assertGreater(kept, .5)
 
+    def test_the_plants_of_a_town_leave_the_soft_shadows_of_walls_as_they_are(self):
+        # A wall under a wide sun on a floor of its own, far from the town, whose own few plants are out of reach.
+        # An oak beside the picture must leave the wall's soft shadow as it is: the maps also hold the wall.
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((500, -.01, 14), (500, 0, 0), 40)\n"
+                "    s.light((1, 0, 1), 3, ambient=.4, softness=4)\n"
+                "    s.add('box', '#8c8478', (500, 0, -.05), (30, 30, .1), roughness=.9)\n"
+                "    s.add('box', '#8c8478', (501.5, 0, 1.5), (.3, 5, 3), roughness=.9)\n")
+        town = "    s.city(size=80, seed=8, people=0, traffic=0)\n"
+        oak = "    s.plant('oak', (489, 0, 0), height=8)\n"             # its shadow falls away from the picture
+
+        def drawn(text):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "wall.py"
+                path.write_text(text)
+                plan, settings = resolve(dict(quality="high", subframes=4, lighting="paths", paths=64),
+                                         "render", "full", 192, 108, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3].mean(2), drawing.renderer
+
+        (alone, without), (beside, renderer) = drawn(shot + town), drawn(shot + town + oak)
+        self.assertEqual((renderer.device["paths"], renderer.device["lighting_method"]), (64, "paths"))
+        lit, shade = np.percentile(alone, 90), np.percentile(alone, 2)
+        half = (alone < lit - .2 * (lit - shade)) & (alone > shade + .2 * (lit - shade))
+        self.assertGreater(int(half.sum()), 50, "the wall throws a soft edge into the picture")
+        off = float(np.abs(beside - alone)[half].mean())
+        print(f"\n  an oak beside the picture moves the soft edge of a wall by {off:.1f} levels", flush=True)
+        self.assertLess(off, 1.0)
+        self.assertEqual((without._planted is None, renderer._planted is None), (True, False), "the oak is drawn")
+
+    def test_a_face_turned_from_the_sun_sees_none_of_it_through_a_roof(self):
+        # A box under a wide roof. Where a face looks away from the sun rays still ask: what lights a thin leaf
+        # from behind, and a dot on an edge, would otherwise have the sun through walls and roofs.
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((-3, -2, 6), (0, 0, 0), 40)\n"
+                "    s.light((1, 0, 1), 3, ambient=.4)\n"
+                "    s.add('box', '#8c8478', (0, 0, -.5), (30, 30, 1), roughness=.9)\n"
+                "    s.add('box', '#8c8478', (0, 0, 9), (50, 50, .3), roughness=.9)\n"
+                "    s.add('box', '#c8c0b4', (0, 0, 0), 1.5, roughness=.9)\n")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "roof.py"
+            path.write_text(shot)
+            plan, settings = resolve(dict(quality="high", subframes=2, lighting="paths", paths=32),
+                                     "render", "full", 192, 108, 24, 24)
+            with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                picture, = drawing.pictures([0])
+                seen = np.frombuffer(drawing.renderer._along.picture.read(), "f4")
+        print(f"\n  under a roof {float((seen > .01).mean()):.1%} of the dots see the sun", flush=True)
+        self.assertEqual(float((seen > .01).mean()), 0.0)
+
     def test_a_towns_lamps_and_signs_shine_for_rays(self):
         from ashen_core.paths.engine import _town
         # Points of a road, a lamp, a sign with a strength of its own, the tail light of a car and a car that drives.

@@ -650,7 +650,18 @@ int sunSide() { return sunTileSize; }
 ivec2 sunTile(int level) { return ivec2(level % 3, level / 3); }
 float sunAcross() { return 2.0 / length(vec3(view.sunMatrix[0].x, view.sunMatrix[1].x, view.sunMatrix[2].x)); } // metres
 float sunDeep() { return 2.0 / length(vec3(view.sunMatrix[0].z, view.sunMatrix[1].z, view.sunMatrix[2].z)); }
-float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * sunTile(level), 0).r; }
+#ifdef ASHEN_RAYS
+// The maps of the sun once more, with nothing but plants drawn into them, for the dots that rays shade.
+uniform sampler2D plantMap;
+uniform sampler2D plantSlopes;
+bool plantsAlone = false;
+#endif
+float sunDepth(ivec2 at, int level) {
+#ifdef ASHEN_RAYS
+    if (plantsAlone) return texelFetch(plantMap, at + sunSide() * sunTile(level), 0).r;
+#endif
+    return texelFetch(shadowMap, at + sunSide() * sunTile(level), 0).r;
+}
 
 // The sharpest sun map that reaches a place in the light. `coarse` is a dot size in metres to stop at.
 int coreLevel(vec2 clip, float border, float coarse) {
@@ -695,7 +706,12 @@ float coreVisibility(vec4 lightClip, float dice) {
                 continue;
             }
             vec2 delta = vec2(pixel) + .5 - xy;
-            vec2 caster = texelFetch(slopeMap, pixel + dots * sunTile(level), 0).rg;
+            ivec2 texel = pixel + dots * sunTile(level);
+#ifdef ASHEN_RAYS
+            vec2 caster = plantsAlone ? texelFetch(plantSlopes, texel, 0).rg : texelFetch(slopeMap, texel, 0).rg;
+#else
+            vec2 caster = texelFetch(slopeMap, texel, 0).rg;
+#endif
             // A facet must occlude the receiver at both ends of this tap.
             float offset = min(dot(dz, delta), dot(caster, delta));
             float depth = saturate(uv.z + offset);
@@ -1754,7 +1770,7 @@ uniform sampler2D mirrorMap;
 #ifdef ASHEN_RAYS
 uniform sampler2D rayShade; // the share of the sun or the round lamp that rays found each dot to see
 uniform int rayShaded;      // 1 while the dots it holds are drawn
-uniform int rayKeepsMaps;   // 1 where something casts that rays pass by: the shadow maps may take light away
+uniform int rayKeepsMaps;   // 1 where plants cast, which rays pass by: their shadows come from plantMap
 #endif
 uniform vec2 targetSize;
 #if ASHEN_PAINT
@@ -2093,6 +2109,15 @@ void main() {
     }
 #endif
     float lit = coreVisibility(lightClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
+#ifdef ASHEN_RAYS
+    // What plants leave of the sun. Asked here, where all dots of a triangle still go the same way.
+    float planted = 1.0;
+    if (rayShaded == 1 && rayKeepsMaps == 1) {
+        plantsAlone = true;
+        planted = coreVisibility(lightClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
+        plantsAlone = false;
+    }
+#endif
 #if defined(ASHEN_LIFELIKE) && (ASHEN_LIFE == 1 || ASHEN_LIFE == 3)
     if (!mouth) {
         lookToSun(lightClip, normalize(vNormal), vAlbedo);
@@ -2360,11 +2385,12 @@ void main() {
               lampSeen(64, vCameraPoint, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     } else if (!unlit && lit > 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
 #ifdef ASHEN_RAYS
-    if (rayShaded == 1 && !unlit) {
+    // A lamp that takes the sun's place has no maps of plants alone: a town with plants then keeps its shadow maps.
+    if (rayShaded == 1 && !unlit && !(rayKeepsMaps == 1 && spread > 0.0)) {
         // Glass colours the sun where rays say it arrives, also where the maps said it did not.
         if (spread <= 0.0 && lit <= 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
         float seen = texelFetch(rayShade, ivec2(gl_FragCoord.xy), 0).r;
-        lit = rayKeepsMaps == 1 ? min(lit, seen) : seen;
+        lit = seen * planted;
     }
 #endif
 #if ASHEN_NATURE
