@@ -136,6 +136,31 @@ class MouthLight(unittest.TestCase):
         off, on = self.both(direction=high(75))
         self.assertLess(on.mean(), 1.15*off.mean())
 
+    def test_a_sun_from_behind_does_not_reach_in_through_the_cheek(self):
+        from ashen_core.renderer import _over_lips
+        points = self.points.astype(float)
+
+        def share(round_, degrees=20):
+            a, e = np.radians(round_), np.radians(degrees)
+            toward = (np.sin(a)*np.cos(e), -np.cos(a)*np.cos(e), np.sin(e))
+            return _over_lips(points, np.tile(toward, (len(points), 1)))
+
+        teeth, side = slice(0, 8050), points[:8050, 0]-points[-2, 0]
+        for turn in (1, -1):
+            for round_ in (110, 120, 135, 150, 180):
+                for degrees in (-30, 0, 20, 45):
+                    self.assertLess(share(turn*round_, degrees)[teeth].max(), .05)
+            # An area light back there neither: every point has its own way to it.
+            a = np.radians(turn*120)
+            lamp = points[-2:].mean(0)+.6*np.array([.94*np.sin(a), -.94*np.cos(a), .34])
+            self.assertLess(_over_lips(points, lamp-points)[teeth].max(), .05)
+            # A sun well to the side, but still in front, keeps lighting the middle teeth.
+            self.assertGreater(share(turn*60, 10)[teeth][np.abs(side) < .004].mean(), .3)
+        for round_ in (120, 135, -120, -135):
+            a = np.radians(round_)
+            off, on = self.both(direction=(.94*np.sin(a), -.94*np.cos(a), .34))
+            self.assertLess(on.mean(), 1.1*off.mean())
+
     def test_nothing_glows_at_night(self):
         off, on = self.both(direction=None, power=None, ambient=None, time=23.5)
         red = (on-off)[:, 0]-(on-off)[:, 2]          # gums and tongue must not light up on their own

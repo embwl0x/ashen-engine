@@ -707,7 +707,9 @@ def _over_lips(points, light):
     """The share of the sun or of an area light that gets past the lips to each point of a posed mouth. `light` points
     toward it from each point, in the frame of `points`. A tooth sees past the upper lip only while the light stands low
     enough: how low depends on how far behind the lips the point lies and how far below the guide on the upper one.
-    The head's own up and front come from the upper teeth, so a nodding or tilted head takes them along."""
+    It sees past the corners only while the light stands far enough round to the front. The head's own axes come from
+    the teeth, so a nodding or tilted head takes them along. The sizes are in widths of the arch of teeth and were
+    set against pictures made with traced rays."""
     unit = lambda v: v/max(np.linalg.norm(v), 1e-12)
     upper, lower = points[-2], points[-1]
     if len(points) > 1002:
@@ -719,6 +721,8 @@ def _over_lips(points, light):
         up = np.cross(right, front)
         up *= np.sign(up @ (arch.mean((0, 1))-other.mean((0, 1)))) or 1.
         width = np.linalg.norm(across)
+        # How far the guide on the upper lip stands above the lower edge of the middle teeth: a smile lifts it.
+        lift = upper @ up-(arch[76:85] @ up).min()
     else:                                                    # no teeth: the tongue says which way is left and right
         tongue = points[:1000].reshape(40, 25, 3)
         across = tongue[:, 0].mean(0)-tongue[:, 12].mean(0)
@@ -727,6 +731,7 @@ def _over_lips(points, light):
         front = np.cross(right, up)
         front *= np.sign(front @ (tongue[-1].mean(0)-tongue[0].mean(0))) or 1.
         width = 1.74*np.linalg.norm(tongue[:, 0]-tongue[:, 12], axis=1).max()
+        lift = .15*width
     light = light/np.maximum(np.linalg.norm(light, axis=1, keepdims=True), 1e-12)
     height = np.arctan2(light @ up, np.hypot(light @ front, light @ right))
     deep = (.5*(upper+lower)-points) @ front
@@ -739,10 +744,32 @@ def _over_lips(points, light):
     # The lips reach past their guides by about a tenth of the width of the teeth, over and under. With this and
     # the soft edge, the light leaves the teeth at the heights of the sun at which traced rays leave them.
     margin, soft = .1*width, np.radians(12.)
-    over = np.arctan2(margin-(points-upper) @ up, deep)      # the light passes under the upper lip up to this height
-    under = np.arctan2((lower-points) @ up-margin, deep)     # and over the lower lip from this one
+    gap = max((upper-lower) @ up, 0.)
+    small = np.clip((.3-gap/width)/.17, 0., 1.)              # 1 for a mouth barely parted, 0 for a smile or an open one
+    # An upper lip that is not lifted hangs lower over the teeth: a little as in speech, more with the jaw far down.
+    hang = max(2.*max(gap-lift-.275*width, 0.), 1.5*max(.16*width-lift, 0.)*(1.-small))
+    dropped = min(hang/(.075*width), 1.)                     # 1 for such a jaw
+    # The tongue lies lower and inside the lower teeth: a little less reach under the upper lip, none past the lower.
+    tongue = slice(-1002, -2)
+    reach, rim = np.full(len(points), margin-hang), np.full(len(points), margin)
+    reach[tongue] -= .05*width
+    rim[tongue] = 0.
+    over = np.arctan2(reach-(points-upper) @ up, deep)       # the light passes under the upper lip up to this height
+    under = np.arctan2((lower-points) @ up-rim, deep)        # and over the lower lip from this one
     ease = lambda t: (lambda t: t*t*(3.-2.*t))(np.clip(t, 0., 1.))
-    return ease((over+soft-height)/(2.*soft))*ease((height-under+soft)/(2.*soft))
+    high = soft-np.radians(7.)*max(small, dropped)           # a slit or a hanging lip ends the light more sharply
+    # The corners of the lips and the cheeks stand in the way of a light from the side. How far round from the front
+    # it may stand depends on where the point is across the mouth: the teeth on the far side lose it first, and the
+    # ones just inside the corner on its own side have the cheek right beside them. From behind, nothing comes in.
+    # A low light from the side meets the jaw. Through a narrow slit or under a hanging lip a light from the side
+    # gets in only while it is also level.
+    side, ahead = light @ right, light @ front
+    place = (points-.5*(upper+lower)) @ right/width*np.sign(side)       # in widths, positive toward the light
+    limit = 102.-118.*np.maximum(.04-place, 0.)-400.*np.maximum(place-.35, 0.)
+    limit = np.radians(limit)*np.clip(gap/(gap+.03*width), .7, .92)-.4*np.maximum(-height, 0.)
+    limit -= (.8*small+.4*dropped)*np.abs(height)
+    aside = ease((limit-np.arctan2(np.abs(side), ahead))/np.radians(28.)+.5)
+    return ease((over+high-height)/(2.*high))*ease((height-under+soft)/(2.*soft))*aside
 
 
 def _mouth_lighting(scene):
