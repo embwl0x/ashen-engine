@@ -315,6 +315,34 @@ class InTheEngine(Traced):
         self.assertLess(red[1], .85 * red[0])
         self.assertLess(red[2], .93 * red[0])
 
+    def test_the_clouds_are_read_once_a_pose_where_the_camera_looks(self):
+        from ashen_core import Renderer
+        from ashen_core.paths import engine
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.light(time=12, clouds=.6)
+        x = 900                                             # where this sky keeps a cloud before the sun
+        made.camera((x, -1.6, 1), (x, 0, .7), 40)
+        made.add("box", "#8a8278", (x / 2, 0, -.05), (x + 60, 60, .1), roughness=.9)
+        # Most of the points stand far from what is looked at, about the origin, where the sun is out.
+        for k in range(6):
+            made.add("sphere", "#808080", (k - 3, 0, .5), .4, name=f"far{k}")
+        read, ask = [], engine.Along._shade_at
+
+        def told(along, main, place):
+            read.append((np.round(place, 2).tolist(), ask(along, main, place), ask(along, main, np.zeros(3))))
+            return read[-1][1]
+        with mock.patch.object(engine.Along, "_shade_at", told), \
+             Renderer(96, 54, 512, 1, lighting="gi", gi_samples=2, subframes=4, paths=8) as renderer:
+            renderer.render(made.scene, made.view)
+            self.assertEqual(len(read), 1)
+            renderer.render(made.scene, made.view)
+            self.assertEqual(len(read), 2)
+        place, there, far = read[0]
+        print(f"\n  the sun left by clouds where the camera looks {there:.2f}, about the origin {far:.2f}", flush=True)
+        self.assertEqual(place, [x, 0, .7])
+        self.assertLess(there, .5 * far)
+
     def test_a_wide_sun_throws_a_soft_shadow(self):
         shares = []
         for softness in (.01, 8):

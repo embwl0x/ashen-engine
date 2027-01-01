@@ -21,6 +21,8 @@ LAYERS = 4
 PACK_UNITS, PACK_BINDING = (11, 12, 13), 12
 # Where core.glsl reads what each dot sees of the sun. No other picture of a surface is bound there.
 SHADE_UNIT = 28
+# The shade of the clouds is asked where the camera looks, no farther than this in metres. It may aim at the horizon.
+AIM = 100.0
 PACK = """#version 430
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = %d) uniform sampler2D first_;
@@ -161,8 +163,9 @@ class Along:
         self.sampler = None         # reads the pictures as they are while they are packed
         self.pixels = self.packer = None    # the buffer of OpenGL the picture is packed in for that, and what packs it
         self.picture = None         # of the share of the sun each dot sees
-        self.middle = np.zeros(3)   # of the pose, in the world
-        self.probe = None           # the view and the one dot that the shade of the clouds is read with
+        self.look = np.zeros(3), np.zeros(3)    # the eye and the target of the camera, in the world
+        self.shade = None           # what clouds leave of the sun on the loaded pose, once it is read
+        self.probe = None           # the view and the one dot that it is read with
 
     @property
     def total(self):
@@ -180,8 +183,7 @@ class Along:
         """Read the rows of a pose before they leave the processor."""
         self.why = geometry_reason(self.renderer, geometry)
         self.scene = None if self.why else rows(geometry)
-        if not self.why:
-            self.middle = geometry.vertices[::max(1, len(geometry.vertices) // 4096), :3].mean(0).astype(float)
+        self.shade = None
         self.shaded = not self.why and not holes(geometry)
         self.picture = None         # the picture the sun's shadows are read from in the surface shader
 
@@ -228,11 +230,20 @@ class Along:
         self.tracer.target(*self.renderer._size)
 
     def _cloud(self, main):
-        """What the clouds of a natural sky leave of the sun about the middle of the pose. Their shade changes over
-        hundreds of metres, so one place stands for all that the picture does not show."""
+        """What the clouds of a natural sky leave of the sun where the camera looks. Their shade changes over
+        hundreds of metres, so one place stands for all of a pose that the picture does not show."""
         r = self.renderer
         if not (main[-1, 0] > 0 and main[18, 0] > 0 and "sunhere.frag" in r._parts):
             return 1.0
+        if self.shade is None:
+            eye, target = (np.asarray(point, float) for point in self.look)
+            way = target - eye
+            self.shade = self._shade_at(main, eye + way * min(1.0, AIM / max(float(np.linalg.norm(way)), 1e-9)))
+        return self.shade
+
+    def _shade_at(self, main, place):
+        """What coreCloudShade says of a place, which the card is waited for."""
+        r = self.renderer
         if self.probe is None:
             program = r._program("sunhere", "screen.vert", "sunhere.frag")
             r.vaos["sunhere"] = r._keep(r.ctx.vertex_array(program, []))
@@ -243,7 +254,7 @@ class Along:
         view.bind_to_uniform_block(0)       # a buffer of its own: the passes after this one still read theirs
         before = r.ctx.fbo
         target.use()
-        r.programs["sunhere"]["place"].value = tuple(self.middle)
+        r.programs["sunhere"]["place"].value = tuple(place)
         r.vaos["sunhere"].render(vertices=3)
         share = float(np.frombuffer(target.read(components=1, dtype="f4"), "f4")[0])
         before.use()
