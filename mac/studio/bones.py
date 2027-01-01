@@ -473,8 +473,10 @@ class Binding:
         The outer grid cells are smoothed, so a sample between close legs
         can include the other leg. Transfer only that share before keeping
         the four strongest bones. Above the fork and on its centre line keep
-        the shared hold. Worn cloth is left as it evened out, so that a skirt
-        over both legs stays in one piece.
+        the shared hold. At the fork, where the two are one flesh, the change
+        from leg to leg is spread wider than below it, so that a step does not
+        crease it. Worn cloth is left as it evened out, so that a skirt over
+        both legs stays in one piece.
         """
         s = self.s
         if not all(name in s.named for name in ("left_leg", "right_leg")):
@@ -490,7 +492,8 @@ class Binding:
         ids = np.flatnonzero((depth>.68) & (depth<6.) & (abs(x)<1.9) & (abs(v[:,1])<2.))
         if not len(ids): return weights
         u = depth[ids]
-        fraction = smooth(.68,1.30,u)*smooth(0.,.065,abs(x[ids]))*(1.-smooth(5.,6.,u))
+        strip = .065+.235*(1.-smooth(1.0,1.8,u))        # half its width, in half-widths between the hips
+        fraction = smooth(.68,1.30,u)*smooth(0.,1.,abs(x[ids])/strip)*(1.-smooth(5.,6.,u))
         near = np.where(x[ids]>0, s.start[left], s.start[right])
         far = np.where(x[ids]>0, s.start[right], s.start[left])
         take = (weights[ids,far]*fraction).astype("f4")

@@ -533,7 +533,7 @@ def bound(doc, made, finishes):
         mid = np.full((len(p), 3), np.nan, "f4")
         for n, side in lids: b = human.blinks(p, side).astype("f4"); W *= (1-b)[:, None]; W[:, at(n)] += b; mid[b > 0] = s.limbs[s.named[n]].joints[0]
         return W, mid
-    separate = doc.get("separate_thighs") and person(doc)
+    separate = person(doc)
 
     def cover(name, below):
         """Cloth goes with what lies right under it, layer upon layer, so they never cross. Where it hangs free or
@@ -783,8 +783,7 @@ class Sculpture:
 
     def bonded(self, key, count):
         """The places of all points on so many bones."""
-        if self.doc.get("separate_thighs"): key += "separate-thighs-2"
-        kept = held(hashlib.sha1((key+"bones").encode()).hexdigest()[:20])
+        kept = held(hashlib.sha1((key+"bones-2").encode()).hexdigest()[:20])      # 2: each thigh keeps to its own leg
         try:
             got = {n: fetch(kept/f"{n}.npy") for n in self.made}
             if all(b.dtype == BIND and b.shape == (len(q[0]),) and b["bone"].max(initial=0) < count for b, q in zip(got.values(), self.made.values())): return got
@@ -1205,8 +1204,8 @@ def merge(doc, change):
             amount = 1 if q is True else 0 if q in (None, False) else q
             if type(amount) not in (int, float) or not 0 <= amount <= 2: raise Problem("set.wrinkles", "true, or how deep from 0 to 2 with 1 as usual. false or null takes them away")
             doc.pop(n, None); doc.update({n: amount} if amount else {}); continue
-        if n in ("measures", "floats", "elbows", "rigid_soles", "separate_thighs", "bones", "pose", "push"):
-            if n in ("floats", "elbows", "rigid_soles", "separate_thighs"): doc[n] = bool(q); continue
+        if n in ("measures", "floats", "elbows", "rigid_soles", "bones", "pose", "push"):
+            if n in ("floats", "elbows", "rigid_soles"): doc[n] = bool(q); continue
             if n in ("bones", "pose"):
                 if q is None or q is False and n == "bones": doc.pop(n, None); doc.update({n: False} if q is False else {}); continue
                 if not isinstance(q, dict): raise Problem("set."+n, "Give an object such as "+("{\"tail\": [[0, 10, 30], [0, 30, 20]]}. null takes a bone away" if n == "bones" else "{\"left_arm\": [0, 0, 20]}, in degrees"))
