@@ -1679,6 +1679,7 @@ class Renderer:
         matter = any(made)
         plants = any(hasattr(item,"drawn") for item in moving)
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
+        outdoors = self._along is not None and self._along.outdoors(scene)       # water or weather, which paths on figures do not show
         combed = any(alive(o.mesh) == 3 and once_for(o.mesh.surface, _streaked) for o in moving)     # hair with streaks of its own
         local, data = self._local or streets or plants or matter or combed, self._data or streets or matter or plants or nat
         # A picture that is half clear draws lots by the number of the triangle, counted in rows.
@@ -1832,10 +1833,20 @@ class Renderer:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
         smoky = np.repeat([hasattr(item.mesh, "smoke") for item, _ in items], counts).astype(bool)
+        # A sheet of water is given its waves on the card. Rays pass those by and are given the sheet at rest instead,
+        # the four corners of it where its record puts them.
+        waves = np.repeat([getattr(item.mesh, "wave_surface", False) for item, _ in items], counts).astype(bool)
+        sheets = []
+        for item, _ in items:
+            if getattr(item.mesh, "wave_surface", False) and getattr(item, "records", None) is not None:
+                reach = float(np.abs(item.mesh.positions[:, :2]).max())
+                corners = np.array(((-reach, -reach, 0, 1), (reach, -reach, 0, 1), (reach, reach, 0, 1), (-reach, reach, 0, 1)))
+                sheets.append(corners @ np.asarray(item.records[0, :12], float).reshape(3, 4).T)
         geometry = SimpleNamespace(vertices=vertices, index=fill.index, extra=extra, strands=strands, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
-                                   smoky=smoky,
+                                   smoky=smoky, waves=waves, sheets=sheets,
                                    city=city, grow=grow, matter=np.repeat(made,counts) if matter else None,
                                    recipes=[m-32 for item,_ in items if (m := getattr(item.material,"matter",0))], local=local, data=data, nature=nat,
+                                   outdoors=outdoors,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))

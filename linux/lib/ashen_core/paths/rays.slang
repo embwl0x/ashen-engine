@@ -36,6 +36,8 @@ struct Params {
     float water;        // the height of the water that the shot is under, zero for none
     float seconds;      // which its waves have run
     float3 world;       // the origin of the camera in the world
+    float snow;         // how much lies, as climate.w of core.glsl
+    float level;        // of the lowest water with waves, about the origin of the camera, far below all without any
 };
 uniform Params u;
 
@@ -85,6 +87,10 @@ float3 placeAt(float2 dot_, float depth) {
 
 struct Met { bool found; float distance; uint triangle; float2 uv; };
 
+
+// A dot in the trough of a wave lies under the sheet that stands for the water. Rays start from the sheet there, or they
+// would see what the water hides.
+float3 atop(float3 at) { return u.eye.z > u.level ? float3(at.xy, max(at.z, u.level + 0.002)) : at; }
 
 Met meet(float3 from, float3 dir, float far) {
     RayDesc ray;
@@ -177,26 +183,41 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
     if (dot(n, dir) > 0.0) n = -n;
     Found f = { float3(0.0), float3(0.0), float3(0.0), q, n, max(metal, 0.0) };
     // What the picture shows there has its patterns, its own light and its shadows.
-    const float4 h = float4(q, 1.0);
-    const float4 clip = float4(dot(u.local[0], h), dot(u.local[1], h), dot(u.local[2], h), dot(u.local[3], h));
-    if (clip.w > 0.0) {
+    // A sheet of water stands for waves, which the picture has higher or lower than the sheet: there the ray is
+    // followed on to the height of what the picture shows.
+    const bool water = metal < -1.5;
+    float3 s = q;
+    // Snow lies on what faces up: the picture shows it there, a little above the surface rays meet.
+    const float lying = !water && u.snow > 0.01 ? smoothstep(0.08, 0.52, n.z) * min(u.snow, 1.45) : 0.0;
+    if (lying > 0.0) s = dir.z < -0.05 ? q + dir * (0.052 * lying / dir.z) : q + float3(0.0, 0.0, 0.052 * lying);
+    for (uint step_ = 0u; step_ < (water ? 4u : 1u); ++step_) {
+        const float4 h = float4(s, 1.0);
+        const float4 clip = float4(dot(u.local[0], h), dot(u.local[1], h), dot(u.local[2], h), dot(u.local[3], h));
+        if (!(clip.w > 0.0)) break;
         const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-        if (all(uv >= 0.0) && all(uv < 1.0)) {
-            const int2 k = int2(uv * float2(u.width, u.height));
-            const uint at = uint(k.y) * u.width + uint(k.x);
-            const float depth = layer(at, 0).w;
-            if (depth < 1.0 && length(placeAt(float2(k) + 0.5, depth) - q) < 0.004 + 0.008 * length(q - u.eye)) {
-                const float4 drawnColour = layer(at, 2);
-                // A rare dot of a figure's surface comes out far below nothing. A ray must not carry that on.
-                f.colour = max(layer(at, 0).rgb, float3(0.0));
-                f.around = clamp(layer(at, 3).rgb, float3(0.0), f.colour);
-                f.base = saturate(drawnColour.rgb * (1.0 - drawnColour.a));
-                return f;
-            }
+        if (!(all(uv >= 0.0) && all(uv < 1.0))) break;
+        const int2 k = int2(uv * float2(u.width, u.height));
+        const uint at = uint(k.y) * u.width + uint(k.x);
+        const float depth = layer(at, 0).w;
+        if (!(depth < 1.0)) break;
+        const float3 shown = placeAt(float2(k) + 0.5, depth);
+        if (length(shown - s) < (water ? 4.0 : 1.0) * (0.004 + 0.008 * length(s - u.eye)) + 0.02 * lying) {
+            const float4 drawnColour = layer(at, 2);
+            // A rare dot of a figure's surface comes out far below nothing. A ray must not carry that on.
+            f.colour = max(layer(at, 0).rgb, float3(0.0));
+            f.around = clamp(layer(at, 3).rgb, float3(0.0), f.colour);
+            f.base = saturate(drawnColour.rgb * (1.0 - drawnColour.a));
+            return f;
         }
+        if (!water || !(dir.z < -0.01)) break;
+        const float far = (shown.z - from.z) / dir.z;
+        if (!(far > 0.0)) break;
+        s = from + dir * far;
     }
     if (metal < 0.0) { f.metal = -1.0; return f; }
-    const float4 colour = w.x * colours[i.x] + w.y * colours[i.y] + w.z * colours[i.z];
+    float4 colour = w.x * colours[i.x] + w.y * colours[i.y] + w.z * colours[i.z];
+    // Off screen it is as white as core.glsl makes what snow covers.
+    if (lying > 0.0) colour.rgb = lerp(colour.rgb, float3(0.70, 0.74, 0.80), smoothstep(0.0, 0.4, u.snow) * smoothstep(0.33, 0.68, n.z));
     const float3 sky = lerp(float3(0.50, 0.43, 0.39), float3(0.81, 0.94, 1.13), 0.5 + 0.5 * n.z);
     if (u.natural != 0u) {
         const float3 down = 0.17 * (u.up + u.beam * sunThere(q) * saturate(u.sun.z));
@@ -254,9 +275,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
     for (uint i = 0u; i < u.rays; ++i) {
         const float2 two = scattered(at, u.first + i, 1u), other = scattered(at, u.first + i, 2u);
         const float3 d = over(n, two);
-        Met met = meet(p + n * off, d, 1e4);
+        Met met = meet(atop(p + n * off), d, 1e4);
         if (!met.found) { sky += 1.0; continue; }
-        Found found = brought(p + n * off, d, met, other.y);
+        Found found = brought(atop(p + n * off), d, met, other.y);
         if (found.metal < 0.0) { sky += 1.0; continue; }
         // Metal sends light one way, so little of it comes from there.
         float3 got = float3(0.0), part = float3(1.0 - 0.82 * found.metal);
@@ -283,7 +304,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
     const float4 colour = layer(at, 2);
     const float3 takes = max(colour.rgb * (1.0 - colour.a), float3(0.004));
     const float3 kept = 0.82 * layer(at, 3).rgb * (sky / float(max(u.rays, 1u))) / takes;
-    around[at] = halves(float4(sum / float(max(u.rays, 1u)) + kept, 1.0));
+    // compose.frag multiplies by the colour. No surface throws back more light than reaches it, though the paint of a
+    // town under snow says so: there its colour goes above one.
+    around[at] = halves(float4(sum / float(max(u.rays, 1u)) / max(takes, float3(1.0)) + kept, 1.0));
 
     // What a mirror meets, for the surfaces that compose.frag asks it for.
     const float rough = normal.w;
@@ -300,9 +323,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         const float3 h = normalize(x * (sinT * cos(2.0 * PI * two.y)) + y * (sinT * sin(2.0 * PI * two.y)) + n * cosT);
         float3 d = reflect(-v, h);
         if (dot(d, n) <= 0.0) d = reflect(-v, n);
-        const Met met = meet(p + n * off, d, 1e4);
+        const Met met = meet(atop(p + n * off), d, 1e4);
         if (!met.found) continue;
-        const Found found = brought(p + n * off, d, met, scattered(at, u.first + i, 4u).x);
+        const Found found = brought(atop(p + n * off), d, met, scattered(at, u.first + i, 4u).x);
         if (found.metal < 0.0) continue;    // compose.frag puts the sky or the ground there, as for gi
         got += found.colour;
         hits += 1.0;
