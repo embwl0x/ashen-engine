@@ -38,7 +38,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.lifelooks import left_off, looks
+from studio.lifelooks import LOOKS, left_off, looks
 from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, row_width, visible_ranges
 from studio.matter import mirrors
 from studio.pupil import pupil
@@ -63,6 +63,7 @@ SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 LOOKING = "thickness", "trace", "ground", "looking"  # what a surface needs to look at the picture without it
 SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", "living", *LOOKING)}
+LOOKS["ASHEN_HAIR_COVERAGE"] = (.01, 1.)  # a look of this renderer alone: films and receipts note it like the others
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 # Where CoreView keeps what follows the Metal rows it starts with. From `origin` on it is relative to the camera.
 AT = SimpleNamespace(room=22, level=23, lamps=29, shade=29 + 4 * LAMPS)
@@ -861,6 +862,13 @@ class Renderer:
             defines.update(ASHEN_LINEAR=True, ASHEN_SCREEN=True)
             if paths and not no_rays:
                 defines.update(ASHEN_RAYS=True)
+        if lifelike and "ASHEN_HAIR_COVERAGE" in asked:              # it works between the samples of the screen-space picture
+            if paths and not no_rays:
+                left_off("ASHEN_HAIR_COVERAGE", "It is not drawn with lighting=paths")
+            elif self._screen and subframes > 1:
+                defines["ASHEN_HAIR_COVERAGE"] = round(asked["ASHEN_HAIR_COVERAGE"] * 1000)
+            else:
+                left_off("ASHEN_HAIR_COVERAGE", "It needs lighting reflections or gi and two or more subframes, as quality high has")
         # A Python shot always brings the whole source. Only what changes how things are drawn
         # makes it custom: that code can read gl_PrimitiveID, tags, every map and other uniforms.
         self._custom = not builtin(*(stage for name in ("caster", "surface", *(SCREEN if self._screen else ())) for stage in programs[name]))
@@ -1873,8 +1881,11 @@ class Renderer:
         return geometry
 
     def _tell_looks(self, life):
-        """Report the down of a face once skin that takes it is drawn: that of a sculpture. Generated people of a crowd
-        and everything else are drawn as ever."""
+        """Report the looks of skin and hair once something that takes them is drawn: the skin and hair of a sculpture.
+        Generated people of a crowd and everything else are drawn as ever."""
+        if "ASHEN_HAIR_COVERAGE" in self._defines and any(str(name).split()[0] == "3" for name in life):
+            self._taken["ASHEN_HAIR_COVERAGE"] = self._asked["ASHEN_HAIR_COVERAGE"]
+            self._device.update(looks=dict(self._taken))
         if any(str(name).split()[0] == "1" for name in life):
             for name in ("ASHEN_PEACH_FUZZ", "ASHEN_SKIN_LIGHT"):
                 if name in self._asked and (name != "ASHEN_SKIN_LIGHT" or self._skin):
@@ -3009,6 +3020,9 @@ class Renderer:
             if figured:                     # the dots of figures are left out, for the paths to add
                 self._along.figures.textures[1].use(30)
                 _set(self.programs["integrate"], "kindMap", 30)
+            if "ASHEN_HAIR_COVERAGE" in self._defines:
+                self.hook.use(12)
+                _set(self.programs["integrate"], "strandMask", 12)
             _set(self.programs["integrate"], "figures", int(figured))
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
