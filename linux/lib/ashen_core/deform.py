@@ -42,6 +42,7 @@ def pose_scene(scene, card=None):
     rest, with its bones beside it."""
     from studio.bones import Bent
     from studio.model import Moved
+    from . import wrinkles
     from .cardhair import proxy, takes
     result = copy(scene)
     result.objects = []
@@ -62,8 +63,13 @@ def pose_scene(scene, card=None):
         elif isinstance(mesh, Bent):
             make = proxy if card and takes(item, card) else bent      # the card takes no figure from a picture
             key = make, id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes(), tuple(map(tuple, getattr(mesh, "amounts", ()))), getattr(mesh, "lit", False)
+            wrinkled = getattr(mesh, "wrinkled", None)
+            if wrinkled:
+                key += (id(wrinkled[1]), wrinkled[2])
             if key not in shared:
                 shared[key] = make(mesh, card) if make is proxy else make(mesh)
+                if wrinkled:
+                    shared[key].folds = wrinkles.told(mesh)
             item = copy(item)
             item.mesh = shared[key]
         result.objects.append(item)
