@@ -15,6 +15,7 @@ Poses that rays cannot follow keep the screen-space passes, and that is said.
 import moderngl as gl
 import numpy as np
 from studio.flatten import _plant
+from studio.threads import batches, together
 
 from . import interop
 from .tracer import Tracer
@@ -251,15 +252,6 @@ def rows(geometry):
     if geometry.batches:
         vertices = np.concatenate([vertices[:, :20], *(batch.points for batch in geometry.batches)])
     origin = np.rint(vertices[::max(1, len(vertices) // 4096), :3].mean(0).astype(float) / 16) * 16
-    positions = np.empty((len(vertices), 4), "f4")
-    positions[:, :3] = vertices[:, :3] - origin.astype("f4")        # whole multiples of 16, exact in float32
-    metal = vertices[:, 10]
-    # Two more means that the shot chose it over the pictures of its model, as core.glsl reads it.
-    positions[:, 3] = np.clip(np.where(metal > 1.5, metal - 2, metal), 0, 1)
-    positions[vertices[:, 12] > 0, 3] = -1                          # water and wet floors, which show a mirrored view
-    colours = np.empty((len(vertices), 4), "f4")
-    colours[:, :3] = vertices[:, 6:9]                              # linear already, as OpenGL draws them
-    colours[:, 3] = np.clip(vertices[:, 13], 0, None)
     triangles, casting = [], 0
     met, casts, plants = np.flatnonzero(_met(geometry)), _casts(geometry), _plants(geometry)
     order, parts = met[np.argsort(~casts[met], kind="stable")], []
@@ -275,8 +267,23 @@ def rows(geometry):
     for k, corners in zip(order, parts):
         if plants[k]:
             grown[corners] = True
-    if grown.any():
-        _grown(positions, colours, vertices, grown)
+    positions = np.empty((len(vertices), 4), "f4")
+    colours = np.empty((len(vertices), 4), "f4")
+
+    # A forest has millions of points with many numbers each. They are read once, in pieces that stay near a core.
+    def fill(piece):
+        points, made, lit = vertices[piece], positions[piece], colours[piece]
+        made[:, :3] = points[:, :3] - origin.astype("f4")           # whole multiples of 16, exact in float32
+        metal = points[:, 10]
+        # Two more means that the shot chose it over the pictures of its model, as core.glsl reads it.
+        made[:, 3] = np.clip(np.where(metal > 1.5, metal - 2, metal), 0, 1)
+        made[points[:, 12] > 0, 3] = -1                             # water and wet floors, which show a mirrored view
+        lit[:, :3] = points[:, 6:9]                                 # linear already, as OpenGL draws them
+        lit[:, 3] = np.clip(points[:, 13], 0, None)
+        if grown[piece].any():
+            _grown(made, lit, points, grown[piece])
+
+    together(fill, batches(len(vertices)))
     for k, corners in zip(order, parts):
         if town is not None and town[k]:
             _town(positions, colours, vertices, np.unique(corners))

@@ -818,6 +818,38 @@ class InTheEngine(Traced):
         self.assertGreater(int(under.sum()), 50, "the fern throws its shadow")
         self.assertGreater(float(shade[1][under].mean() / shade[0][under].mean()), .5)
 
+    def test_rows_of_a_pose_are_the_same_in_pieces_of_any_size(self):
+        from ashen_core.paths import engine
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -5, 2), (0, 0, 1), 45)\n"
+                "    s.light((1, -.3, 1), 3, ambient=.4)\n"
+                "    s.floor('#b8b0a0', roughness=.8)\n"
+                "    s.plant('fern', (1.2, -.5, 0))\n"
+                "    s.plant('oak', (-1.5, 1, 0))\n")
+        real, same = engine.rows, []
+
+        def both(geometry):
+            made = []
+            for size in (10**9, 997):
+                pieces = lambda n: [slice(i, min(i + size, n)) for i in range(0, n, size)]
+                with mock.patch.object(engine, "batches", pieces):
+                    made.append(real(geometry))
+            same.append(all(a.shape == b.shape and a.tobytes() == b.tobytes() for a, b in zip(*map(
+                lambda one: [np.asarray(q) for q in one], made))))
+            return made[0]
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(engine, "rows", both):
+            path = Path(folder) / "plants.py"
+            path.write_text(shot)
+            plan, settings = resolve(dict(quality="high", subframes=2, lighting="paths", paths=2), "render", "full", 96, 54, 24, 24)
+            with Drawing(Script(str(path)), plan, settings, (96, 54), "full") as drawing:
+                list(drawing.pictures([0]))
+        self.assertTrue(same)
+        self.assertTrue(all(same))
+
     def test_rays_take_the_bark_and_leaves_of_a_plant_for_no_metal(self):
         """Where others keep metal, a plant keeps where a point lies along a leaf or its bark, and its bark is
         coloured by the shader. Read as they stand, trunks came out as white mirrors and leaves gave back little."""
