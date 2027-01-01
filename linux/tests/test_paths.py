@@ -550,6 +550,42 @@ class InTheEngine(Traced):
         self.assertGreater(int(under.sum()), 50, "the fern throws its shadow")
         self.assertGreater(float(shade[1][under].mean() / shade[0][under].mean()), .5)
 
+    def test_rays_take_the_bark_and_leaves_of_a_plant_for_no_metal(self):
+        """Where others keep metal, a plant keeps where a point lies along a leaf or its bark, and its bark is
+        coloured by the shader. Read as they stand, trunks came out as white mirrors and leaves gave back little."""
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        from ashen_core.paths import engine
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -5, 2), (0, 0, 1), 45)\n"
+                "    s.light((1, -.3, 1), 3, ambient=.4)\n"
+                "    s.floor('#b8b0a0', roughness=.8)\n"
+                "    s.plant('birch', (1.5, -1, 0))\n")
+        taken, real = [], engine.rows
+
+        def watched(geometry):
+            made = real(geometry)
+            plant = np.repeat(engine._plants(geometry), geometry.sizes)
+            index = geometry.index if geometry.index is not None else np.arange(len(geometry.vertices))
+            own = np.unique(index[:len(plant)][plant[:len(index)]])
+            taken.append((made[0][own, 3].copy(), made[1][own, :3].copy(), geometry.vertices[own, 11].copy()))
+            return made
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(engine, "rows", watched):
+            path = Path(folder) / "birch.py"
+            path.write_text(shot)
+            plan, settings = resolve(dict(quality="high", subframes=4, lighting="paths", paths=4), "render", "full",
+                                     192, 108, 24, 24)
+            with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                list(drawing.pictures([0]))
+                self.assertEqual(drawing.renderer.device["paths"], 4)
+        metal, colour, code = taken[-1]
+        self.assertEqual(float(metal.max()), 0)
+        bark = code >= 32
+        self.assertGreater(int(bark.sum()), 100)
+        self.assertLess(float(np.median(colour[bark].mean(1))), .8, "bark has the colour of its recipe, not white")
+
     def test_a_towns_lamps_and_signs_shine_for_rays(self):
         from ashen_core.paths.engine import _town
         # Points of a road, a lamp, a sign with a strength of its own, the tail light of a car and a car that drives.
@@ -912,6 +948,14 @@ def build(s, t):
                     after, device, _ = rendered(made, 16, **look)
                 self.assertTrue(device["paths"].startswith("not used"))
                 np.testing.assert_array_equal(before, after)
+
+    def test_a_person_among_plants_outside_a_town_is_said_to_be_one(self):
+        from ashen_core import Renderer
+        for sculpted in (True, False):
+            made = person_on_floor(sculpted=sculpted)
+            made.plant("fern", (1.2, -.5, 0))
+            with self.subTest(sculpted=sculpted):
+                self.assertIn("people among plants", Renderer.shot_reason([(0, made.scene)])[1])
 
     def test_scenes_that_rays_pass_by_are_said(self):
         made = stage()

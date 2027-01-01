@@ -14,6 +14,7 @@ Poses that rays cannot follow keep the screen-space passes, and that is said.
 """
 import moderngl as gl
 import numpy as np
+from studio.flatten import _plant
 
 from . import interop
 from .tracer import Tracer
@@ -57,6 +58,7 @@ ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
 LAND = "water, rain, snow and wet streets are not traced yet"
+AMONG = "people among plants outside a town are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
 
@@ -83,7 +85,7 @@ def geometry_reason(renderer, geometry):
         if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
             return BESIDE
         if geometry.grow is not None and not town:
-            return LAND
+            return AMONG
         if renderer._subframes < 2:
             return ONCE
         if "gPlace" not in renderer._parts["surface.frag"]:
@@ -153,7 +155,7 @@ def scene_reason(scene, known):
     if not len(scene.objects):
         return NOTHING
     if people and plants and not town:
-        return LAND
+        return AMONG
     if people and town:
         return TOWNSFOLK
     if people and beside:
@@ -199,6 +201,18 @@ def _town(positions, colours, vertices, own):
     colours[own[shines != 0], 3] = shines[shines != 0]
 
 
+def _grown(positions, colours, vertices, grown):
+    """A plant keeps where a point lies along its leaf or bark where others keep metal and a finish, and its bark gets
+    its colour from the shader. As the Mac gives a plant to rays: a leaf is no metal, and bark and painted branches
+    have the mean colour of their recipe. `grown` marks the points of plants."""
+    np.copyto(positions[:, 3], 0, where=grown)
+    # Whole columns, as a meadow has millions of points and most of them are leaves, which keep their colour.
+    bark = np.flatnonzero(grown & ((vertices[:, 11] >= 32) | (vertices[:, 11] == .5)))
+    made = _plant(vertices[bark, 6:12])
+    colours[bark, :3] = made[:, :3]
+    positions[bark, 3] = made[:, 4]
+
+
 def rows(geometry):
     """(positions and metal, colours and light of their own, triangles, how many of them cast) of what rays meet,
     about an origin, and that origin. The triangles that cast shadows come first."""
@@ -217,14 +231,23 @@ def rows(geometry):
     colours[:, :3] = vertices[:, 6:9]                              # linear already, as OpenGL draws them
     colours[:, 3] = np.clip(vertices[:, 13], 0, None)
     triangles, casting = [], 0
-    met, casts = np.flatnonzero(_met(geometry)), _casts(geometry)
-    for k in met[np.argsort(~casts[met], kind="stable")]:
+    met, casts, plants = np.flatnonzero(_met(geometry)), _casts(geometry), _plants(geometry)
+    order, parts = met[np.argsort(~casts[met], kind="stable")], []
+    for k in order:
         start, size = geometry.starts[k], geometry.sizes[k]
         if start >= moved:
             corners = np.arange(start, start + size) - moved + kept
         else:
             corners = index[start:start + size] if index is not None else np.arange(start, start + size)
-        corners = np.asarray(corners, "u4")
+        parts.append(np.asarray(corners, "u4"))
+    # A meadow has thousands of parts, so all plants are done at once, and before their pictures tint them.
+    grown = np.zeros(len(vertices), bool)
+    for k, corners in zip(order, parts):
+        if plants[k]:
+            grown[corners] = True
+    if grown.any():
+        _grown(positions, colours, vertices, grown)
+    for k, corners in zip(order, parts):
         if town is not None and town[k]:
             _town(positions, colours, vertices, np.unique(corners))
         paint = geometry.paints[geometry.paint[k]] if geometry.paint is not None and geometry.paint[k] >= 0 else None
