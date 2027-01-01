@@ -1576,7 +1576,13 @@ void main() {
 #endif
     sky += (vec3(.25, .17, .08) * pow(sun, 24.0) + vec3(.6, .51, .32) * disc * smoothstep(.9994, .99983, sun))
          * own * pow(min(1.0, view.directionAndPower.w), .45);
-    if (view.daylight.x>0.0) sky = coreGamma(coreDaySky(ray,true));
+    if (view.daylight.x>0.0) {
+        // Paths ask the sun themselves. A second one in the sky they bounce into counted twice, and the few paths
+        // that ran into it stood out as bright dots.
+        vec3 day = coreDaySky(ray, disc > .5);
+        if (disc < .5 && view.sky.x == 0.0 && view.aurora.w > 0.0) day = coreOrbits(day, ray);
+        sky = coreGamma(day);
+    }
     sky = studioSky(sky,ray,vec2(length(dFdx(ray)),length(dFdy(ray))),panorama==1);
 #if ASHEN_NATURE
     { bool natUnder = false; natureSky(ray, sky, natUnder); if (natUnder) { fragColor = vec4(ASHEN_LINEAR != 0 ? coreLinear(sky) : sky, 1.0); return; } }

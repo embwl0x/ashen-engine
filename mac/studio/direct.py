@@ -195,6 +195,7 @@ class Stage:
         self.bare,self.waiting = [],[]                  # buildings and crowds whose parts are not here yet
         self.ahead = None                               # makes all the buildings the shot has yet to name, too
         self.counted = True                             # whether anybody asks for the names of what is here
+        self.streets = 0                                # how many parts the towns here have put among the names
         self._seats = 0                                 # how many things so far are cut for the lens
         self.aimed = None                               # the camera the first town or crowd was cut for
         self.flown = None                               # the planned view at this second
@@ -214,10 +215,11 @@ class Stage:
 
     def unnamed(self, kind="item"):
         """The name of a thing that was given none, by how many are here before it, the signs of a building among them.
+        The parts of a town do not count, for a look at another moment makes none of them.
         Where nobody counts it is one that no shot gives or asks for."""
         if not self.counted: return f"{kind} without a name {len(self.meshes)}"
         self.hang()
-        return f"{kind}{len(self.meshes)}"
+        return f"{kind}{len(self.meshes)-self.streets}"
 
     def _seat(self, name):
         """What the lens of a thing goes by. It is the same whether or not anything hangs on a building yet."""
@@ -1300,6 +1302,7 @@ class Stage:
             if part.known_as in self.meshes:
                 raise ValueError(f"Duplicate object name {part.known_as}")
             self.meshes[part.known_as] = part.mesh
+        self.streets += len(self.scene.objects)-first
         return host
 
     from .nature import stage_volume as volume, stage_water as water, stage_weather as weather, stage_float as float
