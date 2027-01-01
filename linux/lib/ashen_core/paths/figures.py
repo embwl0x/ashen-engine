@@ -413,6 +413,9 @@ class Figures:
         matrix = main[:4].T.astype(float)
         sun = main[13, :3].astype(float)
         beam = main[13, 3] * main[14, :3].astype(float)
+        # core.glsl takes the light from all around by the ambient of the shot, of which .39 leaves the sky as it
+        # shows. A natural sky says how strong it is itself.
+        lift = 1.0 if main[-1, 0] > 0 else max(0.0, float(main[14, 3])) / .39
         area = main[21].astype(float)
         lamps = np.asarray(getattr(scene, "lamps", ()), float).reshape(-1, 4, 4).copy()
         if len(lamps):
@@ -433,7 +436,7 @@ class Figures:
         fog, fog_color = float(main[15, 3]), _linear(main[15, :3].astype(float))
         self.tracer.walk(first, count, paths, eye=eye, fine=2 / (np.linalg.norm(matrix[1, :3]) * height),
                          sun=sun, sunCap=1 - math.cos(radius), beam=beam,
-                         most=1.2 * math.sqrt(paths) / float(main[18, 3]), fog=fog, fogColor=fog_color)
+                         most=1.2 * math.sqrt(paths) / float(main[18, 3]), fog=fog, fogColor=fog_color, lift=lift)
 
     def picture(self, main, paths):
         """The linear picture of the figures from all the subframes drawn, as a texture."""
