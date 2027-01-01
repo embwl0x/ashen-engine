@@ -836,6 +836,22 @@ class InTheEngine(Traced):
               f" {sharpest[1]:.3f}", flush=True)
         self.assertLess(sharpest[1], 1.3 * sharpest[0])
 
+    def test_the_sun_draws_no_bright_lines_between_teeth(self):
+        """Paths from a groove between teeth met sunlit places inside the mouth and drew the groove as a golden line."""
+        from studio import sculpture
+        from studio.later import finish
+        person, at = sculpture.PERSON, (-.0875, -.1, 1.48)
+        made = stage(((at[0], at[1] - .5, at[2] + .03), at, 7.5))
+        made.light(**dict(SIDE, horizon=(.55, .6, .7), zenith=(.2, .33, .6), fog=0))
+        made.sculpt({"measures": {**person["measures"], "smile": 1.0, "open": .7}, "parts": person["parts"]}, (0, 0, 0))
+        finish(made.scene.objects, made.meshes)
+        high, paths, kinds = beside_high(made, size=(720, 450))
+        core = ~grown(kinds != 5, 2)
+        lines = [float(np.percentile(np.clip(picture - np.maximum(np.roll(picture, 3, 1), np.roll(picture, -3, 1)), 0, None)[core],
+                                     99.8)) for picture in (high, paths)]
+        print(f"\n  the brightest thin lines on the teeth, High and paths {lines[0]:.3f} and {lines[1]:.3f}", flush=True)
+        self.assertLess(lines[1], .03)
+
     def test_teeth_mirror_no_bright_lines(self):
         """The narrow grooves between teeth mirrored what lies around them and drew bright stripes."""
         # Percentiles and not the largest dot: the wet rim of a lip lies among them.

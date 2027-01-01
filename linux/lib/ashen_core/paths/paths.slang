@@ -541,6 +541,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     // The sun on teeth is as core.glsl draws it. Through the parted lips rays threw it onto them in
                     // bright specks, which light all around does not.
                     if (first && ask == 0 && s.kind == K_MOUTH) gets = float3(mapped);
+                    // Nor does the sun come to teeth by way of what else their paths meet: it drew thin bright lines between them.
+                    if (!first && w.w == K_MOUTH) gets = float3(0.0);
                     if (first) { soft += weighs * toBody * gets; shine += weighs * toFace * gets; }
                     else { soft += body * warmed(toBody + toFace, wet) * gets; shine += face * (toBody + toFace) * gets; }
                 }
