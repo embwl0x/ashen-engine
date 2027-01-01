@@ -1563,6 +1563,9 @@ layout(location = 6) out vec4 gLean;
 uniform vec2 targetSize;
 uniform int panorama; // 1: draw the whole sky around the eye for reflections, 2: the view an eye mirrors
 uniform int panelCount;
+#ifdef ASHEN_TRACED
+uniform int openSky;    // 1: no sun and no panels, so the sky paths see has no ground below it
+#endif
 uniform vec4 panels[48]; // three a panel: way and half its width, up and half its height, light. Angles in radians
 
 // The fields Metal sky hooks read as in.name. position is top-down like Metal.
@@ -1615,8 +1618,9 @@ void main() {
     // ASHEN_SKY
 #ifdef ASHEN_TRACED
     if (panorama == 1) {
-        // What bounced light finds all around: the sky, and below it ground of a middling grey.
-        vec3 all = mix(coreAround(ray, 0.0), coreLinear(sky), smoothstep(-.06, .06, ray.z));
+        // What bounced light finds all around: the sky, and below it ground of a middling grey. Without a sun the
+        // sky goes on below, in the colour of its horizon, as paths find it on the Mac.
+        vec3 all = mix(coreAround(ray, 0.0), coreLinear(sky), openSky > 0 ? 1.0 : smoothstep(-.06, .06, ray.z));
         for (int i = 0; i < panelCount; ++i) {
             vec4 way = panels[3 * i], up = panels[3 * i + 1];
             vec2 off = abs(vec2(atan(dot(ray, cross(way.xyz, up.xyz)), dot(ray, way.xyz)), asin(clamp(dot(ray, up.xyz), -1.0, 1.0))));

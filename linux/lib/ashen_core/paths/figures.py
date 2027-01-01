@@ -12,7 +12,7 @@ import moderngl as gl
 import numpy as np
 
 from . import interop
-from .engine import passed_by
+from .engine import passed_by, sunless
 from .pathtracer import CASTS, CLOTH, EYE, FAR, FORE, MOUTH, SEEN, SKIN, SKIN_KIND, THING, PathTracer
 
 # Attachments of the G-buffer of one subframe and what each holds, as paths.slang reads them.
@@ -326,6 +326,7 @@ class Figures:
             return
         program = r.programs["sky paths"]
         r.view_buffer.write(main.tobytes())                 # the sky reads its colours from the view
+        _set(program, "openSky", sunless(main, panels))
         pictures = []
         for count in ([0, len(panels) // 3] if len(panels) else [0]):
             self.panorama_target.use()
@@ -436,7 +437,8 @@ class Figures:
         fog, fog_color = float(main[15, 3]), _linear(main[15, :3].astype(float))
         self.tracer.walk(first, count, paths, eye=eye, fine=2 / (np.linalg.norm(matrix[1, :3]) * height),
                          sun=sun, sunCap=1 - math.cos(radius), beam=beam,
-                         most=1.2 * math.sqrt(paths) / float(main[18, 3]), fog=fog, fogColor=fog_color, lift=lift)
+                         most=1.2 * math.sqrt(paths) / float(main[18, 3]), fog=fog, fogColor=fog_color, lift=lift,
+                         sunless=sunless(main, panels))
 
     def picture(self, main, paths):
         """The linear picture of the figures from all the subframes drawn, as a texture."""

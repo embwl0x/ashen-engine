@@ -244,6 +244,12 @@ def bed(river, origin):
     return dict(along=along, across=across, trough=trough)
 
 
+def sunless(main, panels):
+    """No sun, no sky of a place and no studio panels: the sky of the shot is all the light from around, and rays
+    take it as pathSky does on the Mac, from the horizon to the zenith and by the ambient, with no ground below."""
+    return int(main[13, 3] <= 0 and not main[-1, 0] > 0 and not len(panels))
+
+
 def rows(geometry):
     """(positions and metal, colours and light of their own, triangles, how many of them cast) of what rays meet,
     about an origin, and that origin. The triangles that cast shadows come first."""
@@ -459,6 +465,7 @@ class Along:
                     shift=main[AT.origin, :3].astype(float) - self.origin, sun=main[13, :3],
                     power=float(main[13, 3]), light=main[14, :3], ambient=float(main[14, 3]), area=main[AT.area, :3],
                     radius=float(main[21, 3]), first=first, rays=rays, mirrored=min(rays, 16),
+                    sunless=sunless(main, self.renderer._panels), horizon=main[15, :3], zenith=main[16, :3],
                     soft=float(np.radians(max(self.soft, .01))),
                     # The rows of a natural sky end the view: light off the ground, the sun, the dome.
                     natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3],

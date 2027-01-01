@@ -41,6 +41,9 @@ struct Params {
     float trough;       // how far below it the trough of a wave can lie
     float4 along;       // where a river lies: a direction, its middle along it and half its length, about the camera,
     float4 across;      // and the same across. Both hold every place for open water.
+    uint sunless;       // no sun, sky of a place or studio panels: the sky of the shot is all the light from around
+    float3 horizon;     // its colour level with the eye and below,
+    float3 zenith;      // and overhead, both as they show
 };
 uniform Params u;
 
@@ -178,6 +181,12 @@ struct Found {
     float metal;        // below zero: water or a wet floor that the picture does not show
 };
 
+// The sky of a shot without a sun, as pathSky of the Mac gives it to a path that has left a surface.
+float3 shotSky(float3 dir) {
+    const float3 shown = lerp(u.horizon, u.zenith, pow(saturate(dir.z), 0.58));
+    return pow(max(shown, float3(0.0)), float3(2.2)) * (u.ambient / 0.39);
+}
+
 // Their mirrored view is drawn by OpenGL alone, so water off screen has no colour to give.
 Found brought(float3 from, float3 dir, Met met, float pick) {
     const uint3 i = uint3(corners[3 * met.triangle], corners[3 * met.triangle + 1], corners[3 * met.triangle + 2]);
@@ -230,6 +239,9 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
         const float3 down = 0.17 * (u.up + u.beam * sunThere(q) * saturate(u.sun.z));
         f.around = colour.rgb * (1.0 - max(metal, 0.0)) *
                    (u.ground * (0.5 - 0.5 * n.z) + lerp(down, u.up, 0.5 + 0.5 * n.z) * (u.ambient / 0.39));
+    } else if (u.sunless != 0u) {
+        // From what faces up to what faces down: the share of the whole dome, then of its rim.
+        f.around = colour.rgb * lerp(shotSky(float3(1.0, 0.0, 0.0)), shotSky(float3(0.77, 0.0, 0.64)), 0.5 + 0.5 * n.z);
     } else {
         f.around = colour.rgb * u.ambient * sky;
     }
@@ -283,9 +295,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         const float2 two = scattered(at, u.first + i, 1u), other = scattered(at, u.first + i, 2u);
         const float3 d = over(n, two);
         Met met = meet(atop(p + n * off), d, 1e4);
-        if (!met.found) { sky += 1.0; continue; }
+        if (!met.found) { if (u.sunless != 0u) sum += shotSky(d); else sky += 1.0; continue; }
         Found found = brought(atop(p + n * off), d, met, other.y);
-        if (found.metal < 0.0) { sky += 1.0; continue; }
+        if (found.metal < 0.0) { if (u.sunless != 0u) sum += shotSky(d); else sky += 1.0; continue; }
         // Metal sends light one way, so little of it comes from there.
         float3 got = float3(0.0), part = float3(1.0 - 0.82 * found.metal);
         for (uint deep = 1u;; ++deep) {
@@ -310,7 +322,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
     // that of the raster. compose.frag takes 0.82 of that light away and puts the colour times this in its place.
     const float4 colour = layer(at, 2);
     const float3 takes = max(colour.rgb * (1.0 - colour.a), float3(0.004));
-    const float3 kept = 0.82 * layer(at, 3).rgb * (sky / float(max(u.rays, 1u))) / takes;
+    // Without a sun the rays have the sky itself, and nothing of the drawn fill stays, the small floor neither.
+    const float3 kept = layer(at, 3).rgb * (u.sunless != 0u ? -0.18 : 0.82 * (sky / float(max(u.rays, 1u)))) / takes;
     // compose.frag multiplies by the colour. No surface throws back more light than reaches it, though the paint of a
     // town under snow says so: there its colour goes above one.
     around[at] = halves(float4(sum / float(max(u.rays, 1u)) / max(takes, float3(1.0)) + kept, 1.0));
