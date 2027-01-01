@@ -225,6 +225,12 @@ class Leg:
         much = float(np.interp(more, rise, by)) if more > 0 else 0.
         return spin(-self.side*much), self.on_sole(pitch-much)-self.on_sole(pitch)
 
+    def fitted(self, foot, ankle):
+        """A rigid sole under an ankle that was put `ankle` high for a foot that bends, as in a dance or a hop: it tilts only as far as that leaves room for."""
+        ahead = np.cross(UP, self.side); nose = foot @ ahead; pitch = np.degrees(np.arctan2(nose[2], nose @ ahead))
+        to = np.linspace(0, pitch, 91); need = np.maximum.accumulate(np.interp(to, self.sole[0], self.sole[1])); room = ankle-self.rest[2]
+        return foot if need[-1] <= room else spin(self.side*(float(np.interp(room, need, to))-pitch)) @ foot
+
     def rolled(self, pitch):
         """Where the ankle goes, and how foot and toes turn, when a standing foot rolls over its heel or its ball."""
         if self.sole: a = spin(self.side*pitch); return self.on_sole(pitch), a, a
