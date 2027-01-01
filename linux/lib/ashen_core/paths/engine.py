@@ -57,7 +57,6 @@ ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
 LAND = "plants outside a town, water, rain, snow and wet streets are not traced yet"
-CROWDS = "crowds and swarms that rays pass by are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
 
@@ -87,8 +86,6 @@ def geometry_reason(renderer, geometry):
             return ONCE
         if "gPlace" not in renderer._parts["surface.frag"]:
             return OLDER
-    if (geometry.untraced & geometry.casts & ~_plants(geometry)).any():
-        return CROWDS
     if not _met(geometry).any():
         return UNMET
     return None
@@ -123,7 +120,7 @@ def scene_reason(scene, known):
     state = getattr(scene, "world", None) or {}
     if hasattr(scene, "_nature") or state.get("rain") or state.get("snow") or state.get("wet"):
         return LAND
-    people = land = crowds = met = beside = plants = town = False
+    people = land = met = beside = plants = town = False
     for item in scene.objects:
         mesh = item.mesh
         kind = getattr(mesh, "alive", 0)
@@ -140,8 +137,7 @@ def scene_reason(scene, known):
             people |= known[key][1]
         if plant:
             continue
-        traced = getattr(item, "traced", True)
-        crowds |= not traced and bool(getattr(item, "casts_shadow", True))
+        traced = getattr(item, "traced", True) or getattr(item, "casts_shadow", True)
         paint = getattr(mesh, "paint", None)
         glass = paint is None and getattr(getattr(item, "material", None), "transmission", 0) > 0
         light = paint is None and getattr(item, "light", False)
@@ -155,12 +151,18 @@ def scene_reason(scene, known):
         return TOWNSFOLK
     if people and beside:
         return BESIDE
-    return CROWDS if crowds else None if met else UNMET
+    return None if met else UNMET
+
+
+def passed_by(geometry):
+    """The ranges rays do not meet although they may be seen. The Mac keeps all that a shot says traced=False out of
+    its rays, crowds too. Here what throws a shadow is met, or rays would lose it."""
+    return geometry.untraced & ~geometry.casts
 
 
 def _met(geometry):
     """The ranges rays meet. They pass through glass, smoke and pictures of light, which are drawn after."""
-    return (geometry.sizes >= 3) & ~(geometry.untraced | geometry.glass | geometry.light | geometry.smoky | _plants(geometry))
+    return (geometry.sizes >= 3) & ~(passed_by(geometry) | geometry.glass | geometry.light | geometry.smoky | _plants(geometry))
 
 
 def _linear(rgb):
