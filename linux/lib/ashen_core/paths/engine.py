@@ -51,18 +51,19 @@ void main() {
 NOTHING = "there is no surface for rays to meet"
 MOVED = "a MOVE hook moves points on the card"
 # Of a pose with a figure, what the paths on it cannot follow.
+TOWNSFOLK = "people in a town are not traced yet"
 BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
 ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
-LAND = "towns, growing leaves, natural water and snow are not traced yet"
+LAND = "plants outside a town, water, rain, snow and wet streets are not traced yet"
 CROWDS = "crowds and swarms that rays pass by are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
 
 def figured(geometry):
     """Whether this geometry holds a figure: parts lit as living ones, or a finish below zero on its points."""
-    return bool(geometry.life) or bool((geometry.vertices[:, 11] < 0).any())
+    return bool(geometry.life) or _figures(geometry)
 
 
 def geometry_reason(renderer, geometry):
@@ -74,20 +75,42 @@ def geometry_reason(renderer, geometry):
     # What the card bends is only there.
     if geometry.card:
         return CARD
-    if geometry.nature or geometry.grow is not None or geometry.city is not None or geometry.batches:
+    town = geometry.city is not None or bool(geometry.batches)
+    if geometry.nature or geometry.grow is not None and not town:
         return LAND
     if figured(geometry):
+        if town:
+            return TOWNSFOLK
         if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
             return BESIDE
         if renderer._subframes < 2:
             return ONCE
         if "gPlace" not in renderer._parts["surface.frag"]:
             return OLDER
-    if (geometry.untraced & geometry.casts).any():
+    if (geometry.untraced & geometry.casts & ~_plants(geometry)).any():
         return CROWDS
     if not _met(geometry).any():
         return UNMET
     return None
+
+
+def _plants(geometry):
+    """The ranges that are grown plants. Their leaves are cut and stirred on the card, so rays pass them by."""
+    return geometry.grow if geometry.grow is not None else np.zeros(len(geometry.starts), bool)
+
+
+def _moved(geometry):
+    """How many corners the parts that move have. Those of a town that is kept on the card come after them."""
+    return len(geometry.index) if geometry.index is not None else len(geometry.vertices)
+
+
+def _figures(geometry):
+    """Whether a figure stands here. A town writes numbers of its own, below zero too, where a figure has its mark."""
+    below = geometry.vertices[:, 11] < 0
+    if geometry.city is not None and below.any():
+        town = np.repeat(geometry.city, geometry.sizes)[:_moved(geometry)]
+        below[geometry.index[:len(town)][town] if geometry.index is not None else np.flatnonzero(town)] = False
+    return bool(below.any())
 
 
 def scene_reason(scene, known):
@@ -96,19 +119,27 @@ def scene_reason(scene, known):
     atmosphere = getattr(scene, "atmosphere", ())
     if len(atmosphere) > 11 and float(atmosphere[10, 2]) > 0:
         return LAND
-    people = land = crowds = met = beside = False
+    # Water, weather and what hangs in the air are laid out later, as studio/render.py asks for them.
+    state = getattr(scene, "world", None) or {}
+    if hasattr(scene, "_nature") or state.get("rain") or state.get("snow") or state.get("wet"):
+        return LAND
+    people = land = crowds = met = beside = plants = town = False
     for item in scene.objects:
         mesh = item.mesh
         kind = getattr(mesh, "alive", 0)
-        land |= kind == 20 or hasattr(item, "drawn")
+        plant = hasattr(item, "drawn") or hasattr(mesh, "rule")
+        plants |= plant
+        town |= kind == 20
         people |= bool(kind) and kind != 20
         surface = getattr(mesh, "surface", None)
         # A figure says in the finish of its points what each is. Smoke and painted matter write their own there.
-        if surface is not None and not hasattr(mesh, "smoke") and not getattr(getattr(item, "material", None), "matter", 0):
+        if kind != 20 and surface is not None and not hasattr(mesh, "smoke") and not getattr(getattr(item, "material", None), "matter", 0):
             key = id(surface)
             if key not in known:
                 known[key] = surface, bool((np.asarray(surface)[:, 5] < 0).any())        # held, so its id stays
             people |= known[key][1]
+        if plant:
+            continue
         traced = getattr(item, "traced", True)
         crowds |= not traced and bool(getattr(item, "casts_shadow", True))
         paint = getattr(mesh, "paint", None)
@@ -118,8 +149,10 @@ def scene_reason(scene, known):
         met |= bool(traced) and not (glass or light or hasattr(mesh, "smoke"))
     if not len(scene.objects):
         return NOTHING
-    if land:
+    if plants and not town:
         return LAND
+    if people and town:
+        return TOWNSFOLK
     if people and beside:
         return BESIDE
     return CROWDS if crowds else None if met else UNMET
@@ -127,7 +160,7 @@ def scene_reason(scene, known):
 
 def _met(geometry):
     """The ranges rays meet. They pass through glass, smoke and pictures of light, which are drawn after."""
-    return (geometry.sizes >= 3) & ~(geometry.untraced | geometry.glass | geometry.light | geometry.smoky)
+    return (geometry.sizes >= 3) & ~(geometry.untraced | geometry.glass | geometry.light | geometry.smoky | _plants(geometry))
 
 
 def _linear(rgb):
@@ -140,10 +173,30 @@ def holes(geometry):
     return cut is not None and bool(((cut >= 0) & geometry.solid).any())
 
 
+def _town(positions, colours, vertices, own):
+    """A town keeps numbers of its own beside its points: none of them is metal or water, and lamps, signs and the
+    lights of cars shine. As citySurface of core.glsl reads them. A light below zero grows with the night."""
+    positions[own, 3] = 0
+    seed, mark = vertices[own, 9], vertices[own, 11]
+    code = np.rint(np.abs(np.where(mark == -20, 13 / 128, mark)) * 128).astype(int)
+    part, lens = code % 16, np.where(code % 16 == 13, code >> 7 & 31, 0)
+    shines = np.where(part == 8, -7.0, np.where(part == 9, np.where(seed < 0, seed, -1.6), 0.0))
+    for kind, colour, strength in ((5, (1, .90, .72), 11.0), (6, (1, .018, .006), 3.2), (7, (1, .3, .02), 3.0),
+                                   (9, None, 1.6)):
+        lit = lens == kind
+        shines[lit] = -strength
+        if colour:
+            colours[own[lit], :3] = colour
+    colours[own[shines != 0], 3] = shines[shines != 0]
+
+
 def rows(geometry):
     """(positions and metal, colours and light of their own, triangles, how many of them cast) of what rays meet,
     about an origin, and that origin. The triangles that cast shadows come first."""
-    vertices, index = geometry.vertices, geometry.index
+    vertices, index, town = geometry.vertices, geometry.index, geometry.city
+    moved, kept = _moved(geometry), len(vertices)
+    if geometry.batches:
+        vertices = np.concatenate([vertices[:, :20], *(batch.points for batch in geometry.batches)])
     origin = np.rint(vertices[::max(1, len(vertices) // 4096), :3].mean(0).astype(float) / 16) * 16
     positions = np.empty((len(vertices), 4), "f4")
     positions[:, :3] = vertices[:, :3] - origin.astype("f4")        # whole multiples of 16, exact in float32
@@ -158,8 +211,13 @@ def rows(geometry):
     met = np.flatnonzero(_met(geometry))
     for k in met[np.argsort(~geometry.solid[met], kind="stable")]:
         start, size = geometry.starts[k], geometry.sizes[k]
-        corners = index[start:start + size] if index is not None else np.arange(start, start + size)
+        if start >= moved:
+            corners = np.arange(start, start + size) - moved + kept
+        else:
+            corners = index[start:start + size] if index is not None else np.arange(start, start + size)
         corners = np.asarray(corners, "u4")
+        if town is not None and town[k]:
+            _town(positions, colours, vertices, np.unique(corners))
         paint = geometry.paints[geometry.paint[k]] if geometry.paint is not None and geometry.paint[k] >= 0 else None
         if paint is not None:
             # A ray past the edge of the picture meets the mean colour of a picture on a surface.
@@ -313,6 +371,8 @@ class Along:
         """The members of Params in rays.slang for one subframe."""
         from ..renderer import AT, _path_range
         rays, first = _path_range(self.total, total, i)
+        day = np.clip((float(main[13, 2]) - .02) / .18, 0, 1), np.clip((float(main[13, 3]) - .18) / .94, 0, 1)
+        night = 1 - np.prod([x * x * (3 - 2 * x) for x in day])     # as cityNight of core.glsl
         return dict(local=main[AT.camera:AT.inverse].T, back=main[AT.inverse:AT.eye].T, eye=main[AT.eye, :3],
                     shift=main[AT.origin, :3].astype(float) - self.origin, sun=main[13, :3],
                     power=float(main[13, 3]), light=main[14, :3], ambient=float(main[14, 3]), area=main[AT.area, :3],
@@ -320,6 +380,7 @@ class Along:
                     soft=float(np.radians(max(self.soft, .01))),
                     # The rows of a natural sky end the view: light off the ground, the sun, the dome.
                     natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3],
+                    night=float(night),
                     cloud=self._cloud(main), water=float(main[-12, 2]), seconds=float(main[16, 3]),
                     world=main[AT.origin, :3])
 
