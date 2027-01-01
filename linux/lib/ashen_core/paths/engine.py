@@ -14,6 +14,7 @@ Poses that rays cannot follow keep the screen-space passes, and that is said.
 """
 import moderngl as gl
 import numpy as np
+from studio.flatten import _plant
 
 from . import interop
 from .tracer import Tracer
@@ -56,7 +57,8 @@ BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
 ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
-LAND = "plants outside a town, water, rain, snow and wet streets are not traced yet"
+LAND = "water, rain, snow and wet streets are not traced yet"
+AMONG = "people among plants outside a town are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
 
@@ -75,13 +77,15 @@ def geometry_reason(renderer, geometry):
     if geometry.card:
         return CARD
     town = geometry.city is not None or bool(geometry.batches)
-    if geometry.nature or geometry.grow is not None and not town:
+    if geometry.nature:
         return LAND
     if figured(geometry):
         if town:
             return TOWNSFOLK
         if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
             return BESIDE
+        if geometry.grow is not None and not town:
+            return AMONG
         if renderer._subframes < 2:
             return ONCE
         if "gPlace" not in renderer._parts["surface.frag"]:
@@ -92,8 +96,14 @@ def geometry_reason(renderer, geometry):
 
 
 def _plants(geometry):
-    """The ranges that are grown plants. Their leaves are cut and stirred on the card, so rays pass them by."""
+    """The ranges that are grown plants."""
     return geometry.grow if geometry.grow is not None else np.zeros(len(geometry.starts), bool)
+
+
+def _casts(geometry):
+    """The ranges whose shadows rays find. The leaves of a plant are cut and stirred on the card, and rays meet their
+    cards whole and at rest: what bounces and mirrors takes them so, their shadows stay with the maps."""
+    return geometry.solid & ~_plants(geometry)
 
 
 def _moved(geometry):
@@ -120,12 +130,10 @@ def scene_reason(scene, known):
     state = getattr(scene, "world", None) or {}
     if hasattr(scene, "_nature") or state.get("rain") or state.get("snow") or state.get("wet"):
         return LAND
-    people = land = met = beside = plants = town = False
+    people = met = beside = plants = town = False
     for item in scene.objects:
         mesh = item.mesh
         kind = getattr(mesh, "alive", 0)
-        plant = hasattr(item, "drawn") or hasattr(mesh, "rule")
-        plants |= plant
         town |= kind == 20
         people |= bool(kind) and kind != 20
         surface = getattr(mesh, "surface", None)
@@ -135,7 +143,8 @@ def scene_reason(scene, known):
             if key not in known:
                 known[key] = surface, bool((np.asarray(surface)[:, 5] < 0).any())        # held, so its id stays
             people |= known[key][1]
-        if plant:
+        if hasattr(item, "drawn") or hasattr(mesh, "rule"):       # a grown plant, met whatever else it says
+            plants = met = True
             continue
         traced = getattr(item, "traced", True) or getattr(item, "casts_shadow", True)
         paint = getattr(mesh, "paint", None)
@@ -145,8 +154,8 @@ def scene_reason(scene, known):
         met |= bool(traced) and not (glass or light or hasattr(mesh, "smoke"))
     if not len(scene.objects):
         return NOTHING
-    if plants and not town:
-        return LAND
+    if people and plants and not town:
+        return AMONG
     if people and town:
         return TOWNSFOLK
     if people and beside:
@@ -162,7 +171,7 @@ def passed_by(geometry):
 
 def _met(geometry):
     """The ranges rays meet. They pass through glass, smoke and pictures of light, which are drawn after."""
-    return (geometry.sizes >= 3) & ~(passed_by(geometry) | geometry.glass | geometry.light | geometry.smoky | _plants(geometry))
+    return (geometry.sizes >= 3) & ~(passed_by(geometry) | geometry.glass | geometry.light | geometry.smoky)
 
 
 def _linear(rgb):
@@ -192,6 +201,18 @@ def _town(positions, colours, vertices, own):
     colours[own[shines != 0], 3] = shines[shines != 0]
 
 
+def _grown(positions, colours, vertices, grown):
+    """A plant keeps where a point lies along its leaf or bark where others keep metal and a finish, and its bark gets
+    its colour from the shader. As the Mac gives a plant to rays: a leaf is no metal, and bark and painted branches
+    have the mean colour of their recipe. `grown` marks the points of plants."""
+    np.copyto(positions[:, 3], 0, where=grown)
+    # Whole columns, as a meadow has millions of points and most of them are leaves, which keep their colour.
+    bark = np.flatnonzero(grown & ((vertices[:, 11] >= 32) | (vertices[:, 11] == .5)))
+    made = _plant(vertices[bark, 6:12])
+    colours[bark, :3] = made[:, :3]
+    positions[bark, 3] = made[:, 4]
+
+
 def rows(geometry):
     """(positions and metal, colours and light of their own, triangles, how many of them cast) of what rays meet,
     about an origin, and that origin. The triangles that cast shadows come first."""
@@ -210,14 +231,23 @@ def rows(geometry):
     colours[:, :3] = vertices[:, 6:9]                              # linear already, as OpenGL draws them
     colours[:, 3] = np.clip(vertices[:, 13], 0, None)
     triangles, casting = [], 0
-    met = np.flatnonzero(_met(geometry))
-    for k in met[np.argsort(~geometry.solid[met], kind="stable")]:
+    met, casts, plants = np.flatnonzero(_met(geometry)), _casts(geometry), _plants(geometry)
+    order, parts = met[np.argsort(~casts[met], kind="stable")], []
+    for k in order:
         start, size = geometry.starts[k], geometry.sizes[k]
         if start >= moved:
             corners = np.arange(start, start + size) - moved + kept
         else:
             corners = index[start:start + size] if index is not None else np.arange(start, start + size)
-        corners = np.asarray(corners, "u4")
+        parts.append(np.asarray(corners, "u4"))
+    # A meadow has thousands of parts, so all plants are done at once, and before their pictures tint them.
+    grown = np.zeros(len(vertices), bool)
+    for k, corners in zip(order, parts):
+        if plants[k]:
+            grown[corners] = True
+    if grown.any():
+        _grown(positions, colours, vertices, grown)
+    for k, corners in zip(order, parts):
         if town is not None and town[k]:
             _town(positions, colours, vertices, np.unique(corners))
         paint = geometry.paints[geometry.paint[k]] if geometry.paint is not None and geometry.paint[k] >= 0 else None
@@ -229,7 +259,7 @@ def rows(geometry):
                 colours[own, :3] *= _linear(picture[..., :3].reshape(-1, 3)[::7] / 255).mean(0).astype("f4")
             colours[own, :3] *= np.asarray(paint.numbers[:3], "f4")
         triangles.append(corners[:len(corners) // 3 * 3])
-        casting += len(corners) // 3 if geometry.solid[k] else 0
+        casting += len(corners) // 3 if casts[k] else 0
     return positions, colours, np.concatenate(triangles).reshape(-1, 3), casting, origin
 
 
