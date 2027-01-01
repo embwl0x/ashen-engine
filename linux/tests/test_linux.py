@@ -1682,6 +1682,20 @@ class ScreenLighting(unittest.TestCase):
         beside = (drawn[1] - drawn[0])[top - 3:top - 1, left:right].mean()
         self.assertGreater(float(beside), -2.5, "the wall just above the black plate")
 
+    def test_a_figure_stands_in_the_light_of_a_natural_sky(self):
+        """By night the ground lights more of a person than it did of themselves: a sculpture is dark then too."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.light(time=23.5)
+        stage.camera((0, -3.6, 1.4), (0, 0, 1.0), 40)
+        stage.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+        stage.person((0, 0, 0))
+        with Renderer(192, 108, 512, 1, subframes=4, bloom=0) as r:
+            picture = r.render(stage.scene, stage.view).astype(float)[..., :3] @ (.2126, .7152, .0722)
+        shirt, floor = picture[42:58, 92:100].mean(), picture[96:104, 10:50].mean()
+        self.assertLess(float(shirt), float(floor), "a person by night")
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")

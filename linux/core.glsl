@@ -2490,7 +2490,7 @@ void main() {
     if (mouth) {
         base = oralColor(base, crown, vFinish.y);
         direct = lit * emitter.energy * oralLight(base, crown, vFinish.y, n, v, light, spread);
-        ambient = (ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
+        ambient = (view.daylight.x > 0.0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
         sheen = vec3(0.0);
     }
 #if ASHEN_LIFE
@@ -2513,7 +2513,8 @@ void main() {
 #else
     else if (figure) {
         direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal);
-        ambient = view.sunlightAndAmbient.w * sky * base * crease;
+        // Not ASHEN_SOLAR: that is told only to the programs of sculptures and the sculpted.
+        ambient = (view.daylight.x > 0.0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
         sheen = vec3(0.0);
     }
 #endif
