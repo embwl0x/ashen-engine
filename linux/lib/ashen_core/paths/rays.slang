@@ -313,7 +313,7 @@ void shadows(uint3 spot : SV_DispatchThreadID) {
     float3 x, y;
     brush(way, x, y);
     const float narrow = 1.0 - cos(u.soft);
-    float sum = 0.0;
+    float sum = 0.0, over = 0.0, under = 0.0;
     for (uint i = 0u; i < u.rays; ++i) {
         const float2 two = scattered(at, u.first + i, 5u);
         const float a = 2.0 * PI * two.y;
@@ -328,8 +328,12 @@ void shadows(uint3 spot : SV_DispatchThreadID) {
             const float cosT = 1.0 - two.x * narrow, sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
             d = way * cosT + (x * cos(a) + y * sin(a)) * sinT;
         }
-        // Where the surface itself turns away, the angle of the light has already said so.
-        if (clear(dot(d, n) > 0.0 ? from : p + d * off, d, far)) sum += 1.0;
+        // Where the surface turns part of the light away, the angle of the light has already said so: the share is
+        // that of the rays above it. Where none is above, they ask from the far side whether anything stands there.
+        if (dot(d, n) > 0.0) {
+            over += 1.0;
+            if (clear(from, d, far)) sum += 1.0;
+        } else if (over == 0.0 && clear(p + d * off, d, far)) under += 1.0;
     }
-    shade[at] = sum / float(max(u.rays, 1u));
+    shade[at] = over > 0.0 ? sum / over : under / float(max(u.rays, 1u));
 }
