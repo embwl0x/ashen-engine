@@ -2448,7 +2448,7 @@ void main() {
     int masonry = int(round(abs(vData.w)*128.0));
     int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
-        if (id==29) id = int(vFinish.x);
+        if (id==29) id = int(vFinish.x+.01);           // its water stands behind the point, from .02. Between corners a whole number can come in a hair low
         vec3 plain = ((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz);
         Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.,base/plain);
         float detail = 1.-smoothstep(.054,.14,footprint);
