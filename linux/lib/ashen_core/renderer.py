@@ -1251,6 +1251,8 @@ class Renderer:
             defines["ASHEN_NATURE"] = "nature" in name
             defines["ASHEN_SOLAR"] = "day" in name
             defines["ASHEN_LIFE"] = int(name.split("life ")[1][0]) if "life" in name else 0
+            if "wrinkled" in name:                  # only skin that has folds just now, so no other shader changes
+                defines["ASHEN_WRINKLES"] = True
             if "glass" in name:
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
@@ -1824,6 +1826,13 @@ class Renderer:
             people = {}
             geometry.who = np.repeat([people.setdefault(body["name"] if (body := getattr(item, "body", None)) else id(item), len(people))
                                       for item, _ in items], counts)
+        # Skin whose face has folds in this pose, by which of the parts it is, and what its shader is told of them.
+        geometry.folds, first = [], np.cumsum([0, *counts[:len(moving)]])
+        for k, (item, _) in enumerate(items[:len(moving)]):
+            if geometry.life and (folds := getattr(item.mesh, "folds", None)) and counts[k]:
+                own = np.zeros(len(sizes), bool)
+                own[first[k]:first[k+1]] = True
+                geometry.folds.append((own, folds))
         geometry.card = (fill.jobs, self._card.token) if fill.jobs else None
         if self._lifelike:
             geometry.eyes = [(a+b)/2 for item in moving if alive(item.mesh) == 2 and not hasattr(item, "records")
@@ -1894,6 +1903,7 @@ class Renderer:
             lamps[:, :2, :3] = np.asarray(scene.lamps, float).reshape(lamps.shape)[:, :2, :3]
         if self._along:
             self._along.soft = getattr(scene, "softness", .27)
+            self._along.sees(camera, not i)
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
         dark = scene.sun.power == 0 or not color.any()
@@ -2075,6 +2085,8 @@ class Renderer:
                     if name == "surface" and not suffix:
                         continue
                     self._vaos[name+suffix] = own(array(self._program(name+suffix), content + (still if "life" in name else [])))
+                    if geometry.folds and name.startswith("surface life 1"):
+                        self._vaos[name+" wrinkled"+suffix] = own(array(self._program(name+" wrinkled"+suffix), content + still))
             if geometry.grow is not None:
                 self._vaos["caster grow"] = own(array(self._program("caster grow"), content))
             if geometry.glass.any():
@@ -2252,6 +2264,19 @@ class Renderer:
             chosen = chosen & ~geometry.grow
             if bridgeable is not None: bridgeable = bridgeable & ~geometry.grow
         if name.startswith("surface"):
+            for part, folds in geometry.folds:
+                for kind, mask in geometry.life.items():
+                    if kind.startswith("1") and (mine := chosen & mask & part).any():
+                        program = f"surface life {kind} wrinkled"+suf
+                        for uniform, value in folds.items():
+                            if (member := self.programs[program].get(uniform, None)) is not None:
+                                if uniform == "foldCount": member.value = value
+                                else: member.write(value.tobytes())
+                        if geometry.who is not None:     # ASHEN_SKIN_LIGHT. A part is one person's
+                            _set(self.programs[program], "skinWho", float(geometry.who[part][0]))
+                        for first, count in _runs(mine, geometry.starts, geometry.sizes):
+                            self._vaos[program].render(vertices=count, first=first)
+                        chosen = chosen & ~mine
             for program, mask in (("surface city"+suf,geometry.city), ("surface land"+suf,geometry.land), ("surface matter"+suf,geometry.matter),
                                   *((f"surface life {kind}"+suf,mask) for kind, mask in geometry.life.items())):
                 if mask is None: continue
