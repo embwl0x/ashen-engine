@@ -57,7 +57,7 @@ BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
 ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
-LAND = "water, rain, snow and wet streets are not traced yet"
+LAND = "people with water, rain, snow, wet streets, fire, smoke or fog about them are not traced yet"
 AMONG = "people among plants outside a town are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
@@ -65,6 +65,16 @@ UNMET = "no surface of this shot is met by rays"
 def figured(geometry):
     """Whether this geometry holds a figure: parts lit as living ones, or a finish below zero on its points."""
     return bool(geometry.life) or _figures(geometry)
+
+
+def _outdoors(scene):
+    """Whether water, weather or anything natural is about. Paths on figures show nothing of it yet."""
+    atmosphere = getattr(scene, "atmosphere", ())
+    if len(atmosphere) > 11 and float(atmosphere[10, 2]) > 0:
+        return True
+    # Water, weather and what hangs in the air are laid out later, as studio/render.py asks for them.
+    state = getattr(scene, "world", None) or {}
+    return bool(hasattr(scene, "_nature") or state.get("rain") or state.get("snow") or state.get("wet"))
 
 
 def geometry_reason(renderer, geometry):
@@ -77,15 +87,15 @@ def geometry_reason(renderer, geometry):
     if geometry.card:
         return CARD
     town = geometry.city is not None or bool(geometry.batches)
-    if geometry.nature:
-        return LAND
     if figured(geometry):
+        if geometry.outdoors:
+            return LAND
+        if geometry.grow is not None and not town:
+            return AMONG
         if town:
             return TOWNSFOLK
         if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
             return BESIDE
-        if geometry.grow is not None and not town:
-            return AMONG
         if renderer._subframes < 2:
             return ONCE
         if "gPlace" not in renderer._parts["surface.frag"]:
@@ -123,13 +133,6 @@ def _figures(geometry):
 def scene_reason(scene, known):
     """What geometry_reason would say of a scene, from its objects alone, before a point of them is laid out. A shot
     is asked about all of its moments before any is drawn. `known` keeps what was found of each surface."""
-    atmosphere = getattr(scene, "atmosphere", ())
-    if len(atmosphere) > 11 and float(atmosphere[10, 2]) > 0:
-        return LAND
-    # Water, weather and what hangs in the air are laid out later, as studio/render.py asks for them.
-    state = getattr(scene, "world", None) or {}
-    if hasattr(scene, "_nature") or state.get("rain") or state.get("snow") or state.get("wet"):
-        return LAND
     people = met = beside = plants = town = False
     for item in scene.objects:
         mesh = item.mesh
@@ -154,6 +157,8 @@ def scene_reason(scene, known):
         met |= bool(traced) and not (glass or light or hasattr(mesh, "smoke"))
     if not len(scene.objects):
         return NOTHING
+    if people and _outdoors(scene):
+        return LAND
     if people and plants and not town:
         return AMONG
     if people and town:
@@ -170,8 +175,9 @@ def passed_by(geometry):
 
 
 def _met(geometry):
-    """The ranges rays meet. They pass through glass, smoke and pictures of light, which are drawn after."""
-    return (geometry.sizes >= 3) & ~(passed_by(geometry) | geometry.glass | geometry.light | geometry.smoky)
+    """The ranges rays meet. They pass through glass, smoke and pictures of light, which are drawn after, and
+    pass a sheet of water by, whose waves are made on the card."""
+    return (geometry.sizes >= 3) & ~(passed_by(geometry) | geometry.glass | geometry.light | geometry.smoky | geometry.waves)
 
 
 def _linear(rgb):
@@ -211,6 +217,30 @@ def _grown(positions, colours, vertices, grown):
     made = _plant(vertices[bark, 6:12])
     colours[bark, :3] = made[:, :3]
     positions[bark, 3] = made[:, 4]
+
+
+def channel(sheets, swell):
+    """Where a river lies, as the middle and the half lengths of its sheets along and across them, and how far below
+    its level the trough of a wave can lie. The waves move water a little past the banks. Open water, which has no
+    swell here, is taken to lie everywhere."""
+    if swell is None or not sheets:
+        return None
+    corners = np.concatenate(sheets)[:, :2]
+    along = sheets[0][1, :2] - sheets[0][0, :2]
+    along = along / np.linalg.norm(along)
+    axes = np.array((along, (-along[1], along[0])))
+    spans = corners @ axes.T
+    low, high = spans.min(0), spans.max(0)
+    return axes, (low + high) / 2, (high - low) / 2 + 0.4 * swell + 0.01, swell + 0.35
+
+
+def bed(river, origin):
+    """The members of Params in rays.slang that say where rays start above water: along, across and trough."""
+    if river is None:
+        return dict(along=(0.0, 0.0, 0.0, 1.0), across=(0.0, 0.0, 0.0, 1.0), trough=1e30)
+    axes, middle, reach, trough = river
+    along, across = ((*axis, float(m - axis @ origin[:2]), float(r)) for axis, m, r in zip(axes, middle, reach))
+    return dict(along=along, across=across, trough=trough)
 
 
 def rows(geometry):
@@ -260,11 +290,20 @@ def rows(geometry):
             colours[own, :3] *= np.asarray(paint.numbers[:3], "f4")
         triangles.append(corners[:len(corners) // 3 * 3])
         casting += len(corners) // 3 if casts[k] else 0
+    # Water at rest, last, among what throws no shadow: a mirror and the light from all around find it, and take the
+    # sky or the ground there, as the picture does not have its mirrored view off screen.
+    for sheet in geometry.sheets:
+        first = len(positions)
+        positions = np.concatenate((positions, np.column_stack((sheet - origin, np.full(4, -2.0))).astype("f4")))
+        colours = np.concatenate((colours, np.zeros((4, 4), "f4")))
+        triangles.append(np.array((0, 1, 2, 0, 2, 3), "u4") + first)
     return positions, colours, np.concatenate(triangles).reshape(-1, 3), casting, origin
 
 
 class Along:
     """The part of one Renderer that traces rays."""
+
+    outdoors = staticmethod(_outdoors)
 
     def __init__(self, renderer, paths):
         self.renderer = renderer
@@ -274,6 +313,8 @@ class Along:
         self.shaded = True          # whether rays find the shadows of the sun for it too
         self.soft = .27             # the radius of the sun in degrees, as the shot says
         self.scene = None           # gathered rows of a pose, until they are on the card
+        self.level = -1e30          # of the lowest water with waves in that pose, in the world
+        self.river = None           # where it lies, if it is a river
         self.origin = np.zeros(3)
         self.hand = None            # hands the picture of each subframe to Vulkan
         self.sampler = None         # reads the pictures as they are while they are packed
@@ -312,6 +353,8 @@ class Along:
             self.figures.eye = self.eye
             self.figures.gather(geometry)
         self.scene = None if self.why or self.figured else rows(geometry)
+        self.level = min((float(sheet[:, 2].min()) for sheet in geometry.sheets), default=-1e30)
+        self.river = channel(geometry.sheets, geometry.river)
         self.shaded = not self.why and not holes(geometry)
 
     def sees(self, camera, first):
@@ -412,9 +455,10 @@ class Along:
                     soft=float(np.radians(max(self.soft, .01))),
                     # The rows of a natural sky end the view: light off the ground, the sun, the dome.
                     natural=int(main[-1, 0] > 0), ground=main[-11, :3], beam=main[-7, :3], up=main[-6, :3],
-                    night=float(night),
+                    night=float(night), snow=float(main[AT.sun + 1, 3]),
                     cloud=self._cloud(main), water=float(main[-12, 2]), seconds=float(main[16, 3]),
-                    world=main[AT.origin, :3])
+                    world=main[AT.origin, :3], level=self.level - float(main[AT.origin, 2]),
+                    **bed(self.river, main[AT.origin, :3].astype(float)))
 
     def shadows(self, main, i, total):
         """With the surfaces of a subframe drawn once: leave at SHADE_UNIT the share of the sun or the round lamp

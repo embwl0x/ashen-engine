@@ -149,6 +149,8 @@ class Tracer:
                 values[name] = [spy.float4(*(float(x) for x in row)) for row in value]
             elif name in ("eye", "shift", "sun", "light", "area"):
                 values[name] = spy.float3(*(float(x) for x in value))
+            elif name in ("along", "across"):
+                values[name] = spy.float4(*value)
         bindings = dict(scene=self.tlas, drawn=transport.buffer, **own())
         self.device.wait_for_idle()
         encoder = self.device.create_command_encoder()
