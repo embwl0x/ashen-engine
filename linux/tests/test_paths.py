@@ -345,6 +345,188 @@ class InTheEngine(Traced):
         ball = rendered(night(((0, -1.2, 1.2), (0, 0, .7), 30), True), 32, **look)[0][78:90, 40:56].mean()
         self.assertLess(float(ball), 1.6 * float(floor))
 
+    def test_a_town_is_followed_and_shows_in_a_mirror(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.light(time=12)
+        made.city(size=80, seed=8, people=0, traffic=0)
+        made.camera((0, -6, 2), (0, 0, 2), 40)
+        ball = made.add("sphere", "#ffffff", (0, 0, 2), 1, metallic=1, roughness=.02)
+        self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+        look = dict(size=(192, 108), lighting="gi", gi_samples=2, subframes=4)
+        before, _, _ = rendered(made, **look)
+        after, device, _ = rendered(made, 32, **look)
+        self.assertEqual((device["paths"], device["lighting_method"]), (32, "paths"))
+        change = float(np.abs(after - before)[36:72, 78:114].mean())
+        print(f"\n  a ball in a town, rays change it by {change:.1f} levels", flush=True)
+        self.assertGreater(change, 3)
+        # Wet streets are water to the engine, which rays do not follow, and a shot is told so before it is drawn.
+        made = Stage(0, 1)
+        made.city(size=80, seed=8, people=0, traffic=0, wet=1)
+        self.assertIn("wet streets", Renderer.shot_reason([(0, made.scene)])[1])
+        # A person in a town keeps the whole shot without rays.
+        made = Stage(0, 1)
+        made.city(size=80, seed=8, people=0, traffic=0)
+        made.person((0, 0, 0), seed=3)
+        self.assertIn("people in a town", Renderer.shot_reason([(0, made.scene)])[1])
+
+    def test_the_trees_of_a_town_keep_their_shadows(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        # A floor and an oak of its own far from the town, whose streets are not ours to aim at.
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((500, -.01, 14), (500, 0, 0), 40)\n"
+                "    s.light((1, 0, 1), 3, ambient=.4)\n"
+                "    s.city(size=80, seed=8, people=0, traffic=0)\n"
+                "    s.add('box', '#8c8478', (500, 0, -.05), (30, 30, .1), roughness=.9)\n")
+        tree = "    s.plant('oak', (507, 0, 0), height=8)\n"
+
+        def drawn(text, **more):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "town.py"
+                path.write_text(text)
+                plan, settings = resolve(dict(quality="high", subframes=4, **more), "render", "full", 192, 108, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3].mean(2), drawing.renderer.device
+
+        looks = {}
+        for name, more in (("high", {}), ("rays", dict(lighting="paths", paths=32))):
+            (bare, _), (planted, device) = drawn(shot, **more), drawn(shot + tree, **more)
+            looks[name] = (bare - planted)[:, :110]      # left of the crown, where only its shadow falls
+        self.assertEqual((device["paths"], device["lighting_method"]), (32, "paths"))
+        shade = looks["high"] > 25
+        self.assertGreater(int(shade.sum()), 200, "the oak throws its shadow into the picture")
+        kept = float(looks["rays"][shade].mean() / looks["high"][shade].mean())
+        print(f"\n  the shadow of a town's tree under rays is {kept:.2f} of that without", flush=True)
+        self.assertGreater(kept, .5)
+
+    def test_the_plants_of_a_town_leave_the_soft_shadows_of_walls_as_they_are(self):
+        # A wall under a wide sun on a floor of its own, far from the town, whose own few plants are out of reach.
+        # An oak beside the picture must leave the wall's soft shadow as it is: the maps also hold the wall.
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((500, -.01, 14), (500, 0, 0), 40)\n"
+                "    s.light((1, 0, 1), 3, ambient=.4, softness=4)\n"
+                "    s.add('box', '#8c8478', (500, 0, -.05), (30, 30, .1), roughness=.9)\n"
+                "    s.add('box', '#8c8478', (501.5, 0, 1.5), (.3, 5, 3), roughness=.9)\n")
+        town = "    s.city(size=80, seed=8, people=0, traffic=0)\n"
+        oak = "    s.plant('oak', (489, 0, 0), height=8)\n"             # its shadow falls away from the picture
+
+        def drawn(text):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "wall.py"
+                path.write_text(text)
+                plan, settings = resolve(dict(quality="high", subframes=4, lighting="paths", paths=64),
+                                         "render", "full", 192, 108, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3].mean(2), drawing.renderer
+
+        (alone, without), (beside, renderer) = drawn(shot + town), drawn(shot + town + oak)
+        self.assertEqual((renderer.device["paths"], renderer.device["lighting_method"]), (64, "paths"))
+        lit, shade = np.percentile(alone, 90), np.percentile(alone, 2)
+        half = (alone < lit - .2 * (lit - shade)) & (alone > shade + .2 * (lit - shade))
+        self.assertGreater(int(half.sum()), 50, "the wall throws a soft edge into the picture")
+        off = float(np.abs(beside - alone)[half].mean())
+        print(f"\n  an oak beside the picture moves the soft edge of a wall by {off:.1f} levels", flush=True)
+        self.assertLess(off, 1.0)
+        self.assertEqual((without._planted is None, renderer._planted is None), (True, False), "the oak is drawn")
+
+    def test_a_face_turned_from_the_sun_sees_none_of_it_through_a_roof(self):
+        # A box under a wide roof. Where a face looks away from the sun rays still ask: what lights a thin leaf
+        # from behind, and a dot on an edge, would otherwise have the sun through walls and roofs.
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((-3, -2, 6), (0, 0, 0), 40)\n"
+                "    s.light((1, 0, 1), 3, ambient=.4)\n"
+                "    s.add('box', '#8c8478', (0, 0, -.5), (30, 30, 1), roughness=.9)\n"
+                "    s.add('box', '#8c8478', (0, 0, 9), (50, 50, .3), roughness=.9)\n"
+                "    s.add('box', '#c8c0b4', (0, 0, 0), 1.5, roughness=.9)\n")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "roof.py"
+            path.write_text(shot)
+            plan, settings = resolve(dict(quality="high", subframes=2, lighting="paths", paths=32),
+                                     "render", "full", 192, 108, 24, 24)
+            with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                picture, = drawing.pictures([0])
+                seen = np.frombuffer(drawing.renderer._along.picture.read(), "f4")
+        print(f"\n  under a roof {float((seen > .01).mean()):.1%} of the dots see the sun", flush=True)
+        self.assertEqual(float((seen > .01).mean()), 0.0)
+
+    def test_the_part_of_a_light_below_a_surface_does_not_darken_it_again(self):
+        # Where part of a round lamp or of a wide sun is below a surface, the angle of the light leaves that part
+        # out, so rays say what share of the part above is seen. It is counted here on the processor as well.
+        lamp, radius, ball, size = np.array((0., 0., .2)), .6, np.array((.75, .1, .25)), .18
+
+        def expected(p, n, blocked):
+            way = (lamp - p) / np.linalg.norm(lamp - p)
+            x = np.cross((0, 0, 1) if abs(way[2]) < .98 else (0, 1, 0), way)
+            x /= np.linalg.norm(x)
+            y = np.cross(way, x)
+            r, a = radius * np.sqrt(np.random.default_rng(1).random(200000)), np.random.default_rng(2).random(200000) * 2 * np.pi
+            d = lamp + np.outer(r * np.cos(a), x) + np.outer(r * np.sin(a), y) - p
+            d /= np.linalg.norm(d, axis=1)[:, None]
+            d = d[d @ n > 0]
+            if not blocked:
+                return 1.0
+            along = d @ (ball - p)
+            return float((((ball - p) @ (ball - p) - along**2 > size**2) | (along < 0)).mean())
+
+        def seen(p, n, paths, floor=True, **light):
+            made = stage((tuple(p + 1.2 * n + (0, -.01, 0)), tuple(p), 8), **light)
+            if floor:
+                made.add("box", "#8c8478", (0, 0, -1), (12, 12, 1), roughness=.9)      # a box stands on its place
+                made.add("sphere", "#808080", tuple(ball), size, roughness=.9)
+            else:
+                made.add("sphere", "#808080", (-2, 0, .5), .5, roughness=.9)
+            _, _, shade = rendered(made, paths, subframes=4)
+            return float(shade[49:80, 81:112].mean())     # with one ray a dot is all or nothing, so many are read
+
+        round_lamp = dict(area_position=tuple(lamp), area_radius=radius)
+        up = np.array((0., 0., 1.))
+        sun = (np.cos(np.radians(3)), 0, np.sin(np.radians(3)))
+        # A ball alone, at a dot where the middle of the lamp is level with the surface: half of it is below.
+        centre = np.array((-2., 0., .5))
+        to = lamp - centre
+        side = np.array((0., 0., 1.)) - to * to[2] / (to @ to)
+        n = (.5 * to / np.linalg.norm(to) ** 2) + side / np.linalg.norm(side) * np.sqrt(1 - .25 / (to @ to))
+        n /= np.linalg.norm(n)
+        # Many rays a subframe, and then two and one: none of them may be spent below the surface.
+        for paths in (256, 8, 4):
+            # Floor dots with the lamp low over them, one in the open and one with a ball in the way of part of it.
+            for p, blocked in ((np.array((0., 2., 0.)), False), (np.array((1.5, 0., 0.)), True)):
+                want, got = expected(p, up, blocked), seen(p, up, paths, **round_lamp)
+                with self.subTest(paths=paths, blocked=blocked):
+                    print(f"\n  {paths} paths: a floor under a round lamp sees {got:.3f} of the part above it, counted {want:.3f}", flush=True)
+                    self.assertAlmostEqual(got, want, delta=.06)
+            with self.subTest(paths=paths, at="edge of shade"):
+                got = seen(centre + .5 * n, n, paths, floor=False, **round_lamp)
+                print(f"\n  {paths} paths: the edge of shade on a ball sees {got:.3f} of the lamp above it", flush=True)
+                self.assertGreater(got, .95)
+            with self.subTest(paths=paths, at="low sun"):
+                got = seen(np.array((0., 2., 0.)), up, paths, way=sun, softness=8)
+                print(f"\n  {paths} paths: a floor under a low wide sun sees {got:.3f} of the part above it", flush=True)
+                self.assertGreater(got, .95)
+
+    def test_a_towns_lamps_and_signs_shine_for_rays(self):
+        from ashen_core.paths.engine import _town
+        # Points of a road, a lamp, a sign with a strength of its own, the tail light of a car and a car that drives.
+        positions, colours, points = np.ones((5, 4), "f4"), np.full((5, 4), .5, "f4"), np.zeros((5, 20), "f4")
+        colours[:, 3] = 0
+        points[:, 11] = 0, 8 / 128, 9 / 128, (13 + (6 << 7)) / 128, -20
+        points[2, 9] = -2.5
+        _town(positions, colours, points, np.arange(5))
+        self.assertEqual(positions[:, 3].tolist(), [0] * 5)
+        np.testing.assert_allclose(colours[:, 3], (0, -7, -2.5, -3.2, 0), rtol=1e-6)
+        np.testing.assert_allclose(colours[3, :3], (1, .018, .006), rtol=1e-6)
+
     def test_a_mirror_shows_what_stands_behind_the_camera_in_the_sun_it_gets(self):
         """A cloud shades what the picture does not show too, and water above takes the red of its sun."""
         from studio.direct import Stage
@@ -651,23 +833,24 @@ def build(s, t):
         self.assertLess(brightest, 30)
         self.assertLess(off, 2.5)
 
-    def test_a_person_under_a_natural_sky_is_followed_only_when_it_is_clear(self):
-        from ashen_core import Renderer
-        for clouds, said in ((0, None), (.6, "clouded")):
-            made = person_on_floor()
-            made.light(time=16.5, clouds=clouds)
-            found = Renderer.shot_reason([(0, made.scene)])
-            with self.subTest(clouds=clouds), warnings.catch_warnings(record=True) as heard:
-                warnings.simplefilter("always")
-                before, _, _ = rendered(made, **CLOSE)
-                after, device, _ = rendered(made, 16, **CLOSE)
-                if said:
-                    self.assertIn(said, found[1])
-                    self.assertIn(found[1], device["paths"])
-                    np.testing.assert_array_equal(before, after)
-                else:
-                    self.assertIsNone(found)
-                    self.assertEqual(device["paths"], 16)
+    def test_clouds_and_water_take_the_sun_from_a_path_lit_person(self):
+        """Paths light a figure by the sun that reaches its place, which the sky says for every place."""
+        light = {}
+        for x, clouds, water in ((0, 0, 0), (0, .6, 0), (900, .6, 0), (0, 0, 3)):
+            made = stage(((x, -1.9, 1.5), (x, 0, 1.3), 35))
+            made.light(time=12, clouds=clouds, water=water or None)
+            made.add("box", "#8c8478", (x, 0, -.05), (8, 8, .1), roughness=.8)
+            made.sculpt(SCULPTED, (x, 0, 0))
+            kinds, lit = surfaces(made)
+            light[x, clouds, water] = lit[kinds == CLOTH].mean(0)
+            from ashen_core import Renderer
+            self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+        shaded = float(light[900, .6, 0].sum() / light[0, .6, 0].sum())
+        blue = [float(light[0, 0, water][2] / light[0, 0, water][0]) for water in (0, 3)]
+        print(f"\n  the shirt under a cloud {shaded:.2f} of that in the sun, blue over red {blue[0]:.2f} dry "
+              f"and {blue[1]:.2f} under water", flush=True)
+        self.assertLess(shaded, .85)
+        self.assertGreater(blue[1], 1.15 * blue[0])
 
     def test_a_person_that_paths_cannot_follow_is_drawn_as_without_rays(self):
         from ashen_core import Renderer
