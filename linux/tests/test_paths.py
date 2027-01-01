@@ -423,37 +423,41 @@ class InTheEngine(Traced):
             along = d @ (ball - p)
             return float((((ball - p) @ (ball - p) - along**2 > size**2) | (along < 0)).mean())
 
-        def seen(p, n, floor=True, **light):
+        def seen(p, n, paths, floor=True, **light):
             made = stage((tuple(p + 1.2 * n + (0, -.01, 0)), tuple(p), 8), **light)
             if floor:
                 made.add("box", "#8c8478", (0, 0, -1), (12, 12, 1), roughness=.9)      # a box stands on its place
                 made.add("sphere", "#808080", tuple(ball), size, roughness=.9)
             else:
                 made.add("sphere", "#808080", (-2, 0, .5), .5, roughness=.9)
-            _, _, shade = rendered(made, 256, subframes=4)
-            return float(shade[60:69, 92:101].mean())
+            _, _, shade = rendered(made, paths, subframes=4)
+            return float(shade[49:80, 81:112].mean())     # with one ray a dot is all or nothing, so many are read
 
         round_lamp = dict(area_position=tuple(lamp), area_radius=radius)
         up = np.array((0., 0., 1.))
-        # Floor dots with the lamp low over them, one in the open and one with a ball in the way of part of it.
-        for p, blocked in ((np.array((0., 2., 0.)), False), (np.array((1.5, 0., 0.)), True)):
-            want, got = expected(p, up, blocked), seen(p, up, **round_lamp)
-            with self.subTest(blocked=blocked):
-                print(f"\n  a floor under a round lamp sees {got:.3f} of the part above it, counted {want:.3f}", flush=True)
-                self.assertAlmostEqual(got, want, delta=.06)
+        sun = (np.cos(np.radians(3)), 0, np.sin(np.radians(3)))
         # A ball alone, at a dot where the middle of the lamp is level with the surface: half of it is below.
         centre = np.array((-2., 0., .5))
         to = lamp - centre
         side = np.array((0., 0., 1.)) - to * to[2] / (to @ to)
         n = (.5 * to / np.linalg.norm(to) ** 2) + side / np.linalg.norm(side) * np.sqrt(1 - .25 / (to @ to))
         n /= np.linalg.norm(n)
-        got = seen(centre + .5 * n, n, floor=False, **round_lamp)
-        print(f"\n  the edge of shade on a ball under a round lamp sees {got:.3f} of the part above it", flush=True)
-        self.assertGreater(got, .95)
-        sun = (np.cos(np.radians(3)), 0, np.sin(np.radians(3)))
-        got = seen(np.array((0., 2., 0.)), up, way=sun, softness=8)
-        print(f"\n  a floor under a low wide sun sees {got:.3f} of the part above it", flush=True)
-        self.assertGreater(got, .95)
+        # Many rays a subframe, and then two and one: none of them may be spent below the surface.
+        for paths in (256, 8, 4):
+            # Floor dots with the lamp low over them, one in the open and one with a ball in the way of part of it.
+            for p, blocked in ((np.array((0., 2., 0.)), False), (np.array((1.5, 0., 0.)), True)):
+                want, got = expected(p, up, blocked), seen(p, up, paths, **round_lamp)
+                with self.subTest(paths=paths, blocked=blocked):
+                    print(f"\n  {paths} paths: a floor under a round lamp sees {got:.3f} of the part above it, counted {want:.3f}", flush=True)
+                    self.assertAlmostEqual(got, want, delta=.06)
+            with self.subTest(paths=paths, at="edge of shade"):
+                got = seen(centre + .5 * n, n, paths, floor=False, **round_lamp)
+                print(f"\n  {paths} paths: the edge of shade on a ball sees {got:.3f} of the lamp above it", flush=True)
+                self.assertGreater(got, .95)
+            with self.subTest(paths=paths, at="low sun"):
+                got = seen(np.array((0., 2., 0.)), up, paths, way=sun, softness=8)
+                print(f"\n  {paths} paths: a floor under a low wide sun sees {got:.3f} of the part above it", flush=True)
+                self.assertGreater(got, .95)
 
     def test_a_towns_lamps_and_signs_shine_for_rays(self):
         from ashen_core.paths.engine import _town

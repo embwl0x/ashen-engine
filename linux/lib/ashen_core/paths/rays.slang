@@ -313,27 +313,56 @@ void shadows(uint3 spot : SV_DispatchThreadID) {
     float3 x, y;
     brush(way, x, y);
     const float narrow = 1.0 - cos(u.soft);
+    // Where the surface turns part of the light away, the angle of the light has already said so: the share is that of
+    // the part above it, and every ray asks there. Seen along `way` the light is a disc, a lamp of its own radius and
+    // the sun of the tangent of its softness, and the surface cuts it along a line `cut` from its middle towards `up`.
+    const float rise = dot(way, n);
+    const float3 lean = n - way * rise;
+    const float across = length(lean);
+    const float3 up = across > 1e-5 ? lean / across : x, side = cross(way, up);
+    const float disc = lamp ? u.radius : tan(u.soft);
+    const float height = lamp ? dot(u.area - from, n) : rise;
+    const float cut = across > 1e-5 ? -height / across : height > 0.0 ? -disc : disc;
+    const bool whole = cut <= -disc, none = !whole && cut >= disc;
+    const float arc = whole || none ? 0.0 : acos(cut / disc);
     float sum = 0.0, over = 0.0, under = 0.0;
     for (uint i = 0u; i < u.rays; ++i) {
         const float2 two = scattered(at, u.first + i, 5u);
         const float a = 2.0 * PI * two.y;
+        // A place on the part of the disc above the surface, every bit of it as likely as another.
+        float2 q = float2(0.0);
+        if (!whole && !none) {
+            float low = 0.0, high = arc;
+            const float share = two.x * (arc - sin(arc) * cos(arc));
+            for (int k = 0; k < 20; ++k) {
+                const float mid = 0.5 * (low + high);
+                if (mid - sin(mid) * cos(mid) < share) low = mid;
+                else high = mid;
+            }
+            q = disc * float2(cos(low), sin(low) * (2.0 * two.y - 1.0));
+        }
         float3 d;
-        float far = 1e4;
+        float far = 1e4, part = 1.0;        // how much of the light this ray speaks for
         if (lamp) {
-            const float3 to = u.area + (x * cos(a) + y * sin(a)) * (u.radius * sqrt(two.x)) - from;
+            const float3 spot = whole || none ? u.area + (x * cos(a) + y * sin(a)) * (u.radius * sqrt(two.x))
+                                              : u.area + up * q.x + side * q.y;
+            const float3 to = spot - from;
             const float away = length(to);
             d = to / max(away, 1e-5);
             far = max(0.0, away - 0.002);
-        } else {
+        } else if (whole || none) {
             const float cosT = 1.0 - two.x * narrow, sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
             d = way * cosT + (x * cos(a) + y * sin(a)) * sinT;
+        } else {
+            d = way + up * q.x + side * q.y;
+            part = pow(1.0 + dot(q, q), -1.5);        // a place of the flat disc holds less sky towards its rim
+            d = normalize(d);
         }
-        // Where the surface turns part of the light away, the angle of the light has already said so: the share is
-        // that of the rays above it. Where none is above, they ask from the far side whether anything stands there.
-        if (dot(d, n) > 0.0) {
-            over += 1.0;
-            if (clear(from, d, far)) sum += 1.0;
-        } else if (over == 0.0 && clear(p + d * off, d, far)) under += 1.0;
+        // Where none of the light is above, rays ask from the far side whether anything stands there.
+        if (!none) {
+            over += part;
+            if (clear(from, d, far)) sum += part;
+        } else if (clear(p + d * off, d, far)) under += 1.0;
     }
     shade[at] = over > 0.0 ? sum / over : under / float(max(u.rays, 1u));
 }
