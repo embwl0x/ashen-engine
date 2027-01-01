@@ -78,6 +78,12 @@ class Tracer:
                                 "acceleration_structure": self.blas[k].handle})
         self.tlas = self._build([instances.build_input_instances()], spy.AccelerationStructureKind.top_level)
 
+    def borrow(self, scene, positions, colours, corners):
+        """Walk structures that another tracer made, as scene() would have them."""
+        self.device.wait_for_idle()
+        self.tlas, self.blas = scene, None
+        self.positions, self.colours, self.corners = positions, colours, corners
+
     def _bottom(self, points, triangles):
         spy = self.spy
         # Each corner stands on its own, without indices: SlangPy 0.43.1 counts the triangles of indexed input
