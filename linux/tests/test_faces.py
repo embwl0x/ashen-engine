@@ -17,6 +17,21 @@ HEAD = {"parts": {
     "torso": {"trunk": {"add": "ball", "at": [0, 0, 26], "size": [7, 5, 12]}, "leg": {"add": "limb", "path": [[3, 0, 14, 2.4], [3.4, -.3, 7, 2], [3.4, 0, 1.4, 1.8]], "mirror": True, "soft": 1}}}}
 
 
+class Lids(unittest.TestCase):
+    def test_the_upper_lid_takes_no_skin_from_under_the_eye(self):
+        """The eyeball is small at a corner, so skin standing before it there lies between the lids by angle alone."""
+        from studio import human
+        eye = np.array(human.EYE)
+        low = np.vstack((eye[eye[:, 0].argmax():], eye[:1]))
+        low = low[np.argsort(low[:, 0])]
+        x, under, out = (a.ravel() for a in np.meshgrid(np.linspace(1.6, 4.5, 59), np.linspace(.15, 1., 18), np.linspace(1., 1.8, 9)))
+        z = np.interp(x, low[:, 0], low[:, 1])-under
+        for side in (1, -1):
+            skin = lambda z, y: np.column_stack((x*side, -7.-y, z+human.EYES))
+            self.assertEqual(human.blinks(skin(z, out), side).max(), 0)
+            self.assertGreater(human.blinks(skin(z*0+.6, out*0+1.3), side).max(), .7)      # the lid itself still goes
+
+
 class Faces(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
