@@ -66,6 +66,20 @@ class Sole(unittest.TestCase):
         self.assertLess(np.abs(np.diff(air, 2)).max(), .2*np.abs(np.diff(ground, 2)).max())
         self.assertEqual(leg.swung(40.), 0.)
 
+    def test_it_tilts_only_as_far_as_the_height_of_its_ankle_leaves_room_for(self):
+        from studio.steps import spin
+        leg = self.leg
+        sole = [leg.rest-.06*self.ahead-.09*self.up, leg.rest+.18*self.ahead-.09*self.up]
+        leg.rigid_sole(sole)
+        floor = sole[0] @ self.up
+        lowest = lambda foot, raised: min((leg.rest+raised*self.up+foot @ (p-leg.rest)) @ self.up for p in sole)
+        for pitch, raised in ((-40., .03), (25., .01), (-30., 0.)):
+            tilted = spin(leg.side*pitch)
+            self.assertLess(lowest(tilted, raised), floor-.005)
+            self.assertAlmostEqual(lowest(leg.fitted(tilted, leg.rest[2]+raised), raised), floor, places=4)
+        tilted = spin(leg.side*-10.)                       # high up there is room for any tilt
+        np.testing.assert_array_equal(leg.fitted(tilted, leg.rest[2]+.5), tilted)
+
     def test_bad_sole(self):
         for points in ([], [1., 2., 3.], [[1., 2.]], [[0., np.nan, 0.]]):
             with self.assertRaises(ValueError):

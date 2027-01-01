@@ -91,6 +91,24 @@ class SculptureSoles(unittest.TestCase):
         self.assertGreater(asked[1].min(), -.006)
         self.assertLess(asked[1].max(), .012)
 
+    def lowest(self, made, do, times):
+        """How low the shoes reach at each of the times."""
+        from studio.bones import bent
+        low = []
+        for t in times:
+            parts = made.at(float(t), do=do, life=0, hangs=False)[0]
+            shoes = [(made.meshes[n], n) for n in ("slab", "upper")]
+            near = [(f, n, np.flatnonzero(f.positions[:, 2] < .08)) for f, n in shoes]
+            low.append(min(bent(f.positions[own], f.bind[own], parts[n].bones)[:, 2].min() for f, n, own in near))
+        return np.array(low)
+
+    def test_a_hop_and_a_dance_go_no_deeper_on_them(self):
+        times = np.arange(0., 4., 1/12)
+        for move in ("hop", "salsa"):
+            plain, asked = (self.lowest(made, [{"move": move}], times) for made in (self.plain, self.asked))
+            self.assertTrue((asked >= np.minimum(plain, 0)-.001).all(), move)
+            self.assertGreater(asked.min(), -.003, move)
+
     def test_the_change_is_kept_in_the_sculpture(self):
         from studio.sculpture import merge
         self.assertIs(merge(DOC, {"rigid_soles": True})[0]["rigid_soles"], True)

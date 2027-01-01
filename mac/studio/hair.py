@@ -15,7 +15,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from .clay import normals, smooth_line
-from .curtain import moved, strayed
+from .curtain import MANY, gripped, moved, strayed
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
 from .haircut import plan, swept, ties
@@ -623,7 +623,8 @@ class Worn(Figure):
 
     def __getstate__(self):
         """What it hangs over goes to another process as it is, not as the way to find it."""
-        return self.__dict__ | dict(under=self.under and partial(np.asarray,self.under()))
+        kept = {k:v for k,v in self.__dict__.items() if k not in ("taken","risen")}      # large, and quick to make again
+        return kept | dict(under=self.under and partial(np.asarray,self.under()))
 
     @cached_property
     def ground(self):
@@ -651,6 +652,12 @@ class Worn(Figure):
         return hanging(self.hair_rest.positions[:,2:],self.surface[:,3:4])
 
     @cached_property
+    def taken(self):
+        """What the curtain does to each point: once for where the hair goes and for both ways it looks."""
+        p = self.hair_rest.positions
+        return gripped(self.flow,p,lock(p,int(self.pose[4,3])),free(self.surface[:,3]))
+
+    @cached_property
     def swung(self):
         """Where the head, the chest and the wind take it."""
         p,g = self.hair_rest.positions,self.pose
@@ -665,13 +672,18 @@ class Worn(Figure):
         if gust.any(): at += self.surface[:,3:4]**2*gust
         if self.flow is not None:
             own,was = lock(p,int(self.pose[4,3])),at
-            at = moved(self.flow,p,own,free(self.surface[:,3]),at)
+            at = moved(self.flow,p,own,None,at,M=self.taken)
             self.loft = (.3+.6*own)*smooth_(.005,.04,np.linalg.norm(at-was,axis=1))
         return at
 
     @cached_property
     def positions(self):
-        return self.swung if self.under is None else self.swung+self.rise(self.swung,self.hair_rest.positions[:,2])
+        return self.swung if self.under is None else self.swung+self.risen
+
+    @cached_property
+    def risen(self):
+        """How far the swung hair rises to lie on what is under it, which both its place and its normals ask for."""
+        return self.rise(self.swung,self.hair_rest.positions[:,2])
 
     def rise(self, at, height):
         """How far hair that hangs at `at`, and at rest at `height`, is moved so that it lies on what is under it. What is close to
@@ -679,29 +691,32 @@ class Worn(Figure):
         move = np.zeros_like(at)
         some = np.flatnonzero(height<EAR)
         back,g = self.ground[:12].reshape(3,4),self.ground[16:]
-        q = 100*(at[some]@back[:,:3].T+back[:,3])-np.float32([0,0,EYES])
-        size,y = g[4:6].astype(int),q[:,1]
-        place = (q[:,::2]-g[:2])*g[2]
-        near = np.rint(place).astype(int)
-        f = place-near
-        share = .5*(.5-f)**2,.75-f*f,.5*(.5+f)**2
+        places = 100*(at[some]@back[:,:3].T+back[:,3])-np.float32([0,0,EYES])
+        size = g[4:6].astype(int)
         cells = g[8:].view("c8")                                          # both numbers of a cell in one
-        rows,columns = ([np.clip(near[:,k]+i,0,size[k]-1) for i in (-1,0,1)] for k in (0,1))
-        over = 0
-        for r,u in zip(rows,share):
-            r = (r+(y>1.5)*size[0])*size[1]
-            over = over+u[:,0]*sum(w[:,1]*cells.take(r+c) for c,w in zip(columns,share))
-        out,more = over.real,over.imag
-        side = np.where(y>1.5,1,-1).astype("f4")
-        h = side*y-out
-        known = 1
-        if self.flow is not None and len(at)==len(self.loft):
-            u = np.clip(self.loft[some]/.3,0,1)
-            known = 1-u+u*smooth_(-5,-1.5,h)              # hair flung over a shoulder lies on top of it, which the map does not know
-        h = np.where(h<.3,.3*np.exp((np.minimum(h,.3)-.3)/.3),h)
-        if self.flow is not None and len(at)==len(self.loft): h = h+self.loft[some]*np.exp(-h/.8)
-        to = out+h+more*np.exp(-h/np.maximum(3,1.5*abs(more)))
-        move[some] = (.01*known*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[some]))[:,None]*self.ground[12:15]
+        for first in range(0, len(some), MANY):      # in blocks that stay in the cache
+            those,q = some[first:first+MANY],places[first:first+MANY]
+            y = q[:,1]
+            place = (q[:,::2]-g[:2])*g[2]
+            near = np.rint(place).astype(int)
+            f = place-near
+            share = .5*(.5-f)**2,.75-f*f,.5*(.5+f)**2
+            rows,columns = ([np.clip(near[:,k]+i,0,size[k]-1) for i in (-1,0,1)] for k in (0,1))
+            over = 0
+            for r,u in zip(rows,share):
+                r = (r+(y>1.5)*size[0])*size[1]
+                over = over+u[:,0]*sum(w[:,1]*cells.take(r+c) for c,w in zip(columns,share))
+            out,more = over.real,over.imag
+            side = np.where(y>1.5,1,-1).astype("f4")
+            h = side*y-out
+            known = 1
+            if self.flow is not None and len(at)==len(self.loft):
+                u = np.clip(self.loft[those]/.3,0,1)
+                known = 1-u+u*smooth_(-5,-1.5,h)              # hair flung over a shoulder lies on top of it, which the map does not know
+            h = np.where(h<.3,.3*np.exp((np.minimum(h,.3)-.3)/.3),h)
+            if self.flow is not None and len(at)==len(self.loft): h = h+self.loft[those]*np.exp(-h/.8)
+            to = out+h+more*np.exp(-h/np.maximum(3,1.5*abs(more)))
+            move[those] = (.01*known*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[those]))[:,None]*self.ground[12:15]
         return move
 
     def direction(self, n):
@@ -709,7 +724,7 @@ class Worn(Figure):
         d = n@self.pose[:3,:3].T
         d *= self.weight
         d += n
-        if self.flow is not None: p = self.hair_rest.positions; d = moved(self.flow,p,lock(p,int(self.pose[4,3])),free(self.surface[:,3]),p,d)[1]
+        if self.flow is not None: p = self.hair_rest.positions; d = moved(self.flow,p,None,None,p,d,M=self.taken)[1]
         return norm(d)
 
     def tip(self, turn, shift):
@@ -737,7 +752,7 @@ class Worn(Figure):
         n = self.direction(self.hair_rest.normals)
         if self.under is None: return n
         z = self.hair_rest.positions[:,2]
-        return norm(n+(self.rise(self.swung+.005*n,z)-self.rise(self.swung,z))/.005)
+        return norm(n+(self.rise(self.swung+.005*n,z)-self.risen)/.005)
 
     @cached_property
     def out(self):

@@ -347,6 +347,17 @@ class InTheEngine(Traced):
         ball = rendered(night(((0, -1.2, 1.2), (0, 0, .7), 30), True), 32, **look)[0][78:90, 40:56].mean()
         self.assertLess(float(ball), 1.6 * float(floor))
 
+    def test_nothing_more_is_kept_on_the_card_from_one_pose_to_the_next(self):
+        from ashen_core import Renderer
+        made = ball_on_floor()
+        with Renderer(96, 54, 256, 1, lighting="gi", gi_samples=1, subframes=2, paths=4) as renderer:
+            renderer.render(made.scene, made.view)
+            kept, keep = [], renderer._keep
+            renderer._keep = lambda resource: kept.append(type(resource).__name__) or keep(resource)
+            for _ in range(3):
+                renderer.render(made.scene, made.view)
+            self.assertEqual((kept, renderer.device["lighting_method"]), ([], "paths"))
+
     def test_a_wide_sun_throws_a_soft_shadow(self):
         shares = []
         for softness in (.01, 8):
