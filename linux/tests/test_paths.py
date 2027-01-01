@@ -39,10 +39,10 @@ def stage(camera=((0, -3, 1.4), (0, 0, .3), 40), **light):
     return made
 
 
-def ball_on_floor(glass=False, **light):
+def ball_on_floor(glass=False, traced=True, **light):
     made = stage(**light)
     made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
-    made.add("sphere", "#808080", (0, 0, .5), .5, roughness=.6)
+    made.add("sphere", "#808080", (0, 0, .5), .5, roughness=.6, traced=traced)
     if glass:
         made.add("sphere", "#ffffff", (.8, -.5, .3), .3, roughness=.05, transmission=1)
     return made
@@ -141,7 +141,7 @@ def grown(mask, by):
     return mask
 
 
-# A shot that a ball which rays pass by comes into half way through, and one that rays can follow to its end.
+# A shot that a person beside glass comes into half way through, and one that rays can follow to its end.
 BALL = """DURATION = 1
 def build(s, t):
     s.light((-.5, -.4, .75), 2.5, horizon=(.55, .6, .7), zenith=(.2, .33, .6))
@@ -149,8 +149,9 @@ def build(s, t):
     s.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
     s.add("sphere", "#808080", (-.3, 0, .5), .4, roughness=.6)
 """
-CROWD = BALL + """    if t > .5:
-        s.add("sphere", "#808080", (.9, 0, .3), .3, traced=False)
+LATER = BALL + """    if t > .5:
+        s.person((1.2, 0, 0))
+        s.add("sphere", "#ffffff", (.9, -.3, 1.2), .2, roughness=.05, transmission=1)
 """
 
 
@@ -234,12 +235,13 @@ class WithoutRays(unittest.TestCase):
     def test_a_shot_is_asked_about_all_of_its_moments(self):
         from ashen_core import Renderer
         there = ball_on_floor()
-        there.add("sphere", "#808080", (.9, 0, .3), .3, traced=False)
+        there.person((1.2, 0, 0))
+        there.add("sphere", "#ffffff", (.9, -.3, 1.2), .2, roughness=.05, transmission=1)
         plain = ball_on_floor().scene
         self.assertIsNone(Renderer.shot_reason([(0, plain), (1, plain)]))
         time, why = Renderer.shot_reason([(0, plain), (.5, there.scene), (1, there.scene)])
         self.assertEqual(time, .5)
-        self.assertIn("crowds", why)
+        self.assertIn("beside glass", why)
 
     def test_a_shot_that_rays_cannot_finish_is_planned_as_without_them(self):
         from ashen_core import Renderer
@@ -249,12 +251,12 @@ class WithoutRays(unittest.TestCase):
             def planned(name, text, **args):
                 shot = scripted(folder, name, text)
                 return render.planned(shot, "preview", dict(size="draft", **args), "draft", (640, 360), 1, 60)
-            plain = planned("plain", CROWD)
+            plain = planned("plain", LATER)
             with redirect_stderr(io.StringIO()) as said:
-                walk = planned("walk", CROWD, lighting="paths", paths=16, at=.1)
+                walk = planned("walk", LATER, lighting="paths", paths=16, at=.1)
             self.assertEqual(said.getvalue().count("Ray tracing is not used"), 1)
             self.assertIn("first at 0.517 s", said.getvalue())
-            self.assertTrue(walk[0].pop("rays").startswith("not used: crowds"))
+            self.assertTrue(walk[0].pop("rays").startswith("not used: "))
             self.assertEqual(walk, plain)                       # the settings of its quality, subframes included
             self.assertEqual(planned("ball", BALL, lighting="paths")[0]["lighting"], "paths")
             with mock.patch.object(Renderer, "no_rays", return_value="no Vulkan here"), redirect_stderr(io.StringIO()):
@@ -266,7 +268,7 @@ class WithoutRays(unittest.TestCase):
         from studio import film
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(Renderer, "no_rays", return_value=None):
             folder = Path(folder).resolve()
-            (folder/"walk.py").write_text(CROWD)
+            (folder/"walk.py").write_text(LATER)
             (folder/"ball.py").write_text(BALL)
             doc = {"shots": [{"name": name, "scene": f"{name}.py"} for name in ("walk", "ball")], "sound": False,
                    "look": {"lighting": "paths", "paths": 16}, "size": "draft"}
@@ -763,14 +765,17 @@ class InTheEngine(Traced):
         """What a red wall sends on colours the white shirt beside it. Only paths carry light to a sculpted person."""
         white = copy.deepcopy(SCULPTED)
         white["parts"]["shirt"]["color"] = "#d8d8d8"
+        self.redden(lambda made: made.sculpt(white, (0, 0, 0)), (("skin", SKIN, 200), ("cloth", CLOTH, 500), ("eyes", EYE, 4)))
+
+    def redden(self, person, parts):
         redness = []
         for wall in ("#e01010", "#d8d8d8"):
             made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35), way=(.6, -.5, .6), power=2)
             made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
             made.add("box", wall, (-.45, 0, .5), (.06, 1.2, 1.2), roughness=.9)
-            made.sculpt(white, (0, 0, 0))
+            person(made)
             kinds, light = surfaces(made)
-            for name, kind, least in (("skin", SKIN, 200), ("cloth", CLOTH, 500), ("eyes", EYE, 4)):
+            for name, kind, least in parts:
                 self.assertGreater(int((kinds == kind).sum()), least, name)
             red, _, blue = light[kinds == CLOTH].mean(0)
             redness.append(float(red / blue))
@@ -866,16 +871,32 @@ class InTheEngine(Traced):
         self.assertGreater(spread[0], 1)
         self.assertLess(spread[1], .05)
 
-    def test_a_dressed_person_is_lit_by_rays_as_other_things(self):
-        made = person_on_floor(sculpted=False)
-        kinds, _ = surfaces(made)
-        self.assertFalse(np.isin(kinds, (SKIN, EYE, CLOTH)).any())
-        before, _, _ = rendered(made, **CLOSE)
-        after, device, _ = rendered(made, 16, **CLOSE)
-        self.assertEqual(device["paths"], 16)
-        self.assertGreater(float(np.abs(after - before)[60:150, 140:180].mean()), 1)
-        # An open mouth too: it is open behind, so a path from it would find the sky.
+    def test_paths_light_the_skin_and_clothes_of_a_dressed_person(self):
+        self.redden(lambda made: made.person((0, 0, 0), color="#d8d8d8"), (("skin", SKIN, 200), ("cloth", CLOTH, 500)))
+        # The eyes keep the light they are drawn with, and so does an open mouth: it is open behind, so a path from it
+        # would find the sky.
         kinds, _ = surfaces(person_on_floor(sculpted=False, camera=((0, -.7, 1.6), (0, 0, 1.58), 24), mouth=[1, 0, 1, .3]))
+        self.assertGreater(int((kinds == SKIN).sum()), 5000)
+        self.assertFalse(np.isin(kinds, (EYE, MOUTH)).any())
+
+    def test_an_animal_of_the_kit_is_lit_by_rays_as_other_things(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        text = """DURATION = 1
+def build(s, t):
+    s.light(time=14)
+    s.person((0, 0, 0), rig="dog", heading=60)
+    s.camera((.4, -2, .8), (0, 0, .35), 40)
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder)/"dog.py").write_text(text)
+            plan, settings = resolve(dict(quality="high", subframes=2, lighting="paths", paths=16), "render", "full",
+                                     *CLOSE["size"], 24, 24)
+            with Drawing(Script(str(Path(folder)/"dog.py")), plan, settings, CLOSE["size"], "full") as drawing:
+                picture, = drawing.pictures([.5])
+                self.assertEqual(drawing.renderer.device["paths"], 16)
+                kinds = np.rint(np.frombuffer(drawing.renderer._along.figures.textures[1].read(), "f4").reshape(-1, 4)[:, 3])
         self.assertFalse(np.isin(kinds, (SKIN, EYE, CLOTH, MOUTH)).any())
 
     def test_the_face_of_a_person_keeps_the_shadows_of_the_maps(self):
@@ -918,6 +939,20 @@ class InTheEngine(Traced):
             for order in ((there, gone, gone, gone), (gone, there, there, there), (there, gone, there, gone)):
                 image = renderer.expose([(made.scene, made.view) for made in order], 1 / 30)
                 self.assertGreater(float(image[..., :3].mean()), 20)
+
+    def test_a_dressed_face_close_up_has_no_dots_under_a_wide_sun(self):
+        # The same on a person of Stage.person, whose skin paths follow as well: a few paths that ran into a
+        # second sun left bright and orange dots by the nose, the lips and the eyes.
+        def face(paths):
+            made = person_on_floor(sculpted=False, camera=((-.22, -.72, 1.66), (0, 0, 1.6), 24), seed=11, skin="#5a3a2a", cut="none")
+            made.light(time=16, softness=4)
+            from studio.later import finish
+            finish(made.scene.objects, made.meshes)      # as a shot does: the lips are measured on the made mesh
+            return rendered(made, paths, size=(240, 240), subframes=8)[0].astype(float)
+        noisy, settled = face(64), face(1024)
+        off = float(np.sqrt(((noisy - settled)[50:190, 60:180] ** 2).mean()))
+        print(f"\n  a dressed face, 64 paths against 1024: {off:.2f} of 255", flush=True)
+        self.assertLess(off, 4)
 
     def test_the_sun_stands_once_in_the_sky_that_paths_bounce_into(self):
         # Paths ask the sun themselves. With a second one in the sky around, its light counted twice, and the
@@ -973,12 +1008,22 @@ class InTheEngine(Traced):
                 np.testing.assert_array_equal(before, after)
 
     def test_scenes_that_rays_pass_by_are_said(self):
-        for shadow, said in ((True, "crowds"), (False, "no surface")):
-            made = stage()
-            made.add("sphere", "#808080", (0, 0, .5), .5, shadow=shadow, traced=False)
-            with self.subTest(said), self.assertWarnsRegex(UserWarning, said):
-                _, device, _ = rendered(made, 16)
-            self.assertTrue(device["paths"].startswith("not used"))
+        made = stage()
+        made.add("sphere", "#808080", (0, 0, .5), .5, shadow=False, traced=False)
+        with self.assertWarnsRegex(UserWarning, "no surface"):
+            _, device, _ = rendered(made, 16)
+        self.assertTrue(device["paths"].startswith("not used"))
+
+    def test_what_throws_a_shadow_is_met_by_rays(self):
+        # A crowd is placed traced=False. Passed by, its shadows on all that rays light would be gone.
+        from ashen_core import Renderer
+        made = ball_on_floor(traced=False)
+        self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+        _, device, seen = rendered(made, 16)
+        _, _, plain = rendered(ball_on_floor(), 16)
+        self.assertEqual((device["paths"], device["lighting_method"]), (16, "paths"))
+        self.assertGreater(int((seen < .5).sum()), 20)
+        np.testing.assert_allclose(seen, plain, atol=1e-3)
 
     def test_what_a_shot_is_asked_says_what_its_pose_would(self):
         from ashen_core import Renderer
