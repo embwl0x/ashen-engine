@@ -3178,6 +3178,7 @@ void main() {
 out vec4 fragColor;
 uniform sampler2D normalMap;
 uniform sampler2D materialMap;
+uniform sampler2D ambientMap;
 
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
@@ -3196,6 +3197,10 @@ void main() {
     float reach = min(distance * .25, 8.0);
     int rays = int(max(1.0, view.weather.z));
     vec3 sum = vec3(0.0);
+    // The flat colours of a natural sky stand for its horizon under the sun, orange all round at dusk. What a ray
+    // finds no surface for keeps the sky light the place is drawn with instead, as compose.frag takes .82 of it away.
+    vec4 material = texelFetch(materialMap, g, 0);
+    vec3 drawn = .82 * texelFetch(ambientMap, g, 0).rgb / max(material.rgb * (1.0 - material.a), vec3(.004));
     for (int i = 0; i < 64; ++i) {
         if (i >= rays) break;
         float u1 = coreTraceHash(vec2(g), 11.0 + float(i)), u2 = coreTraceHash(vec2(g), 47.0 + float(i));
@@ -3205,7 +3210,7 @@ void main() {
         vec3 open = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(d.z), .58));
         // Metal sends light one way, so little of it comes from there.
         vec3 lit = hit.z > 0.0 ? coreLight(hit.xy, 2.0) * (1.0 - .82 * textureLod(materialMap, hit.xy, 0.0).a) : vec3(0.0);
-        sum += mix(coreLinear(open) * view.sunlightAndAmbient.w, lit, hit.z);
+        sum += mix(view.daylight.x > 0.0 ? drawn : coreLinear(open) * view.sunlightAndAmbient.w, lit, hit.z);
     }
     fragColor = vec4(sum / float(rays), 1.0);
 }

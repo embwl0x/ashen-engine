@@ -1649,6 +1649,21 @@ class ScreenLighting(unittest.TestCase):
             r.render(s.scene, s.view)
             self.assertTrue(r.sky_panorama.read() != first)
 
+    def test_bounce_keeps_the_light_of_a_natural_sky(self):
+        """At dusk the horizon is orange under the sun only. A wall that faces away stays as the sky lights it."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.light(time=18.3)
+        stage.camera((0, -3.4, 1.5), (0, 0, .85), 40)
+        stage.floor("#8a8278", roughness=.6)
+        stage.add("box", "#b9b2a6", (-1.6, .6, .9), (.15, 2.4, 1.8), roughness=.9)
+        wall = []
+        for lighting in ("raster", "gi"):
+            with Renderer(192, 108, 512, 1, lighting=lighting, gi_samples=4, subframes=4, bloom=0) as r:
+                wall.append(r.render(stage.scene, stage.view).astype(float)[24:40, 24:40, :3].mean((0, 1)))
+        self.assertLess(float(np.abs(wall[1] - wall[0]).max()), 4, f"without and with bounce {wall}")
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")
