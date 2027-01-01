@@ -2965,6 +2965,11 @@ void main() {
         gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(sees, 0.0, 0.0, -coat);
         gHook = vec4(rgb - lean * drawn, 0.0);
         gLean = vec4(lean, crease);
+#if defined(ASHEN_HAIR_COVERAGE) && ASHEN_LIFE == 3
+        // The loose hair and fur of a sculpture mark themselves below zero in the alpha that no hook writes. Brows,
+        // lashes, beards and the hair of people made by numbers have codes further down and stay as they are.
+        if (vFinish.z > -11.2) gHook.a = -1.;
+#endif
 #if defined(ASHEN_SKIN_LIGHT) && ASHEN_LIFE == 1
         // Skin mirrors nothing through these numbers. They carry the light that entered it and, below
         // every other value, whose it is. The colour goes on apart and unshaded, so that pores and
@@ -3883,6 +3888,9 @@ void main() {
 layout(location=0) out vec4 fragColor;
 layout(location=1) out vec4 fragLight;
 uniform sampler2D coreImage;
+#ifdef ASHEN_HAIR_COVERAGE
+uniform sampler2D strandMask;
+#endif
 uniform sampler2D kindMap;  // of a pose whose figures paths light: what kind of surface each dot shows
 uniform int figures;        // 1: leave out the figures, which the paths add
 uniform int part;           // 1: the picture is of those figures alone, its w the share of a dot they cover
@@ -3908,6 +3916,21 @@ void main() {
     // other way round, what is past white would weigh too much and burn out together with what lies behind.
     float covered = part == 1 ? max(c.a, 1.0e-4) : 1.0;
     c.rgb = seenLight(c.rgb / covered, much) * covered;
+#ifdef ASHEN_HAIR_COVERAGE
+    // A strand thinner than a dot lands in one dot or in its neighbour, as the samples fall. Before the samples are
+    // averaged, a dot of hair and each dot round it hand each other the same share of their difference, so the light of
+    // the two stays what it was. Nothing is taken from past the border, and bloom is worked out apart.
+    bool strand = texelFetch(strandMask, at, 0).a < -.5;
+    ivec2 size = textureSize(coreImage, 0);
+    vec3 exchange = vec3(0.0);
+    for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) {
+        ivec2 q = at + ivec2(i, j);
+        if ((i == 0 && j == 0) || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+        if (strand || texelFetch(strandMask, q, 0).a < -.5)
+            exchange += (i * j == 0 ? .118 : .052) * (seenLight(clamp(texelFetch(coreImage, q, 0).rgb, 0.0, 65504.0), much) - c.rgb);
+    }
+    c.rgb += .001 * float(ASHEN_HAIR_COVERAGE) * exchange;
+#endif
 #endif
     fragColor = c * share;
     if (figures == 1 && texelFetch(kindMap, at, 0).w >= 1.5) { fragColor.rgb = vec3(0.0); fragLight.rgb = vec3(0.0); }
