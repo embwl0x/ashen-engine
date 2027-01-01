@@ -163,8 +163,8 @@ class Along:
         self.sampler = None         # reads the pictures as they are while they are packed
         self.pixels = self.packer = None    # the buffer of OpenGL the picture is packed in for that, and what packs it
         self.picture = None         # of the share of the sun each dot sees
-        self.look = np.zeros(3), np.zeros(3)    # the eye and the target of the camera, in the world
-        self.shade = None           # what clouds leave of the sun on the loaded pose, once it is read
+        self.look = (0.0,) * 3, (0.0,) * 3      # the eye and the target of the camera, in the world
+        self.shade = None           # what clouds leave of the sun where it looks, once it is read
         self.probe = None           # the view and the one dot that it is read with
 
     @property
@@ -183,9 +183,15 @@ class Along:
         """Read the rows of a pose before they leave the processor."""
         self.why = geometry_reason(self.renderer, geometry)
         self.scene = None if self.why else rows(geometry)
-        self.shade = None
         self.shaded = not self.why and not holes(geometry)
         self.picture = None         # the picture the sun's shadows are read from in the surface shader
+
+    def sees(self, camera, first):
+        """Where a subframe looks from and to. What clouds leave of the sun is asked again for each picture, whose
+        first subframe says so, and when the camera has moved: a pose may stay loaded over many of both."""
+        look = tuple(map(float, camera.eye)), tuple(map(float, camera.target))
+        if first or look != self.look:
+            self.look, self.shade = look, None
 
     def _hand_over(self, kinds=LAYERS):
         """Pack what rays start from and put it where Vulkan reads it: self.hand holds it. `kinds` says how many
@@ -231,7 +237,7 @@ class Along:
 
     def _cloud(self, main):
         """What the clouds of a natural sky leave of the sun where the camera looks. Their shade changes over
-        hundreds of metres, so one place stands for all of a pose that the picture does not show."""
+        hundreds of metres, so one place stands for all that the picture does not show."""
         r = self.renderer
         if not (main[-1, 0] > 0 and main[18, 0] > 0 and "sunhere.frag" in r._parts):
             return 1.0

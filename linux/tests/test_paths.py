@@ -315,6 +315,65 @@ class InTheEngine(Traced):
         self.assertLess(red[1], .85 * red[0])
         self.assertLess(red[2], .93 * red[0])
 
+    def clouded(self):
+        """A place under a sky with clouds that stands still, its rows loaded once, and what is read of its shade."""
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.light(time=12, clouds=.6)
+        made.camera((0, -1.6, 1), (0, 0, .7), 40)
+        made.add("box", "#8a8278", (450, 0, -.05), (960, 60, .1), roughness=.9)
+        made.add("sphere", "#808080", (0, 0, .5), .4)
+        made.scene._static_token = object()
+        return made
+
+    def test_a_camera_that_moves_over_a_still_scene_gets_the_clouds_where_it_looks(self):
+        from ashen_core import Renderer
+        from ashen_core.paths import engine
+        made, read, loaded = self.clouded(), [], []
+        ask, gather = engine.Along._shade_at, engine.Along.gather
+
+        def told(along, main, place):
+            read.append(ask(along, main, place))
+            return read[-1]
+        def counted(along, geometry):
+            loaded.append(1)
+            gather(along, geometry)
+        with mock.patch.object(engine.Along, "_shade_at", told), mock.patch.object(engine.Along, "gather", counted), \
+             Renderer(96, 54, 512, 1, lighting="gi", gi_samples=2, subframes=4, paths=8) as renderer:
+            renderer.render(made.scene, made.view)
+            made.camera((900, -1.6, 1), (900, 0, .7), 40)      # where this sky keeps a cloud before the sun
+            renderer.render(made.scene, made.view)
+            self.assertEqual(len(read), 2)                      # once a picture while the camera stands
+            self.assertGreater(read[0], 2 * read[1], read)
+            views = []
+            for k in range(4):                                  # and in every subframe while it moves
+                made.camera((900 - 300 * k, -1.6, 1), (900 - 300 * k, 0, .7), 40)
+                views.append((made.scene, made.view))
+            renderer.expose(views, 0)
+            self.assertEqual(len(read), 6, read)
+        self.assertEqual(len(loaded), 1)
+
+    def test_clouds_that_change_over_a_still_scene_are_read_again(self):
+        from ashen_core import Renderer
+        from ashen_core.paths import engine
+        made, read, loaded = self.clouded(), [], []
+        made.camera((900, -1.6, 1), (900, 0, .7), 40)
+        ask, gather = engine.Along._shade_at, engine.Along.gather
+
+        def told(along, main, place):
+            read.append(ask(along, main, place))
+            return read[-1]
+        def counted(along, geometry):
+            loaded.append(1)
+            gather(along, geometry)
+        with mock.patch.object(engine.Along, "_shade_at", told), mock.patch.object(engine.Along, "gather", counted), \
+             Renderer(96, 54, 512, 1, lighting="gi", gi_samples=2, subframes=4, paths=8) as renderer:
+            renderer.render(made.scene, made.view)
+            made.light(time=12, clouds=.2)
+            renderer.render(made.scene, made.view)
+        self.assertEqual((len(read), len(loaded)), (2, 1), read)
+        self.assertGreater(read[1], 2 * read[0], read)
+
     def test_the_clouds_are_read_once_a_pose_where_the_camera_looks(self):
         from ashen_core import Renderer
         from ashen_core.paths import engine
