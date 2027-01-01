@@ -1923,6 +1923,7 @@ class Renderer:
         if self._along:
             self._along.soft = getattr(scene, "softness", .27)
             self._along.now, self._along.eye = scene, eye
+            self._along.sees(camera, not i)
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
         dark = scene.sun.power == 0 or not color.any()

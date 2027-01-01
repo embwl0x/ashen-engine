@@ -757,7 +757,7 @@ class Mover:
                 ankle, foot, toes = self.stood(leg, own, q); feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], ankle, own, foot, toes)); continue
             if high and leg.size:
                 down_ = spin(-self.side*min(38, high/self.long*170)); foot = foot @ down_
-                if leg.sole: toes = toes @ down_                                  # a rigid sole points its toes with the rest
+            if leg.sole and (high or core and walking < 1): foot = toes = leg.fitted(foot, q[2])      # a rigid sole does not bend, and tilts no further than its ankle leaves room for
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], q, yaw, foot, toes))
         room = lambda: [self.room(leg, hip, body, q) for leg, _, hip, q, *_ in feet]
         if all(leg.stiff for leg in self.walkers): body[2] = max(room())
