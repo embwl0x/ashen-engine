@@ -184,7 +184,6 @@ class Along:
         self.why = geometry_reason(self.renderer, geometry)
         self.scene = None if self.why else rows(geometry)
         self.shaded = not self.why and not holes(geometry)
-        self.picture = None         # the picture the sun's shadows are read from in the surface shader
 
     def sees(self, camera, first):
         """Where a subframe looks from and to. What clouds leave of the sun is asked again for each picture, whose
