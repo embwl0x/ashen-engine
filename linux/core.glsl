@@ -812,6 +812,9 @@ uniform float skinWho;        // whose skin this is, so that light stays with on
 float tracedFuzz = 0.0;       // how much of the sun the down of a face catches, which paths do not find
 vec3 tracedGlint = vec3(0.0); // the catch light of an eye, which is painted on and not mirrored
 vec3 tracedGlow = vec3(0.0);  // what comes through thin skin from the sun behind it
+#ifdef ASHEN_WRINKLES
+vec3 tracedUnfolded = vec3(0.0); // the way skin would face without its folds, where it has any
+#endif
 #endif
 #ifdef ASHEN_LIFELIKE
 in float vOpen;
@@ -1006,6 +1009,36 @@ float downLight(float over, float nv, float c) {
     return over / (over + v) * (1.0 - exp(-float(ASHEN_PEACH_FUZZ) * .001 * (1.0 / over + 1.0 / v))) * phase;
 }
 #endif
+#ifdef ASHEN_WRINKLES
+// The folds an expression presses into a face, as ashen_core.wrinkles lays them on the body at rest: lines of straight
+// pieces in millimetres, each with its depth at both ends, under zero for a furrow and over it for the roll beside one.
+uniform int foldCount;
+uniform vec4 foldFrom[128], foldTo[128];
+uniform vec4 foldRound[24]; // the middle of a line and how far it reaches
+uniform vec4 foldSpan[24];  // its first piece, how many and its width
+const float FOLDS_STAY = .8; // of their light and shade with ASHEN_SKIN_LIGHT
+// How high they raise the skin here, in millimetres. `deep` is how far down a furrow this place lies.
+float folds(vec3 home, float foot, float old, out float deep) {
+    vec3 q = home + .9 * (vec3(coreGrain(home * .22), coreGrain(home * .22 + 19.0), coreGrain(home * .22 + 57.0)) - .5); // no fold runs straight
+    float down = 0.0, up = 0.0;
+    for (int k = 0; k < foldCount; ++k) {
+        float width = foldSpan[k].z, wide = sqrt(width * width + .8 * foot * foot), reach = foldRound[k].w + 2.6 * wide;
+        vec3 from = q - foldRound[k].xyz;
+        if (dot(from, from) > reach * reach) continue;
+        for (int i = int(foldSpan[k].x), end = i + int(foldSpan[k].y); i < end; ++i) {
+            vec3 along = foldTo[i].xyz - foldFrom[i].xyz, off = q - foldFrom[i].xyz;
+            float t = saturate(dot(off, along) / max(dot(along, along), 1e-6));
+            vec3 d = off - along * t;
+            float depth = mix(foldFrom[i].w, foldTo[i].w, t) * exp(-dot(d, d) / (wide * wide)) * width / wide;
+            down = max(down, -depth);
+            up = max(up, depth);
+        }
+    }
+    float grown = (.8 + old) * (.75 + .5 * coreGrain(home * .16 + 5.0)); // fine on a young face, and never even
+    deep = down * grown;
+    return (up - down) * grown;
+}
+#endif
 // Skin. Light enters at one place and leaves at another, red the furthest.
 vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
@@ -1079,6 +1112,20 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
 #else
     vec3 nd = bumped(n, p, height * .8 * show), ns = bumped(n, p, height * 1.35 * show);
 #endif
+#ifdef ASHEN_WRINKLES
+    // The folds of the expression are far deeper than pores and light does not wander round them.
+    float deep, folded = .001 * dry * folds(home, foot, old, deep);
+    deep *= dry;
+#if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
+    vec3 unfolded = nd, fromFolds = vec3(0.0); // what the folds add to the light that enters the skin, or take from it
+#endif
+    nd = bumped(n, p, height * .8 * show + folded);
+#ifdef ASHEN_LIFELIKE
+    ns = bumped(n, p, (height * 1.9 + .00009 * grit + .00006 * mid * dry * (coreGrain(own * 1.35 + 37.0) - .5)) * show + folded);
+#else
+    ns = bumped(n, p, height * 1.35 * show + folded);
+#endif
+#endif
     // Colour comes from blood below and from melanin above it, each in its own patches.
     float slow = coreGrain(own * .13) - .5, blotch = coreGrain(own * .42 + 11.0) - .5, dust = coreGrain(own * 1.25 + 23.0) - .5;
     float blood = (.16 * slow + .22 * blotch * (1.0 - smoothstep(1.0, 4.0, foot)) + .16 * dust * mid) * (.35 + .65 * pale) * (1.0 + .2 * old), ink = .10 * (coreGrain(own * .21 + 41.0) - .5) * (1.0 + .4 * old) + .07 * dust * mid;
@@ -1105,6 +1152,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         }
     }
     base *= exp(-blood * vec3(.10, .74, .60) - ink * vec3(.46, .76, 1.0));
+#ifdef ASHEN_WRINKLES
+    base *= exp(-deep * vec3(.34, .45, .50)); // less light finds the bottom of a furrow
+#endif
 #ifdef ASHEN_TRACED
     {   // Paths light it, see living in mac/metal/Core.metal. It returns the way it faces, as long as it is rough:
         // one of its two shines in each sample, dry skin or the oil and wet on it.
@@ -1120,7 +1170,13 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         float grazed_ = 1.0 - clamp(dot(n, v), .02, 1.0), hairs_ = coreGrain(home * vec3(6.5, 6.5, .45));
         tracedFuzz = .075 * dry * pow(grazed_, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs_), fine) * (1.0 - .9 * covered_)
                    * (.4 + .6 * pow(saturate(1.0 - dot(v, -emitter.direction) * -.5 - .5), 2.0));
-        return bumped(n, p, height * 1.35 * show) * mix(sqrt(wide + .08 * (1.0 - fine)), .95, covered_);
+        float relief = height * 1.35 * show;
+#ifdef ASHEN_WRINKLES
+        relief += folded;
+        // Paths take the light of a dot near by for skin, and have to be told what the folds turned here.
+        if (folded != 0.0) tracedUnfolded = bumped(n, p, height * 1.35 * show);
+#endif
+        return bumped(n, p, relief) * mix(sqrt(wide + .08 * (1.0 - fine)), .95, covered_);
     }
 #endif
     int looks = onlySun() ? 1 : view.shutter.w > 8.0 ? 2 : view.shutter.w > 2.0 ? 5 : 12;
@@ -1147,6 +1203,12 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float curved = min(length(bend_) / max(length(reach_), 1e-7), 200.0);
     vec3 round_ = clamp(vec3(.0051, .0024, .0014) * curved, vec3(.10, .045, .03), vec3(.32, .15, .09));
     vec3 nr = normalize(mix(nd, n, .75)), ng = normalize(mix(nd, n, .30));
+#ifdef ASHEN_WRINKLES
+    // Every colour turns into a fold alike, or one side of it would look grey where the light ends.
+    vec3 bare = bumped(n, p, folded);
+    nr = normalize(mix(nd, bare, .75));
+    ng = normalize(mix(nd, bare, .30));
+#endif
 #endif
     for (int k = 0; k < looks; ++k) {
         vec4 dice = lampDice(pixel, k, looks);
@@ -1157,7 +1219,12 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
 #if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
             // The light is about to be spread for real. Do not also wrap it round the place or soften
             // its shadow by colour. The sharpest of the three shadows is nearest to the shadow itself.
-            if (skinSpreads) scattered += s.light * saturate(c.z) * (fromSun ? sunHere.b : 1.0);
+            if (skinSpreads) {
+                scattered += s.light * saturate(c.z) * (fromSun ? sunHere.b : 1.0);
+#ifdef ASHEN_WRINKLES
+                fromFolds += s.light * (saturate(c.z) - saturate(dot(unfolded, s.direction))) * (fromSun ? sunHere.b : 1.0);
+#endif
+            }
             else
 #endif
             scattered += s.light * saturate((c + round_) / (1.0 + round_)) / (1.0 + round_) * (fromSun ? sunHere : vec3(1.0));
@@ -1165,6 +1232,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         }
 #else
         scattered += s.light * saturate((dot(nd, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
+#if defined(ASHEN_WRINKLES) && defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
+        fromFolds += s.light * (saturate((dot(nd, s.direction) + soft) / (1.0 + soft)) - saturate((dot(unfolded, s.direction) + soft) / (1.0 + soft))) / (1.0 + soft);
+#endif
 #endif
 #ifdef ASHEN_PEACH_FUZZ
         float over = dot(n, s.direction); // the down stands over the skin, so its bumps do not matter
@@ -1177,6 +1247,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         shine += s.light * nl * f * mix((.58 + .12 * sun) * lobe(nh, nv, nl, .38 + .08 * far) + film * lobe(nh, nv, nl, gloss + .04 * (1.0 - sun)), lobe(nh, nv, nl, .10 + .08 * far) * .34 + .5 * lobe(nh, nv, nl, .26), wet);
         shine += s.light * nl * down * (.4 + .6 * pow(saturate(1.0 - dot(v, -s.direction) * -.5 - .5), 2.0));
     }
+#ifdef ASHEN_WRINKLES
+    shine *= 1.0 - .35 * saturate(deep);
+#endif
     // under hair little light comes in and none shines back
     float covered = smoothstep(1.95, 3.75, place.x);
     base *= 1.0 - .35 * covered;
@@ -1203,6 +1276,11 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     if (panelled > 0.0) fill += (.028 + .22 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * (1.0 - .9 * covered) * coreAround(reflect(-v, ns), .36);
 #if defined(ASHEN_SKIN_LIGHT) && ASHEN_SCREEN && ASHEN_LIFE == 1
     skinEntered = scattered / float(looks);
+#ifdef ASHEN_WRINKLES
+    // A fold spread with the rest would all but vanish in red and turn its edges orange and grey. Most of its
+    // light and shade stays where it falls, in every colour alike, and skin.frag spreads what is left.
+    skinEntered -= FOLDS_STAY * fromFolds / float(looks);
+#endif
 #endif
     return base * scattered / float(looks) + shine / float(looks);
 }
@@ -1831,6 +1909,10 @@ vec2 foldedWay(vec3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
     return n.z < 0.0 ? (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0))) : n.xy;
 }
+#ifdef ASHEN_WRINKLES
+// A folded way in one number, eleven bits for each half, which paths.slang opens again.
+float packedWay(vec2 way) { vec2 u = round(clamp(way * .5 + .5, 0.0, 1.0) * 2047.0); return u.x * 2048.0 + u.y; }
+#endif
 #endif
 uniform sampler2D mirrorMap;
 #ifdef ASHEN_RAYS
@@ -2915,6 +2997,11 @@ void main() {
         float sunOn = view.daylight.x > 0.0 && view.lamp.w <= 0.0 && view.beam.g > 0.0 ?
                       coreBeam(spot).g / (view.beam.g * exp(-.055 * deep)) : 1.0;
         gRound = vec4(foldedWay(round_), sunOn, deep);
+#ifdef ASHEN_WRINKLES
+        // Both numbers left are taken, so the way of the round surface and of skin without its folds are packed.
+        if (tracedUnfolded != vec3(0.0))
+            gRound.xy = vec2(2.0 + packedWay(foldedWay(round_)), packedWay(foldedWay(dot(tracedUnfolded, round_) < 0.0 ? -tracedUnfolded : tracedUnfolded)));
+#endif
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1
         if (!mouth) gShares = vec4(tracedGlow.rg, mirror_, tracedGlow.b);  // skin is no metal and not thin
