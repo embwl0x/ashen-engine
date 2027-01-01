@@ -312,6 +312,9 @@ float3 sunDisc(float3 dir, float chance) {
 static const float EYE_LAMP = 2.4, EYE_SKY = 0.5;
 static const float LID = 0.006, BALL = 0.024;   // how far the lids of an eye reach and how wide its ball is, metres
 static const float EYE_SOFT = 0.0025;   // how wide round a dot of an eye the shade of the sun is gathered, metres
+// Skin comes out lighter along paths than core.glsl draws it, by what bounces off the face. The ways on from an eye pass
+// the face by, so the body of an eye gets its part here and the white keeps its place beside the skin under it.
+static const float EYE_BOUNCE = 1.05;
 static const float EYE_BLUR = 0.16;     // how far the far surroundings are smeared in the clear front, as core.glsl smears them
 static const float ORBIT = 0.08;        // what light from all around passes by on its way to an eye: lids, brow, nose, metres
 static const float3 EYE_WRAP = float3(0.30, 0.20, 0.15);   // how far the sun reaches round the white of an eye, as in core.glsl
@@ -395,7 +398,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
             const float3 off = min((to.face * kept.x + kept.y * to.f90) * to.more, float3(1.0));
             to.body = s.base * (1.0 - s.metal) * (1.0 - min((s.mirror * kept.x + kept.y * to.f90) * (1.0 + s.mirror * (1.0 / max(0.05, kept.x + kept.y) - 1.0)), 1.0));
             // core.glsl takes nothing off the body of an eye for what its surface mirrors.
-            if (s.kind == K_EYE && !rested) to.body = s.base * (1.0 - s.metal);
+            if (s.kind == K_EYE && !rested) to.body = s.base * (1.0 - s.metal) * EYE_BOUNCE;
             if (cloth) {
                 // The fuzz of cloth catches light at the edge, as living() of core.glsl has it.
                 const float edge = pow(1.0 - saturate(dot(s.n, v)), 3.0);
@@ -476,10 +479,11 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     else if (both) { by.face = float3(0.0); by.more = float3(0.0); mirrors = 0.0; weighs = face * spreads; }
                     float3 toBody = float3(0.0), toFace = float3(0.0), dir = float3(0.0);
                     float away = 20000.0, all_ = 0.0, one = 0.0, die = mirrored ? choose.y : choose.x;
-                    // The sun reaches round the white of an eye as core.glsl draws it, past where the surface turns
-                    // from it. The lids, which core.glsl paints, are passed by, and the shade of the rest of the face
-                    // is gathered from round about the dot: a ray cut the nose across the eyeball with a hard edge,
-                    // and the flat triangles of the mesh cut the turning of the ball into jagged shapes.
+                    // The sun on the body of an eye reaches round the white, a little past where the ball turns from it, as
+                    // core.glsl draws it. The lids, which core.glsl paints, are passed by. What else stands in the way is
+                    // gathered from round about the dot, and there the eye keeps what the maps let onto it: a ray cut the
+                    // nose across the eyeball with a hard edge, and the flat triangles of the mesh cut the turning of the
+                    // ball into jagged shapes.
                     const bool eye = first && ask == 0 && s.kind == K_EYE;
                     if (eye && any(beamHere > 0.0)) {
                         const float2 r_ = rolled(dice), q_ = rolled(dice);
@@ -489,7 +493,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                         const float3 from_ = here + EYE_SOFT * sqrt(q_.x) * (cos(2.0 * PI * q_.y) * a + sin(2.0 * PI * q_.y) * b);
                         const float3 round_ = saturate((dot(on, u.sun) + EYE_WRAP) / (1.0 + EYE_WRAP)) / (1.0 + EYE_WRAP);
                         // Where the ball turns from the sun the way to it leads through the ball, which is passed too.
-                        if (clear(from_, d, 20000.0, LID + BALL * saturate(-dot(on, d)))) soft += weighs * by.body * beamHere * round_;
+                        const float seen_ = clear(from_, d, 20000.0, LID + BALL * saturate(-dot(on, d))) ? 1.0 : mapped;
+                        soft += weighs * by.body * beamHere * seen_ * round_;
                     }
                     const uint draws = ask == 0 ? 1u : u.lamps;
                     for (uint i = 0u; i < draws; ++i) {

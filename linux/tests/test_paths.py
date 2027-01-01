@@ -786,22 +786,26 @@ class InTheEngine(Traced):
         print(f"\n  the brightest skin over its middle, High and paths {shine[0]:.2f} and {shine[1]:.2f}", flush=True)
         self.assertGreater(shine[1], .93 * shine[0])
 
-    def test_the_white_of_an_eye_stands_to_the_skin_round_it_as_in_high(self):
+    def test_the_white_of_an_eye_stands_to_the_skin_under_it_as_in_high(self):
         """Rays cut the shade of the lids and of the nose across the eyeball with an edge of their own, over the shade
         the maps draw softly: a hard bright patch on the white of a shaded eye, or an eye far lighter than its face."""
         for name, light in (("studio", STUDIO), ("side", SIDE), ("soft", SOFT)):
             high, paths, kinds = beside_high(eye_close_up(light), size=(480, 320))
             core = ~grown(kinds != EYE, 4)
             white = core & (high > np.percentile(high[core], 60))
-            skin = grown(kinds == EYE, 30) & ~grown(kinds == EYE, 8) & (kinds == SKIN)
+            ys, xs = np.nonzero(kinds == EYE)
+            skin = (kinds == SKIN) & ~grown(kinds == EYE, 10)                   # the cheek right under the eye
+            skin[:ys.max() + 10] = False
+            skin[:, :xs.min()] = False
+            skin[:, xs.max():] = False
             stands = [float(picture[white].mean() / np.median(picture[skin])) for picture in (high, paths)]
             steps = [float(np.percentile((np.abs(np.diff(picture, axis=0))[:, :-1]
                                           + np.abs(np.diff(picture, axis=1))[:-1])[core[:-1, :-1]], 99))
                      for picture in (high, paths)]
-            print(f"\n  {name}: the white of the eye over the skin, High and paths {stands[0]:.2f} and {stands[1]:.2f};"
+            print(f"\n  {name}: the white of the eye over the skin under it, High and paths {stands[0]:.2f} and {stands[1]:.2f};"
                   f" the sharpest steps on it {steps[0]:.3f} and {steps[1]:.3f}", flush=True)
             with self.subTest(name):
-                self.assertLess(abs(stands[1] / stands[0] - 1), .22)
+                self.assertLess(abs(stands[1] / stands[0] - 1), .17)
                 self.assertLess(steps[1], 1.15 * steps[0])
 
     def test_the_floor_draws_no_line_across_a_pupil(self):
