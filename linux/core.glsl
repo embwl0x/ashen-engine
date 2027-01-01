@@ -1332,10 +1332,15 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float edge = smoothstep(.93 - w * .5, 1.05 + w * .5, far);
     base = mix(iris, white, edge);
 #ifdef ASHEN_TRACED
-    // Paths mirror the clear front and find what the lids hide. A soft light from the front still leaves the white flat,
-    // so the painted shade of the upper lid and of the corners stays, and the catch light and the tears are added.
+    // Paths mirror the clear front. A soft light from the front leaves the white flat, and paths pass the lids by, so
+    // the painted shade of the lids and corners is the same as without paths, and the catch light and tears are added.
     float hooded = 1.0 - .74 * smoothstep(-.15, .62, uv.y), cornered = 1.0 - .5 * smoothstep(1.05, 2.2, abs(uv.x));
-    base *= mix(1.0, cornered, .6 * edge) * mix(1.0, mix(.62, 1.0, hooded), .75);
+#ifdef ASHEN_LIFELIKE
+    base *= mix(1.0, mix(.30, 1.0, smoothstep(.0002, .0034, vOpen)), mix(.7, 1.0, edge)) * mix(1.0, cornered, .6 * edge) * mix(.62, 1.0, hooded);
+#else
+    base *= mix(mix(1.0, hooded, .75), .62 * hooded * cornered, edge);
+    if (finish.z < -10.1) base *= .89 - .40 * smoothstep(-.6, .4, uv.y);
+#endif
 #ifdef ASHEN_LIFELIKE
     float wept = (1.0 - smoothstep(-.5, .1, uv.y)) * (1.0 - smoothstep(.0005, .0017, vOpen));
     n = bumped(n, p, .00045 * wept * wept);

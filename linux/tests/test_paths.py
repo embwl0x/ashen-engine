@@ -115,6 +115,32 @@ def beside_high(made, size=(480, 270)):
     return *shown, np.rint(np.frombuffer(kinds, "f4").reshape(*size[::-1], 4)[::-1, :, 3])
 
 
+# A low sun from the side, which leaves the eye beyond the nose in its shade.
+SIDE = dict(direction=(-.75, -.6, .28), power=2.4, color=(1, .88, .7), ambient=.45, softness=.6)
+SOFT = dict(direction=(-.2, -.75, .62), power=1.6, color=(1, .96, .92), ambient=.7, softness=4)
+EYES = dict(left=(-.1185, -.106, 1.5452), right=(-.0565, -.10, 1.548))
+
+
+def eye_close_up(light, side="right"):
+    """One eye of the engine's own sculpture from close by, over a floor."""
+    from studio import sculpture
+    from studio.later import finish
+    person, eye = sculpture.PERSON, EYES[side]
+    made = stage(((eye[0], eye[1] - .46, eye[2]), eye, 4.5))
+    made.light(**dict(dict(horizon=(.55, .6, .7), zenith=(.2, .33, .6), fog=0), **light))
+    made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+    made.sculpt({"measures": person["measures"],
+                 "parts": {name: person["parts"][name] for name in ("skin", "eyes", "lashes", "brows")}}, (0, 0, 0))
+    finish(made.scene.objects, made.meshes)                       # as a shot does: the lids are measured on the mesh
+    return made
+
+
+def grown(mask, by):
+    for axis in (0, 1):
+        mask = np.any([np.roll(mask, step, axis) for step in range(-by, by + 1)], axis=0)
+    return mask
+
+
 # A shot that a ball which rays pass by comes into half way through, and one that rays can follow to its end.
 BALL = """DURATION = 1
 def build(s, t):
@@ -578,18 +604,46 @@ class InTheEngine(Traced):
         print(f"\n  the brightest skin over its middle, High and paths {shine[0]:.2f} and {shine[1]:.2f}", flush=True)
         self.assertGreater(shine[1], .93 * shine[0])
 
-    def test_an_eye_in_the_shade_of_its_own_face_stays_an_eye(self):
-        """A low sun from the side leaves one eye in the shade of the nose. Rays cut that shade across the eyeball
-        and it turned black. The lids are the rays' to shade, the rest of the face core.glsl's."""
-        high, paths, kinds = beside_high(bust(direction=(-.75, -.6, .28), power=2.4, color=(1, .88, .7), ambient=.45,
-                                              softness=.6))
-        ys, xs = np.nonzero(kinds == EYE)
-        self.assertGreater(len(xs), 100)
-        ys, xs = ys[xs > xs.mean()], xs[xs > xs.mean()]                     # the eye beyond the nose
-        white = high[ys, xs] > np.percentile(high[ys, xs], 60)
-        light = [float(picture[ys, xs][white].mean()) for picture in (high, paths)]
-        print(f"\n  the white of the shaded eye, High and paths {light[0]:.3f} and {light[1]:.3f}", flush=True)
-        self.assertGreater(light[1], .88 * light[0])
+    def test_the_white_of_an_eye_stands_to_the_skin_round_it_as_in_high(self):
+        """Rays cut the shade of the lids and of the nose across the eyeball with an edge of their own, over the shade
+        the maps draw softly: a hard bright patch on the white of a shaded eye, or an eye far lighter than its face."""
+        for name, light in (("studio", STUDIO), ("side", SIDE), ("soft", SOFT)):
+            high, paths, kinds = beside_high(eye_close_up(light), size=(480, 320))
+            core = ~grown(kinds != EYE, 4)
+            white = core & (high > np.percentile(high[core], 60))
+            skin = grown(kinds == EYE, 30) & ~grown(kinds == EYE, 8) & (kinds == SKIN)
+            stands = [float(picture[white].mean() / np.median(picture[skin])) for picture in (high, paths)]
+            steps = [float(np.percentile((np.abs(np.diff(picture, axis=0))[:, :-1]
+                                          + np.abs(np.diff(picture, axis=1))[:-1])[core[:-1, :-1]], 99))
+                     for picture in (high, paths)]
+            print(f"\n  {name}: the white of the eye over the skin, High and paths {stands[0]:.2f} and {stands[1]:.2f};"
+                  f" the sharpest steps on it {steps[0]:.3f} and {steps[1]:.3f}", flush=True)
+            with self.subTest(name):
+                self.assertLess(abs(stands[1] / stands[0] - 1), .22)
+                self.assertLess(steps[1], 1.15 * steps[0])
+
+    def test_the_floor_draws_no_line_across_a_pupil(self):
+        """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""
+        high, paths, kinds = beside_high(eye_close_up(STUDIO, "left"), size=(480, 320))
+        core = ~grown(kinds != EYE, 4)
+        ys, xs = np.nonzero(core & (high < np.percentile(high[core], 12)))
+        y, x = int(np.median(ys)), int(np.median(xs))
+        rows = np.median((paths[y - 4:y + 13, x - 8:x - 1] ** (1 / 2.2)) * 255, axis=1)
+        step = float(np.abs(np.diff(rows)).max())
+        print(f"\n  the sharpest step between rows of a pupil {step:.1f} of 255", flush=True)
+        self.assertLess(step, 4)
+
+    def test_the_turning_of_an_eye_from_the_sun_draws_no_shapes(self):
+        """The sun reaches a little past where the ball turns from it. Paths cut it off along the flat triangles of
+        the mesh, in pale shapes with straight edges."""
+        high, paths, kinds = beside_high(eye_close_up(SIDE, "left"), size=(480, 320))
+        core = ~grown(kinds != EYE, 4)
+        core[:, :int(np.nonzero(core)[1].mean()) + 30] = False         # the white on the side away from the sun
+        sharpest = [float((np.abs(np.diff(picture, axis=0))[:, :-1]
+                           + np.abs(np.diff(picture, axis=1))[:-1])[core[:-1, :-1]].max()) for picture in (high, paths)]
+        print(f"\n  the sharpest step on the white turned from the sun, High and paths {sharpest[0]:.3f} and"
+              f" {sharpest[1]:.3f}", flush=True)
+        self.assertLess(sharpest[1], 1.3 * sharpest[0])
 
     def test_teeth_mirror_no_bright_lines(self):
         """The narrow grooves between teeth mirrored what lies around them and drew bright stripes."""
