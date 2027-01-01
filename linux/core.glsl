@@ -1580,7 +1580,8 @@ void main() {
         // Paths ask the sun themselves. A second one in the sky they bounce into counted twice, and the few paths
         // that ran into it stood out as bright dots.
         vec3 day = coreDaySky(ray, disc > .5);
-        if (disc < .5 && view.sky.x == 0.0 && view.aurora.w > 0.0) day = coreOrbits(day, ray);
+        // Bodies and the aurora bring their own light and stay.
+        if (disc < .5 && (view.sky.x > 0.0 || view.aurora.w > 0.0)) day = coreOrbits(day, ray);
         sky = coreGamma(day);
     }
     sky = studioSky(sky,ray,vec2(length(dFdx(ray)),length(dFdy(ray))),panorama==1);
