@@ -50,7 +50,7 @@ RWStructuredBuffer<float4> gOwn;      // light of its own, w = share of the rest
 RWStructuredBuffer<float4> gWhere;    // place, kind
 RWStructuredBuffer<float4> gColour;   // linear base colour, roughness
 RWStructuredBuffer<float4> gWays;     // shading normal and face normal, folded
-RWStructuredBuffer<float4> gRound;    // normal of the round surface folded, then of skin without its wrinkles, if any
+RWStructuredBuffer<float4> gRound;    // normal of the round surface folded (where skin is wrinkled, packed with the normal it would have without), then the sun there and the water above
 RWStructuredBuffer<float4> gShares;   // metal, glass, mirror, thin
 
 RWStructuredBuffer<float4> sums;      // eight layers for every dot
@@ -70,6 +70,7 @@ float3 unfolded(float2 q) {
     return normalize(n);
 }
 float3 brushAxis(float3 n) { return normalize(cross(abs(n.z) < 0.98 ? float3(0, 0, 1) : float3(0, 1, 0), n)); }
+float2 unpacked(float both) { const float u = floor(both / 2048.0); return float2(u, both - u * 2048.0) / 2047.0 * 2.0 - 1.0; }
 float brightness(float3 c) { return dot(c, float3(0.3, 0.59, 0.11)); }
 // A bump may not turn from whoever looks at it.
 float3 faced(float3 n, float3 v) { return normalize(n + v * max(0.0, 0.08 - dot(n, v))); }
@@ -294,11 +295,15 @@ float3 lookUp(StructuredBuffer<float4> sky, float3 dir) {
     return lerp(lerp(sky[y0 * w + x0].rgb, sky[y0 * w + x1].rgb, f.x),
                 lerp(sky[y1 * w + x0].rgb, sky[y1 * w + x1].rgb, f.x), f.y);
 }
+// The sun's light as it comes to the dot that is being walked: u.beam less what clouds and water take there. They
+// change over far longer ways than a path goes.
+static float3 beamHere;
+
 // The sun's disc, weighed against the chance `chance` had of the sun being asked.
 float3 sunDisc(float3 dir, float chance) {
-    if (u.sunCap <= 0.0 || !any(u.beam > 0.0) || dot(dir, u.sun) < 1.0 - u.sunCap) return float3(0.0);
+    if (u.sunCap <= 0.0 || !any(beamHere > 0.0) || dot(dir, u.sun) < 1.0 - u.sunCap) return float3(0.0);
     const float asks = 1.0 / (2.0 * PI * u.sunCap);
-    return u.beam * (PI * asks) * (chance > 0.0 ? chance / (chance + asks) : 1.0);
+    return beamHere * (PI * asks) * (chance > 0.0 ? chance / (chance + asks) : 1.0);
 }
 
 // An eye mirrors as living() of core.glsl has it: a lamp stands out in it, and the open sky lies over it less than
@@ -322,8 +327,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         const float4 ink = gColour[at_], way2 = gWays[at_], last = gRound[at_], share = gShares[at_];
         float3 p = w.xyz;
         Stop s;
-        s.base = ink.rgb; s.rough = ink.a; s.n = unfolded(way2.xy); s.face = unfolded(way2.zw); s.round = unfolded(last.xy); s.own = float3(0.0);
+        s.base = ink.rgb; s.rough = ink.a; s.n = unfolded(way2.xy); s.face = unfolded(way2.zw); s.round = unfolded(last.x > 1.5 ? unpacked(last.x - 2.0) : last.xy); s.own = float3(0.0);
         s.metal = share.x; s.mirror = share.z; s.thin = share.w; s.kind = w.w;
+        beamHere = u.beam * last.z * exp(-last.w * float3(0.21, 0.055, 0.032));      // as coreWaterBeam has it
         // Skin is no metal and light does not turn through it, so those places hold what glows through it.
         float3 glow = float3(0.0);
         if (s.kind == K_SKIN) {
@@ -411,7 +417,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                         const Stop there = stopAt(hit);
                         if (dot(there.n, s.n) > 0.2) {
                             // The folds stay where they are, as FOLDS_STAY of core.glsl keeps them.
-                            m = any(last.zw != 0.0) ? normalize(there.n + 0.8 * (unfolded(way2.xy) - unfolded(last.zw))) : there.n;
+                            m = last.x > 1.5 ? normalize(there.n + 0.8 * (unfolded(way2.xy) - unfolded(unpacked(last.y)))) : there.n;
                             s.face = there.n;
                             from = rounded(hit, start - s.n * hit.distance, m);
                         }
@@ -460,12 +466,12 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                         float3 d, radiance;
                         float reach = 20000.0, asks;
                         if (ask == 0) {
-                            if (!any(u.beam > 0.0)) continue;
+                            if (!any(beamHere > 0.0)) continue;
                             const float3 x = brushAxis(u.sun);
                             const float h = u.sunCap * r_.x, t = 2.0 * PI * r_.y;
                             d = (1.0 - h) * u.sun + sqrt(h * (2.0 - h)) * (cos(t) * x + sin(t) * cross(u.sun, x));
                             asks = 1.0 / (2.0 * PI * u.sunCap);
-                            radiance = u.beam * (PI * asks);
+                            radiance = beamHere * (PI * asks);
                         } else {
                             const Lamp now = lampList[i];
                             if (shines && lampsOwn(now, here)) continue;

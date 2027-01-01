@@ -52,7 +52,6 @@ NOTHING = "there is no surface for rays to meet"
 MOVED = "a MOVE hook moves points on the card"
 # Of a pose with a figure, what the paths on it cannot follow.
 BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
-CLOUDED = "people under a clouded natural sky are not traced yet"
 ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
@@ -66,12 +65,7 @@ def figured(geometry):
     return bool(geometry.life) or bool((geometry.vertices[:, 11] < 0).any())
 
 
-def _clouded(scene):
-    """Whether clouds of a natural sky shade parts of the scene. Paths on figures do not see that shade."""
-    return bool(getattr(scene, "daylight", 0)) and getattr(scene, "clouds", 0) > 0
-
-
-def geometry_reason(renderer, geometry, scene):
+def geometry_reason(renderer, geometry):
     """Why rays cannot follow this pose, or None. Reads the rows, so ask before they are freed."""
     if not len(geometry.starts):
         return NOTHING
@@ -85,8 +79,6 @@ def geometry_reason(renderer, geometry, scene):
     if figured(geometry):
         if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
             return BESIDE
-        if _clouded(scene):
-            return CLOUDED
         if renderer._subframes < 2:
             return ONCE
         if "gPlace" not in renderer._parts["surface.frag"]:
@@ -130,8 +122,6 @@ def scene_reason(scene, known):
         return LAND
     if people and beside:
         return BESIDE
-    if people and _clouded(scene):
-        return CLOUDED
     return CROWDS if crowds else None if met else UNMET
 
 
@@ -223,7 +213,7 @@ class Along:
 
     def gather(self, geometry):
         """Read the rows of a pose before they leave the processor."""
-        self.why = geometry_reason(self.renderer, geometry, self.now)
+        self.why = geometry_reason(self.renderer, geometry)
         self.figured = not self.why and figured(geometry)
         if self.figured:
             if self.figures is None:

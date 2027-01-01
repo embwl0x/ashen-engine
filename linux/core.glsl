@@ -1916,6 +1916,10 @@ vec2 foldedWay(vec3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
     return n.z < 0.0 ? (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0))) : n.xy;
 }
+#ifdef ASHEN_WRINKLES
+// A folded way in one number, eleven bits for each half, which paths.slang opens again.
+float packedWay(vec2 way) { vec2 u = round(clamp(way * .5 + .5, 0.0, 1.0) * 2047.0); return u.x * 2048.0 + u.y; }
+#endif
 #endif
 uniform sampler2D mirrorMap;
 #ifdef ASHEN_RAYS
@@ -2020,7 +2024,7 @@ vec4 cityGlass(vec3 q, vec3 v, mat3 axes, float turn, float px) {
     return vec4(mix(wall,air,smoothstep(-.3,.3,at.y-9.0-12.0*die)),.07+.85*pow(1.0-facing,5.0));
 }
 
-void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still) {
+void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still, inout vec4 lain) {
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
     vec3 q = vLocal;
@@ -2088,7 +2092,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     rough = .74;
     if (part==14) {
         base *= .45+.72*mottle+.23*grain+.18*coreGrain(q*17.0);
-        if (snow) base = mix(base,vec3(.74,.78,.86)*wear,snowfall);
+        if (snow) lain = vec4(vec3(.74,.78,.86)*wear, snowfall);
         return;
     }
     if (part==DOOR || part==LAID || part==COURSE) {
@@ -2140,7 +2144,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             still = dampness*saturate(max(pool,film*(.55+.9*stones)));
             mirrors = still*saturate(much/(.20+.79*pow(1.0-nv,2.0)));
         }
-        if (snow) base = mix(base, vec3(.59, .62, .66), snowfall*smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
+        if (snow) lain = vec4(vec3(.59, .62, .66), snowfall*smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
         return;
     }
     base *= wear;
@@ -2158,7 +2162,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         // Slabs come from many carts and are trodden for years. A roof is one sheet.
         base *= part == WALK ? .52+.27*mottle+.23*cityDie(floor(tile+.5))+.2*grain : .76+.25*mottle+.11*cityDie(floor(tile+.5));
         base *= 1.0-.52*(1.0-smoothstep(.004, .019+px*.24, min(joint.x, joint.y)))*(1.0-smoothstep(.03, .35, px));
-        if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), snowfall*smoothstep(.33, .68, n.z+.21*(mottle-.5)));
+        if (snow) lain = vec4(vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), snowfall*smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;
     }
     if (part == SIGN && seed < 0.0) {
@@ -2450,12 +2454,13 @@ void main() {
 #if ASHEN_CITY
     metalness = 0.0;
     float mirrors = vReflection, still = 0.0;      // how much of a road the water covers
-    citySurface(n, v, base, aglow, roughness, crease, mirrors, still);
+    vec4 lain = vec4(0);                           // snow, and how much of the surface it covers
+    citySurface(n, v, base, aglow, roughness, crease, mirrors, still, lain);
     bool road = (int(round(vFinish.z*128.0)) & 15) == 0;
     int masonry = int(round(abs(vData.w)*128.0));
     int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
-        if (id==29) id = int(vFinish.x);
+        if (id==29) id = int(vFinish.x+.01);           // its water stands behind the point, from .02. Between corners a whole number can come in a hair low
         vec3 plain = ((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz);
         Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.,base/plain);
         float detail = 1.-smoothstep(.054,.14,footprint);
@@ -2465,6 +2470,7 @@ void main() {
         metalness = skin.metal;
         aglow += skin.glow;
     }
+    base = mix(base, lain.rgb, lain.a);           // on the paint and the grain, not under them
     if (view.daylight.y<0.0) {
         aglow = vec3(0);
         float ruin = saturate(-view.daylight.y/58.0)*step(0.0,vData.w);
@@ -2993,9 +2999,17 @@ void main() {
         gPlace = vec4(vCameraPoint, kind_);
         gPaint = vec4(saturate(base), rough_);
         gWays = vec4(foldedWay(normal_), foldedWay(facet));
-        gRound = vec4(foldedWay(round_), 0.0, 0.0);
+        // What of the sun's light under a natural sky reaches this place: clouds shade it and water above takes of
+        // it, by how deep it lies. Paths light the whole dot and what it passes on with that.
+        vec3 spot = vCameraPoint + view.cameraOrigin.xyz;
+        float deep = view.sky.z > 0.0 ? max(view.sky.z - spot.z, 0.0) : 0.0;
+        float sunOn = view.daylight.x > 0.0 && view.lamp.w <= 0.0 && view.beam.g > 0.0 ?
+                      coreBeam(spot).g / (view.beam.g * exp(-.055 * deep)) : 1.0;
+        gRound = vec4(foldedWay(round_), sunOn, deep);
 #ifdef ASHEN_WRINKLES
-        if (tracedUnfolded != vec3(0.0)) gRound.zw = foldedWay(dot(tracedUnfolded, round_) < 0.0 ? -tracedUnfolded : tracedUnfolded);
+        // Both numbers left are taken, so the way of the round surface and of skin without its folds are packed.
+        if (tracedUnfolded != vec3(0.0))
+            gRound.xy = vec2(2.0 + packedWay(foldedWay(round_)), packedWay(foldedWay(dot(tracedUnfolded, round_) < 0.0 ? -tracedUnfolded : tracedUnfolded)));
 #endif
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1
