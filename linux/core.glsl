@@ -2093,21 +2093,31 @@ void main() {
     vec4 flatClip = lightClip;
 #if ASHEN_PAINT
     vec3 rounded = normalize(vRound.xyz + vec3(0, 0, 1e-20));
-    // Corners whose normals point far apart, as on a box exported with averaged normals, describe no surface to
-    // look from: there the triangle counts, as before. The length of their mean says how far apart they are.
-    float round_ = smoothstep(.82, .92, length(vRound.xyz));
+    vec3 flatly = normalize(cross(dFdx(vCameraPoint), dFdy(vCameraPoint)) + vec3(1e-20)); // the triangle's own
+    // Is there a rounded surface to look from? Not where the corners' normals point far apart, as on a box exported
+    // with averaged normals: there the triangle counts. Their mean must be long, and reach far enough along the way
+    // the triangle faces. The length holds the middle of a face whose uneven normals average to nearly straight,
+    // the reach holds its corners, where the length is 1 again.
+    float round_ = min(smoothstep(.65, .80, abs(dot(vRound.xyz, flatly))), smoothstep(.82, .92, length(vRound.xyz)));
     vec3 risen = vec3(0.0); // from the flat triangle up to the rounded surface that its normals describe
     {
         // Look for the shadow from a little above the surface, as far as one dot of the shadow map reaches.
-        vec3 up = normalize(cross(dFdx(vCameraPoint), dFdy(vCameraPoint)) + vec3(1e-20));
+        vec3 up = flatly;
         float slant = dot(up, view.directionAndPower.xyz), side = float(sunSide());
         if (slant < 0.0) up = -up;
         // On the side its normals face, a smooth shape looks from the rounded surface and not from the triangle,
         // so that no corner of the mesh shades its own middle. With hard edges the two are the same.
         if (round_ > 0.0 && dot(rounded, view.directionAndPower.xyz) > 0.0) {
-            risen = rounded * (round_ * max(vRound.w - dot(vCameraPoint, vRound.xyz), 0.0));
+            // Only a triangle that barely faces the sun, or faces away, can be shaded by its own smooth shape. One that
+            // faces it looks from where it lies, so what stands close above it still shades it.
+            float turned = dot(flatly, view.directionAndPower.xyz) * (dot(flatly, rounded) < 0.0 ? -1.0 : 1.0);
+            float grazed = round_ * (1.0 - smoothstep(.05, .25, turned));
+            // Nor does it rise further than a few dots of the shadow map. A coarse shape needs no more, and under a
+            // low sun a flat slab whose averaged normals say that it bulges keeps its shadows.
+            float texel = sunAcross() / (side * view.level[coreLevel(lightClip.xy, 8.0 / side + .1, 0.0)].x);
+            risen = rounded * (grazed * clamp(vRound.w - dot(vCameraPoint, vRound.xyz), 0.0, 8.0 * texel));
             lightClip += view.sunMatrix * vec4(risen, 0.0);
-            up = normalize(mix(up, rounded, round_));
+            up = normalize(mix(up, rounded, grazed));
             slant = dot(up, view.directionAndPower.xyz);
         }
         float dot_ = sunAcross() / (side * view.level[coreLevel(lightClip.xy, 8.0 / side + .1, 0.0)].x);
