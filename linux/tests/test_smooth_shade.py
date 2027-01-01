@@ -35,18 +35,26 @@ def ball(folder, splits, radius=.5):
     return folder / f"ball{splits}.obj"
 
 
-def block(folder, name, half, welded):
-    """An OBJ of a box, its corners with one averaged normal each, as some exporters leave them, or with those
-    of its faces."""
+QUADS = [(0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)]
+
+
+def block(folder, name, half, normals):
+    """An OBJ of a box. Its corners have the normals of its faces ("flat"), or one each, as some exporters leave
+    them: the mean of the three faces ("by face"), of the triangles that meet there ("by triangle"), or of those
+    triangles weighted by their size ("by area")."""
     points = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
-    quads = [(0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)]
-    normals, faces = ([p / np.sqrt(3) for p in points] if welded else []), []
-    for quad in quads:
-        if not welded:
-            normals.append(points[list(quad)].mean(0))
-        for three in (quad[:3], (quad[0], *quad[2:])):
-            faces.append(" ".join(f"{i + 1}//{i + 1 if welded else len(normals)}" for i in three))
-    lines = ["v %f %f %f" % tuple(p * half) for p in points] + ["vn %f %f %f" % tuple(n) for n in normals]
+    triangles = [three for quad in QUADS for three in (quad[:3], (quad[0], *quad[2:]))]
+    sides = [points[list(quad)].mean(0) for quad in QUADS]
+    if normals == "flat":
+        shared, faces = sides, [" ".join(f"{i + 1}//{k // 2 + 1}" for i in three) for k, three in enumerate(triangles)]
+    else:
+        sizes = [np.linalg.norm(np.cross(*(half * (points[[b, c]] - points[a])))) if normals == "by area" else 1
+                 for a, b, c in triangles]
+        meet = ([[side for side, quad in zip(sides, QUADS) if i in quad] for i in range(8)] if normals == "by face" else
+                [[sides[k // 2] * sizes[k] for k, three in enumerate(triangles) if i in three] for i in range(8)])
+        shared = [np.sum(m, 0) / np.linalg.norm(np.sum(m, 0)) for m in meet]
+        faces = [" ".join(f"{i + 1}//{i + 1}" for i in three) for three in triangles]
+    lines = ["v %f %f %f" % tuple(p * half) for p in points] + ["vn %f %f %f" % tuple(n) for n in shared]
     (folder / f"{name}.obj").write_text("mtllib matte.mtl\nusemtl matte\n" + "\n".join(lines + ["f " + f for f in faces]) + "\n")
     matte(folder)
     return folder / f"{name}.obj"
@@ -86,21 +94,42 @@ class SmoothShade(unittest.TestCase):
                 off = np.abs(self.picture(1, sun) - self.picture(4, sun)).max(-1)[inside]
                 self.assertLess((off > 24).mean(), .01)
 
-    def test_a_box_with_averaged_normals_still_takes_a_shadow(self):
-        # A thin floor whose eight corners have one normal each describes no rounded surface. Looked up from one,
-        # the shadow of what stands above the floor would be lost. OBJ files stand with +Y up.
+    def shade_on_a_floor(self, normals, thick=.03, sun=(1, -.15, .9)):
+        """The dots of a floor that two boxes above its middle keep the sun from. OBJ files stand with +Y up."""
         from ashen_core import Renderer
         from studio.direct import Stage
-        stage = Stage(0, 1)
-        stage.camera((0, -.001, 4), (0, 0, 0), 40)
-        stage.light((1, 0, 1), power=2.4, color=(1, 1, 1), ambient=.2, fog=0)
-        stage.model(str(block(self.folder, "floor", np.array((1.2, .03, .8)), True)), (0, 0, 0))
-        stage.model(str(block(self.folder, "box", .2, False)), (0, 0, .46))
-        with Renderer(360, 360, 2048, 1, lighting="raster") as renderer:
-            picture = renderer.render(stage.scene, stage.view).astype(float).mean(-1)
-        dots = 360 / (2 * 4 * np.tan(np.radians(20)))                        # in a metre of the floor
-        shaded, lit = (picture[170:190, int(180 + x * dots) - 8: int(180 + x * dots) + 8].mean() for x in (-.6, .6))
-        self.assertLess(shaded, .5 * lit)                                  # the floor itself fades to .7 there
+        pictures = []
+        for cast in (True, False):
+            stage = Stage(0, 1)
+            stage.camera((0, -.001, 4), (0, 0, 0), 40)
+            stage.light(sun, power=2.4, color=(1, 1, 1), ambient=.2, fog=0)
+            stage.model(str(block(self.folder, "floor", np.array((1.2, thick, .8)), normals)), (0, 0, 0))
+            for k, (x, y, gap) in enumerate(((.42, .2, .05), (.48, -.24, .4))):
+                stage.model(str(block(self.folder, "box", .16, "flat")), (x, y, 2 * thick + gap), name=f"box{k}", shadow=cast)
+            with Renderer(360, 360, 2048, 1, lighting="raster") as renderer:
+                pictures.append(renderer.render(stage.scene, stage.view).astype(float).mean(-1))
+        return pictures[0] < .8 * pictures[1]
+
+    def test_a_box_with_averaged_normals_takes_the_same_shadows(self):
+        # Its corners describe no rounded surface. Looked up from one, the shadows on it were lost or bent.
+        flat = self.shade_on_a_floor("flat")
+        if not flat.any():
+            self.skipTest("this driver draws no shadow on an imported floor with hard edges either")
+        self.assertGreater(flat.sum(), 2000)
+        for normals in ("by face", "by triangle"):
+            with self.subTest(normals=normals):
+                self.assertLess((self.shade_on_a_floor(normals) != flat).sum(), .03 * flat.sum())
+
+    def test_a_slab_with_normals_averaged_by_area_keeps_its_shadows(self):
+        # Such normals say that a flat top bulges. It faces the sun, so its shadows are looked up where it lies.
+        # Under a low sun those normals also shade part of the top, and a thrown shadow shows less there.
+        for sun, may_lose in (((1, -.15, .9), .03), ((1, -.15, .3), .25)):
+            flat = self.shade_on_a_floor("flat", .3, sun)
+            if not flat.any():
+                self.skipTest("this driver draws no shadow on an imported floor with hard edges either")
+            with self.subTest(sun=sun):
+                lost = flat & ~self.shade_on_a_floor("by area", .3, sun)
+                self.assertLess(lost.sum(), may_lose * flat.sum())
 
 
 if __name__ == "__main__":
