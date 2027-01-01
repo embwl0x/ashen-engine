@@ -467,6 +467,41 @@ class Binding:
                 k = np.concatenate(k, 1); w[np.ix_(some_, held)] = have[some_, None]*k/np.maximum(k.sum(1, keepdims=True), 1e-12)
         together(some, batches(len(p), 30000)); return W
 
+    def separate(self, p, weights):
+        """Keep sampled thigh fields from reaching across the gap.
+
+        The outer grid cells are smoothed, so a sample between close legs
+        can include the other leg. Transfer only that share before keeping
+        the four strongest bones. Above the fork and on its centre line keep
+        the shared hold. At the fork, where the two are one flesh, the change
+        from leg to leg is spread wider than below it, so that a step does not
+        crease it. Worn cloth is left as it evened out, so that a skirt over
+        both legs stays in one piece.
+        """
+        s = self.s
+        if not all(name in s.named for name in ("left_leg", "right_leg")):
+            return weights
+        left, right = (s.named[name] for name in ("left_leg", "right_leg"))
+        a, b = (s.limbs[i].joints[0] for i in (left, right))
+        half = (a-b)*.5
+        radius = np.linalg.norm(half)
+        if radius == 0: return weights
+        v = (p-(a+b)*.5)/radius
+        x = v @ (half/radius)
+        depth = -v[:,2]
+        ids = np.flatnonzero((depth>.68) & (depth<6.) & (abs(x)<1.9) & (abs(v[:,1])<2.))
+        if not len(ids): return weights
+        u = depth[ids]
+        strip = .065+.235*(1.-smooth(1.0,1.8,u))        # half its width, in half-widths between the hips
+        fraction = smooth(.68,1.30,u)*smooth(0.,1.,abs(x[ids])/strip)*(1.-smooth(5.,6.,u))
+        near = np.where(x[ids]>0, s.start[left], s.start[right])
+        far = np.where(x[ids]>0, s.start[right], s.start[left])
+        take = (weights[ids,far]*fraction).astype("f4")
+        out = weights.copy()
+        out[ids,far] -= take
+        out[ids,near] += take
+        return out
+
     def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5, bends=None):
         """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend,
         except those marked in `bends`, or those with a joint inside where nothing is marked.

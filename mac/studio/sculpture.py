@@ -533,6 +533,8 @@ def bound(doc, made, finishes):
         mid = np.full((len(p), 3), np.nan, "f4")
         for n, side in lids: b = human.blinks(p, side).astype("f4"); W *= (1-b)[:, None]; W[:, at(n)] += b; mid[b > 0] = s.limbs[s.named[n]].joints[0]
         return W, mid
+    separate = person(doc)
+
     def cover(name, below):
         """Cloth goes with what lies right under it, layer upon layer, so they never cross. Where it hangs free or
         spans a gap it evens out between the places that hold it."""
@@ -608,6 +610,7 @@ def bound(doc, made, finishes):
                 out[n][own_] = to.bind(p[own_], W, whole=one, bends=bends); continue
             for i in range(0, len(own_), 400000):
                 at_ = own_[i:i+400000]; v = p[at_]; W = to.weights(v); mid = None
+                if separate and not q.get("on"): W = to.separate(v, W)
                 if q.get("from") == "body": W, mid = with_lids(W, v)
                 if n in faced: W, mid = with_face(n, W, v, np.full((len(v), 3), np.nan, "f4") if mid is None else mid)
                 out[n][at_] = to.bind(v, W, middle=mid)
@@ -780,7 +783,7 @@ class Sculpture:
 
     def bonded(self, key, count):
         """The places of all points on so many bones."""
-        kept = held(hashlib.sha1((key+"bones").encode()).hexdigest()[:20])
+        kept = held(hashlib.sha1((key+"bones-2").encode()).hexdigest()[:20])      # 2: each thigh keeps to its own leg
         try:
             got = {n: fetch(kept/f"{n}.npy") for n in self.made}
             if all(b.dtype == BIND and b.shape == (len(q[0]),) and b["bone"].max(initial=0) < count for b, q in zip(got.values(), self.made.values())): return got
