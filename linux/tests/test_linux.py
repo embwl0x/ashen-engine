@@ -1649,6 +1649,76 @@ class ScreenLighting(unittest.TestCase):
             r.render(s.scene, s.view)
             self.assertTrue(r.sky_panorama.read() != first)
 
+    def test_bounce_keeps_the_light_of_a_natural_sky(self):
+        """At dusk the horizon is orange under the sun only. A wall that faces away stays as the sky lights it."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.light(time=18.3)
+        stage.camera((0, -3.4, 1.5), (0, 0, .85), 40)
+        stage.floor("#8a8278", roughness=.6)
+        stage.add("box", "#b9b2a6", (-1.6, .6, .9), (.15, 2.4, 1.8), roughness=.9)
+        wall = []
+        for lighting in ("raster", "gi"):
+            with Renderer(192, 108, 512, 1, lighting=lighting, gi_samples=4, subframes=4, bloom=0) as r:
+                wall.append(r.render(stage.scene, stage.view).astype(float)[24:40, 24:40, :3].mean((0, 1)))
+        self.assertLess(float(np.abs(wall[1] - wall[0]).max()), 4, f"without and with bounce {wall}")
+
+    def test_bounce_leaves_no_dark_rim_around_black(self):
+        """compose.frag smooths the bounce over neighbours, so black must not say that no sky reaches it."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.light(time=17.8)
+        stage.camera((0, -3, 2), (0, 0, 2), 40)
+        stage.add("box", "#d8d4cc", (0, .1, 2), (4, .2, 3), roughness=.9)
+        stage.add("box", "#000000", (0, -.01, 2), (.5, .02, .5), roughness=.9)
+        drawn = []
+        for lighting in ("raster", "gi"):
+            with Renderer(192, 108, 512, 1, lighting=lighting, gi_samples=4, subframes=4, bloom=0) as r:
+                drawn.append(r.render(stage.scene, stage.view).astype(float)[..., :3])
+        rows, columns = np.nonzero(drawn[0][..., 0] < 60)
+        top, left, right = rows.min(), columns.min(), columns.max()
+        beside = (drawn[1] - drawn[0])[top - 3:top - 1, left:right].mean()
+        self.assertGreater(float(beside), -2.5, "the wall just above the black plate")
+
+    def test_a_figure_stands_in_the_light_of_a_natural_sky(self):
+        """By night the ground lights more of a person than it did of themselves: a sculpture is dark then too."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.light(time=23.5)
+        stage.camera((0, -3.6, 1.4), (0, 0, 1.0), 40)
+        stage.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+        stage.person((0, 0, 0))
+        with Renderer(192, 108, 512, 1, subframes=4, bloom=0) as r:
+            picture = r.render(stage.scene, stage.view).astype(float)[..., :3] @ (.2126, .7152, .0722)
+        shirt, floor = picture[42:58, 92:100].mean(), picture[96:104, 10:50].mean()
+        self.assertLess(float(shirt), float(floor), "a person by night")
+
+    def test_the_outline_of_a_persons_clothes_does_not_glow_by_night(self):
+        """Hair and cloth show the light around along their edges, which by night is next to none."""
+        from scipy import ndimage
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def shot(person):
+            stage = Stage(0, 1)
+            stage.light(time=23.5)
+            stage.camera((0, -2.2, 1.4), (0, 0, 1.15), 40)
+            stage.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            stage.add("box", "#6a655e", (0, 1.5, 1.5), (8, .1, 3), roughness=.8)
+            if person:
+                stage.person((0, 0, 0))
+            with Renderer(384, 216, 512, 1, subframes=8, bloom=0) as r:
+                return r.render(stage.scene, stage.view).astype(float)[..., :3]
+
+        picture = shot(True)
+        there = ndimage.binary_opening(np.abs(picture - shot(False)).max(2) > 6)
+        edge = ndimage.binary_erosion(there) & ~ndimage.binary_erosion(there, iterations=3)
+        light = picture @ (.2126, .7152, .0722)
+        self.assertLess(float(light[edge].mean()), 1.25 * float(light[ndimage.binary_erosion(there, iterations=4)].mean()))
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")

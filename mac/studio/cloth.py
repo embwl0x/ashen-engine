@@ -79,6 +79,14 @@ def _native(touch):
     return call
 
 
+@cache
+def falling():
+    """The kernel that lets cloth fall. Where there is no chip for it, on Linux, the cores that nobody has share its loops."""
+    from .threads import Library
+    lib = library()
+    return (Library(lib._name) if sys.platform == "linux" else lib).ashen_fall
+
+
 def _forget(kept):
     """The native side deletes what `kept` points at and empties it at once, so nothing can delete it twice."""
     if kept[0]:

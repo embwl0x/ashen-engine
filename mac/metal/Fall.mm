@@ -4,8 +4,13 @@
 #include <unistd.h>
 #ifdef __OBJC__
 #import <Metal/Metal.h>
+#else
+#include <dispatch/dispatch.h>                  // linux/native: the cores that ashen_crew lends to this library
 #endif
 typedef void (*Step)(float4*,const int4*,const float4*,const int4*,int*,const float4*,const int*,const float4*,float4*,const float4*,const int4*,int);
+#ifndef __OBJC__
+static const int PART=256;                  // points or squares of the cloth that one core takes at a time
+#endif
 
 // plan has two rows for each stretch of time: from key, to key, steps, where to keep the end from one, and the last row of tick.
 // air has the first and the last row of load for each stretch. squares are the ends of four lists of squares of the weave. No
@@ -76,8 +81,19 @@ extern "C" int ashen_fall(const char *source, void **p, const long *bytes, const
                     return;
                 }
 #endif
+#ifdef __OBJC__
                 for (int i=0;i<count;++i) works[k]((float4*)p[0],(int4*)p[1],(float4*)p[2],(int4*)p[3],(int*)p[4],(float4*)p[5],
                                                     (int*)p[6],(float4*)p[7],(float4*)p[8],now,tick,i);
+#else
+                // The cores share them as the threads of a chip would: in one kernel nobody reads what another writes.
+                auto some=[&](size_t part) {
+                    for (int i=int(part)*PART,end=min(count,i+PART);i<end;++i)
+                        works[k]((float4*)p[0],(int4*)p[1],(float4*)p[2],(int4*)p[3],(int*)p[4],(float4*)p[5],
+                                 (int*)p[6],(float4*)p[7],(float4*)p[8],now,tick,i);
+                };
+                if (count<=PART) some(0);
+                else dispatch_apply_f((count+PART-1)/PART,DISPATCH_APPLY_AUTO,&some,[](void *c,size_t part) { (*static_cast<decltype(some)*>(c))(part); });
+#endif
             };
             run(0,n,0,step);
             // Threads pull after the skin has pushed, for in the crook of a knee it pushes from both sides. They always pull in the
