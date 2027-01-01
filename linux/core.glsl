@@ -2992,7 +2992,12 @@ void main() {
 #endif
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1
-        if (!mouth) gShares = vec4(tracedGlow.rg, mirror_, tracedGlow.b);  // skin is no metal and not thin
+        // Skin is no metal and not thin. Below zero, its mirror says that oil lies on it, as on all that living()
+        // draws as skin.
+        if (!mouth) gShares = vec4(tracedGlow.rg, -mirror_, tracedGlow.b);
+        else gShares.y = lit;           // of teeth and gums, as of an eye below
+#elif ASHEN_LIFE == 2
+        gShares.y = lit;                // how much of the sun the maps of the shot let onto this dot of an eye
 #endif
     }
 #endif

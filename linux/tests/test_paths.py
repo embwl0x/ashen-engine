@@ -77,6 +77,44 @@ def person_on_floor(person=True, glass=False, sculpted=True, camera=((0, -1.9, 1
 CLOSE = dict(size=(320, 180))
 
 
+def bust(**light):
+    """The engine's own sculpted person from close by, with lips of a wide smile that show the teeth."""
+    from studio import sculpture
+    person = sculpture.PERSON
+    made = stage(((-.1, -.75, 1.55), (-.1, 0, 1.52), 22))
+    made.light(**dict(dict(horizon=(.55, .6, .7), zenith=(.2, .33, .6), fog=0), **light))
+    made.sculpt({"measures": {**person["measures"], "smile": 1.0, "open": .7},
+                 "parts": {name: person["parts"][name] for name in ("skin", "eyes")}}, (0, 0, 0))
+    return made
+
+
+def panel(toward, size, colour, power):
+    return {"toward": [round(float(v), 4) for v in np.divide(toward, np.linalg.norm(toward))], "size": size,
+            "color": colour, "power": power}
+
+
+# The soft boxes of a portrait: a dim room, two lamps' worth by the camera and a strip on either side.
+STUDIO = dict(direction=(-.18, -.62, .76), power=.9, color=(1, .98, .95), ambient=1.2, softness=20,
+              horizon=(.74, .74, .76), zenith=(.8, .8, .82), panels=[
+                  panel((0, -1, 0), [360, 180], "#8a8a8e", .6), panel((-.12, -1, .17), [18, 13], "#fffaf2", 70),
+                  panel((-.06, -1, .13), [7, 8], "#ffffff", 105), panel((-.95, -.3, 0), [14, 80], "#f4f8ff", 4),
+                  panel((.95, -.3, 0), [14, 80], "#f4f8ff", 4)])
+
+
+def beside_high(made, size=(480, 270)):
+    """How light every dot is, as High draws it and with paths, and the kind of surface paths were given there."""
+    from ashen_core import Renderer
+    shown = []
+    for lighting, paths in (("reflections", 0), ("raster", 64)):
+        with Renderer(*size, 1024, 1, lighting=lighting, paths=paths, subframes=4, bloom=0, detail=0,
+                      exposure=0) as renderer:
+            picture = renderer.render(made.scene, made.view)[..., :3] / 255
+            if paths:
+                kinds = renderer._along.figures.textures[1].read()
+        shown.append(picture ** 2.2 @ (.2126, .7152, .0722))
+    return *shown, np.rint(np.frombuffer(kinds, "f4").reshape(*size[::-1], 4)[::-1, :, 3])
+
+
 # A shot that a ball which rays pass by comes into half way through, and one that rays can follow to its end.
 BALL = """DURATION = 1
 def build(s, t):
@@ -531,6 +569,37 @@ class InTheEngine(Traced):
         print(f"\n  red over blue on a white shirt beside a red and a white wall {redness[0]:.2f} and {redness[1]:.2f}",
               flush=True)
         self.assertGreater(redness[0], 1.1 * redness[1])
+
+    def test_oiled_skin_keeps_its_shine_beside_soft_boxes(self):
+        """core.glsl mirrors the soft boxes in the oil on skin as well, a sharper mirror than skin itself."""
+        high, paths, kinds = beside_high(bust(**STUDIO))
+        skin = kinds == SKIN
+        shine = [float(np.percentile(picture[skin], 99.5) / np.median(picture[skin])) for picture in (high, paths)]
+        print(f"\n  the brightest skin over its middle, High and paths {shine[0]:.2f} and {shine[1]:.2f}", flush=True)
+        self.assertGreater(shine[1], .93 * shine[0])
+
+    def test_an_eye_in_the_shade_of_its_own_face_stays_an_eye(self):
+        """A low sun from the side leaves one eye in the shade of the nose. Rays cut that shade across the eyeball
+        and it turned black. The lids are the rays' to shade, the rest of the face core.glsl's."""
+        high, paths, kinds = beside_high(bust(direction=(-.75, -.6, .28), power=2.4, color=(1, .88, .7), ambient=.45,
+                                              softness=.6))
+        ys, xs = np.nonzero(kinds == EYE)
+        self.assertGreater(len(xs), 100)
+        ys, xs = ys[xs > xs.mean()], xs[xs > xs.mean()]                     # the eye beyond the nose
+        white = high[ys, xs] > np.percentile(high[ys, xs], 60)
+        light = [float(picture[ys, xs][white].mean()) for picture in (high, paths)]
+        print(f"\n  the white of the shaded eye, High and paths {light[0]:.3f} and {light[1]:.3f}", flush=True)
+        self.assertGreater(light[1], .88 * light[0])
+
+    def test_teeth_mirror_no_bright_lines(self):
+        """The narrow grooves between teeth mirrored what lies around them and drew bright stripes."""
+        # Percentiles and not the largest dot: the wet rim of a lip lies among them.
+        high, paths, kinds = beside_high(bust(**STUDIO))
+        mouth = kinds == MOUTH
+        self.assertGreater(int(mouth.sum()), 100)
+        brightest = [float(np.percentile(picture[mouth], 99)) for picture in (high, paths)]
+        print(f"\n  the brightest of the mouth, High and paths {brightest[0]:.3f} and {brightest[1]:.3f}", flush=True)
+        self.assertLess(brightest[1], 1.75 * brightest[0])
 
     def test_light_spreads_under_path_lit_skin_once(self):
         """Paths scatter the light of a sculpture's skin themselves, so ASHEN_SKIN_LIGHT must not add to theirs."""

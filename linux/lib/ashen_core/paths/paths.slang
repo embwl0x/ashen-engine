@@ -30,6 +30,7 @@ struct Params {
     uint width, height, row, lamps;
     uint pathIndex, pathTotal, envWidth, envHeight;
     uint settleStep, settlePaths;
+    uint panelled;      // whether shiny things see studio panels
 };
 uniform Params u;
 
@@ -304,6 +305,8 @@ float3 sunDisc(float3 dir, float chance) {
 // An eye mirrors as living() of core.glsl has it: a lamp stands out in it, and the open sky lies over it less than
 // over a mirror out in the open, so that the pupil stays deep.
 static const float EYE_LAMP = 2.4, EYE_SKY = 0.5;
+static const float LID = 0.006, FACE = 0.12;   // how far the lids of an eye and the rest of its face reach, metres
+static const float COAT = 0.13;   // the width of the oil on skin as a mirror, as core.glsl mirrors panels in it
 
 // --- the walk
 
@@ -323,7 +326,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         float3 p = w.xyz;
         Stop s;
         s.base = ink.rgb; s.rough = ink.a; s.n = unfolded(way2.xy); s.face = unfolded(way2.zw); s.round = unfolded(last.xy); s.own = float3(0.0);
-        s.metal = share.x; s.mirror = share.z; s.thin = share.w; s.kind = w.w;
+        s.metal = share.x; s.mirror = abs(share.z); s.thin = share.w; s.kind = w.w;
+        const bool oiled = share.z < 0.0;      // skin that mirrors panels in its oil as well
+        const float mapped = share.y;          // of an eye or a mouth: how much of the sun the maps of the shot let onto it
         // Skin is no metal and light does not turn through it, so those places hold what glows through it.
         float3 glow = float3(0.0);
         if (s.kind == K_SKIN) {
@@ -397,7 +402,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     if (polished) { face *= 1.0 / often; body *= 1.0 / often; to.body = float3(0.0); often = 1.0; }
                     else { face *= 1.0 / (1.0 - often); body *= 1.0 / (1.0 - often); to.face = float3(0.0); to.more = float3(0.0); often = 0.0; }
                 }
-                if (flesh && (both || !polished)) {
+                if (skin && (both || !polished)) {
                     // Light enters skin at one place and leaves at another, red the furthest.
                     const float3 deep = float3(0.00115, 0.00047, 0.00027);
                     const float2 a = rolled(dice), b = rolled(dice);
@@ -409,7 +414,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     const Met hit = meet(start, -s.n, 2.5 * up, SKIN);
                     if (r > 0.0004 && hit.found) {
                         const Stop there = stopAt(hit);
-                        if (dot(there.n, s.n) > 0.2) {
+                        if (there.kind == K_SKIN && dot(there.n, s.n) > 0.2) {
                             // The folds stay where they are, as FOLDS_STAY of core.glsl keeps them.
                             m = any(last.zw != 0.0) ? normalize(there.n + 0.8 * (unfolded(way2.xy) - unfolded(last.zw))) : there.n;
                             s.face = there.n;
@@ -493,9 +498,26 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     }
                     if (one <= 0.0) continue;
                     const float3 start = here - (dot(dir, lies) < 0.0 ? 2.0 * step : 0.0) * lies;
-                    const float3 gets = float3(clear(start, dir, away) ? all_ / one : 0.0);
+                    float3 gets = float3(clear(start, dir, away) ? all_ / one : 0.0);
+                    // Past the lids, which the ray has met, the rest of the face shades an eye as softly as core.glsl
+                    // draws it. Rays cut the nose across the eyeball, and an eye in that shade turned black.
+                    if (first && ask == 0 && s.kind == K_EYE && gets.x == 0.0) {
+                        const Met hit = meet(start, dir, away, CASTS);
+                        if (hit.found && hit.distance > LID && hit.distance < FACE) gets = float3(mapped);
+                    }
+                    // The sun on teeth is as core.glsl draws it. Through the parted lips rays threw it onto them in
+                    // bright specks, which light all around does not.
+                    if (first && ask == 0 && s.kind == K_MOUTH) gets = float3(mapped);
                     if (first) { soft += weighs * toBody * gets; shine += weighs * toFace * gets; }
                     else { soft += body * (toBody + toFace) * gets; shine += face * (toBody + toFace) * gets; }
+                }
+                // The oil on skin is a smoother mirror than skin, which only panels bright and narrow enough can
+                // show. core.glsl lays it over skin, and here the way to a panel has to be free.
+                if (u.panelled != 0u && oiled && both && first) {
+                    const float3 r = reflect(way, grain(s.n, v, COAT, rolled(dice)));
+                    const float3 panels = max(lookUp(envShiny, r) - lookUp(env, r), float3(0.0));
+                    if (brightness(panels) > 0.0 && dot(r, s.n) > 0.0 && dot(r, frontFace) > 0.0 && clear(front + frontFace * step, r, 20000.0))
+                        shine += face * panels * (0.028 + 0.22 * pow(1.0 - saturate(dot(s.n, v)), 5.0));
                 }
                 // Light through thin flesh from the far side, such as an ear against the sun. Its own short
                 // way through the flesh towards the sun tells how thick it is there.
@@ -572,7 +594,9 @@ void walk(uint3 spot : SV_DispatchThreadID) {
             if (!met.found) {
                 const float3 plain = lookUp(env, way), shiny = lookUp(envShiny, way);
                 const float3 disc = sunDisc(way, chance);
-                soft += body * (plain + disc); if (rested) shine += face * (shiny + disc); else lights += face * (shiny * (eyed ? EYE_SKY : 1.0) + disc);
+                // Teeth and gums mirror the sun and lamps, as core.glsl has them, and not what lies around: in the
+                // narrow grooves between teeth that mirror drew bright stripes.
+                soft += body * (plain + disc); if (rested) shine += face * ((w.w == K_MOUTH ? float3(0.0) : shiny) + disc); else lights += face * (shiny * (eyed ? EYE_SKY : 1.0) + disc);
                 break;
             }
             run += met.distance; total += met.distance;
