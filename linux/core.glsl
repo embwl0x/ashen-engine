@@ -359,7 +359,7 @@ vec3 onScreen(vec3 y) {
 // Translated from figureSurface in mac/metal/Core.metal. The surface keeps its
 // finished base colour in albedo for the light that arrives from all around.
 vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
-                   float lit, vec3 sun, float spread, vec3 local) {
+                   float lit, vec3 sun, float spread, vec3 local, vec3 fill) {
     float tone = -finish.z-9.0;
     if (abs(finish.z+10.0)<.45) finish.z += 6.0;
     if (abs(finish.z+9.0)<.5) finish = vec3((local.xz-.37*local.y)*1000.0,tone>.16 ? -2.0 : -1.0);
@@ -451,6 +451,8 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
     } else if (part == 7) {
         spec = vec3(0.0);
     }
+    // The outline of hair and cloth shows the light around, as in Core.metal. A studio keeps its own.
+    if (view.daylight.x > 0.0 && (part == 3 || part == 5 || part >= 13)) extra *= fill + .24 * sun * lit * saturate(.4 - nl);
     albedo = base;
     return lit * sun * (base * diffuse + spec * saturate(3.0 * nl)) + extra;
 }
@@ -2468,10 +2470,14 @@ void main() {
     // A floor that shows the mirrored view has the sky in it already.
     float sees = panelled > 0.0 && !figure && !pool ? 1.0 : share_;
     vec3 sheen = mirrored * around * sees;
+    vec3 fill = view.sunlightAndAmbient.w * sky, up = view.skyUp.rgb;
+    if (view.daylight.x>0.0) {
+        vec3 down = .17*(up+emitter.energy*saturate(view.directionAndPower.z));
+        fill = coreOther(n)+mix(down,up,.5+.5*n.z)*(view.sunlightAndAmbient.w/.39);
+    }
     if (view.daylight.x>0.0 && !figure) {
         vec3 diffuse = saturate(base)*(1.0-metalness)*(1.0-saturate(mirrored));
-        vec3 up = view.skyUp.rgb, down = .17*(up+emitter.energy*saturate(view.directionAndPower.z));
-        ambient = (coreOther(n)+mix(down,up,.5+.5*n.z)*(view.sunlightAndAmbient.w/.39))*diffuse*crease;
+        ambient = fill*diffuse*crease;
         direct = lit*emitter.energy*(nl*diffuse+coreGloss(n,v,light,wide,face));
         sheen = mirrored*around;
 #if ASHEN_GROW
@@ -2490,7 +2496,7 @@ void main() {
     if (mouth) {
         base = oralColor(base, crown, vFinish.y);
         direct = lit * emitter.energy * oralLight(base, crown, vFinish.y, n, v, light, spread);
-        ambient = (view.daylight.x > 0.0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
+        ambient = fill * base * crease;
         sheen = vec3(0.0);
     }
 #if ASHEN_LIFE
@@ -2512,9 +2518,8 @@ void main() {
     }
 #else
     else if (figure) {
-        direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal);
-        // Not ASHEN_SOLAR: that is told only to the programs of sculptures and the sculpted.
-        ambient = (view.daylight.x > 0.0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky) * base * crease;
+        direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal, fill);
+        ambient = fill * base * crease;
         sheen = vec3(0.0);
     }
 #endif

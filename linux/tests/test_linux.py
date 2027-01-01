@@ -1696,6 +1696,29 @@ class ScreenLighting(unittest.TestCase):
         shirt, floor = picture[42:58, 92:100].mean(), picture[96:104, 10:50].mean()
         self.assertLess(float(shirt), float(floor), "a person by night")
 
+    def test_the_outline_of_a_persons_clothes_does_not_glow_by_night(self):
+        """Hair and cloth show the light around along their edges, which by night is next to none."""
+        from scipy import ndimage
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        def shot(person):
+            stage = Stage(0, 1)
+            stage.light(time=23.5)
+            stage.camera((0, -2.2, 1.4), (0, 0, 1.15), 40)
+            stage.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            stage.add("box", "#6a655e", (0, 1.5, 1.5), (8, .1, 3), roughness=.8)
+            if person:
+                stage.person((0, 0, 0))
+            with Renderer(384, 216, 512, 1, subframes=8, bloom=0) as r:
+                return r.render(stage.scene, stage.view).astype(float)[..., :3]
+
+        picture = shot(True)
+        there = ndimage.binary_opening(np.abs(picture - shot(False)).max(2) > 6)
+        edge = ndimage.binary_erosion(there) & ~ndimage.binary_erosion(there, iterations=3)
+        light = picture @ (.2126, .7152, .0722)
+        self.assertLess(float(light[edge].mean()), 1.25 * float(light[ndimage.binary_erosion(there, iterations=4)].mean()))
+
     def test_high_lighting_reports_screen_space(self):
         pixels, device, _ = self.render(lighting="gi", gi_samples=2, subframes=2)
         self.assertEqual(device["lighting_method"], "screen space")
