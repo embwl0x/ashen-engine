@@ -2759,7 +2759,9 @@ void main() {
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
     vec3 seen_ = reflect(-v, facing);
 #ifdef ASHEN_TRACED
-    vec3 before_ = direct;
+    // What lamps give, apart from the sun. An area light of the shot stands in the place of the sun, and is in `direct`
+    // already; paths take it for a lamp, so it counts as one here too.
+    vec3 before_ = view.lamp.w > 0.0 ? vec3(0.0) : direct;
 #endif
     for (int k = 0; k < (unlit || (ASHEN_LIFE > 0 && !mouth) ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.

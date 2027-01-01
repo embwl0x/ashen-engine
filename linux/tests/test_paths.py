@@ -870,6 +870,19 @@ class InTheEngine(Traced):
         self.assertGreater(bright[1], .5 * bright[0])
         self.assertLess(bright[1], 2 * bright[0])
 
+    def test_the_area_light_of_a_shot_reaches_the_teeth(self):
+        """An area light takes the place of the sun and is not one of the lamps of a shot. Paths take it for a lamp,
+        which their way leaves to core.glsl on the teeth."""
+        made = bust(direction=(-.2, -.75, .62), power=2.5, color=(1, .96, .92), ambient=.5,
+                    area_position=(-.55, -.75, 1.9), area_radius=.12)
+        high, paths, kinds = beside_high(made)
+        mouth = kinds == MOUTH
+        self.assertGreater(int(mouth.sum()), 100)
+        bright = [float(np.percentile(picture[mouth], 75)) for picture in (high, paths)]
+        print(f"\n  the teeth under an area light, High and paths {bright[0]:.3f} and {bright[1]:.3f}", flush=True)
+        self.assertGreater(bright[1], .85 * bright[0])         # without the area light they had .6 of it
+        self.assertLess(bright[1], 1.6 * bright[0])
+
     def test_the_floor_draws_no_line_across_a_pupil(self):
         """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""
         high, paths, kinds = beside_high(eye_close_up(STUDIO, "left"), size=(480, 320))
