@@ -6,7 +6,11 @@ Vulkan follows rays through the whole scene (rays.slang) and writes the same tex
 it stay as they are. The picture of one subframe goes over through interop.py. The geometry is the same rows that
 OpenGL draws, gathered before they leave the processor.
 
-Poses whose points only the card knows, people among them, keep the screen-space passes, and that is said.
+A pose with a person goes through figures.py. On the skin, eyes, cloth and mouths of sculpted people it follows light
+along whole paths. The rest of a person, and all of a dressed one, is lit by rays.slang as other things are, and the
+structures made for the paths are the ones rays.slang walks.
+
+Poses that rays cannot follow keep the screen-space passes, and that is said.
 """
 import moderngl as gl
 import numpy as np
@@ -35,33 +39,58 @@ void main() {
     if (at.x >= size.x || at.y >= size.y) return;
     vec4 a = texelFetch(first_, at, 0), b = texelFetch(second_, at, 0);
     // Light and depth. Normal and roughness. Colour and metalness. Sky light and whether compose.frag asks for a
-    // mirror: a is the metalness, b.r the share of a guess and b.a, below zero, the weight of a whole mirror.
+    // mirror: a is the metalness, b.r the share of a guess and b.a, below zero, the weight of a whole mirror. Far below
+    // zero it is skin under ASHEN_SKIN_LIGHT, whose numbers mean something else and which mirrors nothing by them.
     dots[kind * size.x * size.y + at.y * size.x + at.x] =
         kind == 0 ? vec4(a.rgb, b.r) : kind == 1 || kind == 2 ? a :
-        vec4(a.rgb, max(b.a > 0.0 ? texelFetch(third_, at, 0).a : b.r, -b.a));
+        vec4(a.rgb, b.a < -1.5 ? 0.0 : max(b.a > 0.0 ? texelFetch(third_, at, 0).a : b.r, -b.a));
 }
 """ % (*PACK_UNITS, PACK_BINDING)
 
 
 NOTHING = "there is no surface for rays to meet"
 MOVED = "a MOVE hook moves points on the card"
-PEOPLE = "people, their hair and their clothes are not traced yet"
+# Of a pose with a figure, what the paths on it cannot follow.
+BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
+CLOUDED = "people under a clouded natural sky are not traced yet"
+ONCE = "people need more than one subframe to be traced"
+OLDER = "the core.glsl of this shot is older than rays on people"
+CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
 LAND = "towns, growing leaves, natural water and snow are not traced yet"
 CROWDS = "crowds and swarms that rays pass by are not traced yet"
 UNMET = "no surface of this shot is met by rays"
 
 
-def geometry_reason(renderer, geometry):
-    """Why rays cannot follow this geometry, or None. Reads the rows, so ask before they are freed."""
+def figured(geometry):
+    """Whether this geometry holds a figure: parts lit as living ones, or a finish below zero on its points."""
+    return bool(geometry.life) or bool((geometry.vertices[:, 11] < 0).any())
+
+
+def _clouded(scene):
+    """Whether clouds of a natural sky shade parts of the scene. Paths on figures do not see that shade."""
+    return bool(getattr(scene, "daylight", 0)) and getattr(scene, "clouds", 0) > 0
+
+
+def geometry_reason(renderer, geometry, scene):
+    """Why rays cannot follow this pose, or None. Reads the rows, so ask before they are freed."""
     if not len(geometry.starts):
         return NOTHING
     if not renderer._stays:
         return MOVED
-    # A finish below zero marks a figure, which is posed on the card. Rows the card bends are only there.
-    if geometry.life or geometry.card or (geometry.vertices[:, 11] < 0).any():
-        return PEOPLE
+    # What the card bends is only there.
+    if geometry.card:
+        return CARD
     if geometry.nature or geometry.grow is not None or geometry.city is not None or geometry.batches:
         return LAND
+    if figured(geometry):
+        if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
+            return BESIDE
+        if _clouded(scene):
+            return CLOUDED
+        if renderer._subframes < 2:
+            return ONCE
+        if "gPlace" not in renderer._parts["surface.frag"]:
+            return OLDER
     if (geometry.untraced & geometry.casts).any():
         return CROWDS
     if not _met(geometry).any():
@@ -75,7 +104,7 @@ def scene_reason(scene, known):
     atmosphere = getattr(scene, "atmosphere", ())
     if len(atmosphere) > 11 and float(atmosphere[10, 2]) > 0:
         return LAND
-    people = land = crowds = met = False
+    people = land = crowds = met = beside = False
     for item in scene.objects:
         mesh = item.mesh
         kind = getattr(mesh, "alive", 0)
@@ -93,10 +122,17 @@ def scene_reason(scene, known):
         paint = getattr(mesh, "paint", None)
         glass = paint is None and getattr(getattr(item, "material", None), "transmission", 0) > 0
         light = paint is None and getattr(item, "light", False)
+        beside |= glass or bool(light) or hasattr(mesh, "smoke")
         met |= bool(traced) and not (glass or light or hasattr(mesh, "smoke"))
     if not len(scene.objects):
         return NOTHING
-    return PEOPLE if people else LAND if land else CROWDS if crowds else None if met else UNMET
+    if land:
+        return LAND
+    if people and beside:
+        return BESIDE
+    if people and _clouded(scene):
+        return CLOUDED
+    return CROWDS if crowds else None if met else UNMET
 
 
 def _met(geometry):
@@ -163,6 +199,10 @@ class Along:
         self.sampler = None         # reads the pictures as they are while they are packed
         self.pixels = self.packer = None    # the buffer of OpenGL the picture is packed in for that, and what packs it
         self.picture = None         # of the share of the sun each dot sees
+        self.now = None             # the scene of the pose that is loaded next, and its eye
+        self.eye = np.zeros(3)
+        self.figures = None         # paths on figures (figures.py), once a pose has one
+        self.figured = False        # whether the loaded pose has
         self.look = (0.0,) * 3, (0.0,) * 3      # the eye and the target of the camera, in the world
         self.shade = None           # what clouds leave of the sun where it looks, once it is read
         self.probe = None           # the view and the one dot that it is read with
@@ -175,14 +215,23 @@ class Along:
     def close(self):
         """With the OpenGL context current."""
         self.tracer.close()
+        if self.figures is not None:
+            self.figures.close()
         if self.hand is not None:
             self.hand.close()
         self.hand = None
 
     def gather(self, geometry):
         """Read the rows of a pose before they leave the processor."""
-        self.why = geometry_reason(self.renderer, geometry)
-        self.scene = None if self.why else rows(geometry)
+        self.why = geometry_reason(self.renderer, geometry, self.now)
+        self.figured = not self.why and figured(geometry)
+        if self.figured:
+            if self.figures is None:
+                from .figures import Figures
+                self.figures = Figures(self.renderer)
+            self.figures.eye = self.eye
+            self.figures.gather(geometry)
+        self.scene = None if self.why or self.figured else rows(geometry)
         self.shaded = not self.why and not holes(geometry)
 
     def sees(self, camera, first):
@@ -228,7 +277,11 @@ class Along:
             self.hand.fill(self.pixels, size)
 
     def _ready(self):
-        if self.scene is not None:
+        if self.figured:
+            self.figures.upload()
+            self.tracer.borrow(**self.figures.structures())
+            self.origin = self.figures.origin
+        elif self.scene is not None:
             positions, colours, triangles, casting, self.origin = self.scene
             self.tracer.scene(positions, colours, triangles, casting)
             self.scene = None       # the card has it, and the rows are large

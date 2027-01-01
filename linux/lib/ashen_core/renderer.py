@@ -803,6 +803,7 @@ class Renderer:
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
         self._along, self._ray_warned = None, set()                            # ray tracing
+        self._followed = False                      # whether paths light figures in the exposure being drawn
         self._again = self._without = None          # what makes, and then is, a renderer of the same shot without rays
         self._uploads = ExitStack()
         self._blocks = {}
@@ -1063,7 +1064,7 @@ class Renderer:
             self._make_current()
             geometry = self._geometry(scene, shadows, camera, shown=mirror(scene, camera.eye))
             # Once loaded its rows are gone, and what was found in them then stands.
-            why = geometry_reason(self, geometry) if geometry.vertices is not None else self._along.why
+            why = geometry_reason(self, geometry, scene) if geometry.vertices is not None else self._along.why
             if not why:
                 return None
             self._say_no_paths(why, "as without rays")
@@ -1076,6 +1077,29 @@ class Renderer:
             self._ray_warned.add(why)
             warnings.warn(f"Ray tracing is not used: {why}. The picture is drawn {drawn}.", stacklevel=2)
         self._device["paths"] = f"not used: {why}"
+
+    def _add_figures(self, main):
+        """Add what paths found of the figures to the mean picture, in the places its subframes left out."""
+        ctx, programs = self.ctx, self.programs
+        if "integrate paths" not in programs:
+            program = self._program("integrate paths", "screen.vert", "integrate.frag")
+            _set(program, "coreImage", 3)
+            _set(program, "part", 1)
+            self.vaos["integrate paths"] = self._keep(ctx.vertex_array(program, []))
+        once = main.copy()
+        once[19,3] = 1                      # the picture holds all subframes, so it goes in whole
+        picture = self._along.figures.picture(once, self._along.total)
+        self.view_buffer.write(once.tobytes())
+        self.view_buffer.bind_to_uniform_block(0)
+        ctx.disable(gl.DEPTH_TEST)
+        ctx.enable(gl.BLEND)
+        ctx.blend_func = gl.ONE, gl.ONE, gl.ZERO, gl.ONE
+        self.mean_target.use()
+        picture.use(3)
+        self.vaos["integrate paths"].render(vertices=3)
+        ctx.disable(gl.BLEND)
+        ctx.blend_func = gl.ONE, gl.ONE     # as the passes of the subframes leave it
+        self.view_buffer.write(main.tobytes())
 
     def _make_sky_targets(self):
         ctx = self.ctx
@@ -1255,6 +1279,10 @@ class Renderer:
                 defines["ASHEN_WRINKLES"] = True
             if "glass" in name:
                 defines["ASHEN_SCREEN"] = False
+            if "paths" in name.split():
+                # What paths.slang reads of a surface of a figure, or of the sky around it. Nothing else changes.
+                defines.update(ASHEN_TRACED=True, ASHEN_TRACED_SCREEN=bool(self._screen), ASHEN_SCREEN=False,
+                               ASHEN_LINEAR=True, ASHEN_MANY=False)
             if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
                 if self._linear and self._subframes == self._samples == 1:
@@ -1903,6 +1931,7 @@ class Renderer:
             lamps[:, :2, :3] = np.asarray(scene.lamps, float).reshape(lamps.shape)[:, :2, :3]
         if self._along:
             self._along.soft = getattr(scene, "softness", .27)
+            self._along.now, self._along.eye = scene, eye
             self._along.sees(camera, not i)
         self._load(geometry)
         area = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
@@ -2049,6 +2078,9 @@ class Renderer:
         # ModernGL takes contiguous arrays through the buffer protocol.
         # Keep them until all VAOs succeed so a failed upload can be retried.
         vertices, extra = geometry.vertices, geometry.extra
+        if self._along:
+            self._along.gather(geometry)
+        figured = self._along is not None and self._along.figured
         if len(vertices):
             keep = geometry.life or geometry.index is not None      # as many rows come with every pose
             buffer = self._refill("vertices", vertices, not geometry.card) if keep else own(ctx.buffer(vertices))     # what the card made is laid over them below
@@ -2081,6 +2113,8 @@ class Renderer:
                 suffixes = ["", " nature"] if geometry.nature else [""]
                 if late is not None and (late if mask is None else late & mask).any():
                     suffixes += [" glass"+suffix for suffix in suffixes]
+                if figured:
+                    suffixes.append(" paths")
                 for suffix in suffixes:
                     if name == "surface" and not suffix:
                         continue
@@ -2110,8 +2144,10 @@ class Renderer:
                     if name == "surface" and geometry.nature:
                         _set(self._program("surface paint nature", "surface.vert", "surface.frag"), "separateUV", multiple)
                         self._vaos["surface paint nature"] = own(array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)]))
-        if self._along:
-            self._along.gather(geometry)
+                    if name == "surface" and figured:
+                        program = self._program("surface paint paths", "surface.vert", "surface.frag")
+                        _set(program, "separateUV", multiple)
+                        self._vaos["surface paint paths"] = own(array(program, content+[(uv_buffer, *fields)]))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
         geometry.vertices = geometry.index = geometry.extra = geometry.still = geometry.palette = geometry.strands = None
@@ -2289,7 +2325,7 @@ class Renderer:
                     for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
                         self._vaos[program].render(vertices=count, first=first)
                 chosen = chosen & ~mask
-        base_name = "surface" if name in ("surface", "surface nature") else name
+        base_name = "surface" if name in ("surface", "surface nature", "surface paths") else name
         keys = geometry.paint if base_name == "surface" else geometry.caster_paint
         if keys is not None:
             bound = None
@@ -2650,6 +2686,21 @@ class Renderer:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
             self._palette.bind_to_uniform_block(PALETTE_AT)
+        figured = self._along is not None and not self._along.why and self._along.figured and len(geometry.sizes) > 0
+        if not i:
+            self._followed = figured        # a figure that comes later in the exposure is left to the screen passes
+        figured &= self._followed
+        if figured:
+            # What OpenGL says of the figures' surfaces and what paths find from there, apart from all else.
+            once = main.copy()
+            once[17,3] = 0                  # no mirrored view: paths find what mirrors
+            self._along.figures.draw(self._along.now, geometry, once, self._panels, i, total, self._along.total)
+            self.view_buffer.write(main.tobytes())
+            self.view_buffer.bind_to_uniform_block(0)
+            ctx.enable_only(gl.DEPTH_TEST)
+            ctx.depth_func = "<"
+            self.shadow.use(0)
+            self.slopes.use(1)
         light, smoky = geometry.light, geometry.smoky
         behind = ~geometry.glass & ~light & ~smoky
 
@@ -2915,11 +2966,17 @@ class Renderer:
             image.use(3)
             if self.resolved is not None:
                 self.msaa.use(5)
+            if figured:                     # the dots of figures are left out, for the paths to add
+                self._along.figures.textures[1].use(30)
+                _set(self.programs["integrate"], "kindMap", 30)
+            _set(self.programs["integrate"], "figures", int(figured))
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
             image, light = self.mean, self.light
         if i + 1 < total:
             return None
+        if self._followed:
+            self._add_figures(main)
         _set(programs["post"], "averagedAt", self._averaged_at)
         if adapts and light is not image:
             main[18,3] = exposure*self._exposed(light)

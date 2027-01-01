@@ -55,7 +55,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_THREE_POSES_MIB=2048` | The most card memory the nine poses may take. A frame that would need more, or more than the card says is free, is posed in full |
 | `ASHEN_PEACH_FUZZ=0.1` | With [`--lifelike`](#quality) the fine down of a face catches the light, up to 0.2 |
 | `ASHEN_SOFT_FILTER=0.5` | With `--lifelike` edges and thin strands come out softer, from 0.35 to 1 pixel |
-| `ASHEN_SKIN_LIGHT=1` | With `--lifelike` and High quality, light spreads under the skin of sculptures, as far in millimeters as on a Mac with rays. From 0.25 to 4 scales that distance |
+| `ASHEN_SKIN_LIGHT=1` | With `--lifelike` and High quality, light spreads under the skin of sculptures, as far in millimeters as on a Mac with rays. From 0.25 to 4 scales that distance. With `--lighting paths` the paths scatter that light themselves and this setting changes nothing on the skin |
 | `ASHEN_CARD_HAIR=1` | Bend and lay out the hair of sculptures on the card with compute shaders (OpenGL 4.3). Off by default. With this and the next setting the pictures differ only by rounding |
 | `ASHEN_CARD_FACES=1` | The same for large parts of sculptures with faces, such as thick hair or clothes |
 | `ASHEN_CARD_SKIN=1` | With `ASHEN_CARD_FACES=1` large skin goes to the card as well. The lips are measured there, and the skin around the eyes comes back, for the lids are found on the processor. Eyes stay on the processor |
@@ -224,6 +224,7 @@ Off unless asked for. `--lighting paths` adds Vulkan ray queries to the screen p
 - **Shadows of the sun and the area light.** Rays find how much of the disc each dot sees, so a wide `softness` gives a smooth penumbra and not one copy per subframe. The other lamps keep their shadow maps.
 - **Reflections**, also of what is off screen, hidden or behind the camera.
 - **Light from all around**, from the whole scene and over all its bounces, in place of ambient occlusion and the one bounce of `gi`. The first surface a ray meets keeps the sky light it is drawn with, as in the Mac's traced picture.
+- **Sculpted people.** On the skin, eyes, cloth and mouths of people made with `s.sculpt`, light is followed along whole paths, as in the Mac's traced picture: under the skin and through thin flesh, into the eyes, between the lips and into the folds. Their hair keeps the light it is drawn with and shades what is around it. People made with `s.person` are lit like other things, with rays for their reflections, the light from all around and the shadows they cast on what is around them. On people and sculptures, what paths do not light keeps the shadows of the maps, which lie softer on a face than those that rays cast from flat triangles.
 
 ```sh
 ./run.sh shot examples/observatory.py preview --lighting paths --size 1280x720
@@ -237,9 +238,10 @@ It needs x86_64 or ARM64 Linux with glibc 2.34 or newer, OpenGL 4.3, the Vulkan 
 
 Not everything is traced yet:
 
-- A shot with sculpted or generated people, growing leaves and cover, copied crowds, towns, natural water or snow, or a `MOVE` hook is drawn without rays, all of it. Studio looks at every frame of a shot before it draws the first, so the light never changes inside a shot. One warning names the first such moment and the reason, and the picture is that of its quality without this option. A film from a list of shots decides for each shot, and a still is lit as the movie of its shot would be. Looking ahead builds each frame's scene without laying out its points, from 0.1 s for a short product shot to a few seconds for several hundred frames of many parts.
+- A shot with growing leaves and cover, copied crowds, towns, natural water or snow, or a `MOVE` hook is drawn without rays, all of it. What `s.crowd` places counts as a crowd, even one person alone. Studio looks at every frame of a shot before it draws the first, so the light never changes inside a shot. One warning names the first such moment and the reason, and the picture is that of its quality without this option. A film from a list of shots decides for each shot, and a still is lit as the movie of its shot would be. Looking ahead builds each frame's scene without laying out its points, from 0.1 s for a short product shot to a few seconds for several hundred frames of many parts.
 - Code that drives `Renderer` itself decides pose by pose. `Renderer.shot_reason(moments)` answers for a whole shot from pairs of a time and a scene.
-- Rays pass through glass, smoke and pictures of light, which are drawn as before. The coloured shadow of glass stays.
+- People, made either way, are not traced yet beside glass, smoke or pictures of light, under a clouded natural sky, or with parts bent on the card (`ASHEN_CARD_HAIR`, `ASHEN_CARD_FACES`). Such a shot is drawn without rays, all of it. So is a shot with a person and one subframe, or with a `core.glsl` of the shot that is older than this.
+- Without people rays pass through glass, smoke and pictures of light, which are drawn as before. The coloured shadow of glass stays.
 - Where a surface has holes cut by its picture, the pose keeps the shadow maps, and rays see such a part whole.
 - What a ray finds off screen is the plain colour of its part, with its own light. Under a natural sky the sun on it is shaded as where the camera looks, no farther than 100 m, and under water it is that of its depth and the waves. A picture counts as its mean colour, and patterns of materials and what hooks paint are left out. What is on screen is taken from the picture as drawn.
 - Water keeps its mirrored view and its glint. Where a ray meets water that the picture does not show, it takes the sky or the ground, as High does. A mirror low over water, as the sphere of `orrery`, shows the water without what the water mirrors, so its lower half is darker than in the Mac's traced picture. In the mirrored view and behind glass the shadows come from the maps.
