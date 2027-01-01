@@ -169,6 +169,22 @@ class Face(unittest.TestCase):
                         self.assertGreater(changed.sum(), 100)
                         self.assertLess(changed.sum(), changed.size//5)
 
+    def test_paths_show_them_as_the_maps_do(self):
+        """Paths light the skin in a shader of their own kind. A fold turns the skin the same way for both."""
+        face = {"smile": 1, "brow": 1}
+        seen = []
+        for options in (dict(lifelike=True, subframes=4), dict(lifelike=True, subframes=4, paths=64)):
+            plain, asked = (self.shoot(self.parts(a, face=face), **options) for a in (0, 1))
+            self.assertEqual(plain[1], [])
+            self.assertEqual(any(name.endswith(" paths") for name in asked[1]), bool(options.get("paths")))
+            seen.append((asked[0]-plain[0]).mean(2))
+        maps, paths = seen
+        folds = np.abs(maps) > 8
+        self.assertGreater(folds.sum(), 100)
+        self.assertGreater((np.abs(paths[folds]) > 4).mean(), .5)
+        self.assertGreater(np.corrcoef(maps[folds], paths[folds])[0, 1], .7)
+        self.assertGreater(np.abs(paths[folds]).mean()/np.abs(maps[folds]).mean(), .5)
+
     def test_light_under_the_skin_does_not_smear_them(self):
         """ASHEN_SKIN_LIGHT spreads the light that entered the skin. A fold is a few pixels wide, so its own light and
         shade has to stay in place, as deep and as grey as without."""

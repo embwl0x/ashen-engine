@@ -50,7 +50,7 @@ RWStructuredBuffer<float4> gOwn;      // light of its own, w = share of the rest
 RWStructuredBuffer<float4> gWhere;    // place, kind
 RWStructuredBuffer<float4> gColour;   // linear base colour, roughness
 RWStructuredBuffer<float4> gWays;     // shading normal and face normal, folded
-RWStructuredBuffer<float4> gRound;    // normal of the round surface folded
+RWStructuredBuffer<float4> gRound;    // normal of the round surface folded, then of skin without its wrinkles, if any
 RWStructuredBuffer<float4> gShares;   // metal, glass, mirror, thin
 
 RWStructuredBuffer<float4> sums;      // eight layers for every dot
@@ -410,7 +410,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     if (r > 0.0004 && hit.found) {
                         const Stop there = stopAt(hit);
                         if (dot(there.n, s.n) > 0.2) {
-                            m = there.n;
+                            // The folds stay where they are, as FOLDS_STAY of core.glsl keeps them.
+                            m = any(last.zw != 0.0) ? normalize(there.n + 0.8 * (unfolded(way2.xy) - unfolded(last.zw))) : there.n;
                             s.face = there.n;
                             from = rounded(hit, start - s.n * hit.distance, m);
                         }

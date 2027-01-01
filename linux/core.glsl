@@ -812,6 +812,9 @@ uniform float skinWho;        // whose skin this is, so that light stays with on
 float tracedFuzz = 0.0;       // how much of the sun the down of a face catches, which paths do not find
 vec3 tracedGlint = vec3(0.0); // the catch light of an eye, which is painted on and not mirrored
 vec3 tracedGlow = vec3(0.0);  // what comes through thin skin from the sun behind it
+#ifdef ASHEN_WRINKLES
+vec3 tracedUnfolded = vec3(0.0); // the way skin would face without its folds, where it has any
+#endif
 #endif
 #ifdef ASHEN_LIFELIKE
 in float vOpen;
@@ -1170,6 +1173,8 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         float relief = height * 1.35 * show;
 #ifdef ASHEN_WRINKLES
         relief += folded;
+        // Paths take the light of a dot near by for skin, and have to be told what the folds turned here.
+        if (folded != 0.0) tracedUnfolded = bumped(n, p, height * 1.35 * show);
 #endif
         return bumped(n, p, relief) * mix(sqrt(wide + .08 * (1.0 - fine)), .95, covered_);
     }
@@ -2982,6 +2987,9 @@ void main() {
         gPaint = vec4(saturate(base), rough_);
         gWays = vec4(foldedWay(normal_), foldedWay(facet));
         gRound = vec4(foldedWay(round_), 0.0, 0.0);
+#ifdef ASHEN_WRINKLES
+        if (tracedUnfolded != vec3(0.0)) gRound.zw = foldedWay(dot(tracedUnfolded, round_) < 0.0 ? -tracedUnfolded : tracedUnfolded);
+#endif
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1
         if (!mouth) gShares = vec4(tracedGlow.rg, mirror_, tracedGlow.b);  // skin is no metal and not thin
