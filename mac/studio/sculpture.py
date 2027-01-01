@@ -890,6 +890,8 @@ class Sculpture:
                 if n in long: mine = np.concatenate((mine, long[n]))
                 parts[n] = Bent(f, None, mine, (f.few(f.some[0], f.pick), f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
                 if n in self.elbows: parts[n].amounts = list(self.elbows[n].now(R))
+            if self.doc.get("wrinkles") and (skin := person(self.doc)) in parts:      # Linux draws them, see ashen_core.wrinkles
+                parts[skin].wrinkled = self, self.shapes.formed(shapes).get(skin, self.meshes[skin]) if shapes else self.meshes[skin], float((face or {}).get("blink", 0))
             places = self.bones.places(R, T); headed = self.bones.headed
             for f in parts.values(): f.headed = headed
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places["eyes"] = np.concatenate(eyes).mean(0)
@@ -1195,6 +1197,10 @@ def merge(doc, change):
             sizes = match_.PARTS if n == "proportions" else match_.GIRTHS; fits = lambda k, v: k in sizes and np.shape(v) == (() if n == "proportions" else (sizes[k],)) and bool((np.abs(np.asarray(v, float)-1.1) <= .8).all())
             if q is not None and (not isinstance(q, dict) or not all(v is None or fits(k, v) for k, v in q.items())): raise Problem("set."+n, "Sizes from 0.3 to 1.9, 1 as it is: "+(", ".join(sizes) if n == "proportions" else ", ".join(f"{k} takes {v} numbers" for k, v in sizes.items())+", from its root to its tip"))
             new = {k: v for k, v in {**(doc.get(n) or {}), **q}.items() if v is not None} if q else {}; doc.pop(n, None); doc.update({n: new} if new else {}); continue
+        if n == "wrinkles":
+            amount = 1 if q is True else 0 if q in (None, False) else q
+            if type(amount) not in (int, float) or not 0 <= amount <= 2: raise Problem("set.wrinkles", "true, or how deep from 0 to 2 with 1 as usual. false or null takes them away")
+            doc.pop(n, None); doc.update({n: amount} if amount else {}); continue
         if n in ("measures", "floats", "elbows", "rigid_soles", "bones", "pose", "push"):
             if n in ("floats", "elbows", "rigid_soles"): doc[n] = bool(q); continue
             if n in ("bones", "pose"):
