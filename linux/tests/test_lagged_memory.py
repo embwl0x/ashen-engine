@@ -49,14 +49,17 @@ class Lagged(unittest.TestCase):
         self.assertLess(len(asked), 90+48+20)                   # one walk, and the moment of each pose
 
     def test_a_dozen_who_set_off_at_different_times_keep_their_walks(self):
+        from unittest import mock
         from test_moves import person
+        from studio import moves
         body, asked = person(), []
         at = body.mover.moved
         body.mover.moved = lambda *a: asked.append(a) or at(*a)
-        for k in range(3):
-            for i in range(12):
-                body.trailing(1+k/192, [{"move": "walk", "from": -.1*i}], {"head": [0, 0, k+i]}, 1.)
-            if k == 0: first = len(asked)
+        with mock.patch.object(moves, "share", lambda most: most):      # they fill 16 MB, more than many cores with little memory get
+            for k in range(3):
+                for i in range(12):
+                    body.trailing(1+k/192, [{"move": "walk", "from": -.1*i}], {"head": [0, 0, k+i]}, 1.)
+                if k == 0: first = len(asked)
         self.assertLess(len(asked)-first, first/4)
 
     def test_all_bodies_share_one_room(self):
