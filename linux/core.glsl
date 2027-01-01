@@ -2988,9 +2988,16 @@ void main() {
 #endif
     if (smoke) fragColor.a = puff; // the blend reads it and leaves the alpha behind it alone
 #ifdef ASHEN_TRACED
-    // Paths light skin, eyes, cloth and mouths of sculpted people. Hair and all else keep the light they are drawn
-    // with. So do dressed people: the mouth of one is open behind, and a path would bring the sky into it.
+    // Paths light skin, eyes, cloth and mouths of sculpted people, and the skin and clothes of dressed ones. Hair and all
+    // else keep the light they are drawn with, as do the eyes and the mouth of a dressed person: that mouth is open
+    // behind, and a path would bring the sky into it.
     float kind_ = mouth && ASHEN_LIFE == 1 ? 5.0 : ASHEN_LIFE == 1 ? 2.0 : ASHEN_LIFE == 2 ? 3.0 : ASHEN_LIFE == 4 ? 4.0 : 1.0;
+#if ASHEN_LIFE == 0
+    if (figure && !mouth) {
+        int dressed = int(round(-vFinish.z));
+        kind_ = dressed == 1 || dressed == 2 ? 2.0 : dressed == 5 ? 4.0 : 1.0;
+    }
+#endif
     if (kind_ == 1.0 || unlit || smoke) {
         fragColor = gPlace = gPaint = gWays = gRound = gShares = vec4(0.0);
     } else {
