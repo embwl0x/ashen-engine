@@ -703,11 +703,55 @@ def _framebuffer_samples(ctx, target):
     return max(1, count.value)
 
 
+def _over_lips(points, light):
+    """The share of the sun or of an area light that gets past the lips to each point of a posed mouth. `light` points
+    toward it from each point, in the frame of `points`. A tooth sees past the upper lip only while the light stands low
+    enough: how low depends on how far behind the lips the point lies and how far below the guide on the upper one.
+    The head's own up and front come from the upper teeth, so a nodding or tilted head takes them along."""
+    unit = lambda v: v/max(np.linalg.norm(v), 1e-12)
+    upper, lower = points[-2], points[-1]
+    if len(points) > 1002:
+        arch, other = (points[i*4025:(i+1)*4025].reshape(161, 25, 3) for i in (0, 1))
+        across = arch[-11:].mean((0, 1))-arch[:11].mean((0, 1))
+        right = unit(across)
+        front = arch[76:85].mean((0, 1))-.5*(arch[:5].mean((0, 1))+arch[-5:].mean((0, 1)))
+        front = unit(front-right*(front @ right))
+        up = np.cross(right, front)
+        up *= np.sign(up @ (arch.mean((0, 1))-other.mean((0, 1)))) or 1.
+        width = np.linalg.norm(across)
+    else:                                                    # no teeth: the tongue says which way is left and right
+        tongue = points[:1000].reshape(40, 25, 3)
+        across = tongue[:, 0].mean(0)-tongue[:, 12].mean(0)
+        right = unit(across)
+        up = unit((upper-lower)-right*((upper-lower) @ right))
+        front = np.cross(right, up)
+        front *= np.sign(front @ (tongue[-1].mean(0)-tongue[0].mean(0))) or 1.
+        width = 1.74*np.linalg.norm(tongue[:, 0]-tongue[:, 12], axis=1).max()
+    light = light/np.maximum(np.linalg.norm(light, axis=1, keepdims=True), 1e-12)
+    height = np.arctan2(light @ up, np.hypot(light @ front, light @ right))
+    deep = (.5*(upper+lower)-points) @ front
+    if len(points) > 1002:
+        # The lips bend round with the teeth, so a back tooth lies no deeper behind the lip in front of it.
+        for i in (0, 1):
+            ahead = (points[i*4025:(i+1)*4025].reshape(161, 25, 3) @ front).max(1)
+            deep[i*4025:(i+1)*4025] -= np.repeat(ahead[80]-ahead, 25)
+    deep = np.maximum(deep, .002)
+    # The lips reach past their guides by about a tenth of the width of the teeth, over and under. With this and
+    # the soft edge, the light leaves the teeth at the heights of the sun at which traced rays leave them.
+    margin, soft = .1*width, np.radians(12.)
+    over = np.arctan2(margin-(points-upper) @ up, deep)      # the light passes under the upper lip up to this height
+    under = np.arctan2((lower-points) @ up-margin, deep)     # and over the lower lip from this one
+    ease = lambda t: (lambda t: t*t*(3.-2.*t))(np.clip(t, 0., 1.))
+    return ease((over+soft-height)/(2.*soft))*ease((height-under+soft)/(2.*soft))
+
+
 def _mouth_lighting(scene):
     """The scene with each generated mouth told how much light gets into it in this pose. The numbers go into a
     private copy of its surface, so that neither what is saved nor what the caller holds changes."""
-    from studio.bones import Bent, bent
+    from studio.bones import Bent
     from studio.faces import Mouth
+    from studio.head import held_open
+    from .deform import bent
     out = copy(scene)
     out.objects = list(scene.objects)
     for i, item in enumerate(scene.objects):
@@ -722,13 +766,21 @@ def _mouth_lighting(scene):
         finish = rest.surface
         if tuple(finish[0, 3:5]) != (1-count, -count) or abs(finish[0, 5]+9.43) > .065:
             continue
-        direct, diffuse, tooth = Mouth.light_access(bent(rest.positions, mesh.bind, mesh.bones))
+        points = bent(mesh).positions                 # as the corners will be packed
+        direct, tooth = Mouth.light_access(points)
+        turn, place = np.asarray(item.transform, float), np.asarray(item.position, float)
+        if getattr(scene, "area_radius", 0):
+            toward = np.asarray(scene.area_position, float)-(points @ turn.T+place)
+        else:
+            toward = np.broadcast_to(np.asarray(scene.sun.direction, float), points.shape)
+        direct = direct*_over_lips(np.asarray(points, float), np.linalg.solve(turn, toward.T).T)
         private = copy(rest)
         private.__dict__.pop("made", None)
         private.base = getattr(rest, "base", rest)    # the same shape: its openness is not counted again each frame
         private.surface = finish.copy()
+        # How far the lips stand open, as without this setting: lamps and the sky are lit by that.
+        held_open(private.surface, points, np.ones(count, bool), .00001)
         private.surface[:, 3] = np.where(tooth >= 0, -4., -5.)-.8*direct
-        private.surface[:, 4] = diffuse
         out.objects[i] = copy(item)
         out.objects[i].mesh = copy(mesh)
         out.objects[i].mesh.rest = private
@@ -1662,6 +1714,9 @@ class Renderer:
         stamp = getattr(scene, "_static_token", None)
         day = " day" if getattr(scene, "daylight", 0) else ""
         key = stamp, shadows, day
+        if "ASHEN_MOUTH_LIGHT" in self._defines:      # what gets into a mouth depends on where the light stands
+            key += (tuple(map(float, scene.sun.direction)), float(getattr(scene, "area_radius", 0)),
+                    tuple(map(float, getattr(scene, "area_position", (0, 0, 0)))))
         if stamp is not None and self._geometry_key == key:
             return self._packed
         # Each shutter sample has its own pose here. Keep shadows, reflections and

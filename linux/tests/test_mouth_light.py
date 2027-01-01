@@ -17,35 +17,55 @@ from studio.faces import Mouth
 SUN = (-.35, -1., .35)
 
 
+def unit(v):
+    return np.asarray(v, float)/np.linalg.norm(v)
+
+
+def high(degrees):
+    """A sun in front of the face, that high over the horizon."""
+    a = np.radians(degrees)
+    return (-.34*np.cos(a), -.94*np.cos(a), np.sin(a))
+
+
 class MouthLight(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.model = build(DOC)
         cls.posed = cls.model.at(0., face={'smile': 1., 'mouth': [.30, 0., 1., 0.]}, life=0.)[0]
         mouth = cls.posed['mouth']
-        cls.centre = bent(mouth.rest.positions, mouth.bind, mouth.bones)[-2:].mean(0)
+        cls.points = bent(mouth.rest.positions, mouth.bind, mouth.bones)
+        cls.centre = cls.points[-2:].mean(0)
+        cls.mouth = cls.render(cls, ''), cls.render(cls, '1')
 
-    def render(self, setting, board=False):
+    def render(self, setting, board=None, lamp=False, lighting='gi', **light):
+        """The mouth seen from the front. `board` is the direction of a wall and how far from the mouth it stands."""
         from studio.direct import Stage
         from ashen_core import Renderer
         stage = Stage(0., 1.)
         stage.camera(tuple(self.centre+[0., -.3, 0.]), tuple(self.centre), 14.)
-        stage.light(SUN, power=2.2, ambient=.35, fog=0.)
+        stage.light(**{'direction': SUN, 'power': 2.2, 'ambient': .35, 'fog': 0., **light})
+        if lamp:
+            stage.lamp(tuple(self.centre+.5*unit((-.2, -1., .5))), '#fff0dd', power=.6, radius=.02)
         for name, mesh in self.posed.items():
             stage.add(mesh, name=name)
-        if board:       # between the sun and the head, behind the camera
-            toward = np.array(SUN)/np.linalg.norm(SUN)
-            across = np.cross(toward, (0, 0, 1))
-            across /= np.linalg.norm(across)
+        if board:
+            toward, far = unit(board[0]), board[1]
+            across = unit(np.cross(toward, (0, 0, 1)))
             up = np.cross(toward, across)
-            points = np.array([self.centre+.9*toward+.45*(i*across+j*up)
+            points = np.array([self.centre+far*toward+.5*far*(i*across+j*up)
                                for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 'f4')
             surface = np.tile(np.array([.05, .05, .05, .8, 0, 0], 'f4'), (4, 1))
             stage.add(Figure(points, np.tile(-toward.astype('f4'), (4, 1)), surface,
                              np.array([0, 1, 2, 0, 2, 3], 'u4')), name='board')
         with patch.dict(os.environ, {'ASHEN_MOUTH_LIGHT': setting}):
-            with Renderer(192, 192, 512, 1, lifelike=True, lighting='gi') as renderer:
+            with Renderer(192, 192, 512, 1, lifelike=True, lighting=lighting) as renderer:
                 return renderer.render(stage.scene, stage.view)[..., :3].astype(int)
+
+    def both(self, **scene):
+        """The pixels of the mouth without and with the setting."""
+        off, on = self.render('', **scene), self.render('1', **scene)
+        changed = (np.abs(self.mouth[0]-self.mouth[1]) > 3).any(2)       # where the setting shows at all
+        return off[changed].astype(float), on[changed].astype(float)
 
     def test_guides_and_rows(self):
         for teeth in (0, 1):
@@ -54,12 +74,12 @@ class MouthLight(unittest.TestCase):
             self.assertEqual(len(inside), 4)
             points = inside[0].copy()*.01
             points[-1] = points[-2]
-            direct, diffuse, tooth = Mouth.light_access(points)
-            self.assertFalse(direct.any() or diffuse.any())
+            direct, tooth = Mouth.light_access(points)
+            self.assertFalse(direct.any())
             points[-1, 2] -= .012
-            direct, diffuse, tooth = Mouth.light_access(points)
+            direct, tooth = Mouth.light_access(points)
             self.assertTrue(np.all((direct >= 0) & (direct <= 1)))
-            self.assertGreater(diffuse[:100].mean(), .01)
+            self.assertGreater(direct[:100].mean(), .01)
             self.assertEqual(len(np.unique(tooth[tooth >= 0])), 22 if teeth else 0)
             self.assertTrue(np.all(tooth[-1002:] == -1))
 
@@ -84,10 +104,51 @@ class MouthLight(unittest.TestCase):
         np.testing.assert_array_equal(off, self.render(''))
 
     def test_a_shaded_mouth_stays_dark(self):
-        off, on = self.render('', True), self.render('1', True)
-        changed = (np.abs(off-on) > 3).any(2)
-        if changed.any():
-            self.assertLess(on[changed].mean(), 1.1*off[changed].mean())
+        off, on = self.both(board=(SUN, .9))         # between the sun and the head, behind the camera
+        self.assertLess(on.mean(), 1.1*off.mean())
+
+    def test_a_shaded_area_light_leaves_the_mouth_dark(self):
+        # The sun of the shadow maps is clear, the area light that shines stands to the side behind a wall.
+        side = (-1., -.45, .4)
+        area = tuple(self.centre+.6*unit(side))
+        off, on = self.both(board=(side, .3), direction=(.4, -.6, .7), area_position=area, area_radius=.05)
+        self.assertLess(on.mean(), 1.1*off.mean())
+
+    def test_a_high_sun_does_not_reach_past_the_lips(self):
+        from ashen_core.renderer import _over_lips
+        points = self.points.astype(float)
+        shares = {}
+        for degrees in (10, 45, 60, 75):
+            shares[degrees] = _over_lips(points, np.tile(high(degrees), (len(points), 1)))
+        front = slice(76*25, 85*25)                     # the two upper middle teeth
+        self.assertGreater(shares[10][front].mean(), .7)            # what is behind the upper lip stays out
+        self.assertTrue(.1 < shares[45][front].mean() < .7)      # the lower part of the teeth only
+        self.assertLess(shares[60][front].mean(), .25)
+        self.assertLess(shares[75][front].mean(), .05)
+        # Measured from the head, not from the world: nodding and tilting it takes the light along.
+        for axis, angle in ((0, .6), (0, -.6), (1, .5)):
+            i, j = [k for k in range(3) if k != axis]
+            turn = np.eye(3)
+            turn[i, i] = turn[j, j] = np.cos(angle)
+            turn[i, j], turn[j, i] = -np.sin(angle), np.sin(angle)
+            turned = _over_lips(points @ turn.T, np.tile(turn @ high(45), (len(points), 1)))
+            np.testing.assert_allclose(turned, shares[45], atol=.01)
+        off, on = self.both(direction=high(75))
+        self.assertLess(on.mean(), 1.15*off.mean())
+
+    def test_nothing_glows_at_night(self):
+        off, on = self.both(direction=None, power=None, ambient=None, time=23.5)
+        red = (on-off)[:, 0]-(on-off)[:, 2]          # gums and tongue must not light up on their own
+        self.assertLessEqual(np.percentile(red, 99), 2)
+        self.assertLessEqual(np.percentile(on-off, 99), 6)
+
+    def test_lamps_light_a_mouth_as_before(self):
+        only = dict(lamp=True, power=0., ambient=0.)
+        off = self.render('', lighting='raster', **only)
+        self.assertGreater(off.max(), 60)
+        np.testing.assert_array_equal(off, self.render('1', lighting='raster', **only))
+        # With bounced light too; the bounce itself goes by how much of the sky the mouth sees.
+        self.assertLessEqual(np.abs(self.render('', **only)-self.render('1', **only)).max(), 3)
 
     def test_openness_is_counted_once(self):
         from ashen_core import openness

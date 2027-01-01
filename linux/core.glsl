@@ -2687,21 +2687,30 @@ void main() {
     }
 #ifdef ASHEN_MOUTH_LIGHT
     // Where the renderer has worked out the light that gets into a mouth (_mouth_lighting), finish.x is
-    // -4 - .8 * direct on teeth and gums and -5 - .8 * direct on the tongue, and finish.y the share of the sky.
+    // -4 - .8 * direct on teeth and gums and -5 - .8 * direct on the tongue, where direct is the share of the sun
+    // or area light that gets past the lips. finish.y stays how far they are open, as without this setting.
     bool marked = mouth && vFinish.x < -3.99 && vFinish.x > -5.81;
     bool tongue = marked && vFinish.x < -4.99;
     float reach = marked ? saturate((-vFinish.x - (tongue ? 5.0 : 4.0)) * 1.25) : 1.0;
-    float oralSky = marked ? saturate(vFinish.y) : 1.0;
+    float gap = marked ? saturate(vFinish.y) : 1.0;
+    float oralSky = marked ? (tongue ? .18 * gap + .42 * sqrt(gap) : .72 * gap + .28 * sqrt(gap)) : 1.0;
     float wet = marked ? sqrt(oralSky) * (crown >= -.01 ? .17 : (tongue ? .66 : .31)) : vFinish.y;
     if (mouth) {
         base = oralColor(base, crown, marked ? 1.0 : vFinish.y);
         float visibility = lit;
         if (marked) {
-            // Does the sun reach the front of the mouth at all? Asked a few centimetres out from the surface and
+            // Does the light reach the front of the mouth at all? Asked a few centimetres out from the surface and
             // toward it, past the lips, whose own shadow the shares below stand for. A wall, a hat or the back
-            // of the head still shades the mouth there.
-            float outside = coreVisibility(lightClip + view.sunMatrix * vec4(.03 * n + .05 * light, 0.0), flatClip,
-                                           coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
+            // of the head still shades the mouth there. The question goes to whichever is shining.
+            vec3 beyond = .03 * n + .05 * light;
+            float outside;
+            if (spread > 0.0)
+                outside = lampSeen(64, sunFrom + beyond, vec3(0.0),
+                                   vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z),
+                                        coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12);
+            else
+                outside = coreVisibility(lightClip + view.sunMatrix * vec4(beyond, 0.0), flatClip,
+                                         coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
             // A front-lit tongue is within a shadow texel of the incisors. Near the axis of view, fade to what
             // the posed lips say gets in.
             if (tongue) visibility = mix(lit, outside, smoothstep(.4, .82, dot(v, light)));
@@ -2712,10 +2721,11 @@ void main() {
         ambient = fill * base * crease * oralSky;
         if (marked) {
             // A small part of the light comes back from the walls, more where little comes in.
-            ambient += ambient * vec3(.09,.025,.018) * (1. - reach);
+            ambient += ambient * vec3(.09,.025,.018) * (1. - (tongue ? .46 * gap : gap));
             if (crown < -.01) {
                 // Only in deep shadow, and in the colour of the tissue itself.
-                float soft = view.sunlightAndAmbient.w * (.019 + .011 * oralSky + (tongue ? .009 : 0.));
+                // As much as the sky gives, so nothing glows at night.
+                float soft = 1.45 * dot(fill, vec3(.2126, .7152, .0722)) * (.019 + .011 * oralSky + (tongue ? .009 : 0.));
                 float dark = soft / max(soft + 3. * (direct.r + ambient.r), 1e-6);
                 direct += soft * dark * base / max(.035, base.r);
             }
@@ -2807,7 +2817,8 @@ void main() {
             vec3 e = lampLight(lamp, d * inversesqrt(d2), far2);
             if (mouth) {
 #ifdef ASHEN_MOUTH_LIGHT
-                e *= reach * oralLight(base, crown, wet, n, v, normalize(d), spread) / float(max(draws, looks));
+                // Lamps light a mouth as without this setting: their maps have the shadow of the lips.
+                e *= oralLight(marked ? base * vFinish.y : base, crown, vFinish.y, n, v, normalize(d), spread) / float(max(draws, looks));
 #else
                 e *= oralLight(base, crown, vFinish.y, n, v, normalize(d), spread) / float(max(draws, looks));
 #endif

@@ -80,7 +80,7 @@ class Mouth:
 
     @staticmethod
     def light_access(points):
-        """Direct and diffuse access and tooth number on a posed inside().
+        """Direct access and tooth number on a posed inside().
 
         The final pair of guide points follows the lips. The rest of the
         layout is two optional 161 by 25 arches and a 40 by 25 tongue.
@@ -97,7 +97,6 @@ class Mouth:
         aperture = gap/np.hypot(gap, np.maximum(2*distance, .00001))
         tooth = np.full(len(p), -1, dtype=np.int16)
         direct = .46*aperture
-        diffuse = .18*aperture + .42*np.sqrt(aperture)
         if len(p)>1002:
             u = np.repeat(np.linspace(-1.,1.,161),25)
             for i, count in enumerate((5,6)):
@@ -107,8 +106,7 @@ class Mouth:
                 edge = abs(np.cos(np.pi*arc))**10
                 light = aperture[ids]*(1.-.18*edge)
                 direct[ids] = light*(1.-.15*abs(u)**3)
-                diffuse[ids] = .72*light+.28*np.sqrt(light)
-        return direct, diffuse, tooth
+        return direct, tooth
 
     @staticmethod
     def moves(name, opening, rounding, teeth, tongue, smile=0., smirk=0.):
