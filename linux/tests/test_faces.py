@@ -31,6 +31,21 @@ class Lids(unittest.TestCase):
             self.assertEqual(human.blinks(skin(z, out), side).max(), 0)
             self.assertGreater(human.blinks(skin(z*0+.6, out*0+1.3), side).max(), .7)      # the lid itself still goes
 
+    def test_a_shut_lid_ends_along_the_lower_rim(self):
+        """Its edge comes down to the rim below all the way across, and not further where the eyeball is small."""
+        from studio import human
+        eye = np.array(human.EYE)
+        up, low = eye[:eye[:, 0].argmax()+1], np.vstack((eye[eye[:, 0].argmax():], eye[:1]))
+        low = low[np.argsort(low[:, 0])]
+        x, out = (a.ravel() for a in np.meshgrid(np.linspace(2.2, 4., 37), np.linspace(1.3, 1.55, 6)))
+        top, under = (np.interp(x, c[:, 0], c[:, 1]) for c in (up, low))
+        for side in (1, -1):
+            edge = np.column_stack((x*side, -7.-np.sqrt(out**2-top**2), top+human.EYES))
+            turned = np.arcsin(top/out)-np.radians(46*human.blinks(edge, side))        # `shut` of a lid is 46 degrees
+            past = under-out*np.sin(turned)
+            self.assertGreater(past.min(), 0)
+            self.assertLess(past.max(), .27)
+
 
 class Faces(unittest.TestCase):
     @classmethod

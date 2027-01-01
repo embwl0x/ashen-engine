@@ -377,10 +377,13 @@ def palms(m):
 
 
 def blinks(p, side):
-    """How much each point of a face goes along with the upper lid of one eye, between nothing and one."""
+    """How much each point of a face goes along with the upper lid of one eye, between nothing and one. The lid turns about
+    the middle of the eye, each point by what takes it down the height of the opening there, as far out as it lies itself."""
     q = (np.asarray(p, float)-[3.12*side, -7.0, EYES])*[side, 1, 1]; E = np.array(EYE); a, b = E[E[:, 0].argmin()], E[E[:, 0].argmax()]; up = E[:E[:, 0].argmax()+1]; low = np.vstack((E[E[:, 0].argmax():], E[:1])); low = low[np.argsort(low[:, 0])]; x = q[:, 0]+3.12
-    rim = lambda c: np.degrees(np.arcsin(np.clip(np.interp(x, c[:, 0], c[:, 1])/np.sqrt(np.maximum(1.36**2-q[:, 0]**2, .3)), -1, 1))); hi, lo = rim(up), rim(low); high = np.degrees(np.arctan2(q[:, 2], -q[:, 1])); far = np.linalg.norm(q, axis=1); soft = lambda a, b, v: (lambda t: t*t*(3-2*t))(np.clip((v-a)/(b-a), 0, 1))
-    return np.clip((hi-lo)/46, 0, 1)*soft(-.1, .35, (high-lo)/np.maximum(hi-lo, 4))*soft(44, 6, high-hi)*soft(2.7, 1.7, far)*(q[:, 1] < 0)*soft(a[0]-.3, a[0]+.15, x)*soft(b[0]+.3, b[0]-.1, x)*soft(-.12, .04, q[:, 2]-np.interp(x, low[:, 0], low[:, 1]))     # nothing under the lower rim
+    top, under = (np.interp(x, c[:, 0], c[:, 1]) for c in (up, low)); out = np.maximum(np.hypot(q[:, 1], q[:, 2]), 1.2)      # the skin of a lid lies well before the ball, most of all at the corners
+    rim = lambda z: np.degrees(np.arcsin(np.clip(z/out, -1, 1))); hi, lo = rim(top), rim(under); high = np.degrees(np.arctan2(q[:, 2], -q[:, 1])); far = np.linalg.norm(q, axis=1); soft = lambda a, b, v: (lambda t: t*t*(3-2*t))(np.clip((v-a)/(b-a), 0, 1))
+    turn = (rim(top+.1)-rim(under-.1))*soft(a[0]-.3, a[0]+.15, x)*soft(b[0]+.3, b[0]-.1, x)      # a millimetre past each edge, so the shut lids meet
+    return np.clip(turn/46, 0, 1)*soft(-.1, .35, (high-lo)/np.maximum(hi-lo, 4))*soft(44, 6, high-hi)*soft(2.7, 1.7, far)*(q[:, 1] < 0)*soft(-.12, .04, q[:, 2]-under)     # nothing under the lower rim
 
 
 def body(m):
