@@ -1574,7 +1574,8 @@ class Renderer:
                 kept.callback(out.release)
                 return out
             return SimpleNamespace(first=vertices[starts], bounds=_bounds(vertices, starts), corrected=errors is not None,
-                                   drawn=drawn, resources=kept)
+                                   drawn=drawn, resources=kept,
+                                   points=np.array(vertices[:, :20], "f4") if self._along else None)    # for rays
 
     def _geometry(self, scene, shadows, camera=None, view=None, *, shown=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
@@ -2781,6 +2782,8 @@ class Renderer:
             for program in lit_by_rays:
                 _set(program, "rayShade", SHADE_UNIT)
                 _set(program, "rayShaded", 1)
+                # Rays pass plants by, so the maps still say where their shadows fall.
+                _set(program, "rayKeepsMaps", int(geometry.grow is not None))
             draw_view(self.camera_target, self._size, main, mirrored, behind & ~apart)
             for program in lit_by_rays:
                 _set(program, "rayShaded", 0)

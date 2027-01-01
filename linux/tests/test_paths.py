@@ -294,6 +294,71 @@ class InTheEngine(Traced):
         ball = rendered(night(((0, -1.2, 1.2), (0, 0, .7), 30), True), 32, **look)[0][78:90, 40:56].mean()
         self.assertLess(float(ball), 1.6 * float(floor))
 
+    def test_a_town_is_followed_and_shows_in_a_mirror(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.light(time=12)
+        made.city(size=80, seed=8, people=0, traffic=0)
+        made.camera((0, -6, 2), (0, 0, 2), 40)
+        ball = made.add("sphere", "#ffffff", (0, 0, 2), 1, metallic=1, roughness=.02)
+        self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+        look = dict(size=(192, 108), lighting="gi", gi_samples=2, subframes=4)
+        before, _, _ = rendered(made, **look)
+        after, device, _ = rendered(made, 32, **look)
+        self.assertEqual((device["paths"], device["lighting_method"]), (32, "paths"))
+        change = float(np.abs(after - before)[36:72, 78:114].mean())
+        print(f"\n  a ball in a town, rays change it by {change:.1f} levels", flush=True)
+        self.assertGreater(change, 3)
+        # Wet streets are water to the engine, which rays do not follow, and a shot is told so before it is drawn.
+        made = Stage(0, 1)
+        made.city(size=80, seed=8, people=0, traffic=0, wet=1)
+        self.assertIn("wet streets", Renderer.shot_reason([(0, made.scene)])[1])
+
+    def test_the_trees_of_a_town_keep_their_shadows(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        # A floor and an oak of its own far from the town, whose streets are not ours to aim at.
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((500, -.01, 14), (500, 0, 0), 40)\n"
+                "    s.light((1, 0, 1), 3, ambient=.4)\n"
+                "    s.city(size=80, seed=8, people=0, traffic=0)\n"
+                "    s.add('box', '#8c8478', (500, 0, -.05), (30, 30, .1), roughness=.9)\n")
+        tree = "    s.plant('oak', (507, 0, 0), height=8)\n"
+
+        def drawn(text, **more):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "town.py"
+                path.write_text(text)
+                plan, settings = resolve(dict(quality="high", subframes=4, **more), "render", "full", 192, 108, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3].mean(2), drawing.renderer.device
+
+        looks = {}
+        for name, more in (("high", {}), ("rays", dict(lighting="paths", paths=32))):
+            (bare, _), (planted, device) = drawn(shot, **more), drawn(shot + tree, **more)
+            looks[name] = (bare - planted)[:, :110]      # left of the crown, where only its shadow falls
+        self.assertEqual((device["paths"], device["lighting_method"]), (32, "paths"))
+        shade = looks["high"] > 25
+        self.assertGreater(int(shade.sum()), 200, "the oak throws its shadow into the picture")
+        kept = float(looks["rays"][shade].mean() / looks["high"][shade].mean())
+        print(f"\n  the shadow of a town's tree under rays is {kept:.2f} of that without", flush=True)
+        self.assertGreater(kept, .5)
+
+    def test_a_towns_lamps_and_signs_shine_for_rays(self):
+        from ashen_core.paths.engine import _town
+        # Points of a road, a lamp, a sign with a strength of its own, the tail light of a car and a car that drives.
+        positions, colours, points = np.ones((5, 4), "f4"), np.full((5, 4), .5, "f4"), np.zeros((5, 20), "f4")
+        colours[:, 3] = 0
+        points[:, 11] = 0, 8 / 128, 9 / 128, (13 + (6 << 7)) / 128, -20
+        points[2, 9] = -2.5
+        _town(positions, colours, points, np.arange(5))
+        self.assertEqual(positions[:, 3].tolist(), [0] * 5)
+        np.testing.assert_allclose(colours[:, 3], (0, -7, -2.5, -3.2, 0), rtol=1e-6)
+        np.testing.assert_allclose(colours[3, :3], (1, .018, .006), rtol=1e-6)
+
     def test_a_wide_sun_throws_a_soft_shadow(self):
         shares = []
         for softness in (.01, 8):

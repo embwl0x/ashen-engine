@@ -31,6 +31,7 @@ struct Params {
     float3 ground;      // light off the ground,
     float3 up;          // light of the dome above,
     float3 beam;        // and the sun through the air
+    float night;        // how far a town has its lights on, as cityNight of core.glsl has it
 };
 uniform Params u;
 
@@ -185,7 +186,8 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
     } else {
         f.around = colour.rgb * u.ambient * sky;
     }
-    f.colour = f.around + colour.rgb * (lit(q + n * (0.001 + 0.001 * met.distance), n, pick) + colour.w);
+    const float shines = colour.w < 0.0 ? -colour.w * (0.09 + u.night) : colour.w;      // below zero: by night
+    f.colour = f.around + colour.rgb * (lit(q + n * (0.001 + 0.001 * met.distance), n, pick) + shines);
     f.base = saturate(colour.rgb * (1.0 - metal));
     return f;
 }

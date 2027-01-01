@@ -1754,6 +1754,7 @@ uniform sampler2D mirrorMap;
 #ifdef ASHEN_RAYS
 uniform sampler2D rayShade; // the share of the sun or the round lamp that rays found each dot to see
 uniform int rayShaded;      // 1 while the dots it holds are drawn
+uniform int rayKeepsMaps;   // 1 where something casts that rays pass by: the shadow maps may take light away
 #endif
 uniform vec2 targetSize;
 #if ASHEN_PAINT
@@ -2362,7 +2363,8 @@ void main() {
     if (rayShaded == 1 && !unlit) {
         // Glass colours the sun where rays say it arrives, also where the maps said it did not.
         if (spread <= 0.0 && lit <= 0.0) emitter.energy *= sunThrough(vCameraPoint + n * .003);
-        lit = texelFetch(rayShade, ivec2(gl_FragCoord.xy), 0).r;
+        float seen = texelFetch(rayShade, ivec2(gl_FragCoord.xy), 0).r;
+        lit = rayKeepsMaps == 1 ? min(lit, seen) : seen;
     }
 #endif
 #if ASHEN_NATURE
