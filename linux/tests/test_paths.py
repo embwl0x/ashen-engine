@@ -226,6 +226,26 @@ class WithoutRays(unittest.TestCase):
         self.assertIn("SlangPy", device["paths"])
         np.testing.assert_array_equal(before, after)
 
+    def test_only_the_face_round_an_eye_is_passed_by(self):
+        """Light round an eye passes the lids and the brow by. A hand held before it is skin too, and stays."""
+        from ashen_core.paths.figures import _face
+
+        def patch(y, first, size=.01):                        # a small square facing the front, at y
+            corners = [(x, y, z) for z in (-size, 0, size) for x in (-size, 0, size)]
+            rows = [(first + 3 * j + i, first + 3 * j + i + 1, first + 3 * j + i + 4) for j in (0, 1) for i in (0, 1)]
+            rows += [(first + 3 * j + i, first + 3 * j + i + 4, first + 3 * j + i + 3) for j in (0, 1) for i in (0, 1)]
+            return corners, rows
+
+        eye = [(-.012, 0, 0), (.012, 0, 0), (0, -.012, 0), (0, .012, 0), (0, 0, -.012), (0, 0, .012)]
+        faces = [(a, b, c) for a in (0, 1) for b in (2, 3) for c in (4, 5)]
+        lids, lid_rows = patch(-.0135, len(eye))
+        hand, hand_rows = patch(-.045, len(eye) + len(lids))
+        lash, lash_rows = patch(-.018, len(eye) + len(lids) + len(hand), .003)
+        points = np.array(eye + lids + hand + lash, float) + (.3, -2, 1.5)
+        of_skin, of_hair = _face(points, np.array(faces), np.array(lid_rows + hand_rows), np.array(lash_rows))
+        self.assertEqual(of_skin.tolist(), [True] * len(lid_rows) + [False] * len(hand_rows))
+        self.assertTrue(of_hair.all())
+
     def test_without_rays_nothing_of_them_is_loaded(self):
         import ashen_core.paths
         with mock.patch.object(ashen_core.paths, "_slangpy", side_effect=AssertionError("loaded unasked")):
@@ -812,6 +832,43 @@ class InTheEngine(Traced):
             with self.subTest(name):
                 self.assertLess(abs(stands[1] / stands[0] - 1), .17)
                 self.assertLess(steps[1], 1.15 * steps[0])
+
+    def test_what_is_held_before_an_eye_shades_it(self):
+        """The peak of a cap a few centimetres before an eye shades it as it shades the skin: light round an eye passes
+        the face about it by, and nothing else."""
+        shown = []
+        for peak in (False, True):
+            made = eye_close_up(SOFT)
+            if peak:
+                x, _, z = EYES["right"]
+                made.add("box", "#26262c", (x + .01, -.122, z + .023), (.11, .07, .004), roughness=.8)
+            _, paths, kinds = beside_high(made, size=(480, 320))
+            shown.append((paths, kinds))
+        (open_, kinds), (shaded_, _) = shown
+        core = ~grown(kinds != EYE, 4)
+        white = core & (open_ > np.percentile(open_[core], 60))
+        ys, xs = np.nonzero(kinds == EYE)
+        skin = (kinds == SKIN) & ~grown(kinds == EYE, 10)
+        skin[:ys.max() + 10] = False
+        skin[:, :xs.min()] = False
+        skin[:, xs.max():] = False
+        eye = float(shaded_[white].mean() / open_[white].mean())
+        face = float(np.median(shaded_[skin]) / np.median(open_[skin]))
+        print(f"\n  under the peak of a cap the white of an eye keeps {eye:.2f} of its light and the skin under it {face:.2f}",
+              flush=True)
+        self.assertLess(eye, 1.7 * face)
+
+    def test_a_lamp_reaches_the_teeth_as_in_high(self):
+        """A lamp reaches paths as a lamp and not as the sun. Its way onto the teeth led through the lips."""
+        made = bust(direction=(-.2, -.75, .62), power=0, ambient=.5)
+        made.lamp((-.55, -.75, 1.9), "#fff4e8", 1.5, radius=.12)
+        high, paths, kinds = beside_high(made)
+        mouth = kinds == MOUTH
+        self.assertGreater(int(mouth.sum()), 100)
+        bright = [float(np.percentile(picture[mouth], 75)) for picture in (high, paths)]
+        print(f"\n  the teeth under a lamp, High and paths {bright[0]:.3f} and {bright[1]:.3f}", flush=True)
+        self.assertGreater(bright[1], .5 * bright[0])
+        self.assertLess(bright[1], 2 * bright[0])
 
     def test_the_floor_draws_no_line_across_a_pupil(self):
         """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""

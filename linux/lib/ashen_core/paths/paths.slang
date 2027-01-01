@@ -16,7 +16,8 @@ static const uint TURNS = 64u;   // surfaces a path may meet
 // Kinds of a surface, in where.w of the G-buffer.
 static const float K_NONE = 0.0, K_WATER = 0.5, K_THING = 1.0, K_SKIN = 2.0, K_EYE = 3.0, K_CLOTH = 4.0, K_MOUTH = 5.0;
 // Instance mask bits.
-static const uint CASTS = 1, SEEN = 2, SKIN = 4;
+// FAR: all but the face round an eye. FORE: what of that throws a shadow, such as a hand or the brim of a cap.
+static const uint CASTS = 1, SEEN = 2, SKIN = 4, FAR = 8, FORE = 16;
 
 struct Params {
     float3 eye;         // where paths begin, relative to the origin of the G-buffer
@@ -144,9 +145,9 @@ float3 grain(float3 n, float3 v, float a, float2 r_) {
 
 struct Met { bool found; float distance; uint triangle; float2 uv; uint group; };
 
-Met meet(float3 from, float3 dir, float far, uint mask, float near = 0.0) {
+Met meet(float3 from, float3 dir, float far, uint mask) {
     RayDesc ray;
-    ray.Origin = from; ray.Direction = dir; ray.TMin = near; ray.TMax = far;
+    ray.Origin = from; ray.Direction = dir; ray.TMin = 0.0; ray.TMax = far;
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, mask, ray);
     q.Proceed();
@@ -161,11 +162,11 @@ Met meet(float3 from, float3 dir, float far, uint mask, float near = 0.0) {
     return m;
 }
 
-bool clear(float3 from, float3 dir, float far, float near = 0.0) {
+bool clear(float3 from, float3 dir, float far, float near = 0.0, uint mask = CASTS) {
     RayDesc ray;
     ray.Origin = from; ray.Direction = dir; ray.TMin = near; ray.TMax = far;
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, CASTS, ray);
+    q.TraceRayInline(scene, RAY_FLAG_NONE, mask, ray);
     q.Proceed();
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
@@ -312,11 +313,7 @@ float3 sunDisc(float3 dir, float chance) {
 static const float EYE_LAMP = 2.4, EYE_SKY = 0.5;
 static const float LID = 0.006, BALL = 0.024;   // how far the lids of an eye reach and how wide its ball is, metres
 static const float EYE_SOFT = 0.0025;   // how wide round a dot of an eye the shade of the sun is gathered, metres
-// Skin comes out lighter along paths than core.glsl draws it, by what bounces off the face. The ways on from an eye pass
-// the face by, so the body of an eye gets its part here and the white keeps its place beside the skin under it.
-static const float EYE_BOUNCE = 1.05;
 static const float EYE_BLUR = 0.16;     // how far the far surroundings are smeared in the clear front, as core.glsl smears them
-static const float ORBIT = 0.08;        // what light from all around passes by on its way to an eye: lids, brow, nose, metres
 static const float3 EYE_WRAP = float3(0.30, 0.20, 0.15);   // how far the sun reaches round the white of an eye, as in core.glsl
 // What light an eye gets without the sun has mostly touched skin on its way, as core.glsl has it.
 float3 warmed(float3 light, bool wet) { return wet ? lerp(light, dot(light, float3(0.3, 0.59, 0.11)) * float3(1.10, 0.97, 0.90), 0.62) : light; }
@@ -364,7 +361,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         float3 body = float3(0.0), face = float3(shown.a);
         Met at = { false, 0.0, 0u, float2(0.0), 0u };
         bool rested = false, turned = false, eyed = false;     // eyed: on the way from the clear front of an eye
-        float near = 0.0;                                      // what the way on passes by, as the orbit round an eye
+        uint meets = SEEN;                                     // what the way on can meet
+        bool had = false;                                      // the way on has its lamps in what it starts from
         bool wet = false;                                      // the path left the body of an eye
         float3 aim = float3(0.0);                              // which way that eye would mirror if it were quite smooth
         like = float4(s.n, far); seen = 1.0;
@@ -398,7 +396,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
             const float3 off = min((to.face * kept.x + kept.y * to.f90) * to.more, float3(1.0));
             to.body = s.base * (1.0 - s.metal) * (1.0 - min((s.mirror * kept.x + kept.y * to.f90) * (1.0 + s.mirror * (1.0 / max(0.05, kept.x + kept.y) - 1.0)), 1.0));
             // core.glsl takes nothing off the body of an eye for what its surface mirrors.
-            if (s.kind == K_EYE && !rested) to.body = s.base * (1.0 - s.metal) * EYE_BOUNCE;
+            if (s.kind == K_EYE && !rested) to.body = s.base * (1.0 - s.metal);
             if (cloth) {
                 // The fuzz of cloth catches light at the edge, as living() of core.glsl has it.
                 const float edge = pow(1.0 - saturate(dot(s.n, v)), 3.0);
@@ -444,7 +442,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                 }
             }
             eyed = false;
-            near = 0.0;
+            meets = SEEN;
+            had = false;
             if (to.wide == 0.0 && polished) {
                 eyed = s.kind == K_EYE && !rested;
                 aim = reflect(way, s.n);
@@ -470,6 +469,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                 // for just one, chosen by brightness, and pay back that choice below.
                 for (int way_ = 0; way_ < (both ? 4 : 2); ++way_) {
                     const int ask = way_ & 1;
+                    // What lamps give teeth and gums is drawn by core.glsl, and comes in their own light.
+                    if (first && ask == 1 && s.kind == K_MOUTH) continue;
                     // With both ways, first the body where light leaves it, then the mirror where the eye sees it.
                     const bool mirrored = both && way_ >= 2;
                     Sends by = to;
@@ -479,22 +480,46 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     else if (both) { by.face = float3(0.0); by.more = float3(0.0); mirrors = 0.0; weighs = face * spreads; }
                     float3 toBody = float3(0.0), toFace = float3(0.0), dir = float3(0.0);
                     float away = 20000.0, all_ = 0.0, one = 0.0, die = mirrored ? choose.y : choose.x;
-                    // The sun on the body of an eye reaches round the white, a little past where the ball turns from it, as
-                    // core.glsl draws it. The lids, which core.glsl paints, are passed by. What else stands in the way is
-                    // gathered from round about the dot, and there the eye keeps what the maps let onto it: a ray cut the
-                    // nose across the eyeball with a hard edge, and the flat triangles of the mesh cut the turning of the
-                    // ball into jagged shapes.
-                    const bool eye = first && ask == 0 && s.kind == K_EYE;
-                    if (eye && any(beamHere > 0.0)) {
-                        const float2 r_ = rolled(dice), q_ = rolled(dice);
-                        const float3 x = brushAxis(u.sun), a = brushAxis(on), b = cross(on, a);
-                        const float h = u.sunCap * r_.x, t = 2.0 * PI * r_.y;
-                        const float3 d = (1.0 - h) * u.sun + sqrt(h * (2.0 - h)) * (cos(t) * x + sin(t) * cross(u.sun, x));
-                        const float3 from_ = here + EYE_SOFT * sqrt(q_.x) * (cos(2.0 * PI * q_.y) * a + sin(2.0 * PI * q_.y) * b);
-                        const float3 round_ = saturate((dot(on, u.sun) + EYE_WRAP) / (1.0 + EYE_WRAP)) / (1.0 + EYE_WRAP);
-                        // Where the ball turns from the sun the way to it leads through the ball, which is passed too.
-                        const float seen_ = clear(from_, d, 20000.0, LID + BALL * saturate(-dot(on, d))) ? 1.0 : mapped;
-                        soft += weighs * by.body * beamHere * seen_ * round_;
+                    // The sun and lamps on the body of an eye reach round the white, a little past where the ball turns
+                    // from them, as core.glsl draws it. The lids, which core.glsl paints, are passed by, and what else
+                    // of the face stands in the way is gathered from round about the dot. There the eye keeps of the sun
+                    // what the maps let onto it: a ray cut the nose across the eyeball with a hard edge, and the flat
+                    // triangles of the mesh cut the turning of the ball into jagged shapes. What is held or hangs before
+                    // the eye shades it as rays find it.
+                    if (first && s.kind == K_EYE) {
+                        const uint lights_ = ask == 0 ? (any(beamHere > 0.0) ? 1u : 0u) : u.lamps;
+                        for (uint i = 0u; i < lights_; ++i) {
+                            const float2 r_ = rolled(dice), q_ = rolled(dice);
+                            float3 d = u.sun, falls = beamHere;
+                            float reach = 20000.0;
+                            if (ask == 0) {
+                                const float3 x = brushAxis(u.sun);
+                                const float h = u.sunCap * r_.x, t = 2.0 * PI * r_.y;
+                                d = (1.0 - h) * u.sun + sqrt(h * (2.0 - h)) * (cos(t) * x + sin(t) * cross(u.sun, x));
+                            } else {
+                                const Lamp now = lampList[i];
+                                if (shines && lampsOwn(now, here)) continue;
+                                float3 normal;
+                                const float3 delta = lampSkin(now, r_, normal) - here;
+                                reach = length(delta);
+                                if (reach <= 1e-6) continue;
+                                d = delta / reach;
+                                const float cosine = lampInside(now, here) ? dot(d, normal) : -dot(d, normal);
+                                if (cosine <= 0.0) continue;
+                                falls = lampRadiance(now, d) / (PI * lampChance(now, reach * reach, cosine));
+                            }
+                            const float3 round_ = saturate((dot(on, d) + EYE_WRAP) / (1.0 + EYE_WRAP)) / (1.0 + EYE_WRAP);
+                            if (!any(falls * round_ > 0.0)) continue;
+                            const float3 a = brushAxis(on), b = cross(on, a);
+                            const float3 from_ = here + EYE_SOFT * sqrt(q_.x) * (cos(2.0 * PI * q_.y) * a + sin(2.0 * PI * q_.y) * b);
+                            // Where the ball turns from a light the way to it leads through the ball, which is passed too.
+                            const float pass_ = LID + BALL * saturate(-dot(on, d));
+                            float seen_ = 1.0;
+                            if (!clear(from_, d, reach, pass_))
+                                seen_ = ask == 0 && clear(from_, d, reach, pass_, FORE) ? mapped : 0.0;
+                            soft += weighs * by.body * falls * seen_ * round_;
+                        }
+                        continue;
                     }
                     const uint draws = ask == 0 ? 1u : u.lamps;
                     for (uint i = 0u; i < draws; ++i) {
@@ -535,14 +560,13 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     }
                     if (one <= 0.0) continue;
                     const float3 start = here - (dot(dir, lies) < 0.0 ? 2.0 * step : 0.0) * lies;
-                    // The sun on the body of an eye is added above.
-                    if (eye) toBody = float3(0.0);
-                    float3 gets = float3(clear(start, dir, away, first && s.kind == K_EYE ? LID : 0.0) ? all_ / one : 0.0);
+                    float3 gets = float3(clear(start, dir, away) ? all_ / one : 0.0);
                     // The sun on teeth is as core.glsl draws it. Through the parted lips rays threw it onto them in
                     // bright specks, which light all around does not.
                     if (first && ask == 0 && s.kind == K_MOUTH) gets = float3(mapped);
                     // Nor does the sun come to teeth by way of what else their paths meet: it drew thin bright lines between them.
-                    if (!first && w.w == K_MOUTH) gets = float3(0.0);
+                    // What lamps give there stays.
+                    if (!first && ask == 0 && w.w == K_MOUTH) gets = float3(0.0);
                     if (first) { soft += weighs * toBody * gets; shine += weighs * toFace * gets; }
                     else { soft += body * warmed(toBody + toFace, wet) * gets; shine += face * (toBody + toFace) * gets; }
                 }
@@ -573,7 +597,8 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                     else { face *= spreads * (1.0 / (1.0 - often)); to.face = float3(0.0); to.more = float3(0.0); often = 0.0; }
                 }
                 const float2 r_ = rolled(dice);
-                if (first && s.kind == K_EYE && which.y >= often) { near = ORBIT; wet = true; }   // its light from all around
+                if (first && s.kind == K_EYE && which.y >= often) { meets = FAR; wet = true; }     // its light from all around
+                had = first && s.kind == K_MOUTH;
                 if (which.y < often) {
                     l = reflect(way, grain(m, v, to.wide, r_));
                     if (dot(l, m) <= 0.0) break;
@@ -601,11 +626,12 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                 body /= stay; face /= stay;
             }
             way = l;
-            Met met = meet(p, way, 20000.0, SEEN, near);
+            Met met = meet(p, way, 20000.0, meets);
             at = met;
             const float along = met.found ? met.distance : 20000.0;
-            // Lamps that the path runs into after a bounce or a mirror.
-            if (turned) for (uint i = 0u; i < u.lamps; ++i) {
+            // Lamps that the path runs into after a bounce or a mirror. What they give the body of an eye is added above,
+            // and what they give teeth and gums core.glsl draws.
+            if (turned && meets != FAR && !had) for (uint i = 0u; i < u.lamps; ++i) {
                 const Lamp now = lampList[i];
                 if (shines && lampsOwn(now, p)) continue;
                 float cosine;

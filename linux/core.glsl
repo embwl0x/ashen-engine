@@ -2758,6 +2758,9 @@ void main() {
     // single picture has no other samples to lean on and tests every lamp.
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
     vec3 seen_ = reflect(-v, facing);
+#ifdef ASHEN_TRACED
+    vec3 before_ = direct;
+#endif
     for (int k = 0; k < (unlit || (ASHEN_LIFE > 0 && !mouth) ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.
         float at = view.room.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
@@ -2801,6 +2804,9 @@ void main() {
         }
         if (chance > 0.0) direct += drawn * (total / chance) * lampSeen(target, vCameraPoint, facet, turn, 6);
     }
+#ifdef ASHEN_TRACED
+    vec3 fromLamps = direct - before_;
+#endif
 #if ASHEN_CITY
     if (view.daylight.x>0.0 && crease>0.0) aglow *= mix(.24,1.0,smoothstep(.17,.85,max(aglow.r,max(aglow.g,aglow.b))));
 #endif
@@ -3021,6 +3027,7 @@ void main() {
         vec3 own_ = base * emission + aglow;
 #if ASHEN_LIFE == 1
         if (!mouth) own_ += lit * emitter.energy * saturate(dot(n, emitter.direction)) * tracedFuzz;
+        else own_ += fromLamps;         // teeth and gums keep the light of the lamps as it is without paths
 #elif ASHEN_LIFE == 2
         own_ += tracedGlint;
 #endif
