@@ -141,7 +141,7 @@ def grown(mask, by):
     return mask
 
 
-# A shot that a person beside glass comes into half way through, and one that rays can follow to its end.
+# A shot that a person in a storm comes into half way through, and one that rays can follow to its end.
 BALL = """DURATION = 1
 def build(s, t):
     s.light((-.5, -.4, .75), 2.5, horizon=(.55, .6, .7), zenith=(.2, .33, .6))
@@ -151,7 +151,7 @@ def build(s, t):
 """
 LATER = BALL + """    if t > .5:
         s.person((1.2, 0, 0))
-        s.add("sphere", "#ffffff", (.9, -.3, 1.2), .2, roughness=.05, transmission=1)
+        s.weather("storm")
 """
 
 
@@ -184,6 +184,29 @@ def surfaces(made):
         kinds = np.rint(np.frombuffer(figures.textures[1].read(), "f4").reshape(-1, 4)[:, 3])
         light = np.frombuffer(figures.image.read(), "f4").reshape(-1, 4)[:, :3].copy()
     return kinds, light
+
+
+def in_the_sun(way, power=.7):
+    """The small sculpture from close by, under a sun that gives nearly all of its light and none past the shoulder
+    of the curve the picture ends in."""
+    made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35), way=way, power=power, ambient=.1)
+    made.sculpt(SCULPTED, (0, 0, 0))
+    return made
+
+
+def glass_overhead(made, way, tint, height=2.1, aside=0.0, transmission=.9, size=3.0):
+    """A level pane above the head, where the way from the face to the sun crosses that height."""
+    far = (height - 1.55) / way[2]
+    made.add("box", tint, (way[0] * far + aside, way[1] * far, height), (size, size, .02), roughness=.02,
+             transmission=transmission)
+
+
+def sunlit_skin(way, picture):
+    """The dots of `picture`, of the sculpture of `in_the_sun`, that are skin which the sun reaches."""
+    skin = surfaces(in_the_sun(way))[0].reshape(CLOSE["size"][::-1])[::-1] == SKIN
+    for step in ((1, 0), (-1, 0), (1, 1), (-1, 1)):
+        skin &= np.roll(skin, *step)
+    return skin & (picture[..., 0] > .6 * np.quantile(picture[..., 0][skin], .95))
 
 
 class WithoutRays(unittest.TestCase):
@@ -256,12 +279,12 @@ class WithoutRays(unittest.TestCase):
         from ashen_core import Renderer
         there = ball_on_floor()
         there.person((1.2, 0, 0))
-        there.add("sphere", "#ffffff", (.9, -.3, 1.2), .2, roughness=.05, transmission=1)
+        there.weather("storm")
         plain = ball_on_floor().scene
         self.assertIsNone(Renderer.shot_reason([(0, plain), (1, plain)]))
         time, why = Renderer.shot_reason([(0, plain), (.5, there.scene), (1, there.scene)])
         self.assertEqual(time, .5)
-        self.assertIn("beside glass", why)
+        self.assertIn("rain", why)
 
     def test_weather_and_volumes_do_not_keep_a_shot_from_rays(self):
         from ashen_core import Renderer
@@ -1512,10 +1535,128 @@ def build(s, t):
         self.assertLess(shaded, .85)
         self.assertGreater(blue[1], 1.15 * blue[0])
 
+    def test_glass_smoke_and_light_stay_over_a_person_that_paths_light(self):
+        from ashen_core import Renderer
+        # A pane before the left half of the figure, and what hangs in the air before it.
+        pane = lambda made: made.add("box", "#ff9060", (-.35, -.5, 1.0), (.7, .03, 2.0), transmission=.9, roughness=.02)
+        def smoke(made):
+            from studio.environment import Weather
+            made.add(Weather(dict(shape="smoke", seed=3)).at(1.5, (0, 0), 1.0), "#f0f0f0", (.05, -.45, .6), 1.2)
+        glow = lambda made: made.add("sphere", "#806020", (-.05, -.5, 1.25), .3, light=True)
+        for name, add in (("glass", pane), ("smoke", smoke), ("light", glow)):
+            made, bare = person_on_floor(), person_on_floor()
+            add(made)
+            with self.subTest(name):
+                self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+                before, _, _ = rendered(made, **CLOSE)
+                after, device, _ = rendered(made, 16, **CLOSE)
+                self.assertEqual(device["paths"], 16)
+                plain, _, _ = rendered(bare, **CLOSE)
+                lit, _, _ = rendered(bare, 16, **CLOSE)
+                # Where it changes the picture without rays, it changes the one with them about as much.
+                covered = np.abs(before - plain).sum(2) > 30
+                self.assertGreater(int(covered.sum()), 100)
+                shown = np.abs(after - lit).sum(2)[covered].mean()
+                self.assertGreater(shown, .6 * np.abs(before - plain).sum(2)[covered].mean())
+
+    def test_glass_in_the_way_of_the_sun_colours_a_person_as_without_rays(self):
+        # Rays pass glass by, and the sun came to skin as if none stood in its way.
+        def skin(way, paths, *panes, power=.7):
+            made = in_the_sun(way, power)
+            for of in panes:
+                glass_overhead(made, way, **of)
+            return rendered(made, paths, **CLOSE)[0]
+        def sun_alone(way, paths, lit, panes):
+            # What the sun gives of skin's linear light: the picture with it, less the one without.
+            on, off = (np.median((skin(way, paths, *panes, power=power)[lit] / 255.) ** 2.2, 0) for power in (.7, 0))
+            return on - off
+        coloured, clear = dict(tint="#ff8060"), dict(tint="#ffffff", transmission=1)
+        cases = (("one coloured", [coloured]), ("two coloured", [coloured, dict(coloured, height=2.4)]),
+                 ("one white", [dict(tint="#ffffff")]), ("one black", [dict(tint="#000000")]))
+        for name, way in (("high", (0, -.4, .92)), ("slanting", (-.6, -.5, .62))):
+            bare = skin(way, 24)
+            lit = sunlit_skin(way, skin(way, 0))
+            self.assertGreater(int(lit.sum()), 300)
+            for case, panes in cases:
+                with self.subTest(sun=name, panes=case):
+                    # Against panes that let all the light through, which stand where these do.
+                    through = [dict(clear, height=2.1 + .3 * k) for k in range(len(panes))]
+                    drawn, traced = (sun_alone(way, paths, lit, panes) / sun_alone(way, paths, lit, through)
+                                     for paths in (0, 24))
+                    print(f"\n  sun {name}, {case}: skin keeps of the sun without rays {drawn.round(2)}, "
+                          f"with them {traced.round(2)}", flush=True)
+                    self.assertLess(float(drawn.min()), .9)       # the glass is in the way
+                    self.assertLess(float(np.abs(traced - drawn).max()), .08)
+            with self.subTest(sun=name, glass="lets all through"):
+                self.assertLessEqual(int(np.abs(skin(way, 24, clear) - bare)[lit].max()), 1)
+            with self.subTest(sun=name, glass="beside the way to the sun"):
+                aside = skin(way, 24, dict(coloured, size=.6, aside=1.8 if way[0] >= 0 else -1.8))
+                self.assertLessEqual(int(np.abs(aside - bare)[lit].max()), 1)
+
+    def test_the_edge_of_a_glass_shadow_crosses_a_face_as_without_rays(self):
+        way = (0, -.4, .92)
+        def face(paths, tint, transmission, power):
+            made = in_the_sun(way, power)      # the edge of the pane stands over the middle of the face
+            made.add("box", tint, (-.6, way[1] * .6, 2.1), (1.2, 1.2, .02), roughness=.02, transmission=transmission)
+            return (rendered(made, paths, **CLOSE)[0][..., 1] / 255.) ** 2.2
+        lit = sunlit_skin(way, rendered(in_the_sun(way), **CLOSE)[0])
+        columns = np.flatnonzero(lit.sum(0) > 8)
+        shares = {}
+        for paths in (0, 32):
+            under, free = (face(paths, tint, through, .7) - face(paths, tint, through, 0)
+                           for tint, through in (("#ff8060", .9), ("#ffffff", 1)))
+            kept = under / np.maximum(free, 1e-3)
+            shares[paths] = np.array([np.median(kept[lit[:, x], x]) for x in columns])
+        print(f"\n  the green of the sun kept across the face, without rays {shares[0].min():.2f} to "
+              f"{shares[0].max():.2f}, with them {shares[32].min():.2f} to {shares[32].max():.2f}, furthest apart "
+              f"{np.abs(shares[32] - shares[0]).max():.2f}", flush=True)
+        self.assertGreater(float(shares[0].max() - shares[0].min()), .3)     # the edge is in the face
+        self.assertLess(float(np.abs(shares[32] - shares[0]).max()), .1)
+
+    def test_a_person_behind_glass_in_a_roofed_room_goes_with_the_room(self):
+        # The sun comes in through a coloured pane in the side wall, and a pane may stand before the camera. There the
+        # figure is lit by rays as a thing, and must not stand out light in a room that is darker with them.
+        way = (-.85, -.4, .34)
+        def room(side=("#ff8060", .9), front=False, power=.7):
+            made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35), way=way, power=power)
+            made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            for at, size in (((0, .6, 2.4), (3.2, 3.0, .1)), ((0, 2.05, 0), (3.2, .1, 2.4)), ((1.55, .6, 0), (.1, 3.0, 2.4))):
+                made.add("box", "#c8c4bc", at, size, roughness=.9)
+            if side:
+                made.add("box", side[0], (-1.55, .6, 0), (.02, 3.0, 2.4), roughness=.02, transmission=side[1])
+            if front:
+                made.add("box", "#e8f0f0", (0, -.75, 0), (1.6, .02, 2.2), roughness=.02, transmission=.95)
+            made.sculpt(SCULPTED, (0, 0, 0))
+            return made
+        skin = surfaces(room(side=None))[0].reshape(CLOSE["size"][::-1])[::-1] == SKIN
+        for step in ((1, 0), (-1, 0), (1, 1), (-1, 1)):
+            skin &= np.roll(skin, *step)
+        shares = {}
+        for paths in (0, 32):
+            sun = {}
+            for name, side in (("coloured", ("#ff8060", .9)), ("clear", ("#ffffff", 1))):
+                on, off = (rendered(room(side, power=power), paths, **CLOSE)[0].astype(float) for power in (.7, 0))
+                if name == "clear" and not paths:
+                    lit = skin & (on[..., 0] - off[..., 0] > 20)
+                sun[name] = on, off
+            part = [np.median((on[lit] / 255) ** 2.2, 0) - np.median((off[lit] / 255) ** 2.2, 0)
+                    for on, off in (sun["coloured"], sun["clear"])]
+            shares[paths] = part[0] / part[1]
+        self.assertGreater(int(lit.sum()), 300)
+        drawn, followed, behind = (np.median(rendered(room(front=front, power=0), paths, **CLOSE)[0][skin], 0)
+                                   for front, paths in ((True, 0), (False, 32), (True, 32)))
+        print(f"\n  in a roofed room skin keeps {shares[0].round(2).tolist()} of the sun through the pane without rays "
+              f"and {shares[32].round(2).tolist()} with them; behind glass {drawn.astype(int).tolist()} without rays, "
+              f"{behind.astype(int).tolist()} with them, {followed.astype(int).tolist()} with no glass before it",
+              flush=True)
+        self.assertLess(float(np.abs(shares[32] - shares[0]).max()), .1)
+        self.assertLess(float(np.abs(behind - followed).max()), 12)
+        self.assertLess(float((behind - drawn).max()), 0)
+
     def test_a_person_that_paths_cannot_follow_is_drawn_as_without_rays(self):
         from ashen_core import Renderer
-        for look, said in ((dict(glass=True), "beside glass"), (dict(subframes=1), "more than one subframe")):
-            made = person_on_floor(glass=look.pop("glass", False))
+        for look, said in ((dict(subframes=1), "more than one subframe"),):
+            made = person_on_floor()
             look = dict(CLOSE, **look)
             with self.subTest(said):
                 before, _, _ = rendered(made, **look)

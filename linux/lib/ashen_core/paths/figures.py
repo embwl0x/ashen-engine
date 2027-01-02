@@ -216,16 +216,17 @@ class Figures:
         for key, mask in geometry.life.items():
             kind_of[mask] = int(key.split()[0])
         casts = geometry.solid
-        passed = passed_by(geometry)
+        # Rays pass glass, smoke and pictures of light by, as they do among things without figures.
+        passed = passed_by(geometry) | geometry.glass | geometry.light | geometry.smoky
         shape = (rows, index is None, *(np.asarray(a).tobytes() for a in
-                                        (starts, sizes, passed, geometry.glass, casts, kind_of)))
+                                        (starts, sizes, passed, casts, kind_of)))
         laid = self.laid
         if laid is not None and laid.shape == shape and laid.holds(index):
             return laid
         self.laid = None                # the old triangles go before the new are made
         chunks_of, met, whole = [], [], True
         for k, (start, size) in enumerate(zip(starts, sizes)):
-            # What rays pass by (such as the bulb of a lamp) is seen, but no path meets it.
+            # What rays pass by (traced=False, such as the bulb of a lamp) is seen, but no path meets it.
             if size < 3 or passed[k]:
                 continue
             corners = index[start:start + size] if index is not None else np.arange(start, start + size)
@@ -364,7 +365,9 @@ class Figures:
         ctx.enable(gl.DEPTH_TEST)
         ctx.depth_func = "<"
         r.dummy.use(2)
-        r._render("surface paths", geometry, np.ones(len(geometry.starts), bool))
+        # Glass stays: where it stands before a figure, the dot is not one of a figure to the paths, and rays light it
+        # as they light a thing. Smoke and light are left out, and put over the figure by the finish.
+        r._render("surface paths", geometry, ~(geometry.light | geometry.smoky))
         if r._sky_last:
             self.sky_only.use()
             ctx.depth_func = "=="

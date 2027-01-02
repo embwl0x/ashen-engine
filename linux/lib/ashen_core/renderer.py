@@ -1050,6 +1050,7 @@ class Renderer:
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
+        self._under = None                          # the picture before smoke and light come over figures
         self._along, self._ray_warned = None, set()                            # ray tracing
         self._followed = False                      # whether paths light figures in the exposure being drawn
         self._again = self._without = None          # what makes, and then is, a renderer of the same shot without rays
@@ -1750,6 +1751,13 @@ class Renderer:
             texture = self._scratch_color()
             self._air = texture, self._keep(self.ctx.framebuffer([texture]))
         return self._air
+
+    def _under_targets(self):
+        """Two copies of the picture from before what is drawn over figures: as it was, and with the air."""
+        if self._under is None:
+            textures = self._scratch_color(), self._scratch_color()
+            self._under = [(t, self._keep(self.ctx.framebuffer([t]))) for t in textures]
+        return self._under
 
     def _seen_target(self):
         """The picture and its depth, for what looks at it while more is drawn."""
@@ -3243,6 +3251,12 @@ class Renderer:
             ctx.depth_func = "<"
             if looking is shiny and apart.any():
                 draw_view(target, self._size, main, mirrored, apart, fresh=False)
+        # Paths add the figures at the end. What smoke and pictures of light put over one is what they change of the
+        # picture from before them, so that is kept for the finish.
+        over = figured and bool((smoky | light).any())
+        if over:
+            under = self._under_targets()
+            ctx.copy_framebuffer(under[0][1], target)
         if not sky_only:
             mix_puffs(target, self._size, main, mirrored, name)
         shine(self.color_target if sky_only else target, self._size, main, mirrored)
@@ -3272,6 +3286,11 @@ class Renderer:
             self.depth.use(UNITS["depthMap"])
             finished.use()
             self.vaos[air_name].render(vertices=3)
+            if over:                        # the same air over the picture from before
+                ctx.copy_framebuffer(under[1][1], under[0][1])
+                under[0][0].use(UNITS["litMap"])
+                under[1][1].use()
+                self.vaos[air_name].render(vertices=3)
         # The first look of a picture says how bright white is while the looks are averaged, and their mean how bright it ends up.
         if i == 0:
             self._averaged_at = exposure*self._exposed(image) if adapts else exposure
@@ -3298,6 +3317,10 @@ class Renderer:
                 self.hook.use(12)
                 _set(self.programs["integrate"], "strandMask", 12)
             _set(self.programs["integrate"], "figures", int(figured))
+            _set(self.programs["integrate"], "overlaid", int(over))
+            if over:
+                under[int(self._needs_air(main))][0].use(29)
+                _set(self.programs["integrate"], "beneathMap", 29)
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
             image, light = self.mean, self.light
