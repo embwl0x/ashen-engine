@@ -57,6 +57,7 @@ shutter_moment, _path_range = _metal.shutter_moment, _metal._path_range
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
             "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
+VEIL_UNIT = 32     # where integrate.frag reads what smoke lets through, over figures that paths light
 EXTRA = {"air": ("screen.vert", "air.frag"), "thick": ("surface.vert", "thick.frag"), "tint": ("caster.vert", "tint.frag")}  # built when a scene has some
 FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.vert", "highlights.frag")}
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
@@ -1050,6 +1051,8 @@ class Renderer:
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
+        self._under = None                          # the picture before smoke and light come over figures
+        self._veil, self._veiled = None, False      # how much smoke hides of figures, and whether it did in this exposure
         self._along, self._ray_warned = None, set()                            # ray tracing
         self._followed = False                      # whether paths light figures in the exposure being drawn
         self._again = self._without = None          # what makes, and then is, a renderer of the same shot without rays
@@ -1342,11 +1345,12 @@ class Renderer:
     def _add_figures(self, main):
         """Add what paths found of the figures to the mean picture, in the places its subframes left out."""
         ctx, programs = self.ctx, self.programs
-        if "integrate paths" not in programs:
-            program = self._program("integrate paths", "screen.vert", "integrate.frag")
-            _set(program, "coreImage", 3)
-            _set(program, "part", 1)
-            self.vaos["integrate paths"] = self._keep(ctx.vertex_array(program, []))
+        program, vao = self._paths_integrate()
+        _set(program, "part", 1)
+        _set(program, "veiled", int(self._veiled))
+        if self._veiled:
+            self._veil.hidden.use(VEIL_UNIT)
+            _set(program, "veilMap", VEIL_UNIT)
         once = main.copy()
         once[19,3] = 1                      # the picture holds all subframes, so it goes in whole
         picture = self._along.figures.picture(once, self._along.total)
@@ -1357,7 +1361,7 @@ class Renderer:
         ctx.blend_func = gl.ONE, gl.ONE, gl.ZERO, gl.ONE
         self.mean_target.use()
         picture.use(3)
-        self.vaos["integrate paths"].render(vertices=3)
+        vao.render(vertices=3)
         ctx.disable(gl.BLEND)
         ctx.blend_func = gl.ONE, gl.ONE     # as the passes of the subframes leave it
         self.view_buffer.write(main.tobytes())
@@ -1750,6 +1754,38 @@ class Renderer:
             texture = self._scratch_color()
             self._air = texture, self._keep(self.ctx.framebuffer([texture]))
         return self._air
+
+    def _under_targets(self):
+        """Two copies of the picture from before what is drawn over figures: as it was, and with the air."""
+        if self._under is None:
+            # Textures of their own. The scratch one is a single texture, which the air would read while it writes it,
+            # and which a shot's own air takes for its copy of the picture.
+            textures = [self._keep(self.ctx.texture(self._size, 4, dtype=self._scene_dtype)) for _ in range(2)]
+            for texture in textures:
+                texture.repeat_x = texture.repeat_y = False
+            self._under = [(t, self._keep(self.ctx.framebuffer([t]))) for t in textures]
+        return self._under
+
+    def _veil_targets(self):
+        """What the smoke of a subframe lets through of what stands behind it, drawn against the depth of the scene and
+        cleared without it, and the mean over the exposure of what smoke hides."""
+        if self._veil is None:
+            through, hidden = (self._keep(self.ctx.texture(self._size, 1, dtype="f2")) for _ in range(2))
+            for texture in (through, hidden):
+                texture.filter = gl.NEAREST, gl.NEAREST
+                texture.repeat_x = texture.repeat_y = False
+            self._veil = SimpleNamespace(
+                through=through, hidden=hidden, drawn=self._keep(self.ctx.framebuffer([through], self.depth)),
+                clear=self._keep(self.ctx.framebuffer([through])), mean=self._keep(self.ctx.framebuffer([hidden])))
+        return self._veil
+
+    def _paths_integrate(self):
+        """integrate.frag apart from the passes of the subframes: it adds the figures of the paths, or what smoke hides."""
+        if "integrate paths" not in self.programs:
+            program = self._program("integrate paths", "screen.vert", "integrate.frag")
+            _set(program, "coreImage", 3)
+            self.vaos["integrate paths"] = self._keep(self.ctx.vertex_array(program, []))
+        return self.programs["integrate paths"], self.vaos["integrate paths"]
 
     def _seen_target(self):
         """The picture and its depth, for what looks at it while more is drawn."""
@@ -3056,7 +3092,7 @@ class Renderer:
                 sky_vao.render(vertices=3)
                 ctx.depth_func = "<"
 
-        def mix_puffs(target, size, values, mirror, name="surface"):
+        def mix_puffs(target, size, values, mirror, name="surface", blend=(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)):
             """Smoke comes over what is solid and mixes itself with it. It hides nothing from depth."""
             if not smoky.any():
                 return
@@ -3072,7 +3108,7 @@ class Renderer:
                     _set(prog, "shining", 0)
             mirror.use(2)
             ctx.enable_only(gl.DEPTH_TEST | gl.BLEND)
-            ctx.blend_func = gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE
+            ctx.blend_func = *blend, gl.ZERO, gl.ONE
             target.depth_mask = False
             self._render(name, geometry, smoky)
             target.depth_mask = True
@@ -3243,6 +3279,20 @@ class Renderer:
             ctx.depth_func = "<"
             if looking is shiny and apart.any():
                 draw_view(target, self._size, main, mirrored, apart, fresh=False)
+        # Paths add the figures at the end. What smoke and pictures of light put over one is what they change of the
+        # picture from before them, so that is kept for the finish.
+        over = figured and bool((smoky | light).any())
+        if over:
+            under = self._under_targets()
+            ctx.copy_framebuffer(under[0][1], target)
+        if i == 0:
+            self._veiled = False
+        veil = over and not sky_only and bool(smoky.any())
+        if veil:
+            # The same puffs over white that only takes away what each of them hides leave what they let through.
+            through = self._veil_targets()
+            through.clear.clear(1, 1, 1, 1)
+            mix_puffs(through.drawn, self._size, main, mirrored, name, (gl.ZERO, gl.ONE_MINUS_SRC_ALPHA))
         if not sky_only:
             mix_puffs(target, self._size, main, mirrored, name)
         shine(self.color_target if sky_only else target, self._size, main, mirrored)
@@ -3272,6 +3322,11 @@ class Renderer:
             self.depth.use(UNITS["depthMap"])
             finished.use()
             self.vaos[air_name].render(vertices=3)
+            if over:                        # the same air over the picture from before
+                ctx.copy_framebuffer(under[1][1], under[0][1])
+                under[0][0].use(UNITS["litMap"])
+                under[1][1].use()
+                self.vaos[air_name].render(vertices=3)
         # The first look of a picture says how bright white is while the looks are averaged, and their mean how bright it ends up.
         if i == 0:
             self._averaged_at = exposure*self._exposed(image) if adapts else exposure
@@ -3298,7 +3353,28 @@ class Renderer:
                 self.hook.use(12)
                 _set(self.programs["integrate"], "strandMask", 12)
             _set(self.programs["integrate"], "figures", int(figured))
+            _set(self.programs["integrate"], "overlaid", int(over))
+            if over:
+                under[int(self._needs_air(main))][0].use(29)
+                _set(self.programs["integrate"], "beneathMap", 29)
+            _set(self.programs["integrate"], "veiled", int(veil))
+            if veil:
+                self._veil.through.use(VEIL_UNIT)
+                _set(self.programs["integrate"], "veilMap", VEIL_UNIT)
             self.vaos["integrate"].render(vertices=3)
+            if veil:
+                # The mean of what smoke hides, by which _add_figures takes from what the paths find.
+                program, vao = self._paths_integrate()
+                _set(program, "part", 2)
+                self._veil.mean.use()
+                if not self._veiled:
+                    self._veil.mean.clear(0, 0, 0, 0)
+                    self._veiled = True
+                self._veil.through.use(VEIL_UNIT)
+                _set(program, "veilMap", VEIL_UNIT)
+                ctx.enable(gl.BLEND)
+                ctx.blend_func = gl.ONE, gl.ONE
+                vao.render(vertices=3)
             ctx.disable(gl.BLEND)
             image, light = self.mean, self.light
         if i + 1 < total:

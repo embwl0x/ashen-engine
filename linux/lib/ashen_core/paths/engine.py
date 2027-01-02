@@ -54,7 +54,6 @@ NOTHING = "there is no surface for rays to meet"
 MOVED = "a MOVE hook moves points on the card"
 # Of a pose with a figure, what the paths on it cannot follow.
 TOWNSFOLK = "people in a town are not traced yet"
-BESIDE = "people beside glass, smoke or pictures of light are not traced yet"
 ONCE = "people need more than one subframe to be traced"
 OLDER = "the core.glsl of this shot is older than rays on people"
 CARD = "parts bent on the card (ASHEN_CARD_HAIR, ASHEN_CARD_FACES) are not traced yet"
@@ -95,11 +94,10 @@ def geometry_reason(renderer, geometry):
             return AMONG
         if town:
             return TOWNSFOLK
-        if geometry.glass.any() or geometry.light.any() or geometry.smoky.any():
-            return BESIDE
         if renderer._subframes < 2:
             return ONCE
-        if "gPlace" not in renderer._parts["surface.frag"]:
+        if ("gPlace" not in renderer._parts["surface.frag"]
+                or (geometry.light | geometry.smoky).any() and "beneathMap" not in renderer._parts["integrate.frag"]):
             return OLDER
     if not _met(geometry).any():
         return UNMET
@@ -134,7 +132,7 @@ def _figures(geometry):
 def scene_reason(scene, known):
     """What geometry_reason would say of a scene, from its objects alone, before a point of them is laid out. A shot
     is asked about all of its moments before any is drawn. `known` keeps what was found of each surface."""
-    people = met = beside = plants = town = False
+    people = met = plants = town = False
     for item in scene.objects:
         mesh = item.mesh
         kind = getattr(mesh, "alive", 0)
@@ -154,7 +152,6 @@ def scene_reason(scene, known):
         paint = getattr(mesh, "paint", None)
         glass = paint is None and getattr(getattr(item, "material", None), "transmission", 0) > 0
         light = paint is None and getattr(item, "light", False)
-        beside |= glass or bool(light) or hasattr(mesh, "smoke")
         met |= bool(traced) and not (glass or light or hasattr(mesh, "smoke"))
     if not len(scene.objects):
         return NOTHING
@@ -164,8 +161,6 @@ def scene_reason(scene, known):
         return AMONG
     if people and town:
         return TOWNSFOLK
-    if people and beside:
-        return BESIDE
     return None if met else UNMET
 
 

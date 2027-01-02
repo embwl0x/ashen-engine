@@ -54,7 +54,7 @@ RWStructuredBuffer<float4> gOwn;      // light of its own, w = share of the rest
 RWStructuredBuffer<float4> gWhere;    // place, kind
 RWStructuredBuffer<float4> gColour;   // linear base colour, roughness
 RWStructuredBuffer<float4> gWays;     // shading normal and face normal, folded
-RWStructuredBuffer<float4> gRound;    // normal of the round surface folded (where skin is wrinkled, packed with the normal it would have without), then the sun there and the water above
+RWStructuredBuffer<float4> gRound;    // normal of the round surface folded (where skin is wrinkled, packed with the normal it would have without), then the sun there (see sunShares) and the water above
 RWStructuredBuffer<float4> gShares;   // metal, glass, mirror, thin
 
 RWStructuredBuffer<float4> sums;      // eight layers for every dot
@@ -299,9 +299,18 @@ float3 lookUp(StructuredBuffer<float4> sky, float3 dir) {
     return lerp(lerp(sky[y0 * w + x0].rgb, sky[y0 * w + x1].rgb, f.x),
                 lerp(sky[y1 * w + x0].rgb, sky[y1 * w + x1].rgb, f.x), f.y);
 }
-// The sun's light as it comes to the dot that is being walked: u.beam less what clouds and water take there. They
-// change over far longer ways than a path goes.
+// The sun's light as it comes to the dot that is being walked: u.beam less what clouds and water take there, in the
+// colour of the glass it comes through. Clouds and water change over far longer ways than a path goes; glass is taken
+// as the dot finds it for all of its path.
 static float3 beamHere;
+
+// What of the sun's three colours comes to a dot. Where glass colours it, core.glsl packs them below zero.
+float3 sunShares(float stored) {
+    if (stored >= 0.0) return float3(stored);
+    const uint packed = uint(-1.0 - stored);
+    const float3 root = float3(packed & 255u, (packed >> 8) & 255u, packed >> 16) / 255.0;
+    return 2.0 * root * root;
+}
 
 // The sun's disc, weighed against the chance `chance` had of the sun being asked.
 float3 sunDisc(float3 dir, float chance) {
@@ -340,7 +349,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         Stop s;
         s.base = ink.rgb; s.rough = ink.a; s.n = unfolded(way2.xy); s.face = unfolded(way2.zw); s.round = unfolded(last.x > 1.5 ? unpacked(last.x - 2.0) : last.xy); s.own = float3(0.0);
         s.metal = share.x; s.mirror = abs(share.z); s.thin = share.w; s.kind = w.w;
-        beamHere = u.beam * last.z * exp(-last.w * float3(0.21, 0.055, 0.032));      // as coreWaterBeam has it
+        beamHere = u.beam * sunShares(last.z) * exp(-last.w * float3(0.21, 0.055, 0.032));      // as coreWaterBeam has it
         const bool oiled = share.z < 0.0;      // skin that mirrors panels in its oil as well
         const float mapped = share.y;          // of an eye or a mouth: how much of the sun the maps of the shot let onto it
         // Skin is no metal and light does not turn through it, so those places hold what glows through it.
