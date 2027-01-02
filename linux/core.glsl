@@ -2693,22 +2693,24 @@ void main() {
 #ifdef ASHEN_MOUTH_LIGHT
     // Where the renderer has worked out the light that gets into a mouth (_mouth_lighting), finish.x is
     // -4 - .8 * direct on teeth and gums and -5 - .8 * direct on the tongue, where direct is the share of the sun
-    // or area light that gets past the lips. finish.y stays how far they are open, as without this setting.
-    bool marked = mouth && vFinish.x < -3.99 && vFinish.x > -5.81;
-    bool tongue = marked && vFinish.x < -4.99;
-    float reach = marked ? saturate((-vFinish.x - (tongue ? 5.0 : 4.0)) * 1.25) : 1.0;
+    // or area light that gets past the lips, and further 2 down for every 1/255 of `lit`, the sunlight that falls on
+    // the inside of this mouth on average. finish.y stays how far they are open, as without this setting.
+    bool marked = mouth && vFinish.x < -3.99 && vFinish.x > -600.0;
+    float code = -vFinish.x - 4.0, steps = floor((code + .25) * .5);
+    code -= 2.0 * steps;
+    bool tongue = marked && code > .99;
+    float reach = marked ? saturate((code - (tongue ? 1.0 : 0.0)) * 1.25) : 1.0;
     float gap = marked ? saturate(vFinish.y) : 1.0;
     float oralSky = marked ? (tongue ? .18 * gap + .42 * sqrt(gap) : .72 * gap + .28 * sqrt(gap)) : 1.0;
     float wet = marked ? sqrt(oralSky) * (crown >= -.01 ? .17 : (tongue ? .66 : .31)) : vFinish.y;
     if (mouth) {
         base = oralColor(base, crown, marked ? 1.0 : vFinish.y);
-        float visibility = lit;
+        float visibility = lit, outside = 0.0;
         if (marked) {
             // Does the light reach the front of the mouth at all? Asked a few centimetres out from the surface and
             // toward it, past the lips, whose own shadow the shares below stand for. A wall, a hat or the back
             // of the head still shades the mouth there. The question goes to whichever is shining.
             vec3 beyond = .03 * n + .05 * light;
-            float outside;
             if (spread > 0.0)
                 outside = lampSeen(64, sunFrom + beyond, vec3(0.0),
                                    vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z),
@@ -2725,6 +2727,13 @@ void main() {
         direct = visibility * reach * emitter.energy * oralLight(base, crown, wet, n, v, light, spread);
         ambient = fill * base * crease * oralSky;
         if (marked) {
+            // Sunlight that teeth and tongue send on to the teeth. Of what falls inside, lit dentine, gums and
+            // tongue send back (.59, .47, .39); a place takes of that as much as walls fill its view, which is what
+            // the opening leaves, and it comes round again by the mean colour of a mouth, (.49, .30, .25).
+            float walls = 1.0 - gap;
+            vec3 thrown = steps / 255.0 * vec3(.59, .47, .39) * walls / (1.0 - vec3(.49, .30, .25) * walls);
+            // Onto the teeth only: the gums lie pressed under the lips, and traced rays find the tongue dark there.
+            if (!tongue && crown >= -.01) direct += outside * emitter.energy * base * (1.0 - oralGloss(crown).y) * thrown;
             // A small part of the light comes back from the walls, more where little comes in.
             ambient += ambient * vec3(.09,.025,.018) * (1. - (tongue ? .46 * gap : gap));
             if (crown < -.01) {

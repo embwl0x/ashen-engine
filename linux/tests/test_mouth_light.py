@@ -38,6 +38,14 @@ def staged(posed, direction):
                              if len(getattr(getattr(item.mesh, 'rest', None), 'raw', ())) == 9052)
 
 
+def told(mesh):
+    """The direct share of every point of a mouth that was told its light, and the sunlight inside it on average."""
+    code = -4.-mesh.rest.surface[:, 3].astype(float)
+    steps = np.floor((code+.25)/2)
+    code -= 2*steps
+    return (code-(code > .99))/.8, steps/255
+
+
 class MouthLight(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -86,7 +94,7 @@ class MouthLight(unittest.TestCase):
         posed = self.model.at(0., face={'mouth': [jaw, 0., 1., 0.]}, life=0.)[0]
         scene, i = staged(posed, high(degrees))
         direct = Mouth.light_access(bent(posed['mouth'].rest.positions, posed['mouth'].bind, posed['mouth'].bones))[0]
-        got = (-4.-_mouth_lighting(scene).objects[i].mesh.rest.surface[:, 3])/.8
+        got = told(_mouth_lighting(scene).objects[i].mesh)[0]
         front = slice(76*25, 85*25)
         return got[front].sum()/direct[front].sum()
 
@@ -194,6 +202,24 @@ class MouthLight(unittest.TestCase):
             a = np.radians(round_)
             off, on = self.both(direction=(.94*np.sin(a), -.94*np.cos(a), .34))
             self.assertLess(on.mean(), 1.1*off.mean())
+
+    def test_sun_that_gets_in_comes_back_into_the_shadow_under_the_lip(self):
+        from ashen_core.renderer import _mouth_lighting
+        # Talking, with the sun 40 degrees up: the upper lip keeps it off nearly all of the upper front teeth.
+        self.posed = self.model.at(0., face={'mouth': [.38, .15, .6, .2]}, life=0.)[0]
+        mouth = self.posed['mouth']
+        self.centre = bent(mouth.rest.positions, mouth.bind, mouth.bones)[-2:].mean(0)
+        behind = (0., 1., 1.)
+        front, back = self.render('1', direction=high(40)), self.render('1', direction=behind)
+        changed = (np.abs(self.render('')-self.render('1')) > 3).any(2)
+        teeth = changed & (back.sum(2) > 60) & (back[..., 2] > .7*back[..., 0])   # pale under the sky, not lip or gum
+        self.assertGreater(teeth.sum(), 200)
+        self.assertGreater(np.percentile((front-back)[teeth].mean(1), 10), 8)     # no tooth there is left without it
+        for direction, gets in ((high(30), True), (behind, False)):
+            scene, i = staged(self.posed, direction)
+            inside = told(_mouth_lighting(scene).objects[i].mesh)[1]
+            self.assertEqual(len(np.unique(inside)), 1)                           # one number for the whole mouth
+            self.assertEqual(inside[0] > 0, gets)
 
     def test_nothing_glows_at_night(self):
         off, on = self.both(direction=None, power=None, ambient=None, time=23.5)

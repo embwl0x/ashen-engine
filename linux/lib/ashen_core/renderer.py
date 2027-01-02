@@ -884,6 +884,19 @@ def _over_lips(points, light, lips):
     return out
 
 
+def _lit_mean(points, light, share):
+    """The sunlight that gets past the lips onto the teeth and the tongue, meant over their surface, as a share of
+    what a face turned to it takes. `light` points toward it from each point, `share` is what _over_lips gives."""
+    # Arches and tongue are rings of 25 points: the way out of a ring is the way the surface faces, and the width of
+    # the ring stands for how much surface a point has.
+    rings = points[:-2].reshape(-1, 25, 3)
+    out = (rings-rings[:, :-1].mean(1, keepdims=True)).reshape(-1, 3)
+    wide = np.maximum(np.linalg.norm(out, axis=1), 1e-12)
+    light = light[:-2]
+    facing = np.maximum(np.einsum("ij,ij->i", out, light), 0.)/np.maximum(np.linalg.norm(light, axis=1), 1e-12)
+    return float(facing @ share[:-2]/wide.sum())
+
+
 def _mouth_lighting(scene):
     """The scene with each generated mouth told how much light gets into it in this pose. The numbers go into a
     private copy of its surface, so that neither what is saved nor what the caller holds changes."""
@@ -915,14 +928,19 @@ def _mouth_lighting(scene):
             toward = np.asarray(scene.area_position, float)-(points @ turn.T+place)
         else:
             toward = np.broadcast_to(np.asarray(scene.sun.direction, float), points.shape)
-        direct = direct*_over_lips(np.asarray(points, float), np.linalg.solve(turn, toward.T).T, lips)
+        posed, toward = np.asarray(points, float), np.linalg.solve(turn, toward.T).T
+        share = _over_lips(posed, toward, lips)
+        direct = direct*share
+        # What gets in also comes back onto the teeth, into the shadow under the lips too. The number is
+        # one for the whole mouth and goes in steps of 1/255.
+        lit = round(255.*_lit_mean(posed, toward, share))
         private = copy(rest)
         private.__dict__.pop("made", None)
         private.base = getattr(rest, "base", rest)    # the same shape: its openness is not counted again each frame
         private.surface = finish.copy()
         # How far the lips stand open, as without this setting: lamps and the sky are lit by that.
         held_open(private.surface, points, np.ones(count, bool), .00001)
-        private.surface[:, 3] = np.where(tooth >= 0, -4., -5.)-.8*direct
+        private.surface[:, 3] = np.where(tooth >= 0, -4., -5.)-.8*direct-2.*lit
         out.objects[i] = copy(item)
         out.objects[i].mesh = copy(mesh)
         out.objects[i].mesh.rest = private
