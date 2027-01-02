@@ -33,6 +33,7 @@ struct Params {
     uint settleStep, settlePaths;
     uint panelled;      // whether shiny things see studio panels
     float lift;         // how many times stronger the sky lights than it shows, as the shot's ambient says
+    float sunless;      // how far env is the sky of the shot down to below, with no ground in it, 0 to 1
 };
 uniform Params u;
 
@@ -669,10 +670,10 @@ void walk(uint3 spot : SV_DispatchThreadID) {
                 if (eyed) { lights += face * lookUp(env, way) * EYE_SKY; break; }
                 float3 plain = lookUp(env, way), shiny = lookUp(envShiny, way);
                 // Once a path has rested on a surface the sky is its light, and lights by the ambient of the shot, as on
-                // the Mac. The ground below it has the ambient already. Studio panels light a portrait by themselves,
+                // the Mac. A ground below it has the ambient already; without a sun there is none. Studio panels light a portrait by themselves,
                 // and the white of an eye would stand out against the face.
                 if (rested && u.panelled == 0u && w.w != K_EYE) {
-                    const float3 more = plain * (u.lift - 1.0) * smoothstep(-0.06, 0.06, way.z);
+                    const float3 more = plain * (u.lift - 1.0) * lerp(smoothstep(-0.06, 0.06, way.z), 1.0, u.sunless);
                     plain = max(plain + more, float3(0.0)); shiny = max(shiny + more, float3(0.0));
                 }
                 const float3 disc = sunDisc(way, chance);

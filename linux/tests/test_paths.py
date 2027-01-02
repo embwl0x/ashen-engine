@@ -1185,6 +1185,66 @@ class InTheEngine(Traced):
                 self.assertGreater(bright[1], .6 * bright[0])          # without the ambient they had a third of it
                 self.assertLess(bright[1], 1.35 * bright[0])
 
+    def test_a_floor_without_a_sun_takes_the_sky_of_the_shot(self):
+        """Rays left such a floor the fill it was drawn with, a neutral grey several times as light. The Mac lights
+        it by the sky of the shot, which turns it as blue as the zenith."""
+        horizon, zenith = np.array((.6, .7, .7)), np.array((.1, .23, .36))
+        # What pathSky of the Mac sends onto a flat open floor, each way weighed by how steeply it comes down.
+        height = np.sqrt((np.arange(2000) + .5) / 2000)[:, None]
+        sky = ((horizon + (zenith - horizon) * height ** .58) ** 2.2).mean(0)
+        for ambient in (1.4, .5):
+            made = stage(((0, -3, 1.6), (0, 0, 0), 38), power=0, ambient=ambient, horizon=tuple(horizon),
+                         zenith=tuple(zenith))
+            made.add("box", "#8a847a", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            image, _, _ = rendered(made, 64)
+            floor = np.median(image[80:120, 60:130].reshape(-1, 3), 0)
+            mac = (np.array((0x8a, 0x84, 0x7a)) / 255) ** 2.2 * sky * ambient / .39
+            print(f"\n  a floor without a sun at ambient {ambient}: {floor}, by the Mac's sky {(255 * mac ** (1 / 2.2)).round()}",
+                  flush=True)
+            with self.subTest(ambient=ambient):
+                self.assertLess(float(np.abs(floor - 255 * mac ** (1 / 2.2)).max()), 6)
+
+    def test_a_mirror_shows_a_floor_without_a_sun_as_it_is_beside_it(self):
+        """What the picture showed of the floor still had the grey fill it was drawn with, and a mirror showed that
+        while the floor stayed in the picture."""
+        def floor_in_the_ball(fov):
+            made = stage(((0, -4, 1.9), (0, 0, .5), fov), power=0, ambient=1.4)
+            made.add("box", "#8a847a", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            made.add("sphere", "#d8d8d8", (0, 0, .5), .5, metallic=1, roughness=.02)
+            image, _, _ = rendered(made, 64, size=(480, 360))
+            # The same part of the ball, low in it, however wide the lens is.
+            scale = np.tan(np.radians(19)) / np.tan(np.radians(fov / 2))
+            ys = [round(180 + (y - 180) * scale) for y in (196, 214)]
+            xs = [round(240 + (x - 240) * scale) for x in (226, 254)]
+            return np.median(image[ys[0]:ys[1], xs[0]:xs[1]].reshape(-1, 3), 0)
+        # The narrow lens sees the ball and none of the floor that stands in this part of it.
+        shown, unseen = floor_in_the_ball(38), floor_in_the_ball(14)
+        print(f"\n  a floor without a sun in a mirror ball, in the picture {shown} and out of it {unseen}", flush=True)
+        self.assertLess(float(np.abs(shown - unseen).max()), 6)
+
+    def test_a_sun_that_fades_out_draws_no_step(self):
+        """The sky of the shot lit only where the sun had no power at all, and the floor jumped on the last step of a
+        sun that faded out."""
+        floors = {}
+        for power in (.1, .03, .01, 0):
+            made = stage(((0, -3, 1.6), (0, 0, 0), 38), power=power, ambient=1.4)
+            made.add("box", "#8a847a", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            image, _, _ = rendered(made, 64)
+            floors[power] = np.median(image[80:120, 60:130].reshape(-1, 3), 0)
+        print("\n  a floor by the power of a fading sun " + ", ".join(f"{p}: {v}" for p, v in floors.items()), flush=True)
+        self.assertLess(float(np.abs(floors[.01] - floors[0]).max()), 3)
+        self.assertLess(float(np.abs(floors[.03] - floors[.01]).max()), 6)
+        self.assertLess(float(np.abs(floors[.1] - floors[.03]).max()), 25)
+
+    def test_a_person_without_a_sun_is_lit_from_below_by_the_horizon(self):
+        """Without a sun the Mac's sky goes on below, in the colour of its horizon. Paths met a dim ground there."""
+        made = stage(((.5, -3.0, 1.6), (0, 0, 1.0), 38), power=0, ambient=1.4, horizon=(.6, .6, .6), zenith=(.6, .6, .6))
+        made.person((0, 0, 0), color="#d8d8d8", seed=3)
+        _, paths, kinds = beside_high(made)
+        skin = float(np.median(paths[kinds == SKIN]))
+        print(f"\n  skin on nothing under a sky of one colour {skin:.3f}", flush=True)
+        self.assertGreater(skin, .25)       # with a ground below it had .20
+
     def test_the_floor_draws_no_line_across_a_pupil(self):
         """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""
         high, paths, kinds = beside_high(eye_close_up(STUDIO, "left"), size=(480, 320))

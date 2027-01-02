@@ -182,7 +182,8 @@ class PathTracer:
         values = dict(eye=(0, 0, 0), fine=0.001, sun=(0, 0, 1), sunCap=0.0, beam=(0, 0, 0), most=1e30,
                       fogColor=(0, 0, 0), fog=0.0, width=width, height=height, row=0, lamps=self.lamp_count,
                       pathIndex=0, pathTotal=1, envWidth=self.env_size[0], envHeight=self.env_size[1],
-                      settleStep=0, settlePaths=1, panelled=int(self.env_shiny is not self.env), lift=1.0)
+                      settleStep=0, settlePaths=1, panelled=int(self.env_shiny is not self.env), lift=1.0,
+                      sunless=0.0)
         unknown = set(given) - set(values)
         if unknown:
             raise ValueError(f"Unknown path parameters {sorted(unknown)}.")
