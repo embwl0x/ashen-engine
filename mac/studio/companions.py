@@ -5,22 +5,28 @@ A .glb has no strands and no cloth, so it carries simple ones. Beside it `hair.u
 it is brought in and keeps their numbers with it, and `Worn` moves them with Ashen's cloth solver and draws them instead
 of the simple ones. They are somebody else's files: only numbers and names are taken from them, no file they name is
 opened, and what does not fit leaves the model as its own file has it, with a note. MODELS.md describes them."""
+from collections import OrderedDict
+from itertools import count
 import json
 import re
 import stat
 import sys
+from threading import RLock
+from weakref import WeakSet
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from . import cloth, fabrics, usd_read
-from .model import WIDE, vertices
-from .once import stamp
+from .model import WIDE, keyed, vertices
+from .once import stamp, whole
 
 NAMES = ("hair.usda", "hair.json", "cloth.json", "collision.json")
-VERSIONS = dict(hair=1, cloth=2, collision=1)
+VERSIONS = dict(hair=1, cloth=1, collision=1)
 MOST = {".json": 8 << 20, ".usda": 64 << 20}                       # bytes
-RATE, STEPS, SETTLE, SPAN, LONGEST = 96, 24, 1.5, 2, 600           # the motion is solved SPAN seconds at a time
+RATE, STEPS, SETTLE, LONGEST = 96, 24, 1.5, 600                   # samples a second, substeps, seconds
+STRETCH = 48                                                       # samples solved at a time
+KEPT, STATES = 512 << 20, 64 << 20                                 # bytes of motion in all, and of solver states for each
 NEAR = .1                                                          # how far from the model a hair may be rooted, in metres
 CUT = .01                                                          # this far in one sample, and far more than around it, is a cut
 
@@ -75,8 +81,8 @@ def document(files, kind):
         spec = json.loads(text.decode("utf-8-sig"))
     except (ValueError, RecursionError) as wrong:
         raise Bad(f"{name} cannot be read ({str(wrong)[:120]})") from None
-    if not isinstance(spec, dict) or spec.get("format") != "ashen-sample-"+kind:
-        raise Bad(f"{name} is not an ashen-sample-{kind} file")
+    if not isinstance(spec, dict) or spec.get("format") != "ashen-"+kind:
+        raise Bad(f"{name} is not an ashen-{kind} file")
     version = spec.get("version")
     if type(version) is int and version > VERSIONS[kind]:
         raise Bad(f"{name} is version {version}, newer than this Ashen reads ({VERSIONS[kind]})")
@@ -323,23 +329,19 @@ def moved(p, M):
     return np.einsum("...ij,...j->...i", M[..., :3, :3], p)+M[..., :3, 3]
 
 
-def cuts(where, until):
-    """The times up to `until` when what the solver follows is somewhere else at once, as when a clip that does not end as
-    it began starts over. where(t) gives some of those points."""
-    at = np.array([where(i/RATE) for i in range(int(until*RATE)+1)], "f4")
-    step = np.linalg.norm(np.diff(at, axis=0), axis=2)
-    beside = np.pad(step, ((1, 1), (0, 0)))
-    sudden = step-4*np.maximum(beside[:-2], beside[2:])
-    out = []
-    for i in np.flatnonzero(((step > CUT) & (sudden > 0)).any(1)):
-        k, low, high = int(sudden[i].argmax()), i/RATE, (i+1)/RATE
-        for _ in range(20):
-            half = (low+high)/2
-            x = where(half)[k]
-            if np.linalg.norm(x-at[i, k]) < np.linalg.norm(x-at[i+1, k]): low = half
-            else: high = half
-        out.append(high)
-    return out
+def clear(points, capsules):
+    """Push points, in place, out of the tapered capsules given as rows of end, radius, end, radius."""
+    for _ in range(32):
+        deepest = 0.
+        for row in np.asarray(capsules, float):
+            a, along = row[:3], row[4:7]-row[:3]
+            share = np.clip((points-a) @ along/max(along @ along, 1e-12), 0, 1)
+            off = points-a-share[:, None]*along
+            far, radius = np.linalg.norm(off, axis=1), row[3]+(row[7]-row[3])*share
+            if (inside := far < radius).any():
+                points[inside] += off[inside]*(1.001*radius[inside]/np.maximum(far[inside], 1e-9)-1)[:, None]
+                deepest = max(deepest, float((radius-far)[inside].max()))
+        if deepest < 1e-4: break
 
 
 class Strands:
@@ -383,11 +385,19 @@ class Strands:
                           damping=spec["damping"], grip=spec["friction"], hold=hold.ravel())
         return sim, pins
 
-    def mesh(self, M, solved):
+    def mesh(self, M, solved, to=None, capsules=()):
+        """The strands under the joints M the solver saw. With `to` they are then turned with those joints and kept out of
+        the capsules posed that way."""
         from .hair import ribbons
         out = self.carried(M)
         if solved is not None:
             out += (solved.reshape(len(self.guides), -1, 3)-out[self.guides])[self.follows]
+        if to is not None:
+            out = moved(out, (to @ np.linalg.pinv(M))[self.joint][:, None])
+            free = out[:, self.spec["pinned"]:]
+            points = free.reshape(-1, 3).copy()
+            clear(points, capsules)
+            free[:] = points.reshape(free.shape)
         return ribbons(out, self.widths, self.color, taper=(1, 1), scale=1.)
 
 
@@ -417,8 +427,16 @@ class Sheet:
                               self.rest, self.tris, fixed=np.isin(np.arange(len(self.rest)), held))
         return cloth.Cloth(self.rest, **args, damping=spec["damping"], apart=self.thickness if spec["self"] else 0), pins
 
-    def mesh(self, M, solved):
-        return self.fabric.mesh(self.rest if solved is None else solved, self.color, roughness=self.finish[0], metallic=self.finish[1])
+    def mesh(self, M, solved, to=None, capsules=()):
+        points = moved(self.rest, M[self.by]) if solved is None else solved
+        if to is not None:
+            points = moved(points, (to @ np.linalg.pinv(M))[self.by])
+            free = np.ones(len(points), bool)
+            free[self.held] = False
+            some = points[free]
+            clear(some, capsules)
+            points[free] = some
+        return self.fabric.mesh(points, self.color, roughness=self.finish[0], metallic=self.finish[1])
 
 
 def colors(model, colored):
@@ -434,6 +452,165 @@ def colors(model, colored):
             ink *= (picture[y, x, :3]/255)**2.2
         out[at], finish = ink, paint.numbers[4:6]
     return out, [float(v) for v in finish]
+
+
+# ---- solved motion ---------------------------------------------------------------------------------
+tracks, uses, guard = WeakSet(), count(), RLock()                  # every Track there is, and the order they were used in
+
+
+def held():
+    """The bytes of solved motion this process keeps."""
+    return sum(t.size for t in tracks)
+
+
+def trim(now):
+    """Until KEPT holds the rest: thin the solver states while they fill over half of it, then give up the stretches used
+    longest ago, and last the motions that were."""
+    while held() > KEPT:
+        many = [t for t in tracks if len(t.states) > 1]
+        if many and sum(t.state_bytes() for t in tracks) > KEPT//2:
+            max(many, key=Track.state_bytes).thin()
+        elif stretched := [t for t in tracks if t.stretches]:
+            track = min(stretched, key=lambda t: next(iter(t.stretches.values()))[0])
+            track.drop(next(iter(track.stretches)))
+        elif others := [t for t in tracks if t is not now and t.states]:
+            min(others, key=lambda t: t.used).forget()
+        else: break
+
+
+def bytes_in(values):
+    return sum(v.nbytes for v in values if isinstance(v, np.ndarray))
+
+
+class Track:
+    """What one thing does under one motion. It is solved STRETCH samples at a time, each from the state the solver had
+    before it, so a stretch comes out the same in whatever order and in whichever process it is asked for. Stretches
+    not asked for in a while go; the states at their starts stay, thinned to fit STATES, so going back starts nearby."""
+
+    def __init__(self, thing, move, capsules, owner, key):
+        self.thing, self.move, self.owner, self.key = thing, move, owner, key
+        self.sim, self.pins = thing.solver(move)
+        self.capsules = lambda s: capsules(thing, move(s))
+        self.probe = thing.held[::max(1, len(thing.held)//64)]
+        self.states, self.every = {}, 1                   # j -> the state before stretch j, where `every` divides j
+        self.stretches = OrderedDict()                    # j -> [used, samples, cuts, the state after it]
+        self.size, self.used, self.base = 0, 0, bytes_in(vars(self.sim).values())
+        tracks.add(self)
+
+    def state_bytes(self):
+        return sum(bytes_in(s.values()) for s in self.states.values())
+
+    def thin(self):
+        """Keep every other state."""
+        self.every *= 2
+        self.states = {n: s for n, s in self.states.items() if not n % self.every}
+        self.count()
+
+    def count(self):
+        self.size = self.state_bytes()
+        self.size += sum(q[1].nbytes+bytes_in(q[3].values()) for q in self.stretches.values())
+        if self.size: self.size += self.base
+
+    def drop(self, j):
+        del self.stretches[j]
+        self.count()
+
+    def forget(self):
+        self.states.clear()
+        self.stretches.clear()
+        self.size = 0
+        self.owner.pop(self.key, None)
+
+    def run(self, state, motion, share):
+        """The samples of `motion` from `state`, and the state after them. The helpers of a film share them in files."""
+        sheet = self.sim.moving()
+        vars(sheet).update(state)
+        if share: return whole(cloth.solved, sheet, STEPS, {}, motion)
+        return cloth.solved(sheet, STEPS, {}, motion)
+
+    def sample(self, s):
+        return dict(pins=np.array(self.pins(s), "f4"), bodies=self.capsules(s))
+
+    def settled(self):
+        """The state before sample 0: the rest shape, carried to the opening pose and left to settle there."""
+        opening = self.sample(0)
+        state = dict(p=moved(self.sim.p, self.move(0)[self.thing.by]).astype("f4"), v=np.zeros_like(self.sim.p), body=None, left=0, **opening)
+        return self.run(state, [(k/RATE, 1/RATE, opening) for k in range(-int(SETTLE*RATE), 0)], True)[1]
+
+    def cuts(self, j):
+        """(time, sample) for each jump before a sample of stretch j: what the solver follows is somewhere else at once, as
+        when a clip that does not end as it began starts over."""
+        def where(s):
+            shapes = self.capsules(s)
+            return np.concatenate((self.pins(s).reshape(-1, 3)[self.probe], shapes[:, :3], shapes[:, 4:7]))
+        start = j*STRETCH
+        at = np.array([where(max(k, 0)/RATE) for k in range(start-2, start+STRETCH+1)], "f4")
+        step = np.linalg.norm(np.diff(at, axis=0), axis=2)
+        sudden = step[1:-1]-4*np.maximum(step[:-2], step[2:])
+        out = []
+        for n in np.flatnonzero(((step[1:-1] > CUT) & (sudden > 0)).any(1)):
+            point, low, high = int(sudden[n].argmax()), (start+n-1)/RATE, (start+n)/RATE
+            for _ in range(20):
+                half = (low+high)/2
+                x = where(half)[point]
+                if np.linalg.norm(x-at[n+1, point]) < np.linalg.norm(x-at[n+2, point]): low = half
+                else: high = half
+            out.append((high, start+int(n)))
+        return out
+
+    def solve(self, state, j):
+        """Stretch j from the state before it: the sample before and its own, its jumps, and the state after."""
+        cuts, samples, k = self.cuts(j), [state["p"][None]], j*STRETCH
+        share = j*STRETCH*self.sim.p.nbytes < KEPT                 # or the files of a long film would fill the disk
+        for when, until in (*cuts, (None, (j+1)*STRETCH)):
+            if until > k:
+                poses, state = self.run(state, [(i/RATE, 1/RATE, self.sample(i/RATE)) for i in range(k, until)], share)
+                samples.append(poses)
+            if when is not None:
+                # Carry it across with the joints it goes with, so the jump neither throws it nor leaves it in the body.
+                by = (self.move(when) @ np.linalg.pinv(self.move(when-1e-5)))[self.thing.by]
+                state = dict(state, p=moved(state["p"], by).astype("f4"), **self.sample(when),
+                             v=np.einsum("nij,nj->ni", by[:, :3, :3], state["v"]).astype("f4"))
+            k = until
+        return np.concatenate(samples), cuts, state
+
+    def stretch(self, j):
+        if got := self.stretches.get(j):
+            got[0] = next(uses)
+            self.stretches.move_to_end(j)
+            return got[1], got[2]
+        known = {**self.states, **{n+1: q[3] for n, q in self.stretches.items()}}
+        if before := [i for i in known if i <= j]:                    # the nearest start there is
+            i = max(before)
+            state = known[i]
+        else:
+            i, state = 0, self.settled()
+            self.states[0] = state
+        while True:
+            samples, cuts, after = self.solve(state, i)
+            self.stretches[i] = [next(uses), samples, cuts, after]
+            if not (i+1) % self.every: self.states[i+1] = after
+            while len(self.states) > 1 and self.state_bytes() > STATES:
+                self.thin()
+            self.count()
+            trim(self)
+            if i == j: return samples, cuts
+            i, state = i+1, after
+
+    def at(self, t):
+        """Where the particles are at t, smooth between the samples and never across a jump."""
+        self.used = next(uses)
+        k = int(t*RATE)
+        u = t*RATE-k
+        some = {j: self.stretch(j) for j in sorted({max(0, m)//STRETCH for m in range(k-1, k+3)})}
+        sample = lambda m: some[max(0, m)//STRETCH][0][m-max(0, m)//STRETCH*STRETCH+1]
+        cuts = [q for _, here in some.values() for q in here]
+        low = max((n for when, n in cuts if when <= t), default=-1)
+        high = min((n-1 for when, n in cuts if when > t), default=k+2)
+        if t <= 0: return sample(0).copy()
+        if low > k or high <= k: return sample(low if low > k else high).copy()
+        a, b, c, d = (sample(int(np.clip(m, low, high))) for m in range(k-1, k+3))
+        return b+.5*u*(c-a+u*(2*a-5*b+4*c-d+u*(3*(b-c)+d-a)))
 
 
 class Worn:
@@ -462,10 +639,10 @@ class Worn:
 
     def forget(self):
         """Drop the solved motion."""
-        self.kept = {}
+        self.kept, self.joints = {}, {}                   # (motion, which thing) -> Track
 
     def __getstate__(self):
-        return {**vars(self), "kept": {}}
+        return {**vars(self), "kept": {}, "joints": {}}
 
     def capsules(self, thing, M):
         """The shapes a thing can touch, posed, as the cloth solver takes them."""
@@ -475,52 +652,39 @@ class Worn:
             rows.append((*a, (ra+thing.margin)*self.size, *b, (rb+thing.margin)*self.size))
         return np.array(rows, "f4").reshape(-1, 8)
 
-    def solved(self, t, clip, pose):
-        """Where the guides and the sheets are at t, by a function of time for each of them."""
-        checking = cloth.recordings.get() is not None               # a check solves single steps, which nothing may keep
-        key, until = repr((clip, pose)), min(LONGEST, (int((t+.1)//SPAN)+1)*SPAN)
-        if not checking and (got := self.kept.get(key)) and got[0] >= until:
-            return got[1]
-        joints = {}
+    def solved(self, t, clip, keys):
+        """Where the guides and the sheets are at t under a clip and, where a pose is known over time, its keys."""
+        if (asked := cloth.recordings.get()) is not None:            # a check counts stretches and solves none
+            asked.extend([int((SETTLE+t)*RATE)//STRETCH+1]*len(self.things))
+            return [None]*len(self.things)
+        motion = repr((clip, keys))
 
         def move(s):
-            if s not in joints:
-                joints[s] = self.model.stand(s, clip, pose)[0] @ self.rest
-            return joints[s]
+            if (motion, s) not in self.joints:
+                if len(self.joints) > 4*STRETCH: self.joints.clear()
+                self.joints[motion, s] = self.model.stand(s, clip, keyed(keys, s) if keys else None)[0] @ self.rest
+            return self.joints[motion, s]
 
-        out = []
-        for thing in self.things:
-            out.append(self.recorded(thing, move, until))
-        if not checking:
-            while len(self.kept) >= 4: del self.kept[next(iter(self.kept))]
-            self.kept[key] = until, out
-        return out
+        with guard:
+            out = []
+            for i, thing in enumerate(self.things):
+                if not (track := self.kept.get((motion, i))):
+                    track = self.kept[motion, i] = Track(thing, move, self.capsules, self.kept, (motion, i))
+                out.append(track.at(t))
+            self.joints.clear()                            # only while solving are they asked for again
+            return out
 
-    def recorded(self, thing, move, until):
-        """One thing solved up to `until`. It starts from its rest shape, carried to the opening pose. Where the motion is
-        cut, it is carried across the same way, so the jump neither throws it nor leaves it inside the body."""
-        sim, pins = thing.solver(move)
-        bodies = lambda s: self.capsules(thing, move(s))
-        probe = thing.held[::max(1, len(thing.held)//64)]
-        jumps = cuts(lambda s: np.concatenate((pins(s).reshape(-1, 3)[probe], bodies(s)[:, :3], bodies(s)[:, 4:7])), until)
-        spans = []
-        for start, end in zip((0, *jumps), (*jumps, until)):
-            by = (move(start) @ np.linalg.pinv(move(start-1e-5)) if start else move(0))[thing.by]
-            sim.p[:], sim.v[:] = moved(sim.p, by), np.einsum("nij,nj->ni", by[:, :3, :3], sim.v)
-            sim.pins, sim.bodies = np.array(pins(start), "f4"), bodies(start)
-            spans.append((start, sim.record(end-start-(1e-5 if end < until else 0), rate=RATE, steps=STEPS,
-                                            settle=0 if start else SETTLE, pins=lambda s, a=start: pins(a+s),
-                                            bodies=lambda s, a=start: bodies(a+s))))
-        return lambda t: next(at(t-start) for start, at in reversed(spans) if t >= start or not start)
-
-    def parts(self, shown, t, clip, pose):
-        """The parts of the model with the simple hair and cloth out of sight and the real ones after them. When the solver
-        fails, the simple ones stay in sight and it is said once."""
+    def parts(self, shown, t, clip, pose, keys=None):
+        """The parts of the model with the simple hair and cloth out of sight and the real ones after them. `pose` is that of
+        this moment and `keys` the ones it came from. Without keys the motion of the clip is solved and then turned with
+        the posed joints. When the solver fails, the simple ones stay in sight and it is said once."""
         t = min(LONGEST, max(0., float(t)))
         M = self.model.stand(t, clip, pose)[0] @ self.rest
+        bare = M if keys or not pose else self.model.stand(t, clip)[0] @ self.rest
+        posed = lambda thing: () if bare is M else (M, self.capsules(thing, M))
         try:
             if self.trouble: raise RuntimeError(self.trouble)
-            meshes = [thing.mesh(M, at(t)) for thing, at in zip(self.things, self.solved(t, clip, pose))]
+            meshes = [thing.mesh(bare, got, *posed(thing)) for thing, got in zip(self.things, self.solved(t, clip, keys))]
         except MemoryError:
             raise
         except Exception as wrong:

@@ -1,7 +1,11 @@
 """Hair and cloth in files beside a glTF model are read by bring, and nothing changes without them."""
+from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -116,7 +120,7 @@ def Xform "Hair"
 
 
 def hair_spec():
-    return dict(format="ashen-sample-hair", version=1, curves="/Hair/Tail", replaces_node="StandIn_Tail",
+    return dict(format="ashen-hair", version=1, curves="/Hair/Tail", replaces_node="StandIn_Tail",
                 root_joint=["head"]*STRANDS, guide_of_strand=[i//3*3+1 for i in range(STRANDS)], pinned_points=2,
                 shape_hold_per_s2=60., shape_hold_tie_factor=4., bend_compliance_times_mass_s2=2e-5,
                 damping_per_s=2., friction=.4, collider_margin_m=.004, collides_with=["back"])
@@ -130,11 +134,11 @@ def cloth_spec():
     sheet = dict(name="cape", mesh_node="StandIn_Cape", replaces_node="StandIn_Cape",
                  topology=dict(vertex_count=len(p), triangle_count=len(CAPE[1])), pins=pins, material=material,
                  collides_with=["back"], self_collision=False)
-    return dict(format="ashen-sample-cloth", version=2, cloths=[sheet])
+    return dict(format="ashen-cloth", version=1, cloths=[sheet])
 
 
 def collision_spec():
-    return dict(format="ashen-sample-collision", version=1,
+    return dict(format="ashen-collision", version=1,
                 shapes=[dict(name="back", joint="chest", a=[0, 1.0, 0], b=[0, 1.4, 0], radius_a=.09, radius_b=.09)])
 
 
@@ -150,6 +154,44 @@ def dress(folder, hair=True, cloth=True, collision=True, prefix=""):
 
 def tiny(M):
     return abs(np.linalg.det(M[:3, :3])) < 1e-12
+
+
+@contextmanager
+def counted():
+    """The frames the cloth solver is given while inside."""
+    from studio import cloth
+    real, frames = cloth.solved, []
+
+    def solved(sheet, steps, fixed, motion):
+        frames.append(len(motion))
+        return real(sheet, steps, fixed, motion)
+    with patch.object(cloth, "solved", solved):
+        yield frames
+
+
+def in_joint(made, p, name, t, clip=None, pose=None):
+    J = made.stand(t, clip, pose)[0][made.node(name)]
+    return (p-J[:3, 3]) @ np.linalg.inv(J[:3, :3]).T
+
+
+def strand_points(parts):
+    mesh, M = parts["hair"]
+    return (mesh.positions @ M[:3, :3].T+M[:3, 3]).reshape(STRANDS, POINTS, 2, 3).mean(2)
+
+
+# Another process draws moments in its own order and says what it got.
+OTHER = """
+import sys, numpy as np
+from pathlib import Path
+from studio import models, companions
+models.HOME, companions.KEPT = Path(sys.argv[1]), int(sys.argv[2])
+made = models.load("figure")
+out = {}
+for t in np.random.default_rng(int(sys.argv[3])).permutation([float(a) for a in sys.argv[5:]]):
+    parts = {n: m for n, m, _ in made.at(float(t), "lean")[0]}
+    out[repr(float(t))] = np.concatenate((parts["hair"].positions, parts["cape"].positions))
+np.savez(sys.argv[4], **out)
+"""
 
 
 class Companions(unittest.TestCase):
@@ -252,6 +294,12 @@ class Companions(unittest.TestCase):
             before = seen(1-1/192, name, joint)
             np.testing.assert_allclose(seen(1, name, joint), before, atol=.004)        # the body jumps, and they go along
             self.assertLess(np.linalg.norm(seen(1.1, name, joint)-before, axis=1).max(), .03)
+            # The jump lies on a boundary of the stretches. Asked for backwards with nothing kept, it comes out the same.
+            times = (.99, 1-1/192, 1, 1+1/192, 1.1)
+            want = [seen(t, name, joint) for t in times]
+            made.worn.forget()
+            for t, was in zip(times[::-1], want[::-1]):
+                np.testing.assert_array_equal(seen(t, name, joint), was)
 
     def test_a_model_that_starts_out_of_its_rest_pose_starts_with_hair_and_cloth_on_it(self):
         from studio.export import still
@@ -321,8 +369,8 @@ class Companions(unittest.TestCase):
             "hair.json cannot be read": lambda: (self.folder/"hair.json").write_text("{"),
             "collision.json cannot be read": lambda: (self.folder/"collision.json").write_text("{"),
             "cloth.json cannot be read": lambda: (self.folder/"cloth.json").write_text("["*100000),
-            "newer than this Ashen reads": lambda: (edit("hair.json", version=2), edit("cloth.json", version=3)),
-            "is not an ashen-sample-cloth file": lambda: edit("cloth.json", format="something"),
+            "newer than this Ashen reads": lambda: (edit("hair.json", version=2), edit("cloth.json", version=2)),
+            "is not an ashen-cloth file": lambda: edit("cloth.json", format="ashen-sample-cloth"),       # the name of the trial
             '"damping_per_s"': lambda: edit("hair.json", damping_per_s=float("nan")),
             '"shape_hold_per_s2"': lambda: edit("hair.json", shape_hold_per_s2=1e30),
             '"pinned_points"': lambda: edit("hair.json", pinned_points=True),
@@ -348,7 +396,7 @@ class Companions(unittest.TestCase):
                     if f != self.path: f.unlink()
                 # One of the two can be right while the other is not: damage only what is tried.
                 both = said in ("collision.json is not there", "collision.json cannot be read", "newer than this Ashen reads", "no shape called chin", "no surface")
-                cloth = said in ("cloth.json cannot be read", "is not an ashen-sample-cloth file", "rest_position", "triangle_count", "too large", "outside its folder")
+                cloth = said in ("cloth.json cannot be read", "is not an ashen-cloth file", "rest_position", "triangle_count", "too large", "outside its folder")
                 dress(self.folder, both or not cloth, both or cloth)
                 damage()
                 self.simple(self.brought()[1], said)
@@ -361,10 +409,10 @@ class Companions(unittest.TestCase):
         self.assertEqual(["StandIn_Tail"], [n for n, (_, M) in self.parts(made).items() if tiny(M)])
 
     def test_a_solver_that_fails_leaves_the_simple_ones_in_sight(self):
-        from studio.cloth import Cloth
+        from studio import cloth
         dress(self.folder)
         made, _ = self.brought()
-        with patch.object(Cloth, "record", side_effect=ValueError("The cloth came apart")), patch("sys.stderr") as heard:
+        with patch.object(cloth, "solved", side_effect=ValueError("The cloth came apart")), patch("sys.stderr") as heard:
             parts = self.parts(made, .5)
         self.assertIn("came apart", "".join(str(c) for c in heard.write.call_args_list))
         self.assertEqual(["cape", "hair"], sorted(n for n, (_, M) in parts.items() if tiny(M)))
@@ -384,6 +432,148 @@ class Companions(unittest.TestCase):
             names = set(shot.model("figure", heading=150))
             self.assertEqual(files, {"hair", "cape"} <= names)
         self.assertGreater((np.abs(pictures[0]-pictures[1]).max(2) > 20).mean(), .003)
+
+    def test_the_formats_have_their_own_names_at_version_1(self):
+        from studio import companions
+        dress(self.folder)
+        self.assertEqual({1}, set(companions.VERSIONS.values()))
+        for name in ("hair", "cloth", "collision"):
+            self.assertEqual((f"ashen-{name}", 1), tuple(json.loads((self.folder/f"{name}.json").read_text())[k] for k in ("format", "version")))
+        self.assertIn("worn", self.brought()[1]["meta"])
+        for name in ("hair", "cloth"):                                  # the names of the trial are not read
+            spec = json.loads((self.folder/f"{name}.json").read_text())
+            (self.folder/f"{name}.json").write_text(json.dumps({**spec, "format": f"ashen-sample-{name}"}))
+        self.simple(self.brought()[1], "hair.json is not an ashen-hair file", "cloth.json is not an ashen-cloth file")
+
+    def test_hair_swings_when_the_shot_turns_a_head_with_pose(self):
+        from studio.model import Model, keyed
+        from studio.models import bounds, stage
+        from studio.scene import Shot
+        dress(self.folder)
+        made, _ = self.brought()
+        real, drawn = Model.at, []
+
+        def at(model, *args, **kw):
+            out = real(model, *args, **kw)
+            drawn.append({n: (mesh, M) for n, mesh, M in out[0]})
+            return out
+        keys = [{"at": 0, "pose": {"head": [0, 0, 0]}, "hold": 1}, {"at": 1.15, "pose": {"head": [0, 0, 70]}}]
+        scene = stage("figure", bounds(made, "none"), {"clip": "none", "pose": keys}, "square", 2)
+        with patch.object(Model, "at", at), counted() as frames:
+            shot = Shot(scene)
+            def tip(t):
+                drawn.clear()
+                shot.frame(t)
+                parts = next(p for p in reversed(drawn) if "hair" in p)
+                return in_joint(made, strand_points(parts)[:, -1], "head", t, "none", keyed(keys, t))
+            still, turned = tip(1), tip(1.16)
+            self.assertGreater(np.linalg.norm(turned-still, axis=1).max(), .02)        # it is left behind
+            before = sum(frames)
+            for t in np.linspace(1.02, 1.14, 8):                               # every moment of a shutter, each its own pose
+                tip(float(t))
+            self.assertEqual(before, sum(frames))
+
+    def test_a_python_shot_takes_the_same_keys(self):
+        from studio.direct import Stage
+        dress(self.folder)
+        self.brought()
+        keys = [{"at": 0, "pose": {"head": [0, 0, 0]}, "hold": .2}, {"at": .35, "pose": {"head": [0, 0, 70]}}]
+        with counted() as frames:
+            for t in (.4, .3):
+                Stage(t, 1.).model("figure", clip="none", pose=keys)
+            self.assertLess(sum(frames), 2*5*48)                    # two things, settling and the stretches up to .4 s, once
+        with self.assertRaisesRegex(ValueError, "No bone or part called neck"):
+            Stage(0, 1.).model("figure", pose=[{"at": 0, "pose": {"neck": [0, 0, 1]}}])
+        with self.assertRaisesRegex(ValueError, "heading"):
+            Stage(0, 1.).model("figure", pose=[{"at": 0, "pose": {}, "heading": 90}])
+
+    def test_a_pose_of_one_moment_is_carried_after_the_clip(self):
+        dress(self.folder)
+        made, _ = self.brought()
+        with counted() as frames:
+            bare = strand_points(self.parts(made, 1.5, "lean"))
+            solved = sum(frames)
+            for angle in (-70, -55, -40, 20, 35, 50, 65, 80):
+                pose = {"head": [angle, 0, 0]}
+                p = strand_points(self.parts(made, 1.5, "lean", pose=pose))
+                # The roots are where the posed head has them.
+                np.testing.assert_allclose(in_joint(made, p[:, :2], "head", 1.5, "lean", pose),
+                                           in_joint(made, bare[:, :2], "head", 1.5, "lean"), atol=1e-5)
+                # And nothing that is free lies inside the capsule on the back.
+                chest = made.stand(1.5, "lean", pose)[0] @ np.linalg.inv(made.stand(0, "none")[0])
+                into = made.place @ made.axes
+                a, b = ((np.array(end, float) @ into[:3, :3].T+into[:3, 3]) @ chest[made.node("chest")][:3, :3].T
+                        + chest[made.node("chest")][:3, 3] for end in ([0, 1.0, 0], [0, 1.4, 0]))
+                q = p[:, 2:].reshape(-1, 3)
+                s = np.clip((q-a) @ (b-a)/((b-a) @ (b-a)), 0, 1)
+                self.assertGreater(np.linalg.norm(q-a-s[:, None]*(b-a), axis=1).min(), .09, angle)
+            self.assertEqual(solved, sum(frames))
+
+    def test_six_copies_out_of_step_are_solved_once(self):
+        dress(self.folder)
+        made, _ = self.brought()
+        clips = [{"clip": "lean", "start": k*.15} for k in range(6)]
+        with counted() as frames:
+            first = [strand_points(self.parts(made, 1., c)) for c in clips]
+            solved = sum(frames)
+            for _ in range(2):
+                for c, was in zip(clips, first):
+                    np.testing.assert_array_equal(strand_points(self.parts(made, 1., c)), was)
+            self.assertEqual(solved, sum(frames))
+
+    def test_motion_stays_within_its_memory_and_going_back_does_not_start_over(self):
+        from studio import companions
+        dress(self.folder)
+        made, _ = self.brought()
+        with patch.object(companions, "KEPT", 200_000), patch.object(companions, "STATES", 100_000), counted() as frames:
+            for t in np.arange(0, 40, .25):
+                self.parts(made, float(t), "lean")
+                self.assertLessEqual(companions.held(), 200_000)
+            solved = sum(frames)
+            self.assertLess(solved, 2.2*41*96)                     # each of the two things once, with its settling
+            self.parts(made, 20., "lean")
+            self.assertLess(sum(frames)-solved, 2*4*96)            # from a state near there, not from second 0
+
+    def test_any_order_any_memory_and_other_processes_draw_the_same(self):
+        from studio import companions, once
+        dress(self.folder)
+        spec = cloth_spec()
+        spec["cloths"][0]["self_collision"] = True
+        (self.folder/"cloth.json").write_text(json.dumps(spec))
+        made, _ = self.brought()
+        times = [0, .004, .51, .995, 1, 1.004, 2.49, 2.5, 3.3, 5.75, 7.01, 9.9]          # the clip starts over each second
+
+        def drawn(order):
+            out = {}
+            for t in order:
+                parts = self.parts(made, float(t), "lean")
+                out[repr(float(t))] = np.concatenate((parts["hair"][0].positions, parts["cape"][0].positions))
+            return out
+
+        want = drawn(times)
+        def same(got, how):
+            for k, v in want.items():
+                self.assertEqual(v.tobytes(), got[k].tobytes(), f"{how} at {k} s")
+        made.worn.forget()
+        same(drawn(times[::-1]), "backwards")
+        with patch.object(companions, "KEPT", 1), patch.object(companions, "STATES", 1):
+            made.worn.forget()
+            same(drawn(np.random.default_rng(1).permutation(times)), "with no room to keep anything")
+        made.worn.forget()
+        with once.film():
+            same(drawn(times), "in a film")
+            made.worn.forget()
+            same(drawn(np.random.default_rng(2).permutation(times)), "in a film, from its files")
+        from studio import models
+        script = self.folder/"other.py"
+        script.write_text(OTHER)
+        others = [subprocess.Popen([sys.executable, "-B", str(script), str(models.HOME), str(room), str(seed), str(self.folder/f"{seed}.npz"),
+                                    *map(str, times)], env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+                  for seed, room in ((3, 1 << 29), (4, 20_000))]
+        for seed, one in zip((3, 4), others):
+            self.assertEqual(0, one.wait(timeout=600))
+            with np.load(self.folder/f"{seed}.npz") as got:
+                same(got, f"another process, {seed}")
 
     def test_export_says_what_stays_behind(self):
         from studio.export import Out

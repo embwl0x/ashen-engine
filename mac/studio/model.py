@@ -312,6 +312,20 @@ class Tree:
         return W
 
 
+def keyed(keys, t):
+    """The pose at t of a list of keys, each reached `at` its second and kept for `hold`, eased from one to the next."""
+    from .bones import between_poses
+    if not keys or not all(isinstance(key, dict) and "at" in key and isinstance(key.get("pose"), dict) for key in keys):
+        raise ValueError("Give each key of a model's pose `at` in seconds and `pose` with three angles for each joint")
+    if any("heading" in key for key in keys):
+        raise ValueError("A key of a model's pose takes no heading. Turn the model with its `heading` or rotation")
+    a, b, u = between_poses(keys, t)
+    if not b: return a["pose"]
+    u, still = u*u*(3-2*u), (0, 0, 0)
+    return {name: np.asarray(a["pose"].get(name, still), float)*(1-u)+np.asarray(b["pose"].get(name, still), float)*u
+            for name in {*a["pose"], *b["pose"]}}
+
+
 # ---- clips --------------------------------------------------------------------------------
 class Clip:
     """One animation. All its curves are read together, so a pose costs the same however many there are."""
@@ -790,8 +804,14 @@ class Model:
         return self.place @ self.axes @ W, rest
 
     def at(self, t=0., clip=None, shapes=None, pose=None, *, measuring=False, dressed=True):
-        """The parts at a time, as (name, mesh, matrix), and where every node is. Hair and cloth from files beside the model
-        take the place of its simple ones, unless `dressed` is off. Extra parts follow those of the file."""
+        """The parts at a time, as (name, mesh, matrix), and where every node is. `pose` is one pose, or keys of {at, pose,
+        hold} as a figure takes them. Hair and cloth from files beside the model take the place of its simple ones, unless
+        `dressed` is off. Extra parts follow those of the file."""
+        keys = None
+        if isinstance(pose, (list, tuple)) and pose:
+            keys, pose = pose, keyed(pose, t)
+            for name in {name for key in keys for name in key["pose"]}:
+                self.node(name)
         W, rest = self.stand(t, clip, pose)
         put = W @ np.linalg.pinv(self.stand(0, "none")[0]) if pose else None        # what a pose does to a part that is kept where it stands
         amounts, shown = rest[:len(self.shapes)].copy(), rest[len(self.shapes):]
@@ -844,7 +864,7 @@ class Model:
                 M = np.diag([WIDE, WIDE, WIDE, 1.])         # still there for the GPU, and too small to see
             out.append((q["name"], mesh, M))
         if self.worn and dressed and not measuring:
-            out = self.worn.parts(out, t, clip, pose)
+            out = self.worn.parts(out, t, clip, pose, keys)
         return out, W
 
     def changes(self, k, amounts):

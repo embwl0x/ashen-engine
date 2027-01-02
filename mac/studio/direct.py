@@ -1029,13 +1029,14 @@ class Stage:
               emission=0, name=None, shadow=True, tag=0, build=None, breaks=None, on=None, **look):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
-        "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
+        "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip. Give
+        `pose` as keys of {at, pose, hold} and hair and cloth brought with the model swing as it turns.
         Give N positions, and headings if you like, for a crowd that moves as one. Returns its parts by name,
         each with the places of its `joints`."""
         from .models import load
         if self.check: self.check.moves(clip)
         made, out = load(model), {}
-        moving = made.moving and clip!="none"
+        moving = made.moving and clip!="none" or isinstance(pose,(list,tuple)) and len(pose)>0
         parts, nodes = made.at(self.t, clip, shapes, pose)
         name = name or self.fresh(str(model), [parts[0][0]])
         many = np.ndim(pos) == 2

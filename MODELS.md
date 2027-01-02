@@ -62,12 +62,12 @@ A `.glb` or `.gltf` has no strands and no cloth. Give it simple ones as meshes o
 Either hair or cloth can come alone. All are in the frame of the model file: metres, +Y up, the model faces +Z, in its rest pose. Each `.json` starts with its `format` and `version`:
 
 ```json
-{"format": "ashen-sample-hair", "version": 1, "curves": "/Hair/Ponytail", "replaces_node": "StandIn_Ponytail",
+{"format": "ashen-hair", "version": 1, "curves": "/Hair/Ponytail", "replaces_node": "StandIn_Ponytail",
  "root_joint": ["Head", "Head"], "guide_of_strand": [0, 0], "pinned_points": 3, "shape_hold_per_s2": 55,
  "shape_hold_tie_factor": 8, "bend_compliance_times_mass_s2": 2e-5, "damping_per_s": 2, "friction": 0.4,
  "collider_margin_m": 0.007, "collides_with": ["torso"]}
 
-{"format": "ashen-sample-cloth", "version": 2, "cloths": [{
+{"format": "ashen-cloth", "version": 1, "cloths": [{
    "name": "capelet", "mesh_node": "StandIn_Capelet", "replaces_node": "StandIn_Capelet",
    "topology": {"triangle_count": 768},
    "pins": [{"rest_position": [0.01, 1.45, -0.08], "joint": "Chest", "weight": 1}],
@@ -75,7 +75,7 @@ Either hair or cloth can come alone. All are in the frame of the model file: met
                 "bend_stiffness_n_m": 2e-5, "damping_per_s": 1.5, "friction": 0.4, "thickness_m": 0.003},
    "collides_with": ["torso"], "self_collision": false}]}
 
-{"format": "ashen-sample-collision", "version": 1, "shapes": [
+{"format": "ashen-collision", "version": 1, "shapes": [
    {"name": "torso", "joint": "Chest", "a": [0, 1.0, 0], "b": [0, 1.4, 0], "radius_a": 0.12, "radius_b": 0.1}]}
 ```
 
@@ -85,7 +85,17 @@ The first `pinned_points` of a strand and pins of weight 0.5 or more move rigidl
 
 `notes` say what was used, or why the simple version stayed: a file is missing, damaged, newer than this Ashen reads or does not fit. Only these files are opened, nothing they refer to. Run `bring` with the file again after you change them. Limits are 20,000 strands of 3 to 64 points with 2,000 guides, 8 sheets of 20,000 points, 8 MiB a `.json` file and 64 MiB for `hair.usda`.
 
-The motion is solved from second 0 in the space of the model, up to 600 seconds. It feels the clip and the pose, not a wind, and not how the object is moved or tipped over in a scene. Where the motion jumps, as when a clip that does not end as it began starts over, they jump with the joints instead of swinging after them. An animated `pose` is solved anew for each of its values, which is slow. Crowds, exports and measurements keep the simple versions.
+**How they move.** The motion is solved from second 0 in the space of the model, up to 600 seconds. It feels the clip and the pose, not a wind, and not how the object is moved or tipped over in a scene. Where the motion jumps, as when a clip that does not end as it began starts over, they jump with the joints instead of swinging after them. Crowds, exports and measurements keep the simple versions.
+
+A `pose` known over time is part of the motion, so hair swings behind a head that turns. Give it as keys, in a scene file or a Python shot, each reached `at` its second and kept for `hold`, and give the same keys for every frame:
+
+```python
+s.model("robot", pose=[{"at": 0, "pose": {"Head": [0, 0, 0]}, "hold": 1}, {"at": 1.3, "pose": {"Head": [0, 0, 60]}}])
+```
+
+One `pose` in a scene file holds from the start, and hair and cloth hang by it. A Python shot that passes one pose of one moment says nothing of the moments before. The motion of the clip alone is then solved and turned with the posed joints, and what is free is kept out of the shapes. It does not swing, and it costs no new solving for each value.
+
+**What it holds in memory.** Motion is solved half a second at a time, only as far as a shot has asked. A process keeps at most 512 MB of it for all models, clips and poses together, and gives up what was used longest ago. A picture that needs more than that at once, say many copies out of step of a very heavy model, solves again what was given up. A second takes 1,152 bytes for each simulated point (guides times their points, or the points of a sheet): 22 MB for a sheet of 20,000 points, 141 MB for 2,000 guides of 64 points. The solver's state before each half second stays, thinned to every second one and so on when states would take over 64 MB for one thing or half of the 512 MB. Going back to a moment that was given up starts from the nearest state, not from second 0. Whatever was given up, and in whichever process, a moment comes out bit for bit the same. In a film the helpers also share solved motion in temporary files, up to 512 MB for each thing and motion.
 
 ## Set it right
 
