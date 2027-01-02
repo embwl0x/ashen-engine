@@ -408,7 +408,10 @@ class InTheEngine(Traced):
         self.assertGreater(float(np.abs(after - before).mean()), .5)
 
     def test_an_open_floor_is_as_bright_as_without_rays(self):
-        made = stage(((0, -3, 1.4), (0, 0, 0), 30), horizon=(.5, .5, .5), zenith=(.5, .5, .5))
+        from studio.direct import Stage
+        made = Stage(0, 1)
+        made.camera((0, -3, 1.4), (0, 0, 0), 30)
+        made.light(time=12)             # under a sky of a place rays leave the sky light of an open floor as it is
         made.add("box", "#8c8478", (0, 0, -.05), (20, 20, .1), roughness=.8)
         before, _, _ = rendered(made)
         after, _, _ = rendered(made, 32)
@@ -1040,7 +1043,7 @@ class InTheEngine(Traced):
 
     def test_the_colour_that_glass_lets_through_stays(self):
         def made(tint):
-            one = stage(((0, -3, 2.2), (0, 0, 0), 40), way=(0, -.6, .8), ambient=.1)
+            one = stage(((0, -3, 2.2), (0, 0, 0), 40), way=(0, -.6, .8), ambient=0)      # the sun alone: rays add their own sky
             one.add("box", "#c8c8c8", (0, 0, -.05), (8, 8, .1), roughness=.9)
             one.add("box", tint, (0, .2, .9), (.9, .9, .04), roughness=.05, transmission=1)
             return one
@@ -1222,6 +1225,27 @@ class InTheEngine(Traced):
         print(f"\n  a floor without a sun in a mirror ball, in the picture {shown} and out of it {unseen}", flush=True)
         self.assertLess(float(np.abs(shown - unseen).max()), 6)
 
+    def test_a_floor_under_a_sun_takes_the_sky_of_the_shot(self):
+        """With a sun the floor kept the grey fill it was drawn with wherever a ray met nothing, paler and greyer
+        than the Mac, which adds the sky of the shot to what the sun gives."""
+        horizon, zenith = np.array((.55, .6, .7)), np.array((.2, .33, .6))
+        height = np.sqrt((np.arange(2000) + .5) / 2000)[:, None]
+        sky = ((horizon + (zenith - horizon) * height ** .58) ** 2.2).mean(0)
+        albedo = (np.array((0x8a, 0x84, 0x7a)) / 255) ** 2.2
+        def floor(power, ambient):
+            made = stage(((0, -3, 1.6), (0, 0, 0), 38), power=power, ambient=ambient, horizon=tuple(horizon),
+                         zenith=tuple(zenith))
+            made.add("box", "#8a847a", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            image, _, _ = rendered(made, 64)
+            return np.median(image[80:120, 60:130].reshape(-1, 3), 0)
+        for power in (.5, 1):
+            sun = (floor(power, 0) / 255) ** 2.2         # what the sun alone gives: at no ambient the sky lights nothing
+            mac = 255 * (sun + albedo * sky * 1.4 / .39) ** (1 / 2.2)
+            shown = floor(power, 1.4)
+            print(f"\n  a floor under a sun of {power}: {shown}, the sun and the Mac's sky {mac.round()}", flush=True)
+            with self.subTest(power=power):
+                self.assertLess(float(np.abs(shown - mac).max()), 6)
+
     def test_a_sun_that_fades_out_draws_no_step(self):
         """The sky of the shot lit only where the sun had no power at all, and the floor jumped on the last step of a
         sun that faded out."""
@@ -1236,14 +1260,18 @@ class InTheEngine(Traced):
         self.assertLess(float(np.abs(floors[.03] - floors[.01]).max()), 6)
         self.assertLess(float(np.abs(floors[.1] - floors[.03]).max()), 25)
 
-    def test_a_person_without_a_sun_is_lit_from_below_by_the_horizon(self):
-        """Without a sun the Mac's sky goes on below, in the colour of its horizon. Paths met a dim ground there."""
-        made = stage(((.5, -3.0, 1.6), (0, 0, 1.0), 38), power=0, ambient=1.4, horizon=(.6, .6, .6), zenith=(.6, .6, .6))
-        made.person((0, 0, 0), color="#d8d8d8", seed=3)
-        _, paths, kinds = beside_high(made)
-        skin = float(np.median(paths[kinds == SKIN]))
-        print(f"\n  skin on nothing under a sky of one colour {skin:.3f}", flush=True)
-        self.assertGreater(skin, .25)       # with a ground below it had .20
+    def test_a_person_on_nothing_is_lit_from_below_by_the_horizon(self):
+        """Without a sky of a place the Mac's sky goes on below, in the colour of its horizon, whatever the sun
+        gives. Paths met a dim ground there."""
+        for power, least in ((0, .25), (.5, .28)):       # with a ground below it had .20 and .24
+            made = stage(((.5, -3.0, 1.6), (0, 0, 1.0), 38), power=power, ambient=1.4, horizon=(.6, .6, .6),
+                         zenith=(.6, .6, .6))
+            made.person((0, 0, 0), color="#d8d8d8", seed=3)
+            _, paths, kinds = beside_high(made)
+            skin = float(np.median(paths[kinds == SKIN]))
+            print(f"\n  skin on nothing under a sky of one colour and a sun of {power}: {skin:.3f}", flush=True)
+            with self.subTest(power=power):
+                self.assertGreater(skin, least)
 
     def test_the_floor_draws_no_line_across_a_pupil(self):
         """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""

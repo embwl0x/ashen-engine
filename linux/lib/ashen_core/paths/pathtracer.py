@@ -183,7 +183,7 @@ class PathTracer:
                       fogColor=(0, 0, 0), fog=0.0, width=width, height=height, row=0, lamps=self.lamp_count,
                       pathIndex=0, pathTotal=1, envWidth=self.env_size[0], envHeight=self.env_size[1],
                       settleStep=0, settlePaths=1, panelled=int(self.env_shiny is not self.env), lift=1.0,
-                      sunless=0.0)
+                      openSky=0.0)
         unknown = set(given) - set(values)
         if unknown:
             raise ValueError(f"Unknown path parameters {sorted(unknown)}.")
