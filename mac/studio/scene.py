@@ -1500,7 +1500,10 @@ def whole_view(scene, camera, bends=False, automatic=True, extend=True):
         distance = outside.copy()
         for i in np.flatnonzero(outside < 2*Camera.near):
             o = objects[i]
-            if hasattr(o, "records") or not outside[i]:
+            # The box of one mesh can span an empty street, so measure to its surface from just outside too. Not where
+            # a vertex shader may move geometry into that gap, and not for a posed figure: posing and searching its
+            # millions of points would add seconds to every frame that passes close by.
+            if hasattr(o, "records") or not outside[i] or not bends and not hasattr(o.mesh, "rest"):
                 distance[i] = max(outside[i], clearance(o, eye, limit))
         # Even a point at the corner of the picture is at least this far forward.
         ahead = np.subtract(camera.target, eye)
