@@ -79,6 +79,36 @@ class Mouth:
         return (*(q.astype("f4") for q in (p, n, look)), t), np.r_[np.concatenate([q[4] for q in made]), 0, 1]
 
     @staticmethod
+    def light_access(points):
+        """Direct access and tooth number on a posed inside().
+
+        The final pair of guide points follows the lips. The rest of the
+        layout is two optional 161 by 25 arches and a 40 by 25 tongue.
+        Negative tooth numbers mark the tongue and the two guides.
+        Coordinates are in metres, after bone deformation.
+        """
+        p = np.asarray(points, dtype=float)
+        row = 161*25
+        if p.shape not in ((1002,3),(1002+2*row,3)):
+            raise ValueError("Expected the complete mouth including its two lip guides")
+        a, b = p[-2:]
+        gap = np.linalg.norm(a-b)
+        distance = np.linalg.norm(p-.5*(a+b), axis=1)
+        aperture = gap/np.hypot(gap, np.maximum(2*distance, .00001))
+        tooth = np.full(len(p), -1, dtype=np.int16)
+        direct = .46*aperture
+        if len(p)>1002:
+            u = np.repeat(np.linspace(-1.,1.,161),25)
+            for i, count in enumerate((5,6)):
+                ids = slice(i*row,(i+1)*row)
+                arc = u*count*(1.-.1*abs(u))
+                tooth[ids] = np.floor(arc).astype(np.int16)+count+i*10
+                edge = abs(np.cos(np.pi*arc))**10
+                light = aperture[ids]*(1.-.18*edge)
+                direct[ids] = light*(1.-.15*abs(u)**3)
+        return direct, tooth
+
+    @staticmethod
     def moves(name, opening, rounding, teeth, tongue, smile=0., smirk=0.):
         """What the bones do for one shape of the mouth: a turn in degrees and a shift in units of the mouth."""
         apart = float(ease(0, .10, max(opening, .5*teeth))); tuck = teeth*float(ease(.16, .11, opening)); drop = .66*opening*(1-.25*rounding); out = {}
