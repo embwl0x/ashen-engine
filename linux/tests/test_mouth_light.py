@@ -27,6 +27,17 @@ def high(degrees):
     return (-.34*np.cos(a), -.94*np.cos(a), np.sin(a))
 
 
+def staged(posed, direction):
+    """A scene with these parts under a sun from that way, and which of its objects is the mouth."""
+    from studio.direct import Stage
+    stage = Stage(0., 1.)
+    stage.light(direction, power=2.2, ambient=.35, fog=0.)
+    for name, mesh in posed.items():
+        stage.add(mesh, name=name)
+    return stage.scene, next(i for i, item in enumerate(stage.scene.objects)
+                             if len(getattr(getattr(item.mesh, 'rest', None), 'raw', ())) == 9052)
+
+
 class MouthLight(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -35,6 +46,8 @@ class MouthLight(unittest.TestCase):
         mouth = cls.posed['mouth']
         cls.points = bent(mouth.rest.positions, mouth.bind, mouth.bones)
         cls.centre = cls.points[-2:].mean(0)
+        from ashen_core.renderer import _lips
+        cls.lips = _lips(*staged(cls.posed, SUN))    # the edges of the lips, as the skin holds them in this pose
         cls.mouth = cls.render(cls, ''), cls.render(cls, '1')
 
     def render(self, setting, board=None, lamp=False, lighting='gi', **light):
@@ -66,6 +79,27 @@ class MouthLight(unittest.TestCase):
         off, on = self.render('', **scene), self.render('1', **scene)
         changed = (np.abs(self.mouth[0]-self.mouth[1]) > 3).any(2)       # where the setting shows at all
         return off[changed].astype(float), on[changed].astype(float)
+
+    def front_share(self, jaw, degrees):
+        """How much of a sun ahead of the face gets onto the two upper middle teeth, all round them."""
+        from ashen_core.renderer import _mouth_lighting
+        posed = self.model.at(0., face={'mouth': [jaw, 0., 1., 0.]}, life=0.)[0]
+        scene, i = staged(posed, high(degrees))
+        direct = Mouth.light_access(bent(posed['mouth'].rest.positions, posed['mouth'].bind, posed['mouth'].bones))[0]
+        got = (-4.-_mouth_lighting(scene).objects[i].mesh.rest.surface[:, 3])/.8
+        front = slice(76*25, 85*25)
+        return got[front].sum()/direct[front].sum()
+
+    def test_an_open_jaw_keeps_a_sun_ahead_on_the_front_teeth(self):
+        jaws = (.3, .4, .5, .6, .7, .8, .9, 1.)
+        shares = np.array([[self.front_share(jaw, degrees) for jaw in jaws] for degrees in (0, 10, 20, 30)])
+        self.assertGreater(shares.min(), .4)                    # the part under the lip, at every opening
+        self.assertLess(np.abs(np.diff(shares)).max(), .12)     # and no fall or jump on the way there
+
+    def test_a_mouth_with_no_lips_around_it_is_lit_as_without_the_setting(self):
+        from ashen_core.renderer import _mouth_lighting
+        scene, i = staged({'mouth': self.posed['mouth']}, SUN)
+        self.assertIs(_mouth_lighting(scene).objects[i], scene.objects[i])
 
     def test_guides_and_rows(self):
         for teeth in (0, 1):
@@ -119,9 +153,9 @@ class MouthLight(unittest.TestCase):
         points = self.points.astype(float)
         shares = {}
         for degrees in (10, 45, 60, 75):
-            shares[degrees] = _over_lips(points, np.tile(high(degrees), (len(points), 1)))
+            shares[degrees] = _over_lips(points, np.tile(high(degrees), (len(points), 1)), self.lips)
         front = slice(76*25, 85*25)                     # the two upper middle teeth
-        self.assertGreater(shares[10][front].mean(), .7)            # what is behind the upper lip stays out
+        self.assertGreater(shares[10][front].mean(), .5)            # what is not behind the upper lip is lit
         self.assertTrue(.1 < shares[45][front].mean() < .7)      # the lower part of the teeth only
         self.assertLess(shares[60][front].mean(), .25)
         self.assertLess(shares[75][front].mean(), .05)
@@ -131,7 +165,7 @@ class MouthLight(unittest.TestCase):
             turn = np.eye(3)
             turn[i, i] = turn[j, j] = np.cos(angle)
             turn[i, j], turn[j, i] = -np.sin(angle), np.sin(angle)
-            turned = _over_lips(points @ turn.T, np.tile(turn @ high(45), (len(points), 1)))
+            turned = _over_lips(points @ turn.T, np.tile(turn @ high(45), (len(points), 1)), self.lips @ turn.T)
             np.testing.assert_allclose(turned, shares[45], atol=.01)
         off, on = self.both(direction=high(75))
         self.assertLess(on.mean(), 1.15*off.mean())
@@ -143,7 +177,7 @@ class MouthLight(unittest.TestCase):
         def share(round_, degrees=20):
             a, e = np.radians(round_), np.radians(degrees)
             toward = (np.sin(a)*np.cos(e), -np.cos(a)*np.cos(e), np.sin(e))
-            return _over_lips(points, np.tile(toward, (len(points), 1)))
+            return _over_lips(points, np.tile(toward, (len(points), 1)), self.lips)
 
         teeth, side = slice(0, 8050), points[:8050, 0]-points[-2, 0]
         for turn in (1, -1):
@@ -153,7 +187,7 @@ class MouthLight(unittest.TestCase):
             # An area light back there neither: every point has its own way to it.
             a = np.radians(turn*120)
             lamp = points[-2:].mean(0)+.6*np.array([.94*np.sin(a), -.94*np.cos(a), .34])
-            self.assertLess(_over_lips(points, lamp-points)[teeth].max(), .05)
+            self.assertLess(_over_lips(points, lamp-points, self.lips)[teeth].max(), .05)
             # A sun well to the side, but still in front, keeps lighting the middle teeth.
             self.assertGreater(share(turn*60, 10)[teeth][np.abs(side) < .004].mean(), .3)
         for round_ in (120, 135, -120, -135):

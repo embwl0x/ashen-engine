@@ -703,73 +703,185 @@ def _framebuffer_samples(ctx, target):
     return max(1, count.value)
 
 
-def _over_lips(points, light):
-    """The share of the sun or of an area light that gets past the lips to each point of a posed mouth. `light` points
-    toward it from each point, in the frame of `points`. A tooth sees past the upper lip only while the light stands low
-    enough: how low depends on how far behind the lips the point lies and how far below the guide on the upper one.
-    It sees past the corners only while the light stands far enough round to the front. The head's own axes come from
-    the teeth, so a nodding or tilted head takes them along. The sizes are in widths of the arch of teeth and were
-    set against pictures made with traced rays."""
+def _mouth_axes(points):
+    """The head's right, up and front as the columns of a matrix, from a mouth as it is posed or at rest."""
     unit = lambda v: v/max(np.linalg.norm(v), 1e-12)
-    upper, lower = points[-2], points[-1]
-    if len(points) > 1002:
+    if len(points) > 1002:                                   # by the rows of teeth
         arch, other = (points[i*4025:(i+1)*4025].reshape(161, 25, 3) for i in (0, 1))
-        across = arch[-11:].mean((0, 1))-arch[:11].mean((0, 1))
-        right = unit(across)
+        right = unit(arch[-11:].mean((0, 1))-arch[:11].mean((0, 1)))
         front = arch[76:85].mean((0, 1))-.5*(arch[:5].mean((0, 1))+arch[-5:].mean((0, 1)))
         front = unit(front-right*(front @ right))
         up = np.cross(right, front)
         up *= np.sign(up @ (arch.mean((0, 1))-other.mean((0, 1)))) or 1.
-        width = np.linalg.norm(across)
-        # How far the guide on the upper lip stands above the lower edge of the middle teeth: a smile lifts it.
-        lift = upper @ up-(arch[76:85] @ up).min()
     else:                                                    # no teeth: the tongue says which way is left and right
         tongue = points[:1000].reshape(40, 25, 3)
-        across = tongue[:, 0].mean(0)-tongue[:, 12].mean(0)
-        right = unit(across)
-        up = unit((upper-lower)-right*((upper-lower) @ right))
+        right = unit(tongue[:, 0].mean(0)-tongue[:, 12].mean(0))
+        up = points[-2]-points[-1]
+        up = unit(up-right*(up @ right))
         front = np.cross(right, up)
         front *= np.sign(front @ (tongue[-1].mean(0)-tongue[0].mean(0))) or 1.
-        width = 1.74*np.linalg.norm(tongue[:, 0]-tongue[:, 12], axis=1).max()
-        lift = .15*width
-    light = light/np.maximum(np.linalg.norm(light, axis=1, keepdims=True), 1e-12)
-    height = np.arctan2(light @ up, np.hypot(light @ front, light @ right))
-    deep = (.5*(upper+lower)-points) @ front
-    if len(points) > 1002:
-        # The lips bend round with the teeth, so a back tooth lies no deeper behind the lip in front of it.
-        for i in (0, 1):
-            ahead = (points[i*4025:(i+1)*4025].reshape(161, 25, 3) @ front).max(1)
-            deep[i*4025:(i+1)*4025] -= np.repeat(ahead[80]-ahead, 25)
-    deep = np.maximum(deep, .002)
-    # The lips reach past their guides by about a tenth of the width of the teeth, over and under. With this and
-    # the soft edge, the light leaves the teeth at the heights of the sun at which traced rays leave them.
-    margin, soft = .1*width, np.radians(12.)
-    gap = max((upper-lower) @ up, 0.)
-    small = np.clip((.3-gap/width)/.17, 0., 1.)              # 1 for a mouth barely parted, 0 for a smile or an open one
-    # An upper lip that is not lifted hangs lower over the teeth: a little as in speech, more with the jaw far down.
-    hang = max(2.*max(gap-lift-.275*width, 0.), 1.5*max(.16*width-lift, 0.)*(1.-small))
-    dropped = min(hang/(.075*width), 1.)                     # 1 for such a jaw
-    # The tongue lies lower and inside the lower teeth: a little less reach under the upper lip, none past the lower.
-    tongue = slice(-1002, -2)
-    reach, rim = np.full(len(points), margin-hang), np.full(len(points), margin)
-    reach[tongue] -= .05*width
-    rim[tongue] = 0.
-    over = np.arctan2(reach-(points-upper) @ up, deep)       # the light passes under the upper lip up to this height
-    under = np.arctan2((lower-points) @ up-rim, deep)        # and over the lower lip from this one
+    return np.stack([right, up, front], 1)
+
+
+def _lip_edges(mouth, skin):
+    """Which points of the skin are the edges of the lips of this mouth: (upper and lower, depth, place across), or
+    None where the skin has no lips of its own. They are chosen once, at rest, by the bones the two guides go with."""
+    base = getattr(skin.rest, "base", skin.rest)            # kept with the shape: every pose is a new mesh
+    guides = mouth.bind[-2:]
+    upper, lower = (int(b["bone"][np.argmax(b["weight"])]) for b in guides)
+    kept = base.__dict__.setdefault("lip_edges", {})
+    if (upper, lower) in kept:
+        return kept[upper, lower]
+    kept[upper, lower] = found = None
+    rest = np.asarray(mouth.rest.positions, float)
+    centre = .5*(rest[-2]+rest[-1])
+    size = 10.*np.linalg.norm(rest[-2]-rest[-1])             # half the width of the mouth: the slit is a tenth of it
+    places = skin.rest.positions
+    some = np.flatnonzero(np.abs(places[:, 0]-np.float32(centre[0])) < 2.*size)     # a quick first cut round the mouth
+    some = some[(np.abs(places[some]-np.float32(centre)) < 2.*size).all(1)]
+    bone = skin.bind["bone"][some]
+    on = ((bone == upper) | (bone == lower)).any(1)
+    some, bone = some[on], bone[on]
+    if not len(some):
+        return None
+    share = skin.bind["weight"][some]/65535.
+    x, z, ahead = ((np.asarray(places[some], float)-centre) @ _mouth_axes(rest)).T
+    bins, depths = 16, np.array((0., .07, .15, .26))*size
+    edges = np.linspace(-.97*size, .97*size, bins+1)
+    ids = np.full((2, len(depths)-1, bins), -1)
+    for lip, (which, sign) in enumerate(((upper, 1.), (lower, -1.))):
+        near = ((share*(bone == which)).sum(1) > .02) & (sign*z > -.02*size) & (sign*z < .3*size) & (np.abs(x) < size)
+        for k in range(bins):
+            here = np.flatnonzero(near & (x >= edges[k]) & (x < edges[k+1]))
+            if not len(here):
+                continue
+            behind = ahead[here].max()-ahead[here]            # how far behind the foremost point of the lip there
+            for d in range(len(depths)-1):
+                j = here[(behind >= depths[d]) & (behind < depths[d+1])]
+                if len(j):
+                    ids[lip, d, k] = some[j[np.argmin(sign*z[j])]]
+        for row in ids[lip]:                                  # an empty place takes its neighbour's
+            have = np.flatnonzero(row >= 0)
+            if not len(have):
+                return None
+            row[:] = row[have[np.abs(have[None]-np.arange(bins)[:, None]).argmin(1)]]
+    kept[upper, lower] = found = ids
+    return found
+
+
+def _posed_points(mesh, ids):
+    """Only these points of a bent sculpture, where its bones put them. `ids` are sorted."""
+    from .deform import bent
+    rest = mesh.rest
+    part, some = copy(rest), copy(mesh)
+    part.__dict__.pop("made", None)
+    some.__dict__.pop("made", None)
+    part.positions, part.normals, part.corners = rest.positions[ids], rest.normals[ids], np.zeros(3, "u4")
+    if (join := getattr(rest, "join", None)) is not None:
+        part.join = join[0], np.asarray(join[1])[ids]
+    runs, kept, start = [], [], 0
+    for first, count, much in getattr(mesh, "amounts", ()):   # what moves points before the bones do, for these points
+        rows = rest.looks[first:first+count]
+        rows = rows[np.isin(rows["at"], ids)]                 # a copy
+        rows["at"] = np.searchsorted(ids, rows["at"])
+        kept.append(rows)
+        runs.append((start, len(rows), much))
+        start += len(rows)
+    if runs:
+        part.looks = np.concatenate(kept)
+    some.rest, some.bind, some.amounts = part, mesh.bind[ids], runs
+    return np.asarray(bent(some).positions, float)
+
+
+def _lips(scene, i):
+    """The edges of the lips of the mouth that is object `i`, as the skin now holds them, in the mouth's own frame, or
+    None where no part of the same figure has them."""
+    from studio.bones import Bent
+    item, best = scene.objects[i], None
+    guides = np.asarray(item.mesh.rest.positions[-2:], float)
+    for other in scene.objects:
+        skin = other.mesh
+        if (other is item or not isinstance(skin, Bent) or getattr(skin.rest, "alive", 0) == 11      # not hair
+                # The parts of one figure stand in one place and are posed by the same bones.
+                or not np.array_equal(other.transform, item.transform) or not np.array_equal(other.position, item.position)
+                or skin.bones.shape != item.mesh.bones.shape or not np.array_equal(skin.bones, item.mesh.bones)):
+            continue
+        ids = _lip_edges(item.mesh, skin)
+        if ids is not None:
+            far = np.abs(np.asarray(skin.rest.positions[ids[:, 0, 7]], float)-guides).sum()
+            if best is None or far < best[0]:                # the part whose lips lie closest to the guides
+                best = far, skin, ids
+    if best is None:
+        return None
+    _, skin, ids = best
+    flat, back = np.unique(ids, return_inverse=True)
+    return _posed_points(skin, flat)[back.reshape(ids.shape)]
+
+
+def _clear_of(points, light, curves, sign, ends):
+    """By how much the ray from each point clears each edge, (edges, points), negative where the edge is in its way: it
+    has to pass below an edge with `sign` 1 and above one with -1. An edge is a line of places across the mouth. `ends`:
+    beyond the ends of the edge stands the cheek and not the open."""
+    x, z, ahead = curves[..., 0], curves[..., 1], curves[..., 2]            # (edges, places)
+    px, pz, pa = points.T
+    lx, lz, la = light.T
+    side = (x[..., None]-px)*la-(ahead[..., None]-pa)*lx                    # which side of the ray, seen from above
+    cross = (side[:, :-1] <= 0) != (side[:, 1:] <= 0)
+    step = side[:, 1:]-side[:, :-1]
+    t = -side[:, :-1]/np.where(step == 0, 1., step)
+    at = lambda v: v[:, :-1, None]+t*(v[:, 1:, None]-v[:, :-1, None])
+    far = ((at(x)-px)*lx+(at(ahead)-pa)*la)/np.maximum(lx*lx+la*la, 1e-6)    # how far along the ray
+    met = cross & (far > 0)
+    far = np.where(met, far, np.inf)
+    first = far.argmin(1)[:, None]
+    clear = sign*(np.take_along_axis(at(z), first, 1)[:, 0]-(pz+np.take_along_axis(far, first, 1)[:, 0]*lz))
+    clear = np.where(met.any(1), clear, np.inf)                              # the edge lies behind the point
+    if ends:
+        clear = np.where(cross.any(1), clear, -np.inf)
+    return np.where(pa >= ahead.max(1)[:, None], np.inf, clear)              # already out in front
+
+
+def _over_lips(points, light, lips):
+    """The share of the sun or of an area light that gets past the lips to each point of a posed mouth. `light` points
+    toward it from each point, in the frame of `points`; `lips` are the edges of the lips in that frame, as _lips gives
+    them. A point is lit where its ray to the light passes under the upper lip and over the lower one, between the
+    corners. The lower teeth and the tongue are also in the shade of the teeth that hang over them."""
+    frame = _mouth_axes(points)
+    centre = .5*(points[-2]+points[-1])
+    own = lambda p: (p-centre) @ frame
+    teeth = len(points) > 1002
+    # Worked out for some columns of the teeth and rows of the tongue, and spread between them.
+    columns, rows = np.arange(0, 161, 8), np.r_[0:39:3, 39]
+    tongue = len(points)-1002
+    ids = np.concatenate([(base+columns[:, None]*25+np.arange(25)).ravel() for base in ((0, 4025) if teeth else ())]
+                         + [(tongue+rows[:, None]*25+np.arange(25)).ravel(), np.arange(len(points)-2, len(points))])
+    light = light[ids]
+    l = (light/np.maximum(np.linalg.norm(light, axis=1, keepdims=True), 1e-12)) @ frame
+    p = own(points[ids])
+    width = np.ptp(own(points[:4025])[:, 0]) if teeth else 1.74*np.linalg.norm(points[:1000:25]-points[12:1000:25], axis=1).max()
+    soft = .03*width                                          # the edge of the light, about a millimetre
+    p, l, lip = (np.asarray(v, "f4") for v in (p, l, own(lips)))        # lips: (upper and lower, depth, place across, 3)
+    upper = _clear_of(p, l, lip[0], 1., True).min(0)
+    lower = _clear_of(p, l, lip[1], -1., True).min(0)
+    if teeth:                                                 # the edges the rows of teeth bite with
+        edge = []
+        for base, sign in ((0, 1.), (4025, -1.)):
+            row = own(points[base:base+4025]).reshape(161, 25, 3)[::10]
+            edge.append(row[np.arange(len(row)), (sign*row[..., 1]).argmin(1)].astype("f4"))
+        upper = np.where(ids >= 4025, np.minimum(upper, _clear_of(p, l, edge[0][None], 1., False)[0]), upper)
+        lower = np.where(ids >= tongue, np.minimum(lower, _clear_of(p, l, edge[1][None], -1., False)[0]), lower)
     ease = lambda t: (lambda t: t*t*(3.-2.*t))(np.clip(t, 0., 1.))
-    high = soft-np.radians(7.)*max(small, dropped)           # a slit or a hanging lip ends the light more sharply
-    # The corners of the lips and the cheeks stand in the way of a light from the side. How far round from the front
-    # it may stand depends on where the point is across the mouth: the teeth on the far side lose it first, and the
-    # ones just inside the corner on its own side have the cheek right beside them. From behind, nothing comes in.
-    # A low light from the side meets the jaw. Through a narrow slit or under a hanging lip a light from the side
-    # gets in only while it is also level.
-    side, ahead = light @ right, light @ front
-    place = (points-.5*(upper+lower)) @ right/width*np.sign(side)       # in widths, positive toward the light
-    limit = 102.-118.*np.maximum(.04-place, 0.)-400.*np.maximum(place-.35, 0.)
-    limit = np.radians(limit)*np.clip(gap/(gap+.03*width), .7, .92)-.4*np.maximum(-height, 0.)
-    limit -= (.8*small+.4*dropped)*np.abs(height)
-    aside = ease((limit-np.arctan2(np.abs(side), ahead))/np.radians(28.)+.5)
-    return ease((over+high-height)/(2.*high))*ease((height-under+soft)/(2.*soft))*aside
+    some = ease(upper/soft+.5)*ease(lower/soft+1.)*ease((l[:, 2]+.1)/.2)         # from behind nothing comes in
+    out, start = np.empty(len(points)), 0
+    between = lambda given, n: (np.clip(np.searchsorted(given, n, "right")-1, 0, len(given)-2), n)
+    for base, given, count in ([(0, columns, 161), (4025, columns, 161)] if teeth else [])+[(tongue, rows, 40)]:
+        part = some[start:start+len(given)*25].reshape(len(given), 25)
+        start += len(given)*25
+        k, n = between(given, np.arange(count))
+        t = ((n-given[k])/(given[k+1]-given[k]))[:, None]
+        out[base:base+count*25] = (part[k]*(1.-t)+part[k+1]*t).ravel()
+    out[-2:] = some[-2:]
+    return out
 
 
 def _mouth_lighting(scene):
@@ -793,6 +905,9 @@ def _mouth_lighting(scene):
         finish = rest.surface
         if tuple(finish[0, 3:5]) != (1-count, -count) or abs(finish[0, 5]+9.43) > .065:
             continue
+        lips = _lips(scene, i)
+        if lips is None:                              # no skin to go by: the mouth is lit as without the setting
+            continue
         points = bent(mesh).positions                 # as the corners will be packed
         direct, tooth = Mouth.light_access(points)
         turn, place = np.asarray(item.transform, float), np.asarray(item.position, float)
@@ -800,7 +915,7 @@ def _mouth_lighting(scene):
             toward = np.asarray(scene.area_position, float)-(points @ turn.T+place)
         else:
             toward = np.broadcast_to(np.asarray(scene.sun.direction, float), points.shape)
-        direct = direct*_over_lips(np.asarray(points, float), np.linalg.solve(turn, toward.T).T)
+        direct = direct*_over_lips(np.asarray(points, float), np.linalg.solve(turn, toward.T).T, lips)
         private = copy(rest)
         private.__dict__.pop("made", None)
         private.base = getattr(rest, "base", rest)    # the same shape: its openness is not counted again each frame
