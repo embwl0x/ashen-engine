@@ -397,7 +397,7 @@ class Fabric:
         for _ in range(rounds):
             w, quads = subdivide(quads, smooth.shape[0])
             smooth = (w @ smooth).tocsr()
-        n, t = smooth.shape[0], triangles(quads)
+        n, t = smooth.shape[0], quads if np.shape(quads)[1] == 3 else triangles(quads)       # triangles come as they are, with no rounds
         spread = sparse.csr_matrix((np.ones(3*len(t), "f4"), (t.T.reshape(-1), np.tile(np.arange(len(t)), 3))), (n, len(t)))
         e = np.stack((quads, np.roll(quads, -1, 1)), 2).reshape(-1, 2)
         _, first, uses = np.unique(np.sort(e, 1), axis=0, return_index=True, return_counts=True)
@@ -409,7 +409,8 @@ class Fabric:
         return smooth, t, spread, a, b, corners
 
     def mesh(self, points, color, *, roughness=.85, metallic=0):
-        """color is hex or linear RGB. The mesh carries its own finish, so give it here and not to s.add."""
+        """color is hex or linear RGB, one for all or one for each particle. The mesh carries its own finish, so give it here
+        and not to s.add."""
         color = Material(color).linear_rgb() if isinstance(color, str) else color
         unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
         p, t, a, b = self.smooth @ np.asarray(points, "f4"), self.tri, self.a, self.b
@@ -422,6 +423,9 @@ class Fabric:
         out, back = p+offset, p-offset
         del offset
         side = unit(np.cross(p[b]-p[a], n[a]+n[b]))
+        if np.ndim(color) == 2:
+            c = self.smooth @ np.asarray(color, "f4")
+            color = np.concatenate((c, c, c[a], c[a], c[b], c[b]))
         points = np.concatenate((out, back, out[a], back[a], out[b], back[b]))
         surface = np.zeros((len(points), 6), "f4")
         surface[:, :3], surface[:, 3], surface[:, 4] = color, roughness, metallic

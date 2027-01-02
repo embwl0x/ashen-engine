@@ -551,10 +551,10 @@ class Shot:
                 made = self.models[key] = load(item["model"])
                 self.meshes[key] = list(made.meshes.values())[0]
                 try:
-                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
+                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"), dressed=False)
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
-                self.shapely(key, lambda name: made.at(0, "none", {name:0}))
+                self.shapely(key, lambda name: made.at(0, "none", {name:0}, dressed=False))
             elif item["shape"] == "place":
                 from .places import load
                 made = self.places[key] = load(item["place"])
@@ -1017,7 +1017,7 @@ class Shot:
             if k in self.models and k in self.hands:
                 from .model import vertices
                 from ashen_core import Mesh
-                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"))
+                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"),dressed=False)
                 # Find the grip in model coordinates, before the actor moves the root.
                 points = [vertices(m,slice(None,None,1))@a[:3,:3].T+a[:3,3] for _,m,a in parts]
                 mesh = Mesh.__new__(Mesh)

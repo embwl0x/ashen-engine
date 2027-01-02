@@ -880,7 +880,7 @@ def imported(name,move):
             step = max(0,24*np.median(np.diff(p[:,:,1],axis=0)[planted])-travel[1])
         def parts(t):
             from .export import still
-            for _,f,M in made.at(t,clip.name if clip else "none")[0]:
+            for _,f,M in made.at(t,clip.name if clip else "none",dressed=False)[0]:
                 rest = still(f)
                 p,n = rest.positions,rest.normals
                 w,paint = rest.wrap,rest.paint

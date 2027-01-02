@@ -57,11 +57,11 @@ def hinges(faces):
 def fabric(name, points, faces, *, fixed=None, warp=(0, 0, 1)):
     """Arguments for Cloth: links, faces, freedom, give, weight, hinges, hinge_give, slide and grip.
 
-    name is one of FABRICS. faces are triangles. fixed says which particles follow their pins. warp is the direction
+    name is one of FABRICS, or a dictionary of the same numbers. faces are triangles. fixed says which particles follow their pins. warp is the direction
     the threads of the warp run in the points as given; it matters only where warp and weft differ."""
-    if name not in FABRICS:
+    if not isinstance(name, dict) and name not in FABRICS:
         raise Problem("cloth.fabric", f"Choose one of {', '.join(FABRICS)}")
-    f = FABRICS[name]
+    f = name if isinstance(name, dict) else FABRICS[name]
     p = np.asarray(points, np.float64)
     t = np.ascontiguousarray(faces, "u4").reshape(-1, 3)
     if not len(t):

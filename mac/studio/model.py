@@ -695,6 +695,10 @@ class Model:
         self.moving = any(not q["still"] for q in self.parts) and bool(self.clips)
         self.main = max(range(len(self.parts)), key=lambda i: len(self.solids[self.parts[i]["mesh"]][0]))
         self._rest = None
+        self.worn = None                                   # hair and cloth from files beside it
+        if "worn" in meta:
+            from .companions import Worn
+            self.worn = Worn(self)
 
     # Clips
     def clip(self, name):
@@ -785,8 +789,9 @@ class Model:
                             under += np.flatnonzero(self.tree.above == k).tolist()
         return self.place @ self.axes @ W, rest
 
-    def at(self, t=0., clip=None, shapes=None, pose=None, *, measuring=False):
-        """The parts at a time, as (name, mesh, matrix), and where every node is."""
+    def at(self, t=0., clip=None, shapes=None, pose=None, *, measuring=False, dressed=True):
+        """The parts at a time, as (name, mesh, matrix), and where every node is. Hair and cloth from files beside the model
+        take the place of its simple ones, unless `dressed` is off. Extra parts follow those of the file."""
         W, rest = self.stand(t, clip, pose)
         put = W @ np.linalg.pinv(self.stand(0, "none")[0]) if pose else None        # what a pose does to a part that is kept where it stands
         amounts, shown = rest[:len(self.shapes)].copy(), rest[len(self.shapes):]
@@ -838,6 +843,8 @@ class Model:
             if not measuring and (shown[i] <= 0 or abs(np.linalg.det(M[:3, :3])) < 1e-18):
                 M = np.diag([WIDE, WIDE, WIDE, 1.])         # still there for the GPU, and too small to see
             out.append((q["name"], mesh, M))
+        if self.worn and dressed and not measuring:
+            out = self.worn.parts(out, t, clip, pose)
         return out, W
 
     def changes(self, k, amounts):
@@ -860,8 +867,8 @@ class Model:
         return out
 
     def points(self, t=0., clip=None, most=60000):
-        """Many points of the whole model in metres, where the GPU will draw them."""
-        parts, _ = self.at(t, clip)
+        """Many points of the whole model in metres, where the GPU will draw them, with its own simple hair and cloth."""
+        parts, _ = self.at(t, clip, dressed=False)
         out = []
         for _, mesh, M in parts:
             n = len(getattr(mesh, "rest", mesh).positions)

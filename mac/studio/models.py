@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from ashen_core import Renderer
 
-from . import model as model_, paint
+from . import companions, model as model_, paint
 from .cloth import LIBRARY
 from .found import Broken, beside
 from .once import bytes_of, limit, reads
@@ -279,7 +279,8 @@ def taken_in(path, change, height, name, automatic):
     checked(own)
     changed = path.stat().st_ctime_ns
     source = saved and saved["source"]
-    unchanged = saved and source["path"] == str(path) and saved["own"] == own and same(source)
+    hair_and_cloth = companions.signature(path) if path.suffix.lower() in (".gltf", ".glb") else None
+    unchanged = saved and source["path"] == str(path) and saved["own"] == own and same(source) and saved.get("companions") == hair_and_cloth
     if unchanged and (automatic or saved.get("measured")) and current(saved) and not change:
         if source.get("changed") == changed or contents(path, changed) == source.get("sha256"): return name, saved
     data = path.read_bytes()
@@ -304,6 +305,7 @@ def taken_in(path, change, height, name, automatic):
             if size.max() == 0:
                 raise Broken("There is no surface to see in this file: it has no size")
             place, size = place.tolist(), [round(float(v), 4) for v in size]
+        worn = companions.read(path, plain, meta, arrays) if hair_and_cloth else []
         token = os.urandom(6).hex()
         fresh = HOME/f"{NEW}{token}"
         fresh.mkdir(parents=True)
@@ -336,6 +338,7 @@ def taken_in(path, change, height, name, automatic):
         if q.get("unlit"):
             one["unlit"] = True
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
+    meta["notes"][:0] = worn                               # before the rest, so they are among those shown
     np.savez(fresh/"arrays.npz", **arrays)
     new = {p.name: f"{p.stem}-{token}{p.suffix}" for p in fresh.iterdir()}
     for was, now in new.items():
@@ -348,6 +351,8 @@ def taken_in(path, change, height, name, automatic):
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=size, polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
     saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, changed=changed, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=digest), own=own, meta=meta, arrays=new["arrays.npz"], paints=packed, place=place, measured=not keep, report=report)
+    if hair_and_cloth:
+        saved["companions"] = hair_and_cloth
     (fresh/"model.json").write_text(json.dumps({**saved, **{k: moved(saved[k], HERE, INSIDE) for k in ("source", "own")}}))
     placed(fresh, name)
     return name, saved
