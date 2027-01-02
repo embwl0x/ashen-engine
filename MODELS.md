@@ -48,6 +48,55 @@ If some are missing, the answer lists them and asks for their folder. You can al
 
 PNG, JPEG, TGA, TIFF, PSD, DDS, BMP, GIF and WebP work, up to 8192 pixels a side. Larger ones are scaled down. Pictures can shrink further to fit 1.5 GiB per model.
 
+## Hair and cloth beside the file
+
+A `.glb` or `.gltf` has no strands and no cloth. Give it simple ones as meshes on nodes of their own, and put the real ones beside it. `bring` then hides the simple ones and uses Ashen's hair and cloth, which move with the clip and the pose.
+
+| File | What it says | Needed |
+| --- | --- | --- |
+| `hair.usda` | The strands: linear `BasisCurves` in text USD with `points`, `widths` and `primvars:displayColor` | For hair |
+| `hair.json` | `replaces_node`, `curves`, the joint of each root, which guide each strand follows and how the hair holds its style | For hair |
+| `cloth.json` | For each sheet its `mesh_node` and `replaces_node`, pins, material and what it touches | For cloth |
+| `collision.json` | Named tapered capsules on joints | When `collides_with` names any |
+
+Either hair or cloth can come alone. All are in the frame of the model file: metres, +Y up, the model faces +Z, in its rest pose. Each `.json` starts with its `format` and `version`:
+
+```json
+{"format": "ashen-hair", "version": 1, "curves": "/Hair/Ponytail", "replaces_node": "StandIn_Ponytail",
+ "root_joint": ["Head", "Head"], "guide_of_strand": [0, 0], "pinned_points": 3, "shape_hold_per_s2": 55,
+ "shape_hold_tie_factor": 8, "bend_compliance_times_mass_s2": 2e-5, "damping_per_s": 2, "friction": 0.4,
+ "collider_margin_m": 0.007, "collides_with": ["torso"]}
+
+{"format": "ashen-cloth", "version": 1, "cloths": [{
+   "name": "capelet", "mesh_node": "StandIn_Capelet", "replaces_node": "StandIn_Capelet",
+   "topology": {"triangle_count": 768},
+   "pins": [{"rest_position": [0.01, 1.45, -0.08], "joint": "Chest", "weight": 1}],
+   "material": {"areal_density_kg_per_m2": 0.25, "stretch_stiffness_n_per_m": 3000, "shear_stiffness_n_per_m": 120,
+                "bend_stiffness_n_m": 2e-5, "damping_per_s": 1.5, "friction": 0.4, "thickness_m": 0.003},
+   "collides_with": ["torso"], "self_collision": false}]}
+
+{"format": "ashen-collision", "version": 1, "shapes": [
+   {"name": "torso", "joint": "Chest", "a": [0, 1.0, 0], "b": [0, 1.4, 0], "radius_a": 0.12, "radius_b": 0.1}]}
+```
+
+The first `pinned_points` of a strand and pins of weight 0.5 or more move rigidly with their joint. A sheet has the triangles of `mesh_node` and the colors of `replaces_node`.
+
+**Which files belong to a model.** Files named after it come first: for `robot.glb` they are `robot.hair.usda`, `robot.hair.json`, `robot.cloth.json` and `robot.collision.json`. The plain names are used only when the folder holds no other `.glb` or `.gltf`. The files also have to fit the model: its nodes and joints, pins within 0.5 mm of points of `mesh_node`, and hair rooted within 10 cm of its surface.
+
+`notes` say what was used, or why the simple version stayed: a file is missing, damaged, newer than this Ashen reads or does not fit. Only these files are opened, nothing they refer to. Run `bring` with the file again after you change them. Limits are 20,000 strands of 3 to 64 points with 2,000 guides, 8 sheets of 20,000 points, 8 MiB a `.json` file and 64 MiB for `hair.usda`.
+
+**How they move.** The motion is solved from second 0 in the space of the model, up to 600 seconds. It feels the clip and the pose, not a wind, and not how the object is moved or tipped over in a scene. Where the motion jumps, as when a clip that does not end as it began starts over, they jump with the joints instead of swinging after them. Crowds, exports and measurements keep the simple versions.
+
+A `pose` known over time is part of the motion, so hair swings behind a head that turns. Give it as keys, in a scene file or a Python shot, each reached `at` its second and kept for `hold`, and give the same keys for every frame:
+
+```python
+s.model("robot", pose=[{"at": 0, "pose": {"Head": [0, 0, 0]}, "hold": 1}, {"at": 1.3, "pose": {"Head": [0, 0, 60]}}])
+```
+
+One `pose` in a scene file holds from the start, and hair and cloth hang by it. A Python shot that passes one pose of one moment says nothing of the moments before. The motion of the clip alone is then solved and turned with the posed joints, and what is free is kept out of the shapes. It does not swing, and it costs no new solving for each value.
+
+**What it holds in memory.** Motion is solved half a second at a time, only as far as a shot has asked. A process keeps at most 512 MB of it for all models, clips and poses together, and gives up what was used longest ago. A picture that needs more than that at once, say many copies out of step of a very heavy model, solves again what was given up. A second takes 1,152 bytes for each simulated point (guides times their points, or the points of a sheet): 22 MB for a sheet of 20,000 points, 141 MB for 2,000 guides of 64 points. The solver's state before each half second stays, thinned to every second one and so on when states would take over 64 MB for one thing or half of the 512 MB. Going back to a moment that was given up starts from the nearest state, not from second 0. Whatever was given up, and in whichever process, a moment comes out bit for bit the same. In a film the helpers also share solved motion in temporary files, up to 512 MB for each thing and motion.
+
 ## Set it right
 
 Send only what changes. `null` resets a top-level setting or a whole material, as in `{"materials":{"Body":null}}`. Inside a material it can turn off a picture.
@@ -156,5 +205,5 @@ When an `.obj`, `.stl` or `.ply` file does not say which edges are smooth, faces
 - Skinning is linear. A file made for dual quaternions says so in `notes` and may look thinner at a twisted joint.
 - NURBS and patches are left out. Turn them into polygons before you export.
 - In a model, `cameras`, `lights` and `shapes` list up to 80 names each. Only a scene uses the cameras and lights.
-- Hair and cloth simulated in another program come in only when they were baked to bones or face shapes.
+- Hair and cloth simulated in another program come in only when they were baked to bones or face shapes. Ashen can move its own from [files beside a glTF file](#hair-and-cloth-beside-the-file).
 - FBX files from before 2011 were tested with converted copies, not with originals of that time. If one looks wrong, save it again as FBX 2013 or later.

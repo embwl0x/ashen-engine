@@ -551,10 +551,10 @@ class Shot:
                 made = self.models[key] = load(item["model"])
                 self.meshes[key] = list(made.meshes.values())[0]
                 try:
-                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
+                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"), dressed=False)
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
-                self.shapely(key, lambda name: made.at(0, "none", {name:0}))
+                self.shapely(key, lambda name: made.at(0, "none", {name:0}, dressed=False))
             elif item["shape"] == "place":
                 from .places import load
                 made = self.places[key] = load(item["place"])
@@ -682,7 +682,7 @@ class Shot:
                 self.car_paths[key] = times, path, lengths
         moving = any(made.bones and (data["objects"][k].get("do") or isinstance(data["objects"][k].get("pose"),list) or data["objects"][k].get("life",made.living) or self.said(k))
                      for k,made in self.sculptures.items()) or any(
-                         made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
+                         made.moving and data["objects"][k].get("clip") != "none" or isinstance(data["objects"][k].get("pose"),list) for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
         self.blows = [(k,f"{data.get('paths',{}).get(k,'$.objects.'+k)}.blows[{i}]",blow) for k,v in data["objects"].items() for i,blow in enumerate(v.get("blows",()))]
@@ -1017,7 +1017,7 @@ class Shot:
             if k in self.models and k in self.hands:
                 from .model import vertices
                 from ashen_core import Mesh
-                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"))
+                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"),dressed=False)
                 # Find the grip in model coordinates, before the actor moves the root.
                 points = [vertices(m,slice(None,None,1))@a[:3,:3].T+a[:3,3] for _,m,a in parts]
                 mesh = Mesh.__new__(Mesh)
@@ -1165,7 +1165,10 @@ class Shot:
                 mesh = later(past(key),(make,None,time,item.get("seed",0),dye,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
-                parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
+                turned = item.get("pose")
+                if made.worn and turned and isinstance(turned,dict):
+                    turned = [dict(at=0,pose=turned)]           # held all along, so its hair and cloth hang that way
+                parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),turned,dressed=not only)
                 mesh = parts[made.main][1]
             if item["shape"] == "measured":
                 dye = materials[item["material"]].color if "material" in item else "#355064"

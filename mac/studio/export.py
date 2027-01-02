@@ -621,6 +621,7 @@ class Out:
     def model(self, M, name, up=-1, scene=None):
         """A model the way it came: its own nodes, bones, pictures, shapes and clips."""
         if self.asked: self.say("A model leaves with the triangles it came with.")
+        if M.worn: self.say(f"The hair and cloth from the files beside {name} stay in Ashen. This file has its simple ones.")
         stage = self.stage; root = stage.add(name, up); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; matrix = lambda A: (lambda t, R, s: dict(move=tuple(t), turn=tuple(quaternions(R[None])[0]), size=tuple(s)))(*apart(A)); needs = any(not q["still"] for q in M.parts)
         T, L, S, rest = M.settings(0, "none"); W = M.tree.stand(T, L, S); above = M.tree.above; own = lambda W: np.where((above < 0)[:, None, None], W, np.linalg.pinv(W[..., above, :, :]) @ W); local = own(W); top = stage.add(name+"_stand", root, **matrix(whole)) if needs else root; spot = {}
         if needs:
