@@ -1246,6 +1246,47 @@ class InTheEngine(Traced):
             with self.subTest(power=power):
                 self.assertLess(float(np.abs(shown - mac).max()), 6)
 
+    def test_a_floor_under_a_roof_takes_the_sky_only_by_way_of_the_paths(self):
+        # What a ray met was lit as if it stood in the open, so a floor under a roof took the sky from all it saw: in a
+        # room open at one side 157/153/146 where many paths over the same boxes give 84/85/87, and under a table
+        # 138/128/130 where they give 111/117/127.
+        bright = dict(ambient=1.4, horizon=(.9, .9, .9), zenith=(.5, .65, .9))
+        room = (((0, 0, 2.6), (4.4, 4.4, .2), "#c8c4bc"), ((2.1, 0, 0), (.2, 4.4, 2.6), "#c8c4bc"),
+                ((-2.1, 0, 0), (.2, 4.4, 2.6), "#c8c4bc"), ((0, 2.1, 0), (4, .2, 2.6), "#c8c4bc"))
+        table = (((0, 0, .72), (1.8, 1.4, .06), "#8a6238"),
+                 *(((x, y, 0), (.08, .08, .72), "#8a6238") for x in (-.8, .8) for y in (-.6, .6)))
+        for name, boxes, eye, spot, paths_give in (("roof", room, (0, -6.5, 1.7), (0, .3, 0), (84, 85, 87)),
+                                                   ("table", table, (0, -3.6, 1.1), (0, 0, 0), (111, 117, 127))):
+            with self.subTest(name):
+                made = stage((eye, spot, 40), **bright)
+                for at, size, colour in (((0, 0, -.2), (12, 12, .2), "#8a847a"), *boxes):
+                    made.add("box", colour, at, size, roughness=.9)
+                image, _, _ = rendered(made, 96, size=(240, 136))
+                floor_ = np.median(image[65:72, 117:124].reshape(-1, 3), 0)       # the spot, in the middle of the picture
+                print(f"\n  the floor under the {name} {floor_.astype(int).tolist()}, "
+                      f"by many paths {list(paths_give)}", flush=True)
+                self.assertLess(float(np.abs(floor_ - paths_give).max()), 6)
+
+    def test_a_closed_room_takes_no_light_of_the_sky(self):
+        """What a ray hit took the sky of the shot as if it stood in the open, and a room with no way in was lit
+        by it, as were the walls a mirror showed. The Mac follows the path on, and it never gets out."""
+        def closed(ball):
+            made = stage(((0, -1.6, 1.4), (0, 1, 1.0), 60), power=1, ambient=1.4)
+            # A box stands on the point it is put at.
+            for at, size in (((0, 0, -.2), (4.4, 4.4, .2)), ((0, 0, 2.6), (4.4, 4.4, .2)), ((-2.1, 0, -.05), (.2, 4.4, 2.7)),
+                             ((2.1, 0, -.05), (.2, 4.4, 2.7)), ((0, 2.1, -.05), (4.4, .2, 2.7)),
+                             ((0, -2.1, -.05), (4.4, .2, 2.7))):
+                made.add("box", "#c8c4bc", at, size, roughness=.9)
+            if ball:
+                made.add("sphere", "#d8d8d8", (.5, .4, .9), .35, metallic=1, roughness=.03)
+            image, _, _ = rendered(made, 64, size=(160, 120))
+            return image
+        lit = float(np.percentile(closed(False), 95))
+        shown = float(np.percentile(closed(True)[62:78, 98:114], 95))       # the middle of the ball
+        print(f"\n  a closed room without a lamp {lit:.0f} of 255, a mirror ball in it {shown:.0f}", flush=True)
+        self.assertLess(lit, 12)
+        self.assertLess(shown, 12)
+
     def test_a_sun_that_fades_out_draws_no_step(self):
         """The sky of the shot lit only where the sun had no power at all, and the floor jumped on the last step of a
         sun that faded out."""
