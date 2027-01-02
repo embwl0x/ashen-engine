@@ -2721,8 +2721,9 @@ void main() {
             // A front-lit tongue is within a shadow texel of the incisors. Near the axis of view, fade to what
             // the posed lips say gets in.
             if (tongue) visibility = mix(lit, outside, smoothstep(.4, .82, dot(v, light)));
-            // The slit above a crown leaves a shadow band a texel wide: a tooth takes a steady share instead.
-            else if (crown >= -.01) visibility = .695 * outside;
+            // The slit above a crown leaves a shadow band a texel wide: a tooth does not ask the map for its own
+            // place. The lip's shadow on it is in the share of the posed lips already.
+            else if (crown >= -.01) visibility = outside;
         }
         direct = visibility * reach * emitter.energy * oralLight(base, crown, wet, n, v, light, spread);
         ambient = fill * base * crease * oralSky;

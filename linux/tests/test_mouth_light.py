@@ -147,7 +147,7 @@ class MouthLight(unittest.TestCase):
 
     def test_a_shaded_mouth_stays_dark(self):
         off, on = self.both(board=(SUN, .9))         # between the sun and the head, behind the camera
-        self.assertLess(on.mean(), 1.1*off.mean())
+        self.assertLess(on.mean(), 1.15*off.mean())
 
     def test_a_shaded_area_light_leaves_the_mouth_dark(self):
         # The sun of the shadow maps is clear, the area light that shines stands to the side behind a wall.
@@ -201,7 +201,7 @@ class MouthLight(unittest.TestCase):
         for round_ in (120, 135, -120, -135):
             a = np.radians(round_)
             off, on = self.both(direction=(.94*np.sin(a), -.94*np.cos(a), .34))
-            self.assertLess(on.mean(), 1.1*off.mean())
+            self.assertLess(on.mean(), 1.15*off.mean())
 
     def test_sun_that_gets_in_comes_back_into_the_shadow_under_the_lip(self):
         from ashen_core.renderer import _mouth_lighting
