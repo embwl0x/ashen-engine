@@ -244,10 +244,18 @@ def bed(river, origin):
     return dict(along=along, across=across, trough=trough)
 
 
+DUSK = 0.5      # the sun power under which a shot passes into one without a sun
+
+
 def sunless(main, panels):
-    """No sun, no sky of a place and no studio panels: the sky of the shot is all the light from around, and rays
-    take it as pathSky does on the Mac, from the horizon to the zenith and by the ambient, with no ground below."""
-    return int(main[13, 3] <= 0 and not main[-1, 0] > 0 and not len(panels))
+    """How much of a shot without a sun this is, 0 to 1. In one with no sun, no sky of a place and no studio panels
+    the sky of the shot is all the light from around, and rays take it as pathSky does on the Mac, from the horizon
+    to the zenith and by the ambient, with no ground below. A sun under DUSK passes into that smoothly, so one that
+    fades out draws no step."""
+    if main[-1, 0] > 0 or len(panels):
+        return 0.0
+    t = min(max(float(main[13, 3]) / DUSK, 0.0), 1.0)
+    return 1.0 - t * t * (3.0 - 2.0 * t)
 
 
 def rows(geometry):
