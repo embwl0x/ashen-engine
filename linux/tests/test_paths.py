@@ -263,6 +263,16 @@ class WithoutRays(unittest.TestCase):
         self.assertEqual(time, .5)
         self.assertIn("beside glass", why)
 
+    def test_weather_and_volumes_do_not_keep_a_shot_from_rays(self):
+        from ashen_core import Renderer
+        for name, add in (("waves", lambda s: s.water("lake", 0.0)), ("rain", lambda s: s.weather("storm")),
+                          ("fire", lambda s: s.volume("campfire", (0, 0, 0))),
+                          ("snow", lambda s: s.world(time=9, snow=.5, temperature=-4))):
+            with self.subTest(name):
+                made = ball_on_floor()
+                add(made)
+                self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
+
     def test_a_shot_that_rays_cannot_finish_is_planned_as_without_them(self):
         from ashen_core import Renderer
         from studio import render
@@ -447,15 +457,189 @@ class InTheEngine(Traced):
         change = float(np.abs(after - before)[36:72, 78:114].mean())
         print(f"\n  a ball in a town, rays change it by {change:.1f} levels", flush=True)
         self.assertGreater(change, 3)
-        # Wet streets are water to the engine, which rays do not follow, and a shot is told so before it is drawn.
+        # Wet streets are followed too.
         made = Stage(0, 1)
         made.city(size=80, seed=8, people=0, traffic=0, wet=1)
-        self.assertIn("wet streets", Renderer.shot_reason([(0, made.scene)])[1])
+        self.assertIsNone(Renderer.shot_reason([(0, made.scene)]))
         # A person in a town keeps the whole shot without rays.
         made = Stage(0, 1)
         made.city(size=80, seed=8, people=0, traffic=0)
         made.person((0, 0, 0), seed=3)
         self.assertIn("people in a town", Renderer.shot_reason([(0, made.scene)])[1])
+        # So does water, weather or what hangs in the air about a person: paths show nothing of it on them yet.
+        for about in (lambda s: s.water('lake', 0.0), lambda s: s.weather('storm'), lambda s: s.world(time=13, snow=.9),
+                      lambda s: s.volume('campfire', (2, 0, 0)), lambda s: s.volume('fog', (0, 0, 0))):
+            made = Stage(0, 1)
+            made.person((0, 0, 0), seed=3)
+            about(made)
+            self.assertIn("wet streets, fire, smoke or fog", Renderer.shot_reason([(0, made.scene)])[1])
+
+    def test_waves_and_rain_are_drawn_with_rays(self):
+        from ashen_core.paths import engine
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -4, .9), (0, 0, .8), 18)\n"
+                "    s.light((1, -.4, .8), 3, ambient=.4)\n"
+                "    s.add('box', '#c01808', (0, 0, -1.5), (30, 30, 1), roughness=.9)\n"       # a red bed a metre down
+                "    s.add('sphere', '#ffffff', (0, 0, .8), .5, metallic=1, roughness=.02)\n"
+                "    s.water('lake', 0.0)\n")
+        kept, rows = [], engine.rows
+
+        def drawn(text, sheet=True, **more):
+            def taken(geometry):
+                if not sheet:
+                    geometry = SimpleNamespace(**{**vars(geometry), "sheets": []})
+                kept.append(rows(geometry))
+                return kept[-1]
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(engine, "rows", taken):
+                path = Path(folder) / "lake.py"
+                path.write_text(text)
+                plan, settings = resolve(dict(quality="high", subframes=4, **more), "render", "full", 192, 108, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (192, 108), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3], drawing.renderer.device
+
+        # The mirror ball looks down past the picture: without the water at rest it would show the red bed there.
+        ball = (slice(72, 88), slice(86, 106))
+        red = lambda image: float((image[ball][..., 0] - image[ball][..., 2]).mean())
+        for name, weather in (("water", ""), ("rain on water", "    s.weather('storm')\n")):
+            with self.subTest(name):
+                del kept[:]
+                (high, _), (rays, device) = drawn(shot + weather), drawn(shot + weather, lighting="paths", paths=32)
+                self.assertEqual((device["paths"], device["lighting_method"]), (32, "paths"))
+                positions, _, triangles, casting, origin = kept[-1]
+                sheet = positions[triangles[casting:]]
+                level = (np.abs(sheet[..., 2] + origin[2]) < 1e-4).all(1) & (sheet[..., 3] == -2).all(1)
+                self.assertEqual(int(level.sum()), 2, "the water at rest is met and throws no shadow")
+                self.assertGreater(float(np.ptp(sheet[level][..., 0])), 1000)
+                without, _ = drawn(shot + weather, sheet=False, lighting="paths", paths=32)
+                print(f"\n  {name}: a ball over water is redder by {red(rays) - red(high):.1f} levels under rays, "
+                      f"by {red(without) - red(high):.1f} if they did not meet the water", flush=True)
+                self.assertLess(abs(red(rays) - red(high)), 12)
+                self.assertGreater(red(without) - red(high), 60)
+
+    def test_rays_from_the_trough_of_a_wave_do_not_see_under_the_water(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+
+        def drawn(bed):
+            shot = ("DURATION = 1\ndef build(s, t):\n"
+                    "    s.camera((0, -4, .9), (0, 0, .8), 30)\n"
+                    "    s.light((1, -.4, .8), 3, ambient=.4)\n"
+                    f"    s.add('box', '{bed}', (0, 0, -1.5), (30, 30, 1), roughness=.9)\n"
+                    "    s.add('sphere', '#ffffff', (0, 0, .8), .7, metallic=1, roughness=.02)\n"
+                    "    s.water('storm', 0.0)\n")
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "trough.py"
+                path.write_text(shot)
+                plan, settings = resolve(dict(quality="high", subframes=4, lighting="paths", paths=32),
+                                         "render", "full", 384, 216, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (384, 216), "full") as drawing:
+                    picture, = drawing.pictures([.5])
+                    return np.asarray(picture, int)[..., 0]
+
+        # Without rays the bed cannot be seen through the water at all.
+        self.assertLess(int((drawn("#c01808") - drawn("#000000") > 6).sum()), 20)
+
+    def test_rays_beside_a_river_start_where_they_are(self):
+        from ashen_core.paths import engine
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        # A river on a bank above the floor, and a red box and a mirror ball on the floor beside its channel.
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -10, 6.5), (0, -4.8, .3), 36)\n"
+                "    s.light((1, -.4, .8), 2, ambient=.6)\n"
+                "    s.add('box', '#b0aca4', (0, 0, -.05), (40, 40, .1), roughness=.9)\n"
+                "    s.add('box', '#c01808', (-1, -4.8, .6), (1.2, 1.2, 1.2), roughness=.9)\n"
+                "    s.add('sphere', '#ffffff', (.7, -4.8, .7), .7, metallic=1, roughness=.02)\n"
+                "    s.water('river', {z}, width=6)\n")
+        kept, rows = [], engine.rows
+
+        def taken(geometry):
+            kept.append(rows(geometry))
+            return kept[-1]
+
+        def drawn(z):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(engine, "rows", taken):
+                path = Path(folder) / "bank.py"
+                path.write_text(shot.format(z=z))
+                plan, settings = resolve(dict(quality="high", subframes=4, lighting="paths", paths=48),
+                                         "render", "full", 480, 270, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (480, 270), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return np.asarray(picture, float)[..., :3]
+
+        above = drawn(3)
+        positions, _, triangles, casting, origin = kept[-1]
+        sheet = positions[triangles[casting:]][..., :3] + origin
+        self.assertAlmostEqual(float(np.ptp(sheet[..., 1])), 6, 3, "rays meet water in the channel alone")
+        below = drawn(-5)       # under the floor, where it lifts nothing
+        for name, part in (("the mirror ball", (slice(84, 158), slice(240, 316))),
+                           ("the floor under the box", (slice(149, 160), slice(150, 215)))):
+            away = float(np.abs(above - below)[part].mean())
+            print(f"\n  {name} beside a river above it: {away:.2f} levels from the same with the river below",
+                  flush=True)
+            self.assertLess(away, 2)
+
+    def test_a_mirror_shows_the_waves_of_a_storm_under_rays_too(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        # Waves stand well above and below the water at rest, which is what rays meet.
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -9, 2.2), (0, 2, .6), 45)\n"
+                "    s.light((1, -.4, .8), 3, ambient=.4)\n"
+                "    s.add('sphere', '#d0d0d0', (.3, 3, 1.0), .6, metallic=1, roughness=.05)\n"
+                "    s.add('box', '#b09060', (0, 0, -1.6), (30, 30, 1), roughness=.9)\n"
+                "    s.water('storm', 0.0)\n")
+
+        def foam(**more):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "storm.py"
+                path.write_text(shot)
+                plan, settings = resolve(dict(quality="high", subframes=4, **more), "render", "full", 640, 360, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (640, 360), "full") as drawing:
+                    picture, = drawing.pictures([0])
+                    return float(np.asarray(picture, float)[164:178, 320:342, :3].mean(2).std())     # low in the sphere
+
+        high, rays = foam(), foam(lighting="paths", paths=64)
+        print(f"\n  waves in a mirror: contrast {high:.1f} without rays, {rays:.1f} with them", flush=True)
+        self.assertGreater(rays, .8 * high)
+
+    def test_snow_lies_in_what_rays_find(self):
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        snow = "DURATION = 1\ndef build(s, t):\n    s.world(time=13, snow=.9, temperature=-6)\n"
+        ball = ("    s.floor('#6a6a6e', roughness=.8)\n"
+                "    s.add('sphere', '#e0e0e0', (.6, .4, .7), .7, metallic=1, roughness=.04)\n"
+                "    s.camera((0, -6, 1.8), (0, .5, .8), 40)\n")
+        town = "    s.city(size=80, seed=8, people=0, traffic=0)\n    s.camera((14, -26, 7), (0, 0, 3), 50)\n"
+
+        def drawn(body, **more):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "snow.py"
+                path.write_text(snow + body)
+                plan, settings = resolve(dict(quality="high", subframes=4, **more), "render", "full", 640, 360, 24, 24)
+                with Drawing(Script(str(path)), plan, settings, (640, 360), "full") as drawing:
+                    picture, = drawing.pictures([.5])
+                    return np.asarray(picture, float)[..., :3].mean(2)
+
+        with self.subTest("a mirror shows the snow on a floor it does not see"):
+            high, rays = drawn(ball), drawn(ball, lighting="paths", paths=32)
+            low = (slice(200, 228), slice(342, 390))                     # low in the sphere
+            print(f"\n  snow in a mirror: {high[low].mean():.0f} without rays, {rays[low].mean():.0f} with them", flush=True)
+            self.assertLess(abs(rays[low].mean() - high[low].mean()), 25)
+        with self.subTest("paint of a town under snow does not blaze"):
+            # Its colour goes above one there, which the light from all around must not be multiplied by.
+            high, rays = (np.percentile(drawn(town, exposure=-3, **more), 99.9)
+                          for more in ({}, dict(lighting="paths", paths=32)))
+            print(f"\n  the brightest thousandth of a town under snow: {high:.0f} without rays, {rays:.0f} with them", flush=True)
+            self.assertLess(rays, 1.17 * high)
 
     def test_the_trees_of_a_town_keep_their_shadows(self):
         from studio.direct import Script
@@ -633,6 +817,38 @@ class InTheEngine(Traced):
         under = shade[0] > 25
         self.assertGreater(int(under.sum()), 50, "the fern throws its shadow")
         self.assertGreater(float(shade[1][under].mean() / shade[0][under].mean()), .5)
+
+    def test_rows_of_a_pose_are_the_same_in_pieces_of_any_size(self):
+        from ashen_core.paths import engine
+        from studio.direct import Script
+        from studio.quality import resolve
+        from studio.render import Drawing
+        shot = ("DURATION = 1\ndef build(s, t):\n"
+                "    s.camera((0, -5, 2), (0, 0, 1), 45)\n"
+                "    s.light((1, -.3, 1), 3, ambient=.4)\n"
+                "    s.floor('#b8b0a0', roughness=.8)\n"
+                "    s.plant('fern', (1.2, -.5, 0))\n"
+                "    s.plant('oak', (-1.5, 1, 0))\n")
+        real, same = engine.rows, []
+
+        def both(geometry):
+            made = []
+            for size in (10**9, 997):
+                pieces = lambda n: [slice(i, min(i + size, n)) for i in range(0, n, size)]
+                with mock.patch.object(engine, "batches", pieces):
+                    made.append(real(geometry))
+            same.append(all(a.shape == b.shape and a.tobytes() == b.tobytes() for a, b in zip(*map(
+                lambda one: [np.asarray(q) for q in one], made))))
+            return made[0]
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(engine, "rows", both):
+            path = Path(folder) / "plants.py"
+            path.write_text(shot)
+            plan, settings = resolve(dict(quality="high", subframes=2, lighting="paths", paths=2), "render", "full", 96, 54, 24, 24)
+            with Drawing(Script(str(path)), plan, settings, (96, 54), "full") as drawing:
+                list(drawing.pictures([0]))
+        self.assertTrue(same)
+        self.assertTrue(all(same))
 
     def test_rays_take_the_bark_and_leaves_of_a_plant_for_no_metal(self):
         """Where others keep metal, a plant keeps where a point lies along a leaf or its bark, and its bark is
@@ -951,6 +1167,23 @@ class InTheEngine(Traced):
         print(f"\n  the teeth under an area light, High and paths {bright[0]:.3f} and {bright[1]:.3f}", flush=True)
         self.assertGreater(bright[1], .85 * bright[0])         # without the area light they had .6 of it
         self.assertLess(bright[1], 1.6 * bright[0])
+
+    def test_a_person_without_a_sun_is_lit_by_the_ambient_of_the_shot(self):
+        """A shot without a sun is lit by its ambient alone. Paths took the sky as bright as it shows, whatever the
+        ambient said, and a person in it stood out dark."""
+        made = stage(((.5, -3.0, 1.6), (0, 0, 1.0), 38), power=0, ambient=1.4)
+        made.add("box", "#8a847a", (0, 0, -.05), (8, 8, .1), roughness=.8)
+        made.person((0, 0, 0), color="#7a2c2c", seed=3)
+        _, paths, kinds = beside_high(made)
+        # High as a shot is drawn with it, with the shade of the screen passes, which the light from all around needs.
+        image, _, _ = rendered(made, size=(480, 270), lighting="gi")
+        high = (image / 255) ** 2.2 @ (.2126, .7152, .0722)
+        for name, kind in (("clothes", CLOTH), ("skin", SKIN)):
+            bright = [float(np.median(picture[kinds == kind])) for picture in (high, paths)]
+            print(f"\n  {name} without a sun, High and paths {bright[0]:.3f} and {bright[1]:.3f}", flush=True)
+            with self.subTest(name):
+                self.assertGreater(bright[1], .6 * bright[0])          # without the ambient they had a third of it
+                self.assertLess(bright[1], 1.35 * bright[0])
 
     def test_the_floor_draws_no_line_across_a_pupil(self):
         """The clear front of an eye mirrored the floor sharply, and its edge crossed the pupil."""
