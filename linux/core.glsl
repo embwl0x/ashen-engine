@@ -3992,16 +3992,23 @@ uniform sampler2D strandMask;
 uniform sampler2D kindMap;  // of a pose whose figures paths light: what kind of surface each dot shows
 uniform int figures;        // 1: leave out the figures, which the paths add
 uniform int part;           // 1: the picture is of those figures alone, its w the share of a dot they cover
+                            // 2: only add what smoke hides in this subframe to the mean of it
 uniform sampler2D beneathMap;   // of a pose with smoke or pictures of light over figures: the picture from before those
 uniform int overlaid;
+uniform sampler2D veilMap;  // with part 1 the mean of what smoke hides, else what it lets through in this subframe
+uniform int veiled;         // whether smoke stands over figures that paths light
 #if ASHEN_MANY
 uniform sampler2DMS coreSamples;
 uniform int coverage_; // samples a pixel
 #endif
 void main() {
     ivec2 at = ivec2(gl_FragCoord.xy);
-    vec4 c = clamp(texelFetch(coreImage, at, 0), 0.0, 65504.0);
     float share = 1.0 / max(view.shutter.w, 1.0), much = view.weather.w;
+    if (part == 2) {
+        fragColor = vec4((1.0 - texelFetch(veilMap, at, 0).r) * share);
+        return;
+    }
+    vec4 c = clamp(texelFetch(coreImage, at, 0), 0.0, 65504.0);
     fragLight = c * share;
 #if ASHEN_MANY
     float count = float(coverage_);
@@ -4033,11 +4040,18 @@ void main() {
 #endif
 #endif
     fragColor = c * share;
+    if (part == 1 && veiled == 1) { // smoke hides of a figure what it hides of all else
+        float through = 1.0 - texelFetch(veilMap, at, 0).r;
+        fragColor.rgb *= through;
+        fragLight.rgb *= through;
+    }
     if (figures == 1 && texelFetch(kindMap, at, 0).w >= 1.5) {  // the paths add the figure; what lies over it stays
         vec3 now = clamp(texelFetch(coreImage, at, 0).rgb, 0.0, 65504.0);
         vec3 under = overlaid == 1 ? clamp(texelFetch(beneathMap, at, 0).rgb, 0.0, 65504.0) : now;
-        fragColor.rgb = overlaid == 1 ? (c.rgb - seenLight(under, much)) * share : vec3(0.0);
-        fragLight.rgb = (now - under) * share;
+        // What is left over of the picture is what smoke and pictures of light give of their own.
+        float through = veiled == 1 ? texelFetch(veilMap, at, 0).r : 1.0;
+        fragColor.rgb = overlaid == 1 ? (c.rgb - through * seenLight(under, much)) * share : vec3(0.0);
+        fragLight.rgb = (now - through * under) * share;
     }
 }
 

@@ -1559,6 +1559,78 @@ def build(s, t):
                 shown = np.abs(after - lit).sum(2)[covered].mean()
                 self.assertGreater(shown, .6 * np.abs(before - plain).sum(2)[covered].mean())
 
+    def test_smoke_over_a_person_that_paths_light_hides_them_as_it_hides_all_else(self):
+        """What smoke changed in the picture was added to the figure of the paths. Where paths light a figure otherwise
+        than the picture under the smoke has it, the figure showed through smoke that hides it."""
+        from ashen_core import Renderer
+        from ashen_core.paths.figures import Figures
+        from studio.environment import Weather
+        # Paths are made to find a fifth of the light on the figure, so that they light it far otherwise than anything
+        # else does, as they may in a dark room.
+        found = Figures.picture
+        def dimmed(self, main, paths):
+            image = found(self, main, paths)
+            dots = np.frombuffer(image.read(), "f4").reshape(-1, 4) * (.2, .2, .2, 1)
+            image.write(dots.astype("f4").tobytes())
+            return image
+        def smoke(puffs):
+            return lambda made: [made.add(Weather(dict(shape="smoke", seed=3 + k)).at(1.5, (0, 0), 1.0), "#f0f0f0",
+                                          (.05 + .03 * (k % 3 - 1), -.45 - .02 * k, .6), 1.2) for k in range(puffs)]
+        def glow(y):
+            return lambda made: (smoke(2)(made), made.add("sphere", "#604018", (-.07, y, 1.3), .09, light=True))
+        def scene(add, shade, air):
+            made = stage(((0, -1.9, 1.5), (0, 0, 1.3), 35), power=0, ambient=.8, air=air)
+            made.add("box", "#8c8478", (0, 0, -.05), (8, 8, .1), roughness=.8)
+            made.lamp((1.4, -1.2, 2.2), power=.25)
+            parts = {name: dict(part, color=shade) if "color" in part else part
+                     for name, part in SCULPTED["parts"].items()}
+            made.sculpt({"parts": parts}, (0, 0, 0))
+            add(made)
+            return made
+        plain = lambda made: None
+        # A shot's own air, which takes of the picture and puts light of its own over it.
+        source = (Path(__file__).resolve().parents[1] / "core.glsl").read_text()
+        start, end = (source.index(mark, source.index("//// air.frag")) for mark in ("void main() {", "\n//// integrate.frag"))
+        own = source[:start] + """void main() {
+            vec4 c = texelFetch(litMap, ivec2(gl_FragCoord.xy), 0);
+            fragColor = vec4(c.rgb * .7 + .01, c.a);
+        }
+""" + source[end:]
+        cases = (("thin smoke", smoke(1), 0, None), ("thick smoke", smoke(8), 0, None),
+                 ("smoke before a glow", glow(-.2), 0, None), ("a glow before smoke", glow(-1.0), 0, None),
+                 ("thick smoke in air", smoke(8), 1, None), ("smoke and a glow in air", glow(-1.0), 1, None),
+                 ("thick smoke in a shot's own air", smoke(8), 1, own),
+                 ("smoke and a glow in a shot's own air", glow(-.2), 1, own))
+        for name, add, air, code in cases:
+            with self.subTest(name):
+                look = dict(CLOSE, source=code) if code else CLOSE
+                linear = lambda what, shade, paths=0: (rendered(scene(what, shade, air), paths, **look)[0] / 255.) ** 2.2
+                bright, dark, hung, unlit = (linear(plain, "#e0e0e0"), linear(plain, "#101010"),
+                                             linear(add, "#e0e0e0"), linear(add, "#101010"))
+                with mock.patch.object(Figures, "picture", dimmed):
+                    traced, hung_traced = linear(plain, "#e0e0e0", 48), linear(add, "#e0e0e0", 48)
+                # Of what stands behind, the smoke lets so much through; all else it adds is its own.
+                told = (bright - dark).sum(2) > .06
+                through = np.clip((hung - unlit).sum(2) / np.maximum((bright - dark).sum(2), 1e-6), 0, 1)[..., None]
+                right = through * traced + np.maximum(hung - through * bright, 0)
+                with Renderer(*CLOSE["size"], 1024, 1, lighting="raster", subframes=4, bloom=0, paths=16) as renderer:
+                    renderer.render(scene(plain, "#e0e0e0", air).scene, scene(plain, "#e0e0e0", air).view)
+                    kinds = np.frombuffer(renderer._along.figures.textures[1].read(), "f4")
+                figure = np.rint(kinds.reshape(*CLOSE["size"][::-1], 4)[::-1, :, 3]) >= 2
+                inner = figure & told
+                for axis in (0, 1):
+                    for step in (-2, 2):
+                        inner &= np.roll(figure, step, axis)
+                shown = lambda image: image ** (1 / 2.2) * 255
+                off = np.abs(shown(hung_traced) - shown(right))[inner].max(1)
+                print(f"\n  {name}: {int(inner.sum())} dots of the figure, smoke lets {through[inner].mean():.2f} "
+                      f"through; off from the right mix by {off.mean():.1f} on average, {np.percentile(off, 99):.0f} "
+                      f"at the worst hundredth", flush=True)
+                self.assertGreater(int(inner.sum()), 400)
+                self.assertGreater(float(np.abs(shown(traced) - shown(bright))[inner].mean()), 15)   # paths differ
+                self.assertLess(float(off.mean()), 2.5)
+                self.assertLess(float(np.percentile(off, 99)), 9)
+
     def test_glass_in_the_way_of_the_sun_colours_a_person_as_without_rays(self):
         # Rays pass glass by, and the sun came to skin as if none stood in its way.
         def skin(way, paths, *panes, power=.7):
