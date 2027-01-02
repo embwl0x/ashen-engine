@@ -1564,7 +1564,7 @@ uniform vec2 targetSize;
 uniform int panorama; // 1: draw the whole sky around the eye for reflections, 2: the view an eye mirrors
 uniform int panelCount;
 #ifdef ASHEN_TRACED
-uniform float openSky;  // without a sun and panels the sky paths see has no ground below it, by how little sun there is
+uniform float openSky;  // without a sky of a place and panels the sky paths see is that of the shot, as pathSky of the Mac
 #endif
 uniform vec4 panels[48]; // three a panel: way and half its width, up and half its height, light. Angles in radians
 
@@ -1595,10 +1595,12 @@ void main() {
     own *= max(1.0, max(shines.x, max(shines.y, shines.z))/max(dot(own, vec3(.2126, .7152, .0722)), 1e-4));
 #ifdef ASHEN_TRACED
     float disc = panorama == 1 ? 0.0 : 1.0;
+    // pathSky of the Mac is the plain gradient there: no glow round the sun either.
+    float halo = panorama == 1 ? 1.0 - openSky : 1.0;
 #else
-    const float disc = 1.0;
+    const float disc = 1.0, halo = 1.0;
 #endif
-    sky += (vec3(.25, .17, .08) * pow(sun, 24.0) + vec3(.6, .51, .32) * disc * smoothstep(.9994, .99983, sun))
+    sky += (vec3(.25, .17, .08) * halo * pow(sun, 24.0) + vec3(.6, .51, .32) * disc * smoothstep(.9994, .99983, sun))
          * own * pow(min(1.0, view.directionAndPower.w), .45);
     if (view.daylight.x>0.0) {
         // Paths ask the sun themselves. A second one in the sky they bounce into counted twice, and the few paths
@@ -1618,8 +1620,8 @@ void main() {
     // ASHEN_SKY
 #ifdef ASHEN_TRACED
     if (panorama == 1) {
-        // What bounced light finds all around: the sky, and below it ground of a middling grey. Without a sun the
-        // sky goes on below, in the colour of its horizon, as paths find it on the Mac.
+        // What bounced light finds all around: the sky, and below it ground of a middling grey. The sky of a shot
+        // without the sky of a place goes on below, in the colour of its horizon, as paths find it on the Mac.
         vec3 all = mix(coreAround(ray, 0.0), coreLinear(sky), mix(smoothstep(-.06, .06, ray.z), 1.0, openSky));
         for (int i = 0; i < panelCount; ++i) {
             vec4 way = panels[3 * i], up = panels[3 * i + 1];

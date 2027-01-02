@@ -41,7 +41,7 @@ struct Params {
     float trough;       // how far below it the trough of a wave can lie
     float4 along;       // where a river lies: a direction, its middle along it and half its length, about the camera,
     float4 across;      // and the same across. Both hold every place for open water.
-    float sunless;      // how far the sky of the shot is all the light from around, 0 to 1: see engine.sunless
+    float openSky;      // 1 where the sky of the shot is all the light from around: see engine.open_sky
     float3 horizon;     // its colour level with the eye and below,
     float3 zenith;      // and overhead, both as they show
 };
@@ -176,12 +176,13 @@ float3 lit(float3 p, float3 n, float pick) {
 struct Found {
     float3 colour;      // lit by the sun, the lamps, the sky light of the place and light of its own
     float3 around;      // of that, the sky light of the place, which the further surfaces of a path leave out
+    float3 guess;       // and of that, what stands for the sky of the shot as if nothing closed the place in
     float3 base;        // the share of light from all around that the place sends on
     float3 at, normal;
     float metal;        // below zero: water or a wet floor that the picture does not show
 };
 
-// The sky of a shot without a sun, as pathSky of the Mac gives it to a path that has left a surface.
+// The sky of a shot without the sky of a place, as pathSky of the Mac gives it to a path that has left a surface.
 float3 shotSky(float3 dir) {
     const float3 shown = lerp(u.horizon, u.zenith, pow(saturate(dir.z), 0.58));
     return pow(max(shown, float3(0.0)), float3(2.2)) * (u.ambient / 0.39);
@@ -193,10 +194,10 @@ float3 shotAround(float3 n) {
     return lerp(shotSky(float3(1.0, 0.0, 0.0)), shotSky(float3(0.77, 0.0, 0.64)), 0.5 + 0.5 * n.z);
 }
 
-// A ray that meets nothing has the sky, as far as the shot has no sun, and else leaves the dot what it was drawn with.
+// A ray that meets nothing has the sky of the shot, or else leaves the dot what it was drawn with.
 void missed(float3 dir, inout float3 sum, inout float sky) {
-    if (u.sunless > 0.0) sum += u.sunless * shotSky(dir);
-    sky += 1.0 - u.sunless;
+    sum += u.openSky * shotSky(dir);
+    sky += 1.0 - u.openSky;
 }
 
 // Their mirrored view is drawn by OpenGL alone, so water off screen has no colour to give.
@@ -209,7 +210,7 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
     float3 n = normalize(cross(b - a, c - a));
     if (!(dot(n, n) > 0.5)) n = -dir;
     if (dot(n, dir) > 0.0) n = -n;
-    Found f = { float3(0.0), float3(0.0), float3(0.0), q, n, max(metal, 0.0) };
+    Found f = { float3(0.0), float3(0.0), float3(0.0), float3(0.0), q, n, max(metal, 0.0) };
     // What the picture shows there has its patterns, its own light and its shadows.
     // A sheet of water stands for waves, which the picture has higher or lower than the sheet: there the ray is
     // followed on to the height of what the picture shows.
@@ -235,13 +236,13 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
             f.colour = max(layer(at, 0).rgb, float3(0.0));
             f.around = clamp(layer(at, 3).rgb, float3(0.0), f.colour);
             f.base = saturate(drawnColour.rgb * (1.0 - drawnColour.a));
-            // The fill it was drawn with does not know the sky of the shot. Without a sun it gives way to what that
-            // sky gives, as off screen, or a mirror shows another floor than the one beside it. Water has no such fill: what it
-            // shows is the sky it mirrors.
-            if (u.sunless > 0.0 && !water) {
-                const float3 drawn = f.around;
-                f.around = lerp(drawn, f.base * shotAround(n), u.sunless);
-                f.colour += f.around - drawn;
+            // The fill it was drawn with does not know the sky of the shot. It gives way to what that sky gives, as
+            // off screen, or a mirror shows another floor than the one beside it. Water has no such fill: what it shows
+            // is the sky it mirrors.
+            if (u.openSky > 0.0 && !water) {
+                f.colour -= f.around;
+                f.around = f.guess = f.base * shotAround(n);
+                f.colour += f.around;
             }
             return f;
         }
@@ -261,7 +262,7 @@ Found brought(float3 from, float3 dir, Met met, float pick) {
                    (u.ground * (0.5 - 0.5 * n.z) + lerp(down, u.up, 0.5 + 0.5 * n.z) * (u.ambient / 0.39));
     } else {
         f.around = colour.rgb * u.ambient * sky;
-        if (u.sunless > 0.0) f.around = lerp(f.around, colour.rgb * shotAround(n), u.sunless);
+        if (u.openSky > 0.0) f.around = f.guess = colour.rgb * shotAround(n);
     }
     const float shines = colour.w < 0.0 ? -colour.w * (0.09 + u.night) : colour.w;      // below zero: by night
     f.colour = f.around + colour.rgb * (lit(q + n * (0.001 + 0.001 * met.distance), n, pick) + shines);
@@ -319,7 +320,7 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         // Metal sends light one way, so little of it comes from there.
         float3 got = float3(0.0), part = float3(1.0 - 0.82 * found.metal);
         for (uint deep = 1u;; ++deep) {
-            got += part * (deep == 1u ? found.colour : found.colour - found.around);
+            got += part * (found.colour - (deep == 1u ? found.guess : found.around));
             if (deep >= BOUNCES || max(found.base.r, max(found.base.g, found.base.b)) <= 0.0) break;
             part *= found.base;
             const float2 next = scattered(at, u.first + i, 8u + 2u * deep), chance = scattered(at, u.first + i, 9u + 2u * deep);
@@ -331,17 +332,23 @@ void walk(uint3 spot : SV_DispatchThreadID) {
             const float3 from = found.at + found.normal * (0.001 + 0.001 * met.distance), way = over(found.normal, next);
             met = meet(from, way, 1e4);
             if (met.found) found = brought(from, way, met, chance.y);
-            if (!met.found || found.metal < 0.0) break;
+            if (!met.found || found.metal < 0.0) {
+                // The sky of the shot comes by the path itself, as on the Mac: what a hit is drawn with knows nothing
+                // of what closes it in.
+                got += part * u.openSky * shotSky(way);
+                break;
+            }
         }
         // A single bright dot would stay as grain.
         sum += got * min(1.0, 6.0 / max(max(got.r, max(got.g, got.b)), 1e-4));
     }
-    // Where a ray finds no surface the dot keeps the sky light it was drawn with, so that in the open the picture is
-    // that of the raster. compose.frag takes 0.82 of that light away and puts the colour times this in its place.
+    // Under a sky of a place or panels, where a ray finds no surface the dot keeps the sky light it was drawn with, so
+    // that in the open the picture is that of the raster. compose.frag takes 0.82 of that light away and puts the colour times this in its place.
     const float4 colour = layer(at, 2);
     const float3 takes = max(colour.rgb * (1.0 - colour.a), float3(0.004));
-    // Without a sun the rays have the sky itself, and nothing of the drawn fill stays, the small floor neither.
-    const float3 kept = layer(at, 3).rgb * (0.82 * (sky / float(max(u.rays, 1u))) - 0.18 * u.sunless) / takes;
+    // Under the sky of the shot the rays have the sky itself, and nothing of the drawn fill stays, the small floor
+    // neither.
+    const float3 kept = layer(at, 3).rgb * (0.82 * (sky / float(max(u.rays, 1u))) - 0.18 * u.openSky) / takes;
     // compose.frag multiplies by the colour. No surface throws back more light than reaches it, though the paint of a
     // town under snow says so: there its colour goes above one.
     around[at] = halves(float4(sum / float(max(u.rays, 1u)) / max(takes, float3(1.0)) + kept, 1.0));
@@ -366,6 +373,10 @@ void walk(uint3 spot : SV_DispatchThreadID) {
         const Found found = brought(atop(p + n * off), d, met, scattered(at, u.first + i, 4u).x);
         if (found.metal < 0.0) continue;    // compose.frag puts the sky or the ground there, as for gi
         got += found.colour;
+        // What stands for the sky there knows nothing of what closes the place in: one more ray looks for a way out.
+        if (any(found.guess > 0.0) && meet(found.at + found.normal * (0.001 + 0.001 * met.distance),
+                                           over(found.normal, scattered(at, u.first + i, 6u)), 1e4).found)
+            got -= found.guess;
         hits += 1.0;
     }
     seen[at] = halves(float4(got, hits) / float(count));
