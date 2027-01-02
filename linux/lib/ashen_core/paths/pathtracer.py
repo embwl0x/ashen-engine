@@ -9,7 +9,7 @@ from . import device as make_device
 SOURCE = Path(__file__).with_name("paths.slang")
 GBUFFER = ("own", "where", "colour", "ways", "round", "shares")
 # Instance mask bits of paths.slang.
-CASTS, SEEN, SKIN = 1, 2, 4
+CASTS, SEEN, SKIN, FAR, FORE = 1, 2, 4, 8, 16
 # Kinds of a surface in the G-buffer, as paths.slang names them.
 NONE, WATER, THING, SKIN_KIND, EYE, CLOTH, MOUTH = 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0
 # Rows of one dispatch. A long dispatch would freeze the desktop that shares the card.
@@ -182,7 +182,7 @@ class PathTracer:
         values = dict(eye=(0, 0, 0), fine=0.001, sun=(0, 0, 1), sunCap=0.0, beam=(0, 0, 0), most=1e30,
                       fogColor=(0, 0, 0), fog=0.0, width=width, height=height, row=0, lamps=self.lamp_count,
                       pathIndex=0, pathTotal=1, envWidth=self.env_size[0], envHeight=self.env_size[1],
-                      settleStep=0, settlePaths=1)
+                      settleStep=0, settlePaths=1, panelled=int(self.env_shiny is not self.env))
         unknown = set(given) - set(values)
         if unknown:
             raise ValueError(f"Unknown path parameters {sorted(unknown)}.")

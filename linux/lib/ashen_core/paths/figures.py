@@ -13,7 +13,7 @@ import numpy as np
 
 from . import interop
 from .engine import passed_by
-from .pathtracer import CASTS, CLOTH, EYE, MOUTH, SEEN, SKIN, SKIN_KIND, THING, PathTracer
+from .pathtracer import CASTS, CLOTH, EYE, FAR, FORE, MOUTH, SEEN, SKIN, SKIN_KIND, THING, PathTracer
 
 # Attachments of the G-buffer of one subframe and what each holds, as paths.slang reads them.
 LAYERS = (("own", "f2"), ("where", "f4"), ("colour", "f2"), ("ways", "f4"), ("round", "f4"), ("shares", "f2"))
@@ -64,19 +64,67 @@ def _plain(vertices):
     return normals, colours, others
 
 
+ORBIT = 0.08        # how far about an eyeball its face goes, metres
+
+
+def _welded(points):
+    """A number for every corner, the same for those that lie together, or a seam would part a mesh."""
+    cells = np.rint(points * 2e4).astype(np.int64) + (1 << 20)
+    return np.unique(cells[:, 0] << 42 | cells[:, 1] << 21 | cells[:, 2], return_inverse=True)[1].ravel()
+
+
+def _joined(points, triangles):
+    """A number for each triangle, the same for all that hang together by their corners."""
+    used, named = np.unique(triangles, return_inverse=True)
+    named = _welded(points[used])[named.ravel()].reshape(-1, 3)
+    up = np.arange(named.max() + 1)
+    while True:
+        roots = up[named]
+        if (roots == roots[:, :1]).all():
+            return roots[:, 0]
+        np.minimum.at(up, roots.ravel(), np.repeat(roots.min(1), 3))
+        while not np.array_equal(up, up[up]):
+            up = up[up]
+
+
+def _face(points, eyes, skin, hair):
+    """Which of the triangles `skin` and `hair` are of the face round the eyeballs `eyes`: lids, brow, nose and cheek,
+    which hang together with the lids close by, and lashes and brows. What is held or hangs before an eye does not."""
+    points = points - points[eyes[0, 0]]
+
+    def within(triangles, centre, reach):
+        """Which of the triangles lie wholly within reach of the centre. By one corner first, which is far quicker."""
+        close = np.flatnonzero((np.abs(points[triangles[:, 0]] - centre) < reach).all(1))
+        return close[(np.linalg.norm(points[triangles[close]] - centre, axis=2) < reach).all(1)]
+
+    of_skin, of_hair = np.zeros(len(skin), bool), np.zeros(len(hair), bool)
+    balls = _joined(points, eyes)
+    for ball in np.unique(balls):
+        own = points[eyes[balls == ball]].reshape(-1, 3)
+        centre = (own.min(0) + own.max(0)) / 2
+        radius = np.ptp(own, axis=0).max() / 2
+        of_hair[within(hair, centre, ORBIT + radius)] = True
+        inside = within(skin, centre, ORBIT + radius)
+        if len(inside):
+            piece = _joined(points, skin[inside])
+            lids = np.unique(piece[(np.linalg.norm(points[skin[inside]] - centre, axis=2) < radius + .004).any(1)])
+            of_skin[inside[np.isin(piece, lids)]] = True
+    return of_skin, of_hair
+
+
 class _Laid:
     """What _lay_out made of a pose, and what tells whether the next one is laid out the same."""
 
     def __init__(self, shape, parts, triangles, groups, slices):
         self.shape, self.parts, self.triangles, self.groups = shape, parts, triangles, groups
-        self.slices = slices            # (first corner in the index, first in the triangles, count) of each part
+        self.slices = slices            # (corners in the index, first in the triangles, count) of each chunk
 
     def holds(self, index):
         """Whether the index still has the corners the triangles were made of. It is written over in place."""
         if index is None or self.triangles is None:
             return True
         corners = self.triangles.reshape(-1)
-        return all(np.array_equal(index[start:start + n], corners[at:at + n]) for start, at, n in self.slices)
+        return all(np.array_equal(index[which], corners[at:at + n]) for which, at, n in self.slices)
 
 
 class Figures:
@@ -175,7 +223,7 @@ class Figures:
         if laid is not None and laid.shape == shape and laid.holds(index):
             return laid
         self.laid = None                # the old triangles go before the new are made
-        found, met, whole = {}, [], True
+        chunks_of, met, whole = [], [], True
         for k, (start, size) in enumerate(zip(starts, sizes)):
             # What rays pass by (such as the bulb of a lamp) is seen, but no path meets it.
             if size < 3 or passed[k]:
@@ -185,17 +233,40 @@ class Figures:
             life = int(kind_of[k])
             dressed = np.rint(-geometry.vertices[corners, 11])
             mask = SEEN | (CASTS if casts[k] else 0) | (SKIN if life == 1 or not life and ((dressed == 1) | (dressed == 2)).any() else 0)
-            found.setdefault(mask, []).append((int(start), corners[:len(corners) // 3 * 3]))
             whole &= len(corners) % 3 == 0
+            count = len(corners) // 3 * 3
+            chunks_of.append((mask, life, int(start), corners[:count]))
             met.append((k, life, np.unique(corners)))
+        # Light round an eye treats the face about it apart: it goes in without FAR and FORE, as the eyes themselves do.
+        gathered = {life: [c.reshape(-1, 3) for _, of, _, c in chunks_of if of == life] for life in (1, 2, 3)}
+        eyes, skin, hair = (np.concatenate(gathered[life]) if gathered[life] else np.zeros((0, 3), "u4") for life in (2, 1, 3))
+        of_skin, of_hair = np.zeros(len(skin), bool), np.zeros(len(hair), bool)
+        if len(eyes):
+            of_skin, of_hair = _face(np.asarray(geometry.vertices[:, :3], float), eyes, skin, hair)
+        found, done = {}, {1: 0, 3: 0}
+        for mask, life, start, corners in chunks_of:
+            size = len(corners) // 3
+            if life == 2:
+                face = np.ones(size, bool)
+            elif life in done:
+                face = (of_skin if life == 1 else of_hair)[done[life]:done[life] + size]
+                done[life] += size
+            else:
+                face = np.zeros(size, bool)
+            for of, bits in ((face, mask), (~face, mask | FAR | (FORE if mask & CASTS else 0))):
+                if of.all():
+                    found.setdefault(bits, []).append((slice(start, start + size * 3), corners))
+                elif of.any():
+                    picked = (3 * np.flatnonzero(of)[:, None] + np.arange(3)).ravel()
+                    found.setdefault(bits, []).append((start + picked, corners[picked]))
         triangles, groups, slices, at = None, [], [], 0
         if found:
             ordered = sorted(found.items())
             triangles = np.concatenate([chunk for _, chunks in ordered for _, chunk in chunks]).reshape(-1, 3)
             for mask, chunks in ordered:
                 begun = at
-                for start, chunk in chunks:
-                    slices.append((start, at, len(chunk)))
+                for which, chunk in chunks:
+                    slices.append((which, at, len(chunk)))
                     at += len(chunk)
                 groups.append((begun // 3, (at - begun) // 3, mask))
         self.laid = _Laid(shape if whole else None, met, triangles, groups, slices)

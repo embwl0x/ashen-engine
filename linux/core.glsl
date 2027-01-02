@@ -1348,10 +1348,15 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float edge = smoothstep(.93 - w * .5, 1.05 + w * .5, far);
     base = mix(iris, white, edge);
 #ifdef ASHEN_TRACED
-    // Paths mirror the clear front and find what the lids hide. A soft light from the front still leaves the white flat,
-    // so the painted shade of the upper lid and of the corners stays, and the catch light and the tears are added.
+    // Paths mirror the clear front. A soft light from the front leaves the white flat, and paths pass the lids by, so
+    // the painted shade of the lids and corners is the same as without paths, and the catch light and tears are added.
     float hooded = 1.0 - .74 * smoothstep(-.15, .62, uv.y), cornered = 1.0 - .5 * smoothstep(1.05, 2.2, abs(uv.x));
-    base *= mix(1.0, cornered, .6 * edge) * mix(1.0, mix(.62, 1.0, hooded), .75);
+#ifdef ASHEN_LIFELIKE
+    base *= mix(1.0, mix(.30, 1.0, smoothstep(.0002, .0034, vOpen)), mix(.7, 1.0, edge)) * mix(1.0, cornered, .6 * edge) * mix(.62, 1.0, hooded);
+#else
+    base *= mix(mix(1.0, hooded, .75), .62 * hooded * cornered, edge);
+    if (finish.z < -10.1) base *= .89 - .40 * smoothstep(-.6, .4, uv.y);
+#endif
 #ifdef ASHEN_LIFELIKE
     float wept = (1.0 - smoothstep(-.5, .1, uv.y)) * (1.0 - smoothstep(.0005, .0017, vOpen));
     n = bumped(n, p, .00045 * wept * wept);
@@ -2800,6 +2805,11 @@ void main() {
     // single picture has no other samples to lean on and tests every lamp.
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
     vec3 seen_ = reflect(-v, facing);
+#ifdef ASHEN_TRACED
+    // What lamps give, apart from the sun. An area light of the shot stands in the place of the sun, and is in `direct`
+    // already; paths take it for a lamp, so it counts as one here too.
+    vec3 before_ = view.lamp.w > 0.0 ? vec3(0.0) : direct;
+#endif
     for (int k = 0; k < (unlit || (ASHEN_LIFE > 0 && !mouth) ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.
         float at = view.room.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
@@ -2848,6 +2858,9 @@ void main() {
         }
         if (chance > 0.0) direct += drawn * (total / chance) * lampSeen(target, vCameraPoint, facet, turn, 6);
     }
+#ifdef ASHEN_TRACED
+    vec3 fromLamps = direct - before_;
+#endif
 #if ASHEN_CITY
     if (view.daylight.x>0.0 && crease>0.0) aglow *= mix(.24,1.0,smoothstep(.17,.85,max(aglow.r,max(aglow.g,aglow.b))));
 #endif
@@ -3077,6 +3090,7 @@ void main() {
         vec3 own_ = base * emission + aglow;
 #if ASHEN_LIFE == 1
         if (!mouth) own_ += lit * emitter.energy * saturate(dot(n, emitter.direction)) * tracedFuzz;
+        else own_ += fromLamps;         // teeth and gums keep the light of the lamps as it is without paths
 #elif ASHEN_LIFE == 2
         own_ += tracedGlint;
 #endif
@@ -3109,7 +3123,12 @@ void main() {
 #endif
         gShares = vec4(0.0, 0.0, mirror_, 0.0);
 #if ASHEN_LIFE == 1
-        if (!mouth) gShares = vec4(tracedGlow.rg, mirror_, tracedGlow.b);  // skin is no metal and not thin
+        // Skin is no metal and not thin. Below zero, its mirror says that oil lies on it, as on all that living()
+        // draws as skin.
+        if (!mouth) gShares = vec4(tracedGlow.rg, -mirror_, tracedGlow.b);
+        else gShares.y = lit;           // of teeth and gums, as of an eye below
+#elif ASHEN_LIFE == 2
+        gShares.y = lit;                // how much of the sun the maps of the shot let onto this dot of an eye
 #endif
     }
 #endif
